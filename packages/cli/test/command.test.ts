@@ -77,21 +77,20 @@ describe("deltafold", () => {
 			}),
 		));
 
-	it("suggests the full command path after a usage error", () =>
+	it("reports a usage error as text with the full command path, even with --json", () =>
 		Effect.runPromise(
 			Effect.gen(function* () {
-				const human = yield* run(["self", "plan", "--frm", "0.0.0"]);
-				const machine = yield* run(["self", "plan", "--frm", "0.0.0", "--json"]);
+				for (const argv of [
+					["self", "plan", "--frm", "0.0.0"],
+					["self", "plan", "--frm", "0.0.0", "--json"],
+				]) {
+					const result = yield* run(argv);
 
-				expect(human.code).toBe(2);
-				expect(human.stdout).toBe("");
-				expect(human.stderr).toContain("deltafold self plan --help");
-				expect(json(machine.stderr).next[0].argv).toEqual([
-					"deltafold",
-					"self",
-					"plan",
-					"--help",
-				]);
+					expect(result.code).toBe(2);
+					expect(result.stdout).toBe("");
+					expect(result.stderr.startsWith("Error: ")).toBe(true);
+					expect(result.stderr).toContain("deltafold self plan --help");
+				}
 			}),
 		));
 

@@ -156,13 +156,7 @@ describe("help and loading", () => {
 			expect(help.stdout).not.toContain("migrate ");
 			expect(help.stdout).not.toContain("changelog");
 			expect(migrate.code).toBe(2);
-			expect(
-				json(
-					yield* capture(start(cli, ["migrate", "--json"])).pipe(
-						Effect.map((result) => result.stderr),
-					),
-				).reason,
-			).toBe("unknown_command");
+			expect(migrate.stderr.startsWith("Error: ")).toBe(true);
 		}),
 	);
 });
@@ -180,50 +174,19 @@ describe("usage errors", () => {
 		}),
 	);
 
-	it.effect("print one JSON error document with --json", () =>
+	it.effect("report as text even with --json", () =>
 		Effect.gen(function* () {
-			const result = yield* run(["plan", "--from", "1.0.0", "--json"]);
-			const document = json(result.stderr);
-
-			expect(result.code).toBe(2);
-			expect(result.stdout).toBe("");
-			expect(document).toMatchObject({
-				schemaVersion: 1,
-				status: "error",
-				reason: "missing_option",
-			});
-			expect(document.next[0].argv).toEqual(["widgets-migrate", "plan", "--help"]);
-		}),
-	);
-
-	it.effect("read --json with an inline or separate boolean value", () =>
-		Effect.gen(function* () {
-			const inline = yield* run(["plan", "--bogus", "--json=true"]);
-			const separate = yield* run(["plan", "--bogus", "--json", "yes"]);
-			const inlineOff = yield* run(["plan", "--bogus", "--json=false"]);
-			const separateOff = yield* run(["plan", "--bogus", "--json", "false"]);
-
-			expect(json(inline.stderr).reason).toBe("unknown_option");
-			expect(json(separate.stderr).reason).toBe("unknown_option");
-			for (const result of [inlineOff, separateOff]) {
-				expect(result.code).toBe(2);
-				expect(result.stderr).toContain("Error: Unrecognized flag: --bogus");
-			}
-		}),
-	);
-
-	it.effect("report as text when --json is repeated or negated", () =>
-		Effect.gen(function* () {
-			for (const settings of [
-				["--json", "--no-json"],
-				["--no-json", "--json"],
-				["--json", "--json"],
-				["--no-json", "true"],
+			for (const argv of [
+				["plan", "--from", "1.0.0", "--json"],
+				["plan", "--bogus", "--json=true"],
 			]) {
-				const result = yield* run(["plan", "--bogus", ...settings]);
+				const result = yield* run(argv);
 
 				expect(result.code).toBe(2);
+				expect(result.stdout).toBe("");
 				expect(result.stderr.startsWith("Error: ")).toBe(true);
+				expect(result.stderr).toContain("widgets-migrate plan --help");
+				expect(result.stderr).not.toContain("schemaVersion");
 			}
 		}),
 	);
@@ -1491,35 +1454,7 @@ describe("composition", () => {
 			expect(json(plan.stdout).plan.route).toBe("1.0.0>2.0.0");
 			expect(help.stdout).toContain("acme gadgets plan --from 1.0.0 --to 2.0.0");
 			expect(unknown.code).toBe(2);
-			expect(json(unknown.stderr).reason).toBe("unknown_option");
-		}),
-	);
-
-	it.effect("leaves --json to a mounted command that declares its own", () =>
-		Effect.gen(function* () {
-			const child = EffectCli.Command.make(
-				"child",
-				{
-					json: EffectCli.Flag.Boolean("json"),
-					color: EffectCli.Flag.Boolean("no-color"),
-				},
-				() => Effect.void,
-			);
-			const root = EffectCli.Command.make("root").pipe(
-				EffectCli.Command.withSubcommands([child]),
-			);
-			const result = yield* capture(
-				Cli.run(root, {
-					version: "1.0.0",
-					argv: ["child", "--bogus", "--json=true", "--no-color"],
-				}),
-				{ stderrIsTerminal: true, env: { FORCE_COLOR: "1" } },
-			);
-
-			expect(result.code).toBe(2);
-			expect(result.stderr).toContain("Unrecognized flag: --bogus");
-			expect(result.stderr).not.toContain("schemaVersion");
-			expect(result.stderr).toContain("[");
+			expect(unknown.stderr).toContain("acme gadgets plan --help");
 		}),
 	);
 

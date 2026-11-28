@@ -188,8 +188,9 @@ erases release history.
   machine-readable output stays parseable.
 - **CLI-4.** Loading a package's entry module never starts migration work. Help,
   inspection, planning, and documents never load handlers or run preconditions.
-- **CLI-5.** Machine-readable output is versioned and failures carry stable
-  reasons and structured data, including the choices that would resolve them.
+- **CLI-5.** Once the arguments parse, machine-readable output is versioned and
+  failures carry stable reasons and structured data, including the choices that
+  would resolve them. Usage errors are reported as text.
   Exit statuses distinguish success, operational failure, input the caller must
   correct or choose, and interruption.
 - **CLI-6.** A run that fails or is cancelled still reports which actions
