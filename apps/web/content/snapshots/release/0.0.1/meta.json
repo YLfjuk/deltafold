@@ -1,0 +1,5 @@
+{
+	"title": "0.0.1",
+	"root": "version",
+	"pages": ["...", "[Changelog](/docs/packages/release/changelog#001)"]
+}

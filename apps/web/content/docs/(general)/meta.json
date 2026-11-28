@@ -1,0 +1,5 @@
+{
+	"title": "General",
+	"root": true,
+	"pages": ["index", "getting-started", "..."]
+}

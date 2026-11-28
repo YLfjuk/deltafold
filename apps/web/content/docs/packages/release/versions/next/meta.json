@@ -1,0 +1,6 @@
+{
+	"title": "next",
+	"description": "Unreleased changes on main",
+	"root": "version",
+	"pages": ["...", "[Changelog](/docs/packages/release/changelog)"]
+}

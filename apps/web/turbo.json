@@ -1,0 +1,11 @@
+{
+	"$schema": "https://turborepo.com/schema.json",
+	"extends": ["//"],
+	"tasks": {
+		"build": {
+			"inputs": ["$TURBO_EXTENDS$", "$TURBO_ROOT$/packages/*/CHANGELOG.md"],
+			"env": ["VITE_SITE_URL"],
+			"outputs": ["$TURBO_EXTENDS$", ".output/**", ".nitro/**", ".vercel/output/**"]
+		}
+	}
+}

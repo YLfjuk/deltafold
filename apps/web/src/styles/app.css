@@ -1,0 +1,29 @@
+@import "tailwindcss";
+@import "fumadocs-ui/css/neutral.css";
+@import "fumadocs-ui/css/preset.css";
+@import "@wterm/react/css";
+
+/* Lap hinge facets on light surfaces; dark surfaces override them below. */
+@theme {
+	--color-fold-upper: #ea580c;
+	--color-fold-lower: #4f46e5;
+	--color-fold-output: #f59e0b;
+}
+
+.dark {
+	--color-fold-upper: #f97316;
+	--color-fold-lower: #6366f1;
+	--color-fold-output: #fbbf24;
+}
+
+html {
+	scrollbar-gutter: stable;
+}
+
+body {
+	text-wrap: pretty;
+}
+
+h1 {
+	text-wrap: balance;
+}

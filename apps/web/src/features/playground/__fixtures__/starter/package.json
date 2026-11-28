@@ -1,0 +1,6 @@
+{
+	"name": "widgets-app",
+	"dependencies": {
+		"@acme/widgets": "1.0.0"
+	}
+}

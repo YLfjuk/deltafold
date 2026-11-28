@@ -48,15 +48,21 @@ stop-on-failure.
   release tag fails, reruns only publish missing versions and do not recreate the
   tag; tag the release commit with `git tag <package>@<version> <commit>`, push
   the tag, and create its GitHub release.
-- **API reference generation.** Generated API docs with `@effect/docgen` are
-  deferred. A trial with Effect 4.1.2 type-checked `@example` blocks with
-  TypeScript 7 and wrote Markdown docs. `@effect/docgen` requires `@since` on
-  every public export, so released exports carry their release version and
+- **API reference generation.** TypeDoc builds the reference from each
+  package's `package.json#exports` entry points, so pages show public namespaces,
+  not source paths. TypeDoc needs the TypeScript JavaScript API, which
+  TypeScript 7 does not ship. It runs with TypeScript 6 from its own workspace
+  package under `tools/`, so the catalog stays on TypeScript 7. pnpm overrides
+  and package extensions cannot change which TypeScript a peer dependency
+  resolves to. The website generates the reference pages at build time and does
+  not commit them. Released exports carry their release version in `@since`, and
   unreleased additions carry `@since @next`.
 - **The `deltafold` bin.** `@deltafold/cli` declares its bin in
   `vite.config.ts` as `pack.exports.bin` and excludes the entry from `exports`,
   so importing the package never runs the CLI. It ships no types, so its pack
   config skips attw. `@effect/platform-node` brings a required `redis` peer.
+- **Example checks.** `@example` blocks are not type-checked yet. Most are
+  fragments without imports.
 
 ## Integrations
 
@@ -176,4 +182,3 @@ These work today but need confirmation before 1.0:
   commands, such as in `AGENTS.md`, and `@deltafold/release` could migrate its own
   changes. One proposal is `deltafold cli` and `deltafold release`, but
   `deltafold release` would collide with release commands in the same bin.
-- Whether generated API docs are committed or only produced in CI.
