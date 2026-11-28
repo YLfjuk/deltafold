@@ -25,6 +25,18 @@
 				"$TURBO_ROOT$/@types/**"
 			],
 			"outputs": []
+		},
+		"@deltafold/api-reference#test": {
+			"inputs": [
+				"$TURBO_DEFAULT$",
+				"$TURBO_ROOT$/tsconfig.base.json",
+				"$TURBO_ROOT$/@types/**",
+				"$TURBO_ROOT$/packages/*/package.json",
+				"$TURBO_ROOT$/packages/*/tsconfig.json",
+				"$TURBO_ROOT$/packages/*/src/**",
+				"$TURBO_ROOT$/packages/*/@types/**"
+			],
+			"outputs": []
 		}
 	}
 }

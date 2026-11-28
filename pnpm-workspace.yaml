@@ -1,5 +1,6 @@
 packages:
     - packages/*
+    - tools/*
 
 # Shared dependency versions. Reference them with "catalog:" in package.json.
 catalog:
@@ -8,9 +9,11 @@ catalog:
     "@effect/platform-node-shared": 4.1.2
     "@effect/tsgo": 0.69.0
     "@effect/vitest": 4.1.4
+    "@mdx-js/mdx": 3.1.1
     effect: ^4.1.2
     publint: 0.3.25
     turbo: 2.11.11
+    typedoc: 0.28.20
     typescript: 7.0.2
     vite-plus: 1.5.0
 
