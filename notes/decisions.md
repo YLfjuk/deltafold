@@ -86,6 +86,26 @@ stop-on-failure.
   disagree. File locks only narrow concurrency; `Action.parallel` still states
   that branches are independent.
 
+## Website
+
+- **One palette.** `apps/web/src/styles/app.css` defines the shadcn/ui semantic
+  tokens for light and dark themes, and `fumadocs-ui/css/shadcn.css` maps the
+  Fumadocs tokens onto them. Code and terminal panels stay dark in both themes.
+  `@shadcn/lint` reads the theme through `apps/web/components.json`.
+- **Homepage examples.** The showcase code lives as strings in
+  `apps/web/src/features/landing/examples.ts`. A test runs the same calls
+  against the workspace packages and compares the printed results. The server
+  highlights the strings with Shiki, so the browser loads no highlighter.
+- **Global changelog.** `/changelog` reads every `packages/*/CHANGELOG.md` at
+  build time. Changesets changelogs carry no dates, so each release needs an
+  entry in `releaseDates` in `apps/web/src/features/changelog/releases.ts`; a
+  test fails when one is missing. Generating dated entries from package
+  histories would replace that table.
+- **Prerendering.** The prerenderer crawls from `/` and each package's `next`
+  docs, which only the browser-rendered version picker links to. `/llms*`
+  routes and `/blog/rss.xml` render on request, because the prerenderer fetches
+  every path with a trailing slash and file routes do not match it.
+
 ## Provisional choices
 
 These work today but need confirmation before 1.0:

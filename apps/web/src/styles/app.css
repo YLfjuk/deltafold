@@ -1,29 +1,318 @@
 @import "tailwindcss";
-@import "fumadocs-ui/css/neutral.css";
+@import "fumadocs-ui/css/shadcn.css";
 @import "fumadocs-ui/css/preset.css";
 @import "@wterm/react/css";
 
-/* Lap hinge facets on light surfaces; dark surfaces override them below. */
-@theme {
-	--color-fold-upper: #ea580c;
-	--color-fold-lower: #4f46e5;
-	--color-fold-output: #f59e0b;
+/*
+ * Semantic tokens. shadcn/ui utilities read them through `@theme inline` below, and
+ * `fumadocs-ui/css/shadcn.css` maps the Fumadocs `--color-fd-*` tokens onto the same names,
+ * so the landing page, docs, blog, changelog, and playground share one palette.
+ */
+:root {
+	--radius: 0.625rem;
+
+	--background: #ffffff;
+	--foreground: #0f172a;
+	--card: #f8fafc;
+	--card-foreground: #0f172a;
+	--popover: #ffffff;
+	--popover-foreground: #0f172a;
+	--primary: #b45309;
+	--primary-foreground: #ffffff;
+	--secondary: #f1f5f9;
+	--secondary-foreground: #0f172a;
+	--muted: #f1f5f9;
+	--muted-foreground: #475569;
+	--subtle-foreground: #64748b;
+	--accent: #f1f5f9;
+	--accent-foreground: #0f172a;
+	--destructive: #dc2626;
+	--border: rgb(15 23 42 / 0.11);
+	--border-strong: rgb(15 23 42 / 0.2);
+	--input: rgb(15 23 42 / 0.2);
+	--ring: #4f46e5;
+	--link: #4f46e5;
+
+	--sidebar: #f8fafc;
+	--sidebar-foreground: #0f172a;
+	--sidebar-primary: #b45309;
+	--sidebar-primary-foreground: #ffffff;
+	--sidebar-accent: #f1f5f9;
+	--sidebar-accent-foreground: #0f172a;
+	--sidebar-border: rgb(15 23 42 / 0.11);
+	--sidebar-ring: #4f46e5;
+
+	/* Lap hinge facets, tuned for light surfaces. */
+	--fold-upper: #ea580c;
+	--fold-lower: #4f46e5;
+	--fold-output: #d97706;
+
+	/* Code and terminal panels stay dark in both themes. */
+	--code: #0f172a;
+	--code-bar: #162033;
+	--code-foreground: #e2e8f0;
+	--code-muted: #94a3b8;
+	--code-border: rgb(148 163 184 / 0.16);
+	--terminal: #070a10;
+	--terminal-foreground: #cbd5e1;
+
+	--syntax-keyword: #c084fc;
+	--syntax-function: #60a5fa;
+	--syntax-string: #4ade80;
+	--syntax-comment: #64748b;
+	--syntax-number: #fbbf24;
+	--syntax-heading: #f8fafc;
+
+	--status-added: #16a34a;
+	--status-modified: #d97706;
+	--status-deleted: #dc2626;
+	--diff-added: rgb(34 197 94 / 0.14);
+	--diff-added-foreground: #4ade80;
+	--diff-deleted: rgb(248 113 113 / 0.14);
+	--diff-deleted-foreground: #fca5a5;
 }
 
 .dark {
-	--color-fold-upper: #f97316;
-	--color-fold-lower: #6366f1;
-	--color-fold-output: #fbbf24;
+	--background: #0b0e14;
+	--foreground: #f8fafc;
+	--card: #111622;
+	--card-foreground: #f8fafc;
+	--popover: #111622;
+	--popover-foreground: #f8fafc;
+	--primary: #fbbf24;
+	--primary-foreground: #0b0e14;
+	--secondary: #161d2c;
+	--secondary-foreground: #f8fafc;
+	--muted: #161d2c;
+	--muted-foreground: #94a3b8;
+	--subtle-foreground: #64748b;
+	--accent: #161d2c;
+	--accent-foreground: #f8fafc;
+	--destructive: #f87171;
+	--border: rgb(148 163 184 / 0.16);
+	--border-strong: rgb(148 163 184 / 0.28);
+	--input: rgb(148 163 184 / 0.28);
+	--ring: #6366f1;
+	--link: #818cf8;
+
+	--sidebar: #0b0e14;
+	--sidebar-foreground: #f8fafc;
+	--sidebar-primary: #fbbf24;
+	--sidebar-primary-foreground: #0b0e14;
+	--sidebar-accent: #161d2c;
+	--sidebar-accent-foreground: #f8fafc;
+	--sidebar-border: rgb(148 163 184 / 0.16);
+	--sidebar-ring: #6366f1;
+
+	--fold-upper: #f97316;
+	--fold-lower: #6366f1;
+	--fold-output: #fbbf24;
+
+	--code: #080b10;
+	--code-bar: #101520;
+	--terminal: #05070b;
+
+	--status-added: #4ade80;
+	--status-modified: #fbbf24;
+	--status-deleted: #f87171;
 }
 
-html {
-	scrollbar-gutter: stable;
+@theme inline {
+	--radius-sm: calc(var(--radius) - 4px);
+	--radius-md: calc(var(--radius) - 2px);
+	--radius-lg: var(--radius);
+	--radius-xl: calc(var(--radius) + 4px);
+
+	--color-background: var(--background);
+	--color-foreground: var(--foreground);
+	--color-card: var(--card);
+	--color-card-foreground: var(--card-foreground);
+	--color-popover: var(--popover);
+	--color-popover-foreground: var(--popover-foreground);
+	--color-primary: var(--primary);
+	--color-primary-foreground: var(--primary-foreground);
+	--color-secondary: var(--secondary);
+	--color-secondary-foreground: var(--secondary-foreground);
+	--color-muted: var(--muted);
+	--color-muted-foreground: var(--muted-foreground);
+	--color-subtle-foreground: var(--subtle-foreground);
+	--color-accent: var(--accent);
+	--color-accent-foreground: var(--accent-foreground);
+	--color-destructive: var(--destructive);
+	--color-border: var(--border);
+	--color-border-strong: var(--border-strong);
+	--color-input: var(--input);
+	--color-ring: var(--ring);
+	--color-link: var(--link);
+
+	--color-sidebar: var(--sidebar);
+	--color-sidebar-foreground: var(--sidebar-foreground);
+	--color-sidebar-primary: var(--sidebar-primary);
+	--color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+	--color-sidebar-accent: var(--sidebar-accent);
+	--color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+	--color-sidebar-border: var(--sidebar-border);
+	--color-sidebar-ring: var(--sidebar-ring);
+
+	--color-fold-upper: var(--fold-upper);
+	--color-fold-lower: var(--fold-lower);
+	--color-fold-output: var(--fold-output);
+
+	--color-code: var(--code);
+	--color-code-bar: var(--code-bar);
+	--color-code-foreground: var(--code-foreground);
+	--color-code-muted: var(--code-muted);
+	--color-code-border: var(--code-border);
+	--color-terminal: var(--terminal);
+	--color-terminal-foreground: var(--terminal-foreground);
+
+	--color-syntax-keyword: var(--syntax-keyword);
+	--color-syntax-function: var(--syntax-function);
+	--color-syntax-string: var(--syntax-string);
+	--color-syntax-comment: var(--syntax-comment);
+	--color-syntax-number: var(--syntax-number);
+	--color-syntax-heading: var(--syntax-heading);
+
+	--color-status-added: var(--status-added);
+	--color-status-modified: var(--status-modified);
+	--color-status-deleted: var(--status-deleted);
+	--color-diff-added: var(--diff-added);
+	--color-diff-added-foreground: var(--diff-added-foreground);
+	--color-diff-deleted: var(--diff-deleted);
+	--color-diff-deleted-foreground: var(--diff-deleted-foreground);
 }
 
-body {
-	text-wrap: pretty;
+/* Soft indigo and orange light behind the hero, following the hinge's two arms. */
+@utility bg-hero-glow {
+	background-image:
+		radial-gradient(
+			ellipse 85% 55% at 22% 14%,
+			color-mix(in oklab, var(--fold-lower) 16%, transparent),
+			transparent 62%
+		),
+		radial-gradient(
+			ellipse 70% 50% at 82% 20%,
+			color-mix(in oklab, var(--fold-upper) 11%, transparent),
+			transparent 60%
+		);
 }
 
-h1 {
-	text-wrap: balance;
+/* The playground fills the viewport below the navigation bar. */
+@utility h-workbench {
+	height: calc(100dvh - var(--fd-nav-height, 3.5rem));
+}
+
+/* Playground panes on wide screens: files on the left, the editor above the terminal. */
+@utility grid-workbench {
+	grid-template-columns: 16rem minmax(0, 1fr);
+	grid-template-rows: minmax(0, 1fr) 18rem;
+}
+
+@layer base {
+	* {
+		@apply border-border;
+	}
+
+	html {
+		scrollbar-gutter: stable;
+	}
+
+	body {
+		@apply bg-background text-foreground;
+		text-wrap: pretty;
+	}
+
+	h1,
+	h2,
+	h3,
+	h4 {
+		text-wrap: balance;
+	}
+}
+
+/* Highlighted homepage code, from Shiki's CSS variables theme. */
+[data-slot="code-panel"] {
+	--shiki-foreground: var(--code-foreground);
+	--shiki-background: transparent;
+	--shiki-token-keyword: var(--syntax-keyword);
+	--shiki-token-function: var(--syntax-function);
+	--shiki-token-string: var(--syntax-string);
+	--shiki-token-string-expression: var(--syntax-string);
+	--shiki-token-comment: var(--syntax-comment);
+	--shiki-token-constant: var(--syntax-number);
+	--shiki-token-parameter: var(--code-foreground);
+	--shiki-token-punctuation: var(--code-muted);
+	--shiki-token-link: var(--syntax-function);
+
+	pre {
+		margin: 0;
+		padding: 0.75rem 1rem;
+		overflow-x: auto;
+		font-family: var(--font-mono);
+		font-size: 0.75rem;
+		line-height: 1.65;
+		scrollbar-width: thin;
+		scrollbar-color: rgb(148 163 184 / 0.25) transparent;
+	}
+}
+
+/* File tree in the playground. The variables cross into the tree's shadow root. */
+[data-slot="file-tree"] {
+	--trees-bg-override: var(--card);
+	--trees-fg-override: var(--muted-foreground);
+	--trees-fg-muted-override: var(--subtle-foreground);
+	--trees-bg-muted-override: var(--accent);
+	--trees-accent-override: var(--fold-lower);
+	--trees-selected-bg-override: color-mix(in oklab, var(--fold-lower) 18%, transparent);
+	--trees-selected-fg-override: var(--foreground);
+	--trees-selected-focused-border-color-override: var(--fold-lower);
+	--trees-focus-ring-color-override: var(--ring);
+	--trees-border-color-override: var(--border);
+	--trees-font-family-override: var(--font-mono);
+	--trees-font-size-override: 0.8125rem;
+	--trees-git-added-color-override: var(--status-added);
+	--trees-git-modified-color-override: var(--status-modified);
+	--trees-git-deleted-color-override: var(--status-deleted);
+	--trees-status-added-override: var(--status-added);
+	--trees-status-modified-override: var(--status-modified);
+	--trees-status-deleted-override: var(--status-deleted);
+}
+
+/* Playground terminal: a dark shell in both themes with a palette from the hinge colors. */
+[data-slot="terminal"] .wterm {
+	--term-bg: var(--terminal);
+	--term-fg: var(--terminal-foreground);
+	--term-cursor: #4ade80;
+	--term-selection-bg: rgb(99 102 241 / 0.35);
+	--term-font-family: var(--font-mono);
+	--term-font-size: 13px;
+	--term-row-height: 19px;
+
+	--term-color-0: #0b0e14;
+	--term-color-1: #f87171;
+	--term-color-2: #4ade80;
+	--term-color-3: #fbbf24;
+	--term-color-4: #818cf8;
+	--term-color-5: #c084fc;
+	--term-color-6: #22d3ee;
+	--term-color-7: #cbd5e1;
+	--term-color-8: #64748b;
+	--term-color-9: #fca5a5;
+	--term-color-10: #86efac;
+	--term-color-11: #fcd34d;
+	--term-color-12: #a5b4fc;
+	--term-color-13: #d8b4fe;
+	--term-color-14: #67e8f9;
+	--term-color-15: #f8fafc;
+
+	height: 100%;
+	padding: 0.875rem 1rem;
+	border-radius: 0;
+	box-shadow: none;
+	scrollbar-width: thin;
+	scrollbar-color: rgb(148 163 184 / 0.25) transparent;
+}
+
+[data-slot="terminal"] .wterm ::selection {
+	background: var(--term-selection-bg);
 }

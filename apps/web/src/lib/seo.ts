@@ -1,6 +1,9 @@
 import { envConfig } from "@/configs/env";
 import { siteConfig } from "@/configs/site";
 
+/** A schema.org object, rendered as JSON-LD. */
+export type JsonLd = { readonly "@type": string } & Readonly<Record<string, unknown>>;
+
 type Options = {
 	title: string;
 	description: string;
@@ -9,10 +12,13 @@ type Options = {
 	/** A 1200 × 630 WebP card, as the docs image route renders. */
 	image?: { path: string; alt: string };
 	markdownPath?: string;
+	jsonLd?: JsonLd;
+	/** `article` for docs pages and posts. */
+	type?: "website" | "article";
 };
 
 export function seo(options: Options) {
-	const { title, description, path, image, markdownPath } = options;
+	const { title, description, path, image, markdownPath, jsonLd, type = "website" } = options;
 	const url = absoluteUrl(path);
 
 	return {
@@ -21,7 +27,7 @@ export function seo(options: Options) {
 			{ name: "description", content: description },
 			{ property: "og:title", content: title },
 			{ property: "og:description", content: description },
-			{ property: "og:type", content: "website" },
+			{ property: "og:type", content: type },
 			{ property: "og:site_name", content: siteConfig.name },
 			{ property: "og:url", content: url },
 			...(image
@@ -42,9 +48,72 @@ export function seo(options: Options) {
 				? [{ rel: "alternate", type: "text/markdown", href: absoluteUrl(markdownPath) }]
 				: []),
 		],
+		scripts: jsonLd
+			? [
+					{
+						type: "application/ld+json",
+						children: serializeJsonLd({ "@context": "https://schema.org", ...jsonLd }),
+					},
+				]
+			: [],
 	};
 }
 
-function absoluteUrl(path: string): string {
+export function websiteJsonLd(): JsonLd {
+	return {
+		"@type": "WebSite",
+		name: siteConfig.name,
+		description: siteConfig.description,
+		url: absoluteUrl("/"),
+	};
+}
+
+type ArticleOptions = {
+	title: string;
+	description: string;
+	path: string;
+	image?: string;
+};
+
+export function techArticleJsonLd(options: ArticleOptions): JsonLd {
+	const { title, description, path, image } = options;
+
+	return {
+		"@type": "TechArticle",
+		headline: title,
+		description,
+		url: absoluteUrl(path),
+		...(image ? { image: absoluteUrl(image) } : {}),
+		isPartOf: { "@type": "WebSite", name: siteConfig.name, url: absoluteUrl("/") },
+	};
+}
+
+type BlogPostingOptions = ArticleOptions & {
+	/** An ISO 8601 date. */
+	date: string;
+	author: string;
+};
+
+export function blogPostingJsonLd(options: BlogPostingOptions): JsonLd {
+	const { title, description, path, image, date, author } = options;
+
+	return {
+		"@type": "BlogPosting",
+		headline: title,
+		description,
+		url: absoluteUrl(path),
+		datePublished: date,
+		author: { "@type": "Person", name: author },
+		...(image ? { image: absoluteUrl(image) } : {}),
+		publisher: { "@type": "Organization", name: siteConfig.name, url: absoluteUrl("/") },
+	};
+}
+
+export function absoluteUrl(path: string): string {
 	return new URL(path, envConfig.siteUrl).href;
+}
+
+/** Escapes `<` so a value such as `</script>` cannot close the script element. */
+function serializeJsonLd(value: Readonly<Record<string, unknown>>): string {
+	return JSON.stringify(value).replaceAll("<", "\\u003c");
 }

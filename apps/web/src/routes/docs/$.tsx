@@ -4,7 +4,7 @@ import { useFumadocsLoader } from "fumadocs-core/source/client";
 
 import { siteConfig } from "@/configs/site";
 import { getPageImageUrl, latestRelease, source } from "@/lib/docs";
-import { seo } from "@/lib/seo";
+import { seo, techArticleJsonLd } from "@/lib/seo";
 import { Docs } from "@/pages/docs";
 
 export const Route = createFileRoute("/docs/$")({
@@ -23,6 +23,13 @@ export const Route = createFileRoute("/docs/$")({
 					path: loaderData.url,
 					image: { path: loaderData.imageUrl, alt: loaderData.title },
 					markdownPath: loaderData.markdownUrl,
+					type: "article",
+					jsonLd: techArticleJsonLd({
+						title: loaderData.title,
+						description: loaderData.description ?? siteConfig.description,
+						path: loaderData.url,
+						image: loaderData.imageUrl,
+					}),
 				})
 			: {},
 });
