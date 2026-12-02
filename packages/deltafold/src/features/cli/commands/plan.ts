@@ -11,7 +11,7 @@ import * as Render from "../output/render.ts";
 import { Output, stringify } from "../output/service.ts";
 import { examples, programOf, withOutput } from "../program.ts";
 
-export const planCommand = (definition: Definition) =>
+export const plan = (definition: Definition) =>
 	Command.make(
 		"plan",
 		{
@@ -29,21 +29,26 @@ export const planCommand = (definition: Definition) =>
 						...selectionArgs("plan", input),
 						...(input.explain ? ["--explain"] : []),
 					];
-					const plan = yield* resolve(definition, input, args);
+					const resolved = yield* resolve(definition, input, args);
 					yield* output.result(
 						output.json
 							? stringify({
 									schemaVersion,
 									package: definition.package.name,
-									plan: Encode.plan(plan),
+									plan: Encode.plan(resolved),
 								})
-							: Render.plan(definition.package.name, plan, input.explain, output.out),
+							: Render.plan(
+									definition.package.name,
+									resolved,
+									input.explain,
+									output.out,
+								),
 					);
-					if (definition.handlers !== undefined && !Plan.isEmpty(plan)) {
+					if (definition.handlers !== undefined && !Plan.isEmpty(resolved)) {
 						const next = invocation(output.program, false, [
 							...selectionArgs("migrate", input),
 							"--route",
-							plan.route.id,
+							resolved.route.id,
 							"--dry-run",
 						]);
 						yield* output.diagnostic([

@@ -203,52 +203,6 @@ export const outcomeError = (value: {
 	readonly cause: Cause.Cause<unknown>;
 }) => error(value.error ?? Cause.squash(value.cause));
 
-export const outcome = (value: Outcome) => {
-	switch (value._tag) {
-		case "Completed":
-			return value.performer === "manual"
-				? {
-						status: "completed" as const,
-						performer: value.performer,
-						confirmation: value.confirmation,
-					}
-				: { status: "completed" as const, performer: value.performer };
-		case "Declined":
-			return { status: "declined" as const };
-		case "Skipped":
-			return { status: "skipped" as const, reason: value.reason };
-		case "Failed":
-			return { status: "failed" as const, phase: value.phase, error: outcomeError(value) };
-		case "Interrupted":
-			return {
-				status: "interrupted" as const,
-				phase: value.phase,
-				reason: value.reason,
-				settled: value.settled,
-			};
-		case "Unattempted":
-			return { status: "unattempted" as const };
-		case "WouldExecute":
-			return {
-				status: "would-execute" as const,
-				evaluated: value.evaluated,
-				performer: value.performer,
-			};
-		case "WouldSkip":
-			return { status: "would-skip" as const, reason: value.reason };
-		case "Undetermined":
-			return {
-				status: "undetermined" as const,
-				reason: value.reason,
-				performer: value.performer,
-			};
-	}
-
-	return { status: "preparation-failed" as const, error: outcomeError(value) };
-};
-
-export type OutcomeStatus = ReturnType<typeof outcome>["status"];
-
 export const statusByTag = {
 	Completed: "completed",
 	Declined: "declined",
@@ -260,20 +214,55 @@ export const statusByTag = {
 	WouldSkip: "would-skip",
 	Undetermined: "undetermined",
 	PreparationFailed: "preparation-failed",
-} as const satisfies Record<Outcome["_tag"], OutcomeStatus>;
+} as const satisfies Record<Outcome["_tag"], string>;
 
-const statuses: ReadonlyArray<OutcomeStatus> = [
-	"completed",
-	"declined",
-	"skipped",
-	"failed",
-	"interrupted",
-	"unattempted",
-	"would-execute",
-	"would-skip",
-	"undetermined",
-	"preparation-failed",
-];
+export type OutcomeStatus = (typeof statusByTag)[Outcome["_tag"]];
+
+const statuses = Object.values(statusByTag);
+
+export const outcome = (value: Outcome) => {
+	switch (value._tag) {
+		case "Completed":
+			return value.performer === "manual"
+				? {
+						status: statusByTag.Completed,
+						performer: value.performer,
+						confirmation: value.confirmation,
+					}
+				: { status: statusByTag.Completed, performer: value.performer };
+		case "Declined":
+			return { status: statusByTag.Declined };
+		case "Skipped":
+			return { status: statusByTag.Skipped, reason: value.reason };
+		case "Failed":
+			return { status: statusByTag.Failed, phase: value.phase, error: outcomeError(value) };
+		case "Interrupted":
+			return {
+				status: statusByTag.Interrupted,
+				phase: value.phase,
+				reason: value.reason,
+				settled: value.settled,
+			};
+		case "Unattempted":
+			return { status: statusByTag.Unattempted };
+		case "WouldExecute":
+			return {
+				status: statusByTag.WouldExecute,
+				evaluated: value.evaluated,
+				performer: value.performer,
+			};
+		case "WouldSkip":
+			return { status: statusByTag.WouldSkip, reason: value.reason };
+		case "Undetermined":
+			return {
+				status: statusByTag.Undetermined,
+				reason: value.reason,
+				performer: value.performer,
+			};
+	}
+
+	return { status: statusByTag.PreparationFailed, error: outcomeError(value) };
+};
 
 /** Includes zeros, in a stable order. */
 export const counts = (entries: ReadonlyArray<OccurrenceReport>) => {

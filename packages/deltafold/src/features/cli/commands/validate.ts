@@ -9,7 +9,7 @@ import * as Render from "../output/render.ts";
 import { Output, stringify } from "../output/service.ts";
 import { examples, programOf, withOutput } from "../program.ts";
 
-export const validateCommand = (definition: Definition) =>
+export const validate = (definition: Definition) =>
 	Command.make("validate", {}, (_input, commandPath?: ReadonlyArray<string>) =>
 		withOutput(programOf(definition, commandPath))(
 			Effect.gen(function* () {

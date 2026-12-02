@@ -7,7 +7,7 @@ import type { Changelog } from "../documents/changelog.ts";
 import type * as Handler from "../execution/handler.ts";
 import type * as Observer from "../execution/observer.ts";
 import type { Package } from "../package.ts";
-import { commands } from "./commands/tree.ts";
+import { commands } from "./commands/index.ts";
 import { CliFailure, schemaVersion } from "./failure.ts";
 import type { Reason } from "./failure.ts";
 

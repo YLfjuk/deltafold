@@ -9,10 +9,7 @@ import { emitDocument, renderDocument } from "../output/document.ts";
 import * as Encode from "../output/encode.ts";
 import { examples, programOf, withOutput } from "../program.ts";
 
-export const changelogCommand = (
-	definition: Definition,
-	releases: () => ReadonlyArray<Release<any>>,
-) =>
+export const changelog = (definition: Definition, releases: () => ReadonlyArray<Release<any>>) =>
 	Command.make(
 		"changelog",
 		{

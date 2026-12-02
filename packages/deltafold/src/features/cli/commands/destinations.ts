@@ -10,7 +10,7 @@ import * as Render from "../output/render.ts";
 import { Output, stringify } from "../output/service.ts";
 import { examples, programOf, withOutput } from "../program.ts";
 
-export const destinationsCommand = (definition: Definition, kind: "upgrade" | "downgrade") =>
+export const destinations = (definition: Definition, kind: "upgrade" | "downgrade") =>
 	Command.make(`${kind}s`, { from: Flags.from }, (input, commandPath?: ReadonlyArray<string>) =>
 		withOutput(programOf(definition, commandPath))(
 			Effect.gen(function* () {

@@ -1,4 +1,5 @@
-import { Effect, Result, Semaphore, Terminal } from "effect";
+import { Effect, Option, Result, Semaphore, Terminal } from "effect";
+import { Primitive } from "effect/cli";
 
 import type { Occurrence } from "../../foundation/plan.ts";
 import * as Interaction from "../execution/interaction.ts";
@@ -35,15 +36,6 @@ export const instructionText = (occurrence: Occurrence): ReadonlyArray<string> =
 	return paragraphs.length === 0 ? [occurrence.action.description] : paragraphs;
 };
 
-const answers = {
-	y: "confirmed",
-	yes: "confirmed",
-	n: "declined",
-	no: "declined",
-} as const satisfies Record<string, Interaction.Answer>;
-
-const isAnswerKey = (value: string): value is keyof typeof answers => Object.hasOwn(answers, value);
-
 /**
  * Reads answers until one is valid. A prompt shown after the run started stopping says so;
  * its step had already started and settles normally.
@@ -73,14 +65,17 @@ const ask = (output: Output["Service"], cancel: () => void, stops: Stops, occurr
 
 				return yield* Effect.never;
 			}
-			const answer = line.success.trim().toLowerCase();
-			if (isAnswerKey(answer)) {
+			// Accepts `y`, `yes`, `true`, `on`, and `1`, or `n`, `no`, `false`, `off`, and `0`.
+			const answer = yield* Effect.option(
+				Primitive.Boolean.parse(line.success.trim().toLowerCase()),
+			);
+			if (Option.isSome(answer)) {
 				// Recorded now, so that a prompt waiting for this one already knows.
-				if (answers[answer] === "declined") {
+				if (!answer.value) {
 					stops.record({ occurrence: occurrence.id, reason: "was declined" });
 				}
 
-				return answers[answer];
+				return answer.value ? "confirmed" : "declined";
 			}
 			yield* output.failure("Answer y or n.");
 		}

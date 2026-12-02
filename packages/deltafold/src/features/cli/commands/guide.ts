@@ -7,7 +7,7 @@ import type { Definition } from "../definition.ts";
 import { emitDocument, renderDocument } from "../output/document.ts";
 import { examples, programOf, withOutput } from "../program.ts";
 
-export const guideCommand = (definition: Definition) =>
+export const guide = (definition: Definition) =>
 	Command.make(
 		"guide",
 		{

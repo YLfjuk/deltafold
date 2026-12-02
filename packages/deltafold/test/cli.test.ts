@@ -871,6 +871,23 @@ const mixedMigrator = (checks: Calls) =>
 describe("manual handlers", () => {
 	const argv = ["migrate", "--from", "1.0.0", "--to", "2.0.0"];
 
+	it.effect("accepts the words of a yes or no answer in any case", () =>
+		Effect.gen(function* () {
+			const confirmed = yield* capture(start(manualMigrator(), argv), {
+				...person,
+				input: ["Yes"],
+			});
+			const declined = yield* capture(start(manualMigrator(), argv), {
+				...person,
+				input: ["FALSE"],
+			});
+
+			expect(confirmed.code).toBe(0);
+			expect(declined.code).toBe(1);
+			expect(declined.stderr).not.toContain("Answer y or n.");
+		}),
+	);
+
 	it.effect("asks a person at a terminal and records the confirmation", () =>
 		Effect.gen(function* () {
 			const result = yield* capture(start(manualMigrator(), argv), {

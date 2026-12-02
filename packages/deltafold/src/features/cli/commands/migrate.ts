@@ -52,7 +52,7 @@ const coverageLines = (error: HandlerCoverageError) =>
 		return `${issue._tag} handler for ${issue.actionId} (${issue.description}) at ${issue.occurrenceId}${origin}`;
 	});
 
-export const migrateCommand = (
+export const migrate = (
 	definition: Definition,
 	loadHandlers: () => Promise<ReadonlyArray<Handler.Any>>,
 ) =>
