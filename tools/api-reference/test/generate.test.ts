@@ -7,12 +7,38 @@ import type { Path } from "effect";
 import { Array as Arr, Effect, Exit, FileSystem, Layer, Order, Scope } from "effect";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
-import type { Generated } from "../src/index.ts";
+import type { Generated, Package } from "../src/index.ts";
 import { discover, generatePackage, generateWorkspace } from "../src/index.ts";
 import * as TypeDoc from "../src/typedoc.ts";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
-const services = Layer.mergeAll(NodeFileSystem.layer, NodePath.layer, TypeDoc.layer);
+
+// A conversion depends only on the package's sources, so the tests convert each package once.
+const conversions = new Map<string, TypeDoc.Conversion>();
+const cachedTypeDoc = Layer.effect(
+	TypeDoc.TypeDoc,
+	Effect.gen(function* () {
+		const typedoc = yield* TypeDoc.TypeDoc;
+
+		return {
+			convert: (pkg: Package) => {
+				const cached = conversions.get(pkg.dir);
+
+				return cached === undefined
+					? typedoc
+							.convert(pkg)
+							.pipe(
+								Effect.tap((conversion) =>
+									Effect.sync(() => conversions.set(pkg.dir, conversion)),
+								),
+							)
+					: Effect.succeed(cached);
+			},
+		};
+	}),
+).pipe(Layer.provide(TypeDoc.layer));
+
+const services = Layer.mergeAll(NodeFileSystem.layer, NodePath.layer, cachedTypeDoc);
 // Temporary output directories live until the suite ends.
 const scope = Scope.makeUnsafe();
 
