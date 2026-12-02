@@ -12,7 +12,7 @@ import { Argument, Command, Flag } from "effect/cli";
 
 import manifest from "../package.json" with { type: "json" };
 import type { Generated } from "./generate.ts";
-import { generatePackage, generateWorkspace } from "./generate.ts";
+import { generatePackage, generateWorkspace, requireOutput } from "./generate.ts";
 import * as TypeDoc from "./typedoc.ts";
 
 /** The workspace root, relative to this file. */
@@ -34,8 +34,10 @@ const report = (generated: Generated) =>
 const workspace = Command.make(
 	"workspace",
 	{
-		out: Flag.Directory("out").pipe(
-			Flag.withDescription("Directory that gets one directory per package, named by its id"),
+		out: Flag.String("out").pipe(
+			Flag.withDescription(
+				"Directory that gets one directory per package. Without --package, everything else in it is removed",
+			),
 		),
 		packages: Flag.String("package").pipe(
 			Flag.atLeast(0),
@@ -44,6 +46,8 @@ const workspace = Command.make(
 	},
 	({ out, packages }) =>
 		Effect.gen(function* () {
+			// Resolving an empty path would target the working directory.
+			yield* requireOutput(out);
 			const path = yield* Path.Path;
 			const generated = yield* generateWorkspace({
 				root: yield* workspaceRoot,
@@ -60,12 +64,16 @@ const pkg = Command.make(
 		target: Argument.String("package").pipe(
 			Argument.withDescription("The package's name or id"),
 		),
-		out: Flag.Directory("out").pipe(
-			Flag.withDescription("Directory to write the package's pages to"),
+		out: Flag.String("out").pipe(
+			Flag.withDescription(
+				"Directory to write the package's pages to. Everything else in it is removed",
+			),
 		),
 	},
 	({ target, out }) =>
 		Effect.gen(function* () {
+			// Resolving an empty path would target the working directory.
+			yield* requireOutput(out);
 			const path = yield* Path.Path;
 			const generated = yield* generatePackage({
 				root: yield* workspaceRoot,

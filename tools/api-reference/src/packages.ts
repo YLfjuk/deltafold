@@ -105,11 +105,12 @@ export const entriesOf = (
 	});
 };
 
-/** Reads the package in `dir`. */
-export const read = (dir: string) =>
+/** Reads the package in `input`, resolved against the working directory. */
+export const read = (input: string) =>
 	Effect.gen(function* () {
 		const fs = yield* FileSystem.FileSystem;
 		const path = yield* Path.Path;
+		const dir = path.resolve(input);
 		const manifestPath = path.join(dir, "package.json");
 		const text = yield* fs
 			.readFileString(manifestPath)

@@ -22,3 +22,10 @@ export const make = <A = never>(id: string, options: { readonly value: A }): Wid
 	id,
 	value: options.value,
 });
+
+/**
+ * The widget kind, as a value beside the type.
+ *
+ * @since 1.0.0
+ */
+export const Widget = { kind: "widget" } as const;

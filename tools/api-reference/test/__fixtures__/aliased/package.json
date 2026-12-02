@@ -1,0 +1,12 @@
+{
+	"name": "@acme/aliased",
+	"type": "module",
+	"exports": {
+		".": {
+			"@deltafold/dev.src": "./src/index.ts"
+		},
+		"./also": {
+			"@deltafold/dev.src": "./src/index.ts"
+		}
+	}
+}

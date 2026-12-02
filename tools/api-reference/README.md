@@ -34,25 +34,32 @@ pnpm --filter @deltafold/api-reference run generate workspace --out <dir> [--pac
 pnpm --filter @deltafold/api-reference run generate package <name-or-id> --out <dir>
 ```
 
-`workspace` writes each package to `<dir>/<id>/`. Without `--package`, it generates every
-package in `packages/` with public entry points and removes everything else in `<dir>`.
-With `--package`, it replaces only the selected packages' directories.
+`workspace` writes each package to `<dir>/<id>/` and writes no `meta.json` at the top of
+`<dir>`. Without `--package`, it generates every package in `packages/` with public entry
+points and removes everything else in `<dir>`, including a hand-written `meta.json`, so
+`<dir>` should be a directory that only this tool writes to. With `--package`, it
+replaces only the selected packages' directories.
 
 `package` writes one package straight into `<dir>` and removes everything else in it.
 
 Both leave files whose contents have not changed untouched, so a file watcher only sees
-the pages that changed. A relative `--out` resolves against `tools/api-reference`.
+the pages that changed. Stale files are removed after the pages are written. An empty
+`--out` is an error, and so is a symbolic link or junction inside `<dir>`, because
+following it would write or remove files elsewhere.
+
+A relative `--out` resolves against the working directory. The `pnpm --filter` commands
+above run in `tools/api-reference`; the `api-reference` bin runs wherever it is called.
 
 ## Programmatic API
 
 ```ts
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
 import * as NodePath from "@effect/platform-node-shared/NodePath";
-import { Effect } from "effect";
+import { Effect, Layer } from "effect";
 
 import { generatePackage, generateWorkspace, layer } from "@deltafold/api-reference";
 
-const services = [NodeFileSystem.layer, NodePath.layer, layer];
+const services = Layer.mergeAll(NodeFileSystem.layer, NodePath.layer, layer);
 
 await generateWorkspace({ root: workspaceRoot, out: ".generated/api" }).pipe(
 	Effect.provide(services),
@@ -66,9 +73,14 @@ await generatePackage({
 }).pipe(Effect.provide(services), Effect.runPromise);
 ```
 
-Both return the packages they generated and the files they wrote and removed. A `title`
-option replaces the `meta.json` title. `pages` renders one package without writing it,
-and `discover` lists the packages the workspace would generate.
+Relative `root` and `out` paths resolve against the working directory.
+`generateWorkspace` takes a `packages` option with names or ids, like `--package`.
+
+Both return the packages they generated, `written` and `removed`. `written` lists the
+files whose contents changed and `removed` lists the stale files and directories, as
+paths relative to `out`. A `title` option replaces the `meta.json` title. `pages`
+renders one package without writing it, and `discover` lists the packages the
+workspace would generate.
 
 ## Output
 

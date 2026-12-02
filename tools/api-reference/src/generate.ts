@@ -42,7 +42,37 @@ export type Generated = {
 export class UnknownPackage extends Data.TaggedError(`${PackageConfig.name}/UnknownPackage`)<{
 	readonly package: string;
 	readonly known: ReadonlyArray<string>;
-}> {}
+}> {
+	override get message() {
+		return `Unknown package "${this.package}". Known packages: ${this.known.join(", ")}`;
+	}
+}
+
+/** Two entry points of a package render to the same page, compared without case. */
+export class DuplicatePage extends Data.TaggedError(`${PackageConfig.name}/DuplicatePage`)<{
+	readonly package: string;
+	readonly paths: ReadonlyArray<string>;
+}> {
+	override get message() {
+		return `${this.package} renders more than one entry point to ${this.paths.join(" and ")}`;
+	}
+}
+
+/** The output path is empty or holds a link, so generation would touch files outside it. */
+export class OutputError extends Data.TaggedError(`${PackageConfig.name}/OutputError`)<{
+	readonly path: string;
+	readonly reason: string;
+}> {
+	override get message() {
+		return `${this.path === "" ? "The output directory" : this.path} ${this.reason}`;
+	}
+}
+
+/** Fails for an empty output path, which would otherwise resolve to the working directory. */
+export const requireOutput = (out: string) =>
+	out.trim() === ""
+		? Effect.fail(new OutputError({ path: out, reason: "must not be empty" }))
+		: Effect.void;
 
 /** Picks packages by name, or by id when no name matches. */
 const select = (found: ReadonlyArray<Package>, selectors: ReadonlyArray<string>) =>
@@ -73,39 +103,76 @@ export const pages = (pkg: Package, options: RenderOptions = {}) =>
 		for (const warning of conversion.warnings) {
 			yield* Effect.logWarning(warning).pipe(Effect.annotateLogs("package", pkg.name));
 		}
+		const rendered = renderPackage(pkg, conversion, options);
+		// Some file systems ignore case, so `./Sample` and `./sample` would share a file.
+		const seen = new Map<string, string>();
+		for (const page of rendered) {
+			const other = seen.get(page.path.toLowerCase());
+			if (other !== undefined) {
+				return yield* new DuplicatePage({ package: pkg.name, paths: [other, page.path] });
+			}
+			seen.set(page.path.toLowerCase(), page.path);
+		}
 
-		return renderPackage(pkg, conversion, options);
+		return rendered;
 	});
 
+const ancestorsOf = (file: string) => {
+	const segments = file.split("/");
+
+	return segments.slice(0, -1).map((_, i) => segments.slice(0, i + 1).join("/"));
+};
+
+const isUnder = (file: string, parents: ReadonlyArray<string>) =>
+	parents.some((parent) => file.startsWith(`${parent}/`));
+
 /**
- * Makes `dir` hold exactly the given pages. Files that already have the right contents
- * are left alone, so file watchers only see pages that changed.
+ * Makes the entries of `dir` that it owns hold exactly the given pages. Files that already have the right contents
+ * are left alone, so file watchers only see pages that changed. Stale files are removed
+ * after the pages are written, except where they stand in the way of a page.
  */
-const sync = (dir: string, files: ReadonlyArray<Page>) =>
+const sync = (
+	dir: string,
+	files: ReadonlyArray<Page>,
+	owns: (file: string) => boolean = () => true,
+) =>
 	Effect.gen(function* () {
 		const fs = yield* FileSystem.FileSystem;
 		const path = yield* Path.Path;
-		const keep = new Set(
-			files.flatMap((file) => {
-				const segments = file.path.split("/");
-
-				return segments.map((_, i) => segments.slice(0, i + 1).join("/"));
-			}),
-		);
+		const pageFiles = new Set(files.map((file) => file.path));
+		const directories = new Set(files.flatMap((file) => ancestorsOf(file.path)));
+		const absoluteOf = (file: string) => path.join(dir, ...file.split("/"));
 		yield* fs.makeDirectory(dir, { recursive: true });
-		const existing = (yield* fs.readDirectory(dir, { recursive: true })).map((file) =>
-			file.replaceAll("\\", "/"),
+		const root = yield* fs.realPath(dir);
+		// Parents sort before their contents.
+		const existing = Arr.sort(
+			(yield* fs.readDirectory(dir, { recursive: true })).map((file) =>
+				file.replaceAll("\\", "/"),
+			),
+			Order.String,
 		);
-		// Parents sort before their contents, so removing a directory covers them.
-		const removed: Array<string> = [];
-		for (const file of Arr.sort(existing, Order.String)) {
-			if (keep.has(file) || removed.some((parent) => file.startsWith(`${parent}/`))) continue;
-			yield* fs.remove(path.join(dir, file), { recursive: true });
-			removed.push(file);
+		const conflicts: Array<string> = [];
+		const stale: Array<string> = [];
+		for (const file of existing) {
+			if (!owns(file) || isUnder(file, conflicts) || isUnder(file, stale)) continue;
+			// A link could lead removal or writes outside `dir`.
+			if ((yield* fs.realPath(absoluteOf(file))) !== path.join(root, ...file.split("/"))) {
+				return yield* new OutputError({ path: absoluteOf(file), reason: "is a link" });
+			}
+			const { type } = yield* fs.stat(absoluteOf(file));
+			if (pageFiles.has(file)) {
+				if (type !== "File") conflicts.push(file);
+			} else if (directories.has(file)) {
+				if (type !== "Directory") conflicts.push(file);
+			} else {
+				stale.push(file);
+			}
 		}
+
+		for (const file of conflicts) yield* fs.remove(absoluteOf(file), { recursive: true });
 		const written: Array<string> = [];
 		for (const file of files) {
-			const target = path.join(dir, ...file.path.split("/"));
+			const target = absoluteOf(file.path);
 			const current = yield* fs
 				.readFileString(target)
 				.pipe(Effect.orElseSucceed(() => undefined));
@@ -114,50 +181,41 @@ const sync = (dir: string, files: ReadonlyArray<Page>) =>
 			yield* fs.writeFileString(target, file.contents);
 			written.push(file.path);
 		}
+		for (const file of stale) yield* fs.remove(absoluteOf(file), { recursive: true });
 
-		return { written, removed };
+		return { written, removed: Arr.sort([...conflicts, ...stale], Order.String) };
 	});
-
-const prefixed = (prefix: string, files: ReadonlyArray<string>) =>
-	files.map((file) => `${prefix}/${file}`);
 
 /** Generates packages into `<out>/<id>/`. */
 export const generateWorkspace = (options: WorkspaceOptions) =>
 	Effect.gen(function* () {
-		const path = yield* Path.Path;
+		yield* requireOutput(options.out);
 		const found = yield* discover(options.root, options.directories);
 		const selected =
 			options.packages === undefined ? found : yield* select(found, options.packages);
 		// Render everything before writing, so a failed conversion leaves `out` untouched.
 		const rendered = yield* Effect.forEach(selected, (pkg) =>
-			pages(pkg, options).pipe(Effect.map((files) => ({ pkg, files }))),
-		);
-
-		if (options.packages === undefined) {
-			const changes = yield* sync(
-				options.out,
-				rendered.flatMap(({ pkg, files }) =>
+			pages(pkg, options).pipe(
+				Effect.map((files) =>
 					files.map((file) => ({ ...file, path: `${pkg.id}/${file.path}` })),
 				),
-			);
+			),
+		);
+		const ids = selected.map((pkg) => pkg.id);
+		// A filtered run owns only the selected packages' directories.
+		const owns =
+			options.packages === undefined
+				? () => true
+				: (file: string) => ids.some((id) => file === id || file.startsWith(`${id}/`));
+		const changes = yield* sync(options.out, rendered.flat(), owns);
 
-			return { packages: selected, ...changes } satisfies Generated;
-		}
-
-		const written: Array<string> = [];
-		const removed: Array<string> = [];
-		for (const { pkg, files } of rendered) {
-			const changes = yield* sync(path.join(options.out, pkg.id), files);
-			written.push(...prefixed(pkg.id, changes.written));
-			removed.push(...prefixed(pkg.id, changes.removed));
-		}
-
-		return { packages: selected, written, removed } satisfies Generated;
+		return { packages: selected, ...changes } satisfies Generated;
 	});
 
 /** Generates one package straight into `out`. */
 export const generatePackage = (options: PackageOptions) =>
 	Effect.gen(function* () {
+		yield* requireOutput(options.out);
 		const found = yield* discover(options.root, options.directories);
 		const selected = yield* select(found, [options.package]);
 		const changes = yield* Effect.forEach(selected, (pkg) =>

@@ -1,3 +1,4 @@
+import { relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
@@ -10,20 +11,27 @@ import { pages, read } from "../src/index.ts";
 import * as TypeDoc from "../src/typedoc.ts";
 
 const fixture = fileURLToPath(new URL("__fixtures__/widgets", import.meta.url));
+const aliased = fileURLToPath(new URL("__fixtures__/aliased", import.meta.url));
 
-let files: ReadonlyMap<string, string> = new Map();
-
-beforeAll(async () => {
-	const rendered = await Effect.gen(function* () {
-		return yield* pages(yield* read(fixture));
+const render = (dir: string) =>
+	Effect.gen(function* () {
+		return yield* pages(yield* read(dir));
 	}).pipe(
-		// The suite renders the fixture once.
+		// Each fixture is rendered once.
 		// oxlint-disable-next-line effecttsgo/strict-effect-provide
 		Effect.provide(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer, TypeDoc.layer)),
 		Effect.runPromise,
 	);
+
+let files: ReadonlyMap<string, string> = new Map();
+
+beforeAll(async () => {
+	// A relative directory resolves against the working directory.
+	const rendered = await render(relative(process.cwd(), fixture));
 	files = new Map(rendered.map((page) => [page.path, page.contents]));
 });
+
+const count = (text: string, part: string) => text.split(part).length - 1;
 
 const page = (path: string) => {
 	const contents = files.get(path);
@@ -69,7 +77,7 @@ describe("pages", () => {
 			},
 		});
 		expect(page("index.mdx")).toContain(
-			'import { Gadget, Widget, WidgetError } from "@acme/widgets";',
+			'import { Gadget, Shapes, Widget, WidgetError } from "@acme/widgets";',
 		);
 	});
 
@@ -79,6 +87,8 @@ describe("pages", () => {
 		).toStrictEqual([
 			"## Gadget",
 			"### Gadget.spin",
+			"## Shapes",
+			"### Shapes.Circle",
 			"## Widget",
 			"### Widget.Widget",
 			"### Widget.make",
@@ -93,6 +103,30 @@ describe("pages", () => {
 		);
 		expect(page("index.mdx")).toContain('readonly _tag: "@acme/widgets/WidgetError";');
 		expect(page("index.mdx")).toContain("class WidgetError extends WidgetError_base {");
+	});
+
+	it("shows a type and a value that share a name once each", () => {
+		expect(count(page("index.mdx"), "type Widget<A = never> = {")).toBe(1);
+		expect(count(page("index.mdx"), "const Widget: {")).toBe(1);
+	});
+
+	it("shows declarations inside a TypeScript namespace", () => {
+		expect(page("index.mdx")).toContain(
+			"### Shapes.Circle\n\n```ts\ntype Circle = {\n    readonly radius: number;\n};\n```",
+		);
+	});
+
+	it("writes a page for each export of a shared source file", async () => {
+		const rendered = await render(aliased);
+
+		expect(rendered.map((file) => file.path)).toStrictEqual([
+			"meta.json",
+			"index.mdx",
+			"also.mdx",
+		]);
+		for (const file of rendered.slice(1)) {
+			expect(file.contents).toContain("const greet: (name: string) => string;");
+		}
 	});
 
 	it("keeps @since versions, including @next on a re-exported namespace", () => {

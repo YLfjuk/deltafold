@@ -19,8 +19,9 @@ const workspace = {
 const run = async <A, E>(
 	effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path | TypeDoc>,
 	seed: Readonly<Record<string, string>> = {},
+	options: { readonly failWrite?: string } = {},
 ) => {
-	const fs = memory({ ...workspace, ...seed });
+	const fs = memory({ ...workspace, ...seed }, options);
 	const result = await effect.pipe(
 		// Each test runs its own program.
 		// oxlint-disable-next-line effecttsgo/strict-effect-provide
@@ -143,6 +144,70 @@ describe("generatePackage", () => {
 		expect(result).toMatchObject({
 			_tag: "@deltafold/api-reference/UnknownPackage",
 			package: "missing",
+		});
+	});
+});
+
+describe("output safety", () => {
+	it("refuses an empty output path before touching anything", async () => {
+		const seed = { "/repo/packages/widgets/notes.txt": "kept" };
+		const workspaceRun = await run(Effect.flip(generateWorkspace({ root, out: " " })), seed);
+		const packageRun = await run(
+			Effect.flip(generatePackage({ root, package: "widgets", out: "" })),
+			seed,
+		);
+
+		for (const { result, files } of [workspaceRun, packageRun]) {
+			expect(result).toMatchObject({ _tag: "@deltafold/api-reference/OutputError" });
+			expect(files.get("/repo/packages/widgets/notes.txt")).toBe("kept");
+		}
+	});
+
+	it("replaces a stale entry that stands where a page goes", async () => {
+		const { result, files } = await run(generateWorkspace({ root, out: "/out" }), {
+			"/out/widgets/meta.json/child.txt": "",
+			"/out/single": "a file where a directory goes",
+		});
+
+		expect(result.removed).toStrictEqual(["single", "widgets/meta.json"]);
+		expect(files.has("/out/widgets/meta.json/child.txt")).toBe(false);
+		expect(JSON.parse(files.get("/out/single/meta.json") ?? "")).toStrictEqual({
+			title: "API Reference",
+		});
+	});
+
+	it("keeps stale files when a page cannot be written", async () => {
+		const { result, files } = await run(
+			Effect.flip(generateWorkspace({ root, out: "/out" })),
+			{ "/out/old/page.mdx": "kept" },
+			{ failWrite: "/out/widgets/index.mdx" },
+		);
+
+		expect(result).toMatchObject({ _tag: "PlatformError" });
+		expect(files.get("/out/old/page.mdx")).toBe("kept");
+	});
+
+	it("fails when two entry points render to the same page", async () => {
+		const { result } = await run(
+			Effect.flip(
+				Effect.all([
+					Effect.flip(generatePackage({ root, package: "index", out: "/out" })),
+					generatePackage({ root, package: "cased", out: "/out" }),
+				]),
+			),
+			{
+				"/repo/packages/index/package.json": manifest("@acme/index", [".", "./index"]),
+				"/repo/packages/cased/package.json": manifest("@acme/cased", [
+					"./Sample",
+					"./sample",
+				]),
+			},
+		);
+
+		expect(result).toMatchObject({
+			_tag: "@deltafold/api-reference/DuplicatePage",
+			package: "@acme/cased",
+			paths: ["Sample.mdx", "sample.mdx"],
 		});
 	});
 });

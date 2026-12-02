@@ -1,4 +1,4 @@
-import { Effect, FileSystem, Layer, Path, PlatformError } from "effect";
+import { ByteSize, Effect, FileSystem, Layer, Option, Path, PlatformError } from "effect";
 
 const notFound = (method: string, path: string) =>
 	PlatformError.systemError({
@@ -8,15 +8,37 @@ const notFound = (method: string, path: string) =>
 		pathOrDescriptor: path,
 	});
 
+const info = (type: FileSystem.File.Type): FileSystem.File.Info => ({
+	type,
+	mtime: Option.none(),
+	atime: Option.none(),
+	birthtime: Option.none(),
+	dev: 0n,
+	ino: Option.none(),
+	mode: 0o644,
+	nlink: Option.none(),
+	uid: Option.none(),
+	gid: Option.none(),
+	rdev: Option.none(),
+	// Generation reads only `type`; ByteSize has no stable constructor.
+	// @effect-diagnostics-next-line unstableApiUsage:off
+	size: ByteSize.zero,
+	blksize: Option.none(),
+	blocks: Option.none(),
+});
+
 const prefixOf = (path: string) => `${path.replace(/\/+$/, "")}/`;
 
 const isUnder = (path: string, key: string) => key === path || key.startsWith(prefixOf(path));
 
 /**
  * A POSIX file system held in a map of files. A directory exists when it was made or
- * when a file or directory sits under it.
+ * when a file or directory sits under it. Writing `failWrite` fails, like a full disk.
  */
-export const memory = (initial: Readonly<Record<string, string>>) => {
+export const memory = (
+	initial: Readonly<Record<string, string>>,
+	faults: { readonly failWrite?: string } = {},
+) => {
 	const files = new Map(Object.entries(initial));
 	const directories = new Set<string>();
 	const isDirectory = (path: string) =>
@@ -33,10 +55,24 @@ export const memory = (initial: Readonly<Record<string, string>>) => {
 					? Effect.fail(notFound("readFileString", path))
 					: Effect.succeed(contents);
 			},
-			writeFileString: (path, data) =>
-				Effect.sync(() => {
-					files.set(path, data);
-				}),
+			stat: (path) => {
+				if (files.has(path)) return Effect.succeed(info("File"));
+
+				return isDirectory(path)
+					? Effect.succeed(info("Directory"))
+					: Effect.fail(notFound("stat", path));
+			},
+			realPath: (path) =>
+				files.has(path) || isDirectory(path)
+					? Effect.succeed(path)
+					: Effect.fail(notFound("realPath", path)),
+			writeFileString: (path, data) => {
+				if (path === faults.failWrite)
+					return Effect.fail(notFound("writeFileString", path));
+				files.set(path, data);
+
+				return Effect.void;
+			},
 			makeDirectory: (path) =>
 				Effect.sync(() => {
 					directories.add(path.replace(/\/+$/, ""));
