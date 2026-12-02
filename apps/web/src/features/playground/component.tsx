@@ -460,7 +460,9 @@ function Workspace(props: WorkspaceProps) {
 
 	function handleResetClick() {
 		// Reset discards every change, so ask first when there are any.
-		const hasChanges = workspaceChanges(starterFiles, filesRef.current).length > 0;
+		const draft = draftRef.current;
+		const hasDraft = draft !== undefined && filesRef.current.get(draft.path) !== draft.contents;
+		const hasChanges = hasDraft || workspaceChanges(starterFiles, filesRef.current).length > 0;
 		if (hasChanges && !window.confirm("Reset the workspace? This discards all your changes.")) {
 			return;
 		}
