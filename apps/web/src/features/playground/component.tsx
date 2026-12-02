@@ -22,15 +22,15 @@ import {
 	X,
 } from "lucide-react";
 
-import type { FormEvent, KeyboardEvent } from "react";
+import type { FormEvent, KeyboardEvent, ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/design/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/design/ui/tabs";
-import { workspaceChanges } from "./changes";
+import { workspaceChanges, workspaceTreePaths } from "./changes";
 import { greeting, prompt } from "./greeting";
 import { justBashRuntime, normalizeWorkspacePath } from "./just-bash";
-import { PlaygroundRuntime } from "./runtime";
+import { PlaygroundError, PlaygroundRuntime } from "./runtime";
 import type { Files } from "./runtime";
 import { starterFiles } from "./starter";
 import { makeTerminalSession } from "./terminal-session";
@@ -74,9 +74,13 @@ const removePath = (path: string) =>
 		yield* playground.removePath(path);
 	});
 
-/** Tree paths include deleted starter files, so the tree can still mark them. */
 function treePaths(files: Files): string[] {
-	return [...new Set([...starterFiles.keys(), ...files.keys()])].toSorted();
+	return workspaceTreePaths(starterFiles, files);
+}
+
+/** The message of a rejected workspace operation, such as a path that already exists. */
+function messageOf(error: unknown, fallback: string): string {
+	return error instanceof PlaygroundError ? error.message : fallback;
 }
 
 function filterPaths(paths: readonly string[], query: string): string[] {
@@ -155,11 +159,16 @@ function Workspace(props: WorkspaceProps) {
 	const [isCreatingFile, setIsCreatingFile] = useState(false);
 	const [newFilePath, setNewFilePath] = useState("");
 	const [newFileError, setNewFileError] = useState<string>();
+	const [treeError, setTreeError] = useState<string>();
 
 	const filesRef = useRef(files);
 	const selectedPathRef = useRef(selectedPath);
 	const filterQueryRef = useRef(filterQuery);
 	const deletingPathsRef = useRef(new Set<string>());
+	// True while code, not the user, updates the tree's paths and selection.
+	const isSyncingTreeRef = useRef(false);
+	// The open editor's unsaved contents, so a rename can save them first.
+	const draftRef = useRef<{ readonly path: string; readonly contents: string }>(undefined);
 	const sessionRef = useRef<TerminalSession>(null);
 	const filterInputRef = useRef<HTMLInputElement>(null);
 	const newFileInputRef = useRef<HTMLInputElement>(null);
@@ -204,7 +213,7 @@ function Workspace(props: WorkspaceProps) {
 		},
 		onSelectionChange: (paths) => {
 			const [path] = paths;
-			if (path === undefined) return;
+			if (path === undefined || isSyncingTreeRef.current) return;
 			// Clicking a folder expands or collapses it without replacing the open file.
 			if (!filesRef.current.has(path) && !starterFiles.has(path)) return;
 			if (path !== selectedPathRef.current) setIsEditing(false);
@@ -215,20 +224,34 @@ function Workspace(props: WorkspaceProps) {
 		},
 	});
 
-	function selectOnly(path: string) {
+	function selectOnly(path: string, focus: boolean) {
 		for (const existing of model.getSelectedPaths()) {
 			if (existing !== path) model.getItem(existing)?.deselect();
 		}
 		model.getItem(path)?.select();
-		model.focusPath(path);
+		if (focus) model.focusPath(path);
 	}
 
-	function syncTree(nextFiles: Files, query: string, activePath: string) {
+	/**
+	 * Shows the files that match the filter. The selection callback ignores these updates, so
+	 * the pane stays put. A filter change passes `focus: false` to keep focus in its input.
+	 */
+	function syncTree(nextFiles: Files, query: string, activePath: string, focus = true) {
 		const visible = filterPaths(treePaths(nextFiles), query);
 		if (visible.length === 0) return;
-		model.resetPaths(visible);
-		model.setGitStatus(workspaceChanges(starterFiles, nextFiles));
-		if (visible.includes(activePath)) selectOnly(activePath);
+		const shown = new Set(visible);
+		isSyncingTreeRef.current = true;
+		try {
+			model.resetPaths(visible);
+			model.setGitStatus(
+				workspaceChanges(starterFiles, nextFiles).filter((change) =>
+					shown.has(change.path),
+				),
+			);
+			if (shown.has(activePath)) selectOnly(activePath, focus);
+		} finally {
+			isSyncingTreeRef.current = false;
+		}
 	}
 
 	function showFiles(next: Files, nextSelectedPath?: string, nextFilterQuery?: string) {
@@ -257,7 +280,7 @@ function Workspace(props: WorkspaceProps) {
 	function handleFilterChange(nextQuery: string) {
 		filterQueryRef.current = nextQuery;
 		setFilterQuery(nextQuery);
-		syncTree(filesRef.current, nextQuery, selectedPathRef.current);
+		syncTree(filesRef.current, nextQuery, selectedPathRef.current, false);
 	}
 
 	function handleClearFilter() {
@@ -280,8 +303,28 @@ function Workspace(props: WorkspaceProps) {
 		} else if (isFolder && current.startsWith(`${sourcePath}/`)) {
 			nextSelected = `${destinationPath}${current.slice(sourcePath.length)}`;
 		}
-		await runtime.runPromise(renamePath(sourcePath, destinationPath)).catch(() => undefined);
-		await refreshFiles(nextSelected);
+		// The editor unmounts once the path changes, so save its unsaved contents first.
+		const draft = draftRef.current;
+		const renamesDraft =
+			draft !== undefined &&
+			(isFolder ? draft.path.startsWith(`${sourcePath}/`) : draft.path === sourcePath);
+		setTreeError(undefined);
+		const renamed = await runtime
+			.runPromise(
+				Effect.gen(function* () {
+					if (renamesDraft) yield* writeFile(draft.path, draft.contents);
+					yield* renamePath(sourcePath, destinationPath);
+				}),
+			)
+			.then(
+				() => true,
+				(error: unknown) => {
+					setTreeError(messageOf(error, `Could not rename ${sourcePath}.`));
+					return false;
+				},
+			);
+		if (renamed && renamesDraft) draftRef.current = undefined;
+		await refreshFiles(renamed ? nextSelected : current);
 	}
 
 	function isBeingDeleted(path: string) {
@@ -297,9 +340,12 @@ function Workspace(props: WorkspaceProps) {
 		if (active === path || active.startsWith(`${path}/`)) {
 			setIsEditing(false);
 		}
+		setTreeError(undefined);
 		void runtime
 			.runPromise(removePath(path))
-			.catch(() => undefined)
+			.catch((error: unknown) => {
+				setTreeError(messageOf(error, `Could not delete ${path}.`));
+			})
 			.then(() => refreshFiles())
 			.finally(() => {
 				deletingPathsRef.current.delete(path);
@@ -309,9 +355,12 @@ function Workspace(props: WorkspaceProps) {
 	function handleRestore(path: string) {
 		const original = starterFiles.get(path);
 		if (original === undefined) return;
+		setTreeError(undefined);
 		void runtime
 			.runPromise(writeFile(path, original))
-			.catch(() => undefined)
+			.catch((error: unknown) => {
+				setTreeError(messageOf(error, `Could not restore ${path}.`));
+			})
 			.then(() => refreshFiles(path));
 	}
 
@@ -338,25 +387,33 @@ function Workspace(props: WorkspaceProps) {
 			setNewFileError("A file with that path already exists.");
 			return;
 		}
-		closeNewFileForm();
+		if ([...files.keys()].some((path) => path.startsWith(`${normalized}/`))) {
+			setNewFileError("A folder with that path already exists.");
+			return;
+		}
 		// Clear an active filter if it would hide the file the user just created.
 		const nextQuery =
 			filterQueryRef.current.trim() !== "" &&
 			!normalized.toLowerCase().includes(filterQueryRef.current.trim().toLowerCase())
 				? ""
 				: filterQueryRef.current;
-		if (nextQuery !== filterQueryRef.current) {
-			filterQueryRef.current = nextQuery;
-			setFilterQuery(nextQuery);
-		}
-		void runtime
-			.runPromise(writeFile(normalized, ""))
-			.then(() => refreshFiles(normalized, nextQuery))
-			.then(() => {
+		// The form stays open with the error if the workspace rejects the path.
+		void runtime.runPromise(writeFile(normalized, "")).then(
+			async () => {
+				closeNewFileForm();
+				if (nextQuery !== filterQueryRef.current) {
+					filterQueryRef.current = nextQuery;
+					setFilterQuery(nextQuery);
+				}
+				await refreshFiles(normalized, nextQuery);
 				setIsShowingChanges(false);
 				setIsEditing(true);
 				setPane("editor");
-			});
+			},
+			(error: unknown) => {
+				setNewFileError(messageOf(error, `Could not create ${normalized}.`));
+			},
+		);
 	}
 
 	function handleNewFileKeyDown(event: KeyboardEvent<HTMLInputElement>) {
@@ -364,7 +421,13 @@ function Workspace(props: WorkspaceProps) {
 	}
 
 	function handleReady(wterm: WTerm) {
-		wterm.write(greeting);
+		// The terminal measures its columns after the next layout, so wait for it before
+		// picking the greeting's banner.
+		requestAnimationFrame(() => requestAnimationFrame(() => startSession(wterm)));
+	}
+
+	function startSession(wterm: WTerm) {
+		wterm.write(greeting(wterm.cols));
 		sessionRef.current = runtime.runSync(
 			makeTerminalSession({
 				write: (text) => wterm.write(text),
@@ -380,7 +443,12 @@ function Workspace(props: WorkspaceProps) {
 		sessionRef.current?.input(data);
 	}
 
+	function handleEditChange(path: string, contents: string) {
+		draftRef.current = { path, contents };
+	}
+
 	function handleEditComplete(targetPath: string, contents: string | undefined) {
+		if (draftRef.current?.path === targetPath) draftRef.current = undefined;
 		if (contents === undefined) return "reject" as const;
 		if (isBeingDeleted(targetPath) || !filesRef.current.has(targetPath)) {
 			return "reject" as const;
@@ -388,6 +456,15 @@ function Workspace(props: WorkspaceProps) {
 		if (filesRef.current.get(targetPath) === contents) return "accept" as const;
 		void runtime.runPromise(writeFile(targetPath, contents)).then(() => refreshFiles());
 		return "accept" as const;
+	}
+
+	function handleResetClick() {
+		// Reset discards every change, so ask first when there are any.
+		const hasChanges = workspaceChanges(starterFiles, filesRef.current).length > 0;
+		if (hasChanges && !window.confirm("Reset the workspace? This discards all your changes.")) {
+			return;
+		}
+		onReset(selectedPathRef.current);
 	}
 
 	function handlePaneChange(value: string) {
@@ -400,12 +477,7 @@ function Workspace(props: WorkspaceProps) {
 		const canRestore = !isFolder && !existsInWorkspace && starterFiles.has(item.path);
 
 		return (
-			<div
-				className={
-					"relative top-4 z-20 flex min-w-36 -translate-x-full flex-col rounded-md border bg-popover p-1 text-popover-foreground shadow-md"
-				}
-				role={"menu"}
-			>
+			<FileMenu label={`Actions for ${item.path}`} onClose={() => context.close()}>
 				{isFolder ? (
 					<button
 						className={
@@ -467,16 +539,17 @@ function Workspace(props: WorkspaceProps) {
 						}}
 					>
 						<RotateCcw aria-hidden className={"size-3.5"} />
-						Restore
+						Restore starter file
 					</button>
 				) : null}
-			</div>
+			</FileMenu>
 		);
 	}
 
 	const trimmedFilter = filterQuery.trim();
 	const visiblePaths = filterPaths(treePaths(files), filterQuery);
 	const hasNoFilterMatches = trimmedFilter !== "" && visiblePaths.length === 0;
+	const changes = workspaceChanges(starterFiles, files);
 
 	const oldContents = starterFiles.get(selectedPath);
 	const newContents = files.get(selectedPath);
@@ -568,6 +641,14 @@ function Workspace(props: WorkspaceProps) {
 							) : null}
 						</div>
 					</div>
+					{treeError !== undefined ? (
+						<p
+							className={"shrink-0 px-3 pb-1.5 text-xs text-destructive"}
+							role={"alert"}
+						>
+							{treeError}
+						</p>
+					) : null}
 					{isCreatingFile ? (
 						<form
 							className={"flex flex-col gap-1 border-b bg-card px-3 pb-2"}
@@ -650,6 +731,12 @@ function Workspace(props: WorkspaceProps) {
 							renderContextMenu={renderContextMenu}
 						/>
 					</div>
+					{/* Tree rows are announced by name only, so list the changes for screen readers. */}
+					<p aria-live={"polite"} className={"sr-only"}>
+						{changes.length === 0
+							? "No changed files."
+							: `Changed files: ${changes.map((change) => `${change.path} ${change.status}`).join(", ")}.`}
+					</p>
 				</TabsContent>
 				<TabsContent
 					forceMount
@@ -703,7 +790,7 @@ function Workspace(props: WorkspaceProps) {
 								title={"Reset workspace"}
 								type={"button"}
 								variant={"ghost"}
-								onClick={() => onReset(selectedPath)}
+								onClick={handleResetClick}
 							>
 								<RotateCcw aria-hidden className={"size-4"} />
 							</Button>
@@ -718,6 +805,9 @@ function Workspace(props: WorkspaceProps) {
 									edit={isEditing}
 									oldFile={{ name: selectedPath, contents: oldContents ?? "" }}
 									newFile={{ name: selectedPath, contents: newContents ?? "" }}
+									onEditChange={(event) =>
+										handleEditChange(selectedPath, event.file.contents)
+									}
 									onEditComplete={(event) =>
 										handleEditComplete(
 											event.newFile?.name ?? selectedPath,
@@ -735,6 +825,9 @@ function Workspace(props: WorkspaceProps) {
 										name: selectedPath,
 										contents: newContents ?? oldContents ?? "",
 									}}
+									onEditChange={(event) =>
+										handleEditChange(event.file.name, event.file.contents)
+									}
 									onEditComplete={(event) =>
 										handleEditComplete(event.file.name, event.file.contents)
 									}
@@ -761,5 +854,66 @@ function Workspace(props: WorkspaceProps) {
 				</TabsContent>
 			</div>
 		</Tabs>
+	);
+}
+
+type FileMenuProps = {
+	label: string;
+	onClose: () => void;
+	children: ReactNode;
+};
+
+/**
+ * The file tree's action menu. It takes focus when it opens, moves between items with the
+ * arrow keys, and closes on Escape, which returns focus to the tree row.
+ */
+function FileMenu(props: FileMenuProps) {
+	const { label, onClose, children } = props;
+	const menuRef = useRef<HTMLDivElement>(null);
+
+	useEffect(() => {
+		menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+	}, []);
+
+	useEffect(() => {
+		const menu = menuRef.current;
+		const items = () => [...(menu?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
+
+		// A native listener, because the tree stops keyboard events before React sees them.
+		const handleKeyDown = (event: globalThis.KeyboardEvent) => {
+			const all = items();
+			const index = all.findIndex((item) => item === document.activeElement);
+			const targets: Record<string, number> = {
+				ArrowDown: index + 1,
+				ArrowUp: index - 1,
+				Home: 0,
+				End: -1,
+			};
+			const target = targets[event.key];
+			if (target !== undefined) {
+				all.at(target % all.length)?.focus();
+			} else if (event.key === "Escape") {
+				onClose();
+			} else {
+				return;
+			}
+			event.preventDefault();
+			event.stopPropagation();
+		};
+		menu?.addEventListener("keydown", handleKeyDown);
+		return () => menu?.removeEventListener("keydown", handleKeyDown);
+	}, [onClose]);
+
+	return (
+		<div
+			ref={menuRef}
+			aria-label={label}
+			className={
+				"relative top-4 z-20 flex min-w-36 -translate-x-full flex-col rounded-md border bg-popover p-1 text-popover-foreground shadow-md"
+			}
+			role={"menu"}
+		>
+			{children}
+		</div>
 	);
 }

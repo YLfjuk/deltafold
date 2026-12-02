@@ -1,5 +1,6 @@
 import { createFileRoute, notFound } from "@tanstack/react-router";
 import { createServerFn } from "@tanstack/react-start";
+import { Schema } from "effect";
 import { useFumadocsLoader } from "fumadocs-core/source/client";
 
 import { siteConfig } from "@/configs/site";
@@ -34,8 +35,11 @@ export const Route = createFileRoute("/docs/$")({
 			: {},
 });
 
+// Server function input arrives serialized, so check it before the page lookup.
+const Slugs = Schema.mutable(Schema.Array(Schema.String));
+
 const serverLoader = createServerFn({ method: "GET" })
-	.validator((slugs: string[]) => slugs)
+	.validator(Schema.toStandardSchemaV1(Slugs))
 	.handler(async ({ data: slugs }) => {
 		const page = source.getPage(slugs);
 		if (!page) throw notFound();

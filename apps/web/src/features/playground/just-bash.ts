@@ -25,6 +25,19 @@ function parentDirectoryOf(path: string): string | undefined {
 	return slash === -1 ? undefined : path.slice(0, slash);
 }
 
+/** Keeps an accidental command from freezing the tab, along with its interrupt and reset. */
+const executionLimits = {
+	maxCommandCount: 10_000,
+	maxLoopIterations: 10_000,
+	maxExecutionTimeMs: 10_000,
+	maxOutputSize: 1024 * 1024,
+	maxInputBytes: 8 * 1024 * 1024,
+	maxLiveBytes: 32 * 1024 * 1024,
+	maxStringLength: 4 * 1024 * 1024,
+};
+
+const maxWorkspaceBytes = 16 * 1024 * 1024;
+
 /**
  * Runs commands in the browser with just-bash over an in-memory file system. Nothing leaves
  * the page.
@@ -35,6 +48,7 @@ export function justBashRuntime(initialFiles: Files): Layer.Layer<PlaygroundRunt
 			Object.fromEntries(
 				[...initialFiles].map(([path, content]) => [`${workspaceRoot}/${path}`, content]),
 			),
+			{ maxTotalBytes: maxWorkspaceBytes },
 		);
 		// The terminal of the running command line, for commands that prompt.
 		let terminal: Terminal | undefined;
@@ -55,6 +69,7 @@ export function justBashRuntime(initialFiles: Files): Layer.Layer<PlaygroundRunt
 			fs,
 			cwd: workspaceRoot,
 			customCommands: [confirm],
+			executionLimits,
 		});
 
 		const files = Effect.tryPromise({
@@ -63,7 +78,9 @@ export function justBashRuntime(initialFiles: Files): Layer.Layer<PlaygroundRunt
 				const entries = new Map<string, string>();
 				for (const path of fs.getAllPaths()) {
 					if (!path.startsWith(prefix)) continue;
-					const stat = await fs.stat(path);
+					// Links and folders are not workspace files. `lstat` keeps a dangling link
+					// from failing the whole listing.
+					const stat = await fs.lstat(path);
 					if (stat.isFile)
 						entries.set(path.slice(prefix.length), await fs.readFile(path));
 				}
@@ -84,10 +101,54 @@ export function justBashRuntime(initialFiles: Files): Layer.Layer<PlaygroundRunt
 			return Effect.succeed(`${workspaceRoot}/${normalized}`);
 		};
 
+		const relative = (target: string) => target.slice(workspaceRoot.length + 1);
+
+		/** Fails when a file sits where the target's folders would go. */
+		const checkParents = (target: string) =>
+			Effect.promise(async () => {
+				for (
+					let parent = parentDirectoryOf(target);
+					parent !== undefined && parent !== workspaceRoot;
+					parent = parentDirectoryOf(parent)
+				) {
+					if ((await fs.exists(parent)) && !(await fs.lstat(parent)).isDirectory) {
+						return relative(parent);
+					}
+				}
+				return undefined;
+			}).pipe(
+				Effect.flatMap((file) =>
+					file === undefined
+						? Effect.void
+						: Effect.fail(
+								new PlaygroundError({
+									message: `${file} is a file, not a folder.`,
+								}),
+							),
+				),
+			);
+
 		return PlaygroundRuntime.of({
 			files,
 			writeFile: (path, content) =>
 				resolveTarget(path, "write").pipe(
+					Effect.tap((target) =>
+						Effect.promise(
+							async () =>
+								(await fs.exists(target)) && (await fs.lstat(target)).isDirectory,
+						).pipe(
+							Effect.flatMap((isFolder) =>
+								isFolder
+									? Effect.fail(
+											new PlaygroundError({
+												message: `${relative(target)} is a folder.`,
+											}),
+										)
+									: Effect.void,
+							),
+						),
+					),
+					Effect.tap(checkParents),
 					Effect.flatMap((target) =>
 						Effect.tryPromise({
 							try: async () => {
@@ -104,6 +165,21 @@ export function justBashRuntime(initialFiles: Files): Layer.Layer<PlaygroundRunt
 				),
 			renamePath: (from, to) =>
 				Effect.all([resolveTarget(from, "rename"), resolveTarget(to, "rename")]).pipe(
+					// Renames never replace a file or folder, including ones a filter hides.
+					Effect.tap(([, target]) =>
+						Effect.promise(() => fs.exists(target)).pipe(
+							Effect.flatMap((exists) =>
+								exists
+									? Effect.fail(
+											new PlaygroundError({
+												message: `${relative(target)} already exists.`,
+											}),
+										)
+									: Effect.void,
+							),
+						),
+					),
+					Effect.tap(([, target]) => checkParents(target)),
 					Effect.flatMap(([source, target]) =>
 						Effect.tryPromise({
 							try: async () => {

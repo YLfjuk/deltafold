@@ -1,6 +1,8 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it, vi } from "vite-plus/test";
 
-import { blogPostingJsonLd, seo } from "@/lib/seo";
+// The site origin comes from the environment when the module loads, so pin it first.
+vi.stubEnv("VITE_SITE_URL", "https://deltafold.localhost");
+const { blogPostingJsonLd, seo } = await import("@/lib/seo");
 
 describe("seo", () => {
 	it("resolves page, image, and Markdown paths against the site URL", () => {

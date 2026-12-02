@@ -4,7 +4,15 @@ import { Effect } from "effect";
 import { workspaceChanges } from "@/features/playground/changes";
 import { justBashRuntime, normalizeWorkspacePath } from "@/features/playground/just-bash";
 import { PlaygroundRuntime } from "@/features/playground/runtime";
+import type { PlaygroundError } from "@/features/playground/runtime";
 import { starterFiles } from "@/features/playground/starter";
+
+/** The message of the error an operation fails with. */
+const message = (effect: Effect.Effect<void, PlaygroundError>) =>
+	effect.pipe(
+		Effect.flip,
+		Effect.map((error) => error.message),
+	);
 
 describe("starter project", () => {
 	it.effect("adds, modifies, and deletes files once the upgrade is confirmed", () =>
@@ -56,6 +64,48 @@ describe("starter project", () => {
 
 			yield* runtime.removePath("src");
 			expect((yield* runtime.files).has("src/lib/numbers.ts")).toBe(false);
+		}).pipe(
+			// oxlint-disable-next-line effecttsgo/strict-effect-provide
+			Effect.provide(justBashRuntime(starterFiles)),
+		),
+	);
+
+	it.effect("refuses renames onto existing paths and writes that replace folders", () =>
+		Effect.gen(function* () {
+			const runtime = yield* PlaygroundRuntime;
+			yield* runtime.writeFile("src/app.ts", "app\n");
+
+			expect(yield* message(runtime.renamePath("app.json", "package.json"))).toBe(
+				"package.json already exists.",
+			);
+			expect(yield* message(runtime.renamePath("app.json", "src"))).toBe(
+				"src already exists.",
+			);
+			expect(yield* message(runtime.writeFile("src", ""))).toBe("src is a folder.");
+			expect(yield* message(runtime.writeFile("app.json/notes.md", ""))).toBe(
+				"app.json is a file, not a folder.",
+			);
+
+			const files = yield* runtime.files;
+			expect(files.get("app.json")).toBe(starterFiles.get("app.json"));
+			expect(files.get("package.json")).toBe(starterFiles.get("package.json"));
+			expect(files.get("src/app.ts")).toBe("app\n");
+		}).pipe(
+			// oxlint-disable-next-line effecttsgo/strict-effect-provide
+			Effect.provide(justBashRuntime(starterFiles)),
+		),
+	);
+
+	it.effect("lists the workspace when a link points nowhere", () =>
+		Effect.gen(function* () {
+			const runtime = yield* PlaygroundRuntime;
+			const exitCode = yield* runtime.run("ln -s missing.json dangling.json", {
+				write: () => Effect.void,
+				readLine: Effect.succeed(""),
+			});
+
+			expect(exitCode).toBe(0);
+			expect((yield* runtime.files).has("app.json")).toBe(true);
 		}).pipe(
 			// oxlint-disable-next-line effecttsgo/strict-effect-provide
 			Effect.provide(justBashRuntime(starterFiles)),

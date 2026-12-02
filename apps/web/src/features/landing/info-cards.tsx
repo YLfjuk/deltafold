@@ -13,12 +13,12 @@ export function InfoCards() {
 					</h2>
 					<p className={"text-sm text-muted-foreground"}>
 						Each package keeps live <code className={"text-foreground"}>next</code> docs
-						beside frozen release snapshots under{" "}
+						beside frozen snapshots of selected releases under{" "}
 						<code className={"text-foreground"}>
 							/docs/packages/&lt;pkg&gt;/versions/&lt;v&gt;
 						</code>
 						. Pages on <code className={"text-foreground"}>next</code> link to the same
-						page in the latest release.
+						page in the latest release, or to its overview when the page is new.
 					</p>
 				</div>
 				<div className={"rounded-lg border bg-card p-4"}>

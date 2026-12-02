@@ -22,8 +22,8 @@ export function Hero() {
 					</h1>
 					<p className={"mt-5 text-lg text-muted-foreground"}>
 						Define changes, shortcuts, and migration handlers in TypeScript. deltafold
-						finds the upgrade path between any two versions, runs the migrations, bumps
-						workspace packages, and writes changelogs.
+						resolves the upgrade paths your package history declares, runs the
+						migrations, bumps workspace packages, and writes changelogs.
 					</p>
 					<div className={"mt-8 flex flex-wrap items-center gap-3"}>
 						<Button asChild>

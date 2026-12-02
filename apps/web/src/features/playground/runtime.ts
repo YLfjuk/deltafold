@@ -13,7 +13,7 @@ export type Terminal = {
 	readonly readLine: Effect.Effect<string>;
 };
 
-export class PlaygroundError extends Data.TaggedError("PlaygroundError")<{
+export class PlaygroundError extends Data.TaggedError(`${packageConfig.name}/PlaygroundError`)<{
 	readonly message: string;
 	readonly cause?: unknown;
 }> {}

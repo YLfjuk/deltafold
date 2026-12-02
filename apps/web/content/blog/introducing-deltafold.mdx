@@ -29,8 +29,10 @@ export const history = History.make({ versions: [v1, v2], migrations: [toV2] });
 
 From that history:
 
-- `History.resolve` finds the route between any two supported versions and
-  returns a plan. Shortcuts and rules can shorten the route before it runs.
+- `History.resolve` finds the route the history declares between two versions
+  and returns a plan. When no route connects them, or several do and no policy
+  picks one, it fails and says why. Shortcuts and rules can shorten the route
+  before it runs.
 - `Executor.runPromise` and `Executor.effect` run the plan with handlers you
   supply. A handler can also leave an action to a person.
 - `deltafold/changelog` renders release notes and upgrade guides as Markdown or
@@ -48,8 +50,9 @@ commits, tags, or publishes.
 
 ## This site
 
-Each package has live `next` docs beside frozen snapshots of every release, so
-the docs you read match the version you installed. The
+Each package has live `next` docs beside frozen snapshots of selected releases,
+so the docs you read can match the version you installed. A page that a
+snapshot lacks links to that release's overview instead. The
 [playground](/playground) runs a scripted upgrade in a sandboxed shell inside
 your browser tab, and shows each file it changed. The
 [changelog](/changelog) collects releases from every package on one timeline.

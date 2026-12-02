@@ -2,9 +2,10 @@ import { llms, loader } from "fumadocs-core/source";
 import { applyMdxPreset } from "fumadocs-mdx/config";
 import { defineDocs } from "fumadocs-mdx/macro";
 
-import { remarkDropTitle } from "./remark-drop-title";
+import { dropMarkdownTitles, remarkDropTitle } from "./remark-drop-title";
 import { mountSnapshots } from "./snapshots";
 import { docsRoute } from "./urls";
+import { latestRelease } from "./versions";
 
 const docs = defineDocs({
 	dir: "content/docs",
@@ -36,9 +37,24 @@ export const source = loader({
 
 export const docsLlms = llms(source, {
 	// The /llms.mdx route serves each page as Markdown. Sections get no llms-full.txt of their own.
-	renderUrl: (item) => `/llms.mdx${item.url.replace(/\.md$/, "")}`,
+	// Links to a heading keep the HTML page, since the Markdown copy has no anchors.
+	renderUrl: (item) =>
+		item.url.includes("#") ? item.url : `/llms.mdx${item.url.replace(/\.md$/, "")}`,
 	section: () => false,
-	renderPage: async (page) => `# ${page.data.title} (${page.url})
-
-${await page.data.getText("processed")}`,
+	renderPage: async (page) => {
+		const body = dropMarkdownTitles(await page.data.getText("processed"));
+		return [`# ${page.data.title} (${page.url})`, unreleasedNotice(page.url), body]
+			.filter((part) => part !== undefined)
+			.join("\n\n");
+	},
 });
+
+/** The warning that HTML `next` pages show in a banner, with a link to the released page. */
+function unreleasedNotice(url: string): string | undefined {
+	const release = latestRelease(
+		source.getPages().map((page) => page.url),
+		url,
+	);
+	if (release === undefined) return undefined;
+	return `> These docs describe unreleased changes. Read the ${release.version} docs at /llms.mdx${release.url}.`;
+}

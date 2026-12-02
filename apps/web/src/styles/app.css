@@ -63,8 +63,8 @@
 	--syntax-number: #fbbf24;
 	--syntax-heading: #f8fafc;
 
-	--status-added: #16a34a;
-	--status-modified: #d97706;
+	--status-added: #15803d;
+	--status-modified: #b45309;
 	--status-deleted: #dc2626;
 	--diff-added: rgb(34 197 94 / 0.14);
 	--diff-added-foreground: #4ade80;
@@ -345,7 +345,7 @@
 	--term-color-5: #c084fc;
 	--term-color-6: #22d3ee;
 	--term-color-7: #cbd5e1;
-	--term-color-8: #64748b;
+	--term-color-8: #8391a7;
 	--term-color-9: #fca5a5;
 	--term-color-10: #86efac;
 	--term-color-11: #fcd34d;

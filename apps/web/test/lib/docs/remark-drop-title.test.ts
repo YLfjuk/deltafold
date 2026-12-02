@@ -1,7 +1,7 @@
 import { remark } from "remark";
 import { describe, expect, it } from "vite-plus/test";
 
-import { remarkDropTitle } from "@/lib/docs/remark-drop-title";
+import { dropMarkdownTitles, remarkDropTitle } from "@/lib/docs/remark-drop-title";
 
 const included = "# deltafold\n\n## 0.2.2\n\n- Keep a package's name.\n";
 
@@ -38,5 +38,13 @@ describe("remarkDropTitle", () => {
 		remarkDropTitle()(tree, { data: { frontmatter: { title: "Changelog" } } });
 
 		expect(tree.children[0]?.children).toEqual([{ type: "heading", depth: 2 }]);
+	});
+});
+
+describe("dropMarkdownTitles", () => {
+	it("drops level-one headings outside code fences", () => {
+		const markdown = ["# deltafold", "", "## 0.2.2", "", "```sh", "# a comment", "```"];
+
+		expect(dropMarkdownTitles(markdown.join("\n"))).toBe(markdown.slice(1).join("\n"));
 	});
 });

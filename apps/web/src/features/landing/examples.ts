@@ -1,19 +1,24 @@
+const sources = import.meta.glob<string>("./snippets/*.ts", {
+	query: "?raw",
+	import: "default",
+	eager: true,
+});
+
+function snippet(name: string): string {
+	const source = sources[`./snippets/${name}.ts`];
+	if (source === undefined) throw new Error(`No snippet "${name}".`);
+	return source;
+}
+
+const upgradeSource = snippet("upgrade");
+const releaseSource = snippet("release");
+const changelogSource = snippet("changelog");
+
 /**
- * Code shown in the homepage showcase. `test/features/landing/examples.test.ts` runs the same
- * calls against the workspace packages and checks the results printed here.
+ * Code shown in the homepage showcase. The TypeScript comes from regions of the type-checked
+ * files in `snippets/`, and `test/features/landing/examples.test.ts` runs those files and
+ * checks the results their comments print.
  */
-
-export const upgradeRoute = "1.0.0>[1-to-2]>2.0.0";
-
-export const upgradeInstructions = [
-	'In app.json, rename "retries" to "maxRetries"',
-	'In app.json, rename "timeout" to "requestTimeout"',
-] as const;
-
-export const releaseVersions = [
-	["@acme/widgets", "2.0.0", "changes"],
-	["@acme/adapter", "2.0.0", "alignment"],
-] as const;
 
 export const changelogMarkdown = `# @acme/widgets
 
@@ -43,7 +48,18 @@ export type Example = {
 	readonly output: Panel;
 };
 
-const quote = (value: string) => JSON.stringify(value);
+/** The lines between `// #region <name>` and `// #endregion <name>`, indented with spaces. */
+export function region(source: string, name: string): string {
+	const lines = source.replaceAll("\r\n", "\n").split("\n");
+	const start = lines.indexOf(`// #region ${name}`);
+	const end = lines.indexOf(`// #endregion ${name}`);
+	if (start === -1 || end <= start) throw new Error(`The snippet has no region "${name}".`);
+	return lines
+		.slice(start + 1, end)
+		.map((line) => line.replaceAll("\t", "  "))
+		.join("\n")
+		.trim();
+}
 
 export const examples: ReadonlyArray<Example> = [
 	{
@@ -53,38 +69,13 @@ export const examples: ReadonlyArray<Example> = [
 			title: ".deltafold/history.ts",
 			badge: "input",
 			language: "ts",
-			code: `const fastPath = Shortcut.make("1-to-2", {
-  from: v1,
-  to: v2,
-  replaces: [toV1_2, toV2],
-  migrations: [directToV2],
-});
-
-export const history = History.make({
-  versions: [v1, v1_2, v2],
-  migrations: [toV1_2, toV2],
-  shortcuts: [fastPath],
-});`,
+			code: region(upgradeSource, "history"),
 		},
 		output: {
 			title: "History.resolve(history, …)",
 			badge: "plan",
 			language: "ts",
-			code: `const resolved = History.resolve(history, {
-  from: "1.0.0",
-  to: "2.0.0",
-  policy: "prefer-shortcuts",
-});
-
-resolved.success.route.id;
-// ${quote(upgradeRoute)}
-
-resolved.success.occurrences.map(
-  (occurrence) => occurrence.action.description,
-);
-// [
-${upgradeInstructions.map((line) => `//   '${line}',`).join("\n")}
-// ]`,
+			code: region(upgradeSource, "plan"),
 		},
 	},
 	{
@@ -94,28 +85,13 @@ ${upgradeInstructions.map((line) => `//   '${line}',`).join("\n")}
 			title: "scripts/release.ts",
 			badge: "pending change",
 			language: "ts",
-			code: `// .deltafold/changes/timeout.ts
-export const timeout = ProjectChange.make(
-  "rename-timeout",
-  { bump: "major", area: "api" },
-)\`Rename timeout to requestTimeout.\`;
-
-const planned = release.plan({
-  packages: [{ package: widgets, changes: [timeout] }, adapter],
-});`,
+			code: region(releaseSource, "change"),
 		},
 		output: {
 			title: "release.plan(…)",
 			badge: "plan",
 			language: "ts",
-			code: `planned.success.versions.map((planned) => [
-  planned.package,
-  planned.version.id,
-  planned.reason,
-]);
-// [
-${releaseVersions.map((row) => `//   [${row.map(quote).join(", ")}],`).join("\n")}
-// ]`,
+			code: region(releaseSource, "plan"),
 		},
 	},
 	{
@@ -125,15 +101,7 @@ ${releaseVersions.map((row) => `//   [${row.map(quote).join(", ")}],`).join("\n"
 			title: "scripts/changelog.ts",
 			badge: "source",
 			language: "ts",
-			code: `const changelog =
-  Changelog.make<ReleaseChangelog.DependencyMetadata>({
-    sections: ReleaseChangelog.bySignificance,
-    plugins: [ReleaseChangelog.dependencies()],
-  });
-
-Markdown.render(
-  changelog.history(widgets, { releases }),
-);`,
+			code: region(changelogSource, "render"),
 		},
 		output: {
 			title: "CHANGELOG.md",

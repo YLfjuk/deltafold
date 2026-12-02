@@ -72,7 +72,7 @@ export function Docs(props: DocsProps) {
  */
 function DocsHeader() {
 	const { slots, navItems, isNavTransparent, props } = useNotebookLayout();
-	const { open: isSidebarOpen } = useSidebar();
+	const { open: isSidebarOpen, collapsed: isSidebarCollapsed } = useSidebar();
 	const isCollapsible = props.sidebar.collapsible ?? true;
 	const mainLinks = navItems.flatMap((item) =>
 		item.type === undefined || item.type === "main" || item.type === "button" ? item : [],
@@ -93,7 +93,9 @@ function DocsHeader() {
 			>
 				<div className={"flex items-center gap-4"}>
 					{isCollapsible && slots.sidebar ? (
+						// Shown only while the sidebar is collapsed, so it always expands it.
 						<slots.sidebar.collapseTrigger
+							aria-label={"Expand sidebar"}
 							className={buttonVariants({
 								color: "ghost",
 								size: "icon-sm",
@@ -109,7 +111,13 @@ function DocsHeader() {
 							className={"inline-flex items-center gap-2.5 font-semibold md:hidden"}
 						/>
 					) : null}
-					<div className={"hidden items-center gap-6 lg:flex"}>
+					{/* With the sidebar collapsed on tablets, these links are the way to the rest of the site. */}
+					<div
+						data-collapsed={isSidebarCollapsed}
+						className={
+							"hidden items-center gap-6 lg:flex md:data-[collapsed=true]:flex"
+						}
+					>
 						{mainLinks.map((item) => (
 							<LinkItem
 								key={item.url}

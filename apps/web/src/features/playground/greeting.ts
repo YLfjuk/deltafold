@@ -21,12 +21,26 @@ const banner = [
 	`${lower} /__/${reset}          ${bold}\\__,_|\\___|_|\\__\\__,_|_|  \\___/|_|\\__,_|${reset}`,
 ];
 
-/** ASCII hinge mark and wordmark, what the playground is, and commands to try. */
-export const greeting = [
-	...banner,
-	"",
-	`${dim}A shell over an in-memory workspace. Nothing you run leaves this tab.${reset}`,
-	`${dim}Try:${reset} ${commands.map((command) => `${cyan}${command}${reset}`).join(`${dim},${reset} `)}`,
-	"",
-	"",
-].join("\r\n");
+const compactBanner = [
+	`${upper} \\${reset}`,
+	`  ${output}━━━${reset}  ${bold}deltafold playground${reset}`,
+	`${lower} /${reset}`,
+];
+
+/** The banner's width in columns. Narrower terminals get the compact banner. */
+export const bannerColumns = 60;
+
+/**
+ * ASCII hinge mark and wordmark, what the playground is, and commands to try. Terminals
+ * narrower than the wordmark get a compact banner, so the prompt stays in view on phones.
+ */
+export function greeting(columns: number): string {
+	return [
+		...(columns >= bannerColumns ? banner : compactBanner),
+		"",
+		`${dim}A shell over an in-memory workspace. Nothing you run leaves this tab.${reset}`,
+		`${dim}Try:${reset} ${commands.map((command) => `${cyan}${command}${reset}`).join(`${dim},${reset} `)}`,
+		"",
+		"",
+	].join("\r\n");
+}

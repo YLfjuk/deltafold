@@ -29,6 +29,9 @@ function exitCodeOf(exit: Exit.Exit<number, unknown>): number {
 
 const graphemes = new Intl.Segmenter();
 
+/** Longest input line the terminal accepts. Longer pastes are cut off. */
+export const maxLineLength = 4096;
+
 /**
  * Echoes and edits the terminal's input line and runs each entered line through
  * {@link PlaygroundRuntime}. While a command runs, entered lines go to that command, and
@@ -128,7 +131,7 @@ export const makeTerminalSession = Effect.fnUntraced(function* (
 					erase();
 					break;
 				default:
-					if (character >= " ") {
+					if (character >= " " && line.length < maxLineLength) {
 						line += character;
 						write(character);
 					}

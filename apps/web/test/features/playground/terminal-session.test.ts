@@ -4,7 +4,11 @@ import type { Scope } from "effect";
 
 import { justBashRuntime } from "@/features/playground/just-bash";
 import { PlaygroundRuntime } from "@/features/playground/runtime";
-import { interruptedExitCode, makeTerminalSession } from "@/features/playground/terminal-session";
+import {
+	interruptedExitCode,
+	makeTerminalSession,
+	maxLineLength,
+} from "@/features/playground/terminal-session";
 
 const workspace = new Map([["config.json", '{ "timeout": 30 }\n']]);
 
@@ -95,6 +99,16 @@ describe("terminal session", () => {
 
 			expect(yield* terminal.settled).toBe(interruptedExitCode);
 			expect(output()).toBe("$ echo nothing^C\r\n$ ");
+		}).pipe(inWorkspace),
+	);
+
+	it.live("stops echoing input past the longest line", () =>
+		Effect.gen(function* () {
+			const { terminal, output } = yield* session();
+
+			terminal.input("x".repeat(maxLineLength + 10));
+
+			expect(output()).toBe(`$ ${"x".repeat(maxLineLength)}`);
 		}).pipe(inWorkspace),
 	);
 });
