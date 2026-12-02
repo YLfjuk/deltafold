@@ -2,7 +2,6 @@ packages:
     - packages/*
     - tools/*
 
-# Shared dependency versions. Reference them with "catalog:" in package.json.
 catalog:
     "@arethetypeswrong/core": 0.18.5
     "@changesets/cli": 3.0.3
