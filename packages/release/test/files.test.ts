@@ -728,44 +728,41 @@ describe("preparation details", () => {
 		}).pipe(provide);
 	});
 
-	it.effect(
-		"skips hidden and excluded paths in replacement globs and reads a leading `!` literally",
-		() => {
-			const selective = Release.make("widgets", {
-				...release.config,
-				replacements: [
-					{
-						files: ["docs/**/*.md", "!notes.md"],
-						exclude: ["docs/archive"],
-						match: "@next",
-						versionOf: widgets,
-					},
-				],
-			});
-			const result = selective.plan({
-				packages: [
-					{ package: widgets, previous: "1.5.2", changes: [retries, headers] },
-					{ package: react, previous: "1.5.2", changes: [headers] },
-				],
-			});
-			if (Result.isFailure(result)) throw new Error(result.failure.message);
-			const { provide } = memoryFs({
-				...workspace(),
-				"docs/.hidden.md": "@next\n",
-				"docs/.drafts/guide.md": "@next\n",
-				"docs/archive/old.md": "@next\n",
-				"!notes.md": "@next\n",
-			});
+	it.effect("skips hidden and excluded paths and keeps a leading `!` in names", () => {
+		const selective = Release.make("widgets", {
+			...release.config,
+			replacements: [
+				{
+					files: ["docs/**/*.md", "!notes.md"],
+					exclude: ["docs/archive"],
+					match: "@next",
+					versionOf: widgets,
+				},
+			],
+		});
+		const result = selective.plan({
+			packages: [
+				{ package: widgets, previous: "1.5.2", changes: [retries, headers] },
+				{ package: react, previous: "1.5.2", changes: [headers] },
+			],
+		});
+		if (Result.isFailure(result)) throw new Error(result.failure.message);
+		const { provide } = memoryFs({
+			...workspace(),
+			"docs/.hidden.md": "@next\n",
+			"docs/.drafts/guide.md": "@next\n",
+			"docs/archive/old.md": "@next\n",
+			"!notes.md": "@next\n",
+		});
 
-			return Effect.gen(function* () {
-				const prepared = yield* ReleaseFiles.prepare(result.success, options);
-				expect(prepared.replacements[0]?.files.map((file) => file.path)).toEqual([
-					"!notes.md",
-					"docs/guide.md",
-				]);
-			}).pipe(provide);
-		},
-	);
+		return Effect.gen(function* () {
+			const prepared = yield* ReleaseFiles.prepare(result.success, options);
+			expect(prepared.replacements[0]?.files.map((file) => file.path)).toEqual([
+				"!notes.md",
+				"docs/guide.md",
+			]);
+		}).pipe(provide);
+	});
 
 	it.effect("edits the top-level manifest version, not a nested one", () => {
 		const nested = `{\n\t"name": "@acme/widgets",\n\t"config": { "version": "1.5.2" },\n\t"version": "1.5.2"\n}\n`;

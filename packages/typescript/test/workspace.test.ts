@@ -184,7 +184,7 @@ layer(NodeFileSystem.layer)("TypeScript.Workspace", (it) => {
 		}),
 	);
 
-	it.effect("skips hidden paths in wildcards and reads a leading `!` literally", () =>
+	it.effect("skips hidden names in wildcards and keeps a leading `!` in names", () =>
 		Effect.gen(function* () {
 			const root = yield* fixture({
 				"src/a.ts": "",

@@ -4,9 +4,9 @@ import type { FileSystem } from "effect";
 import type { Paths } from "./paths.ts";
 
 /**
- * Globs workspace-relative patterns and returns sorted workspace-relative paths. The
- * workspace root is the walk's `root`, so it is never read as glob syntax. Patterns are
- * built as rules, so a leading `!` names a file rather than an exclusion.
+ * Returns sorted workspace-relative paths. The workspace root is the walk's `root`, so it
+ * is never read as glob syntax. Wildcards skip names that start with `.` unless the
+ * pattern writes the `.`, and a leading `!` is part of a name.
  */
 export const globAll = (
 	fs: FileSystem.FileSystem,

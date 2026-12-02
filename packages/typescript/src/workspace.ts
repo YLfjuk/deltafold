@@ -207,15 +207,12 @@ export const make = (options: {
 				}
 				const found = new Set<string>();
 				for (const pattern of include) {
-					// Rules keep a leading `!` literal; an invalid pattern is a defect, so catch it.
-					const filter = yield* Effect.try({
-						try: () =>
-							PathFilter.select([
-								PathFilter.include(toPosix(pattern), { dot: false }),
-								PathFilter.exclude("**/node_modules"),
-							]),
-						catch: readFailed(actionId, pattern, "pattern"),
-					});
+					// Use rules, not strings: a string's leading `!` excludes, and rule
+					// wildcards match hidden names unless `dot` is false.
+					const filter = PathFilter.select([
+						PathFilter.include(toPosix(pattern), { dot: false }),
+						PathFilter.exclude("**/node_modules"),
+					]);
 					const matches = yield* fs
 						.glob(filter, { root: realRoot })
 						.pipe(Effect.mapError(readFailed(actionId, pattern, "unreadable")));

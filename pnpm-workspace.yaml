@@ -18,8 +18,8 @@ catalog:
     typescript: 7.0.2
     vite-plus: 1.8.0
 
-# Temporary: these releases are newer than the release-age window. Remove the
-# entries once it clears after 2026-12-03T04:39:00Z, before merging.
+# Temporary: these releases are inside pnpm's release-age window. Remove them
+# after 2026-12-03T04:39:00Z, before merging.
 minimumReleaseAgeExclude:
     - "@effect/platform-node-shared@4.2.0"
     - "@effect/platform-node@4.2.0"
