@@ -100,6 +100,15 @@ stop-on-failure.
   banner, and wrappers that adapt `ui/` components; a block moves there once it
   is customized. `ui/` never imports from `design/`. The lint config relaxes the
   rules stock output breaks for `ui/` only.
+- **Hotkeys.** TanStack Hotkeys registers every site hotkey, with names, under
+  a scope: `global` (default), `docs` and `playground`. Fumadocs' own theme and
+  search keys are turned off in `RootProvider`, and the docs header registers
+  `Mod+B` for the sidebar. `?` or `Mod+/` opens a dialog listing the active
+  page's registrations by scope; it opens through react-call and holds the
+  exclusive `shortcuts` scope while open. A switch in that dialog turns off
+  single-key shortcuts (WCAG 2.1.4), stored in `localStorage`. The playground
+  terminal keeps every key it receives, so it does not take focus on load and
+  is left with wterm's Escape, then Tab.
 - **Homepage examples.** The showcase code lives in type-checked files under
   `apps/web/src/features/landing/snippets/`, and the panels show marked regions
   of them. A test imports the same files and checks the printed results. The server

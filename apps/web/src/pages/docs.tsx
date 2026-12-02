@@ -1,3 +1,4 @@
+import { HotkeysProvider, useHotkey } from "@tanstack/react-hotkeys";
 import { Link, notFound } from "@tanstack/react-router";
 import type * as PageTree from "fumadocs-core/page-tree";
 import { Banner } from "fumadocs-ui/components/banner";
@@ -16,6 +17,7 @@ import { FileText, PanelLeft } from "lucide-react";
 
 import { Suspense, use } from "react";
 
+import { hotkeyScopes } from "@/features/hotkeys";
 import { baseOptions } from "@/layouts/base";
 import { getMDXComponents, packageTab, source } from "@/lib/docs";
 import type { Release } from "@/lib/docs";
@@ -33,7 +35,7 @@ export function Docs(props: DocsProps) {
 	const base = baseOptions();
 
 	return (
-		<>
+		<HotkeysProvider scope={hotkeyScopes.docs}>
 			{release && (
 				<Banner>
 					<p>
@@ -62,7 +64,7 @@ export function Docs(props: DocsProps) {
 					<Content slugs={slugs} markdownUrl={markdownUrl} />
 				</Suspense>
 			</DocsLayout>
-		</>
+		</HotkeysProvider>
 	);
 }
 
@@ -72,8 +74,21 @@ export function Docs(props: DocsProps) {
  */
 function DocsHeader() {
 	const { slots, navItems, isNavTransparent, props } = useNotebookLayout();
-	const { open: isSidebarOpen, collapsed: isSidebarCollapsed } = useSidebar();
+	const {
+		open: isSidebarOpen,
+		collapsed: isSidebarCollapsed,
+		setCollapsed: setSidebarCollapsed,
+		mode: sidebarMode,
+	} = useSidebar();
 	const isCollapsible = props.sidebar.collapsible ?? true;
+
+	// Fumadocs listens for Mod+B on window. This hotkey listens on document and stops the
+	// event there, so the sidebar toggles once.
+	useHotkey("Mod+B", () => setSidebarCollapsed((isCollapsed) => !isCollapsed), {
+		enabled: isCollapsible && sidebarMode === "full",
+		meta: { name: "Toggle sidebar" },
+		requireReset: true,
+	});
 	const mainLinks = navItems.flatMap((item) =>
 		item.type === undefined || item.type === "main" || item.type === "button" ? item : [],
 	);

@@ -3,6 +3,12 @@ import { EditProvider, File, MultiFileDiff } from "@pierre/diffs/react";
 import type { EditorFactory } from "@pierre/diffs/react";
 import type { ContextMenuItem, ContextMenuOpenContext } from "@pierre/trees";
 import { FileTree, useFileTree } from "@pierre/trees/react";
+import {
+	HotkeysProvider,
+	useFormatForAria,
+	useFormatForDisplay,
+	useHotkey,
+} from "@tanstack/react-hotkeys";
 import { Terminal } from "@wterm/react";
 import type { WTerm } from "@wterm/react";
 import { Effect, Exit, ManagedRuntime, Scope } from "effect";
@@ -27,6 +33,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/design/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/design/tabs";
+import { hotkeyScopes } from "@/features/hotkeys";
 import { workspaceChanges, workspaceTreePaths } from "./changes";
 import { greeting, prompt } from "./greeting";
 import { justBashRuntime, normalizeWorkspacePath } from "./just-bash";
@@ -130,13 +137,15 @@ export function Playground() {
 	}
 
 	return (
-		<Workspace
-			key={session.id}
-			initialPath={initialPath}
-			runtime={session.runtime}
-			scope={session.scope}
-			onReset={handleReset}
-		/>
+		<HotkeysProvider scope={hotkeyScopes.playground}>
+			<Workspace
+				key={session.id}
+				initialPath={initialPath}
+				runtime={session.runtime}
+				scope={session.scope}
+				onReset={handleReset}
+			/>
+		</HotkeysProvider>
 	);
 }
 
@@ -172,6 +181,7 @@ function Workspace(props: WorkspaceProps) {
 	const sessionRef = useRef<TerminalSession>(null);
 	const filterInputRef = useRef<HTMLInputElement>(null);
 	const newFileInputRef = useRef<HTMLInputElement>(null);
+	const terminalRef = useRef<WTerm>(null);
 
 	useEffect(() => {
 		filesRef.current = files;
@@ -421,12 +431,21 @@ function Workspace(props: WorkspaceProps) {
 	}
 
 	function handleReady(wterm: WTerm) {
+		// The terminal focuses itself when it starts. Hand focus back so the page's
+		// single-key hotkeys work until someone picks the terminal.
+		if (
+			wterm.element.contains(document.activeElement) &&
+			document.activeElement instanceof HTMLElement
+		) {
+			document.activeElement.blur();
+		}
 		// The terminal measures its columns after the next layout, so wait for it before
 		// picking the greeting's banner.
 		requestAnimationFrame(() => requestAnimationFrame(() => startSession(wterm)));
 	}
 
 	function startSession(wterm: WTerm) {
+		terminalRef.current = wterm;
 		wterm.write(greeting(wterm.cols));
 		sessionRef.current = runtime.runSync(
 			makeTerminalSession({
@@ -558,6 +577,57 @@ function Workspace(props: WorkspaceProps) {
 	const isChanged = oldContents !== newContents;
 	// An unchanged file has no diff to show.
 	const showsChanges = isShowingChanges && isChanged;
+	const canEdit = newContents !== undefined;
+
+	const formatForDisplay = useFormatForDisplay();
+	const formatForAria = useFormatForAria();
+	/** A control label with its hotkey, such as "New file (N)". */
+	const withHotkey = (label: string, hotkey: "N" | "E" | "C" | "Mod+S") =>
+		`${label} (${formatForDisplay(hotkey)})`;
+
+	useHotkey(
+		"/",
+		() => {
+			setPane("files");
+			filterInputRef.current?.focus();
+		},
+		{ meta: { name: "Filter files" } },
+	);
+	useHotkey(
+		"N",
+		() => {
+			setPane("files");
+			openNewFileForm();
+		},
+		{ meta: { name: "New file" } },
+	);
+	useHotkey(
+		"E",
+		() => {
+			setPane("editor");
+			setIsEditing(true);
+		},
+		{ enabled: canEdit && !isEditing, meta: { name: "Edit file" } },
+	);
+	// Leaving edit mode saves the file. Mod+S never opens the browser save dialog here.
+	useHotkey("Mod+S", () => setIsEditing(false), {
+		enabled: isEditing,
+		meta: { name: "Save file", description: "Saves and stops editing." },
+		preventDefault: "always",
+	});
+	useHotkey("C", () => setIsShowingChanges(!showsChanges), {
+		enabled: isChanged,
+		meta: { name: "Show changes", description: "Switches between the file and its diff." },
+	});
+	useHotkey(
+		"T",
+		() => {
+			setPane("terminal");
+			terminalRef.current?.focus();
+		},
+		// The terminal keeps every key it gets. wterm leaves it on Escape, then Tab.
+		{ meta: { name: "Focus terminal", description: "Press Escape, then Tab to leave it." } },
+	);
 
 	return (
 		<Tabs className={"h-workbench gap-0"} value={pane} onValueChange={handlePaneChange}>
@@ -598,9 +668,10 @@ function Workspace(props: WorkspaceProps) {
 							Files
 						</span>
 						<Button
+							aria-keyshortcuts={formatForAria("N")}
 							aria-label={"New file"}
 							size={"icon-sm"}
-							title={"New file"}
+							title={withHotkey("New file", "N")}
 							type={"button"}
 							variant={"ghost"}
 							onClick={() => openNewFileForm()}
@@ -755,11 +826,12 @@ function Workspace(props: WorkspaceProps) {
 						<span className={"truncate font-mono text-sm"}>{selectedPath}</span>
 						<div className={"flex gap-1"}>
 							<Button
+								aria-keyshortcuts={formatForAria("C")}
 								aria-label={showsChanges ? "Show file" : "Show changes"}
 								aria-pressed={showsChanges}
 								disabled={!isChanged}
 								size={"icon-sm"}
-								title={showsChanges ? "Show file" : "Show changes"}
+								title={withHotkey(showsChanges ? "Show file" : "Show changes", "C")}
 								type={"button"}
 								variant={"ghost"}
 								onClick={() => setIsShowingChanges(!showsChanges)}
@@ -771,11 +843,16 @@ function Workspace(props: WorkspaceProps) {
 								)}
 							</Button>
 							<Button
+								aria-keyshortcuts={formatForAria(isEditing ? "Mod+S" : "E")}
 								aria-label={isEditing ? "Stop editing" : "Edit file"}
 								aria-pressed={isEditing}
-								disabled={newContents === undefined}
+								disabled={!canEdit}
 								size={"icon-sm"}
-								title={isEditing ? "Stop editing" : "Edit file"}
+								title={
+									isEditing
+										? withHotkey("Stop editing", "Mod+S")
+										: withHotkey("Edit file", "E")
+								}
 								type={"button"}
 								variant={"ghost"}
 								onClick={() => setIsEditing(!isEditing)}

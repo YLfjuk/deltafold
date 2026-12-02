@@ -4,6 +4,7 @@ import { RootProvider } from "fumadocs-ui/provider/tanstack";
 import type { PropsWithChildren } from "react";
 
 import { siteConfig } from "@/configs/site";
+import { searchHotkeyLabels, SiteHotkeys } from "@/features/hotkeys";
 import { Devtools } from "@/lib/devtools";
 
 import appCss from "@/styles/app.css?url";
@@ -32,7 +33,10 @@ function RootDocument(props: PropsWithChildren) {
 				<HeadContent />
 			</head>
 			<body className={"flex min-h-screen flex-col"}>
-				<RootProvider>{children}</RootProvider>
+				{/* The site registers the theme and search hotkeys itself. */}
+				<RootProvider search={{ hotKey: searchHotkeyLabels }} theme={{ hotKey: false }}>
+					<SiteHotkeys>{children}</SiteHotkeys>
+				</RootProvider>
 				<Devtools />
 				<Scripts />
 			</body>
