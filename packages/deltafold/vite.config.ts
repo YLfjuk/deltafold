@@ -33,9 +33,6 @@ export default defineConfig({
 		platform: "neutral",
 		dts: true,
 		sourcemap: true,
-		deps: {
-			onlyBundle: ["arkregex"],
-		},
 		exports: {
 			devExports,
 		},
