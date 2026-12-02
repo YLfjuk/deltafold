@@ -722,6 +722,7 @@ describe("migrate", () => {
 				"--json",
 			]);
 			const { argv } = json(result.stderr).next[0];
+			const replay = yield* run(argv.slice(1));
 
 			expect(result.code).toBe(2);
 			expect(argv).toEqual(
@@ -732,6 +733,8 @@ describe("migrate", () => {
 					"500ms",
 				]),
 			);
+			expect(replay.stderr).not.toContain("Invalid value");
+			expect(replay.code).toBe(0);
 		}),
 	);
 

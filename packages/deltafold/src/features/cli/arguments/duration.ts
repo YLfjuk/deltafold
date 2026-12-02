@@ -1,3 +1,4 @@
+import { regex } from "arkregex";
 import { Duration, Option } from "effect";
 
 const units = {
@@ -9,10 +10,7 @@ const units = {
 	ns: "nanos",
 } as const satisfies Record<string, Duration.Unit>;
 
-const isUnit = (unit: string): unit is keyof typeof units => Object.hasOwn(units, unit);
-
-const whole = /^(?:\d+(?:\.\d+)?(?:ns|ms|[smhd])\s*)+$/;
-const piece = /(\d+(?:\.\d+)?)(ns|ms|[smhd])/g;
+const piece = regex("^(\\d+(?:\\.\\d+)?)(ns|ms|s|m|h|d)$");
 
 /**
  * Reads the compact form that `Duration.format` prints, such as `500ms`, `30s`, `1m 30s`, or
@@ -21,15 +19,18 @@ const piece = /(\d+(?:\.\d+)?)(ns|ms|[smhd])/g;
 export const parse = (text: string): Option.Option<Duration.Duration> => {
 	const trimmed = text.trim();
 	if (trimmed === "0") return Option.some(Duration.zero);
-	if (!whole.test(trimmed)) return Option.none();
 
-	return Option.some(
-		Array.from(trimmed.matchAll(piece))
-			.flatMap(([, amount, unit]) =>
-				amount !== undefined && unit !== undefined && isUnit(unit)
-					? Option.toArray(Duration.fromInput(`${Number(amount)} ${units[unit]}`))
-					: [],
-			)
-			.reduce((total, next) => Duration.sum(total, next), Duration.zero),
+	return Option.all(
+		trimmed.split(/\s+/).map((token) => {
+			const match = piece.exec(token);
+
+			return match === null
+				? Option.none()
+				: Duration.fromInput(`${Number(match[1])} ${units[match[2]]}`);
+		}),
+	).pipe(
+		Option.map((pieces) =>
+			pieces.reduce((total, next) => Duration.sum(total, next), Duration.zero),
+		),
 	);
 };

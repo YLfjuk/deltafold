@@ -6,10 +6,16 @@ import * as Interaction from "../execution/interaction.ts";
 import type * as Observer from "../execution/observer.ts";
 import type { Output } from "./output/service.ts";
 
+const stopPhrases = {
+	declined: "was declined",
+	failed: "failed",
+	timeout: "timed out",
+} as const;
+
 /** The first action that was declined, failed, or timed out. */
 type Stop = {
 	readonly occurrence: string;
-	readonly reason: "was declined" | "failed" | "timed out";
+	readonly reason: keyof typeof stopPhrases;
 };
 
 /** Shared by a run's prompts and its progress observer. */
@@ -52,7 +58,9 @@ const ask = (output: Output["Service"], cancel: () => void, stops: Stops, occurr
 			...(stop === undefined
 				? []
 				: [
-						err.yellow(`The run is stopping: ${stop.occurrence} ${stop.reason}.`),
+						err.yellow(
+							`The run is stopping: ${stop.occurrence} ${stopPhrases[stop.reason]}.`,
+						),
 						"This step had already started; confirm only if you completed it.",
 					]),
 		]);
@@ -65,14 +73,13 @@ const ask = (output: Output["Service"], cancel: () => void, stops: Stops, occurr
 
 				return yield* Effect.never;
 			}
-			// Accepts `y`, `yes`, `true`, `on`, and `1`, or `n`, `no`, `false`, `off`, and `0`.
 			const answer = yield* Effect.option(
 				Primitive.Boolean.parse(line.success.trim().toLowerCase()),
 			);
 			if (Option.isSome(answer)) {
 				// Recorded now, so that a prompt waiting for this one already knows.
 				if (!answer.value) {
-					stops.record({ occurrence: occurrence.id, reason: "was declined" });
+					stops.record({ occurrence: occurrence.id, reason: "declined" });
 				}
 
 				return answer.value ? "confirmed" : "declined";
@@ -106,12 +113,11 @@ export const make = (output: Output["Service"], cancel: () => void) =>
 				if (event._tag !== "ActionSettled") return;
 				const { occurrence } = event.action;
 				const { outcome } = event;
-				if (outcome._tag === "Declined")
-					stops.record({ occurrence, reason: "was declined" });
+				if (outcome._tag === "Declined") stops.record({ occurrence, reason: "declined" });
 				else if (outcome._tag === "Failed" || outcome._tag === "PreparationFailed") {
 					stops.record({ occurrence, reason: "failed" });
 				} else if (outcome._tag === "Interrupted" && outcome.reason === "timeout") {
-					stops.record({ occurrence, reason: "timed out" });
+					stops.record({ occurrence, reason: "timeout" });
 				}
 			});
 

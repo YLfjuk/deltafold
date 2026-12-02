@@ -85,6 +85,7 @@
 	"devDependencies": {
 		"@arethetypeswrong/core": "catalog:",
 		"@effect/vitest": "catalog:",
+		"arkregex": "catalog:",
 		"effect": "catalog:",
 		"publint": "catalog:",
 		"typescript": "catalog:",
@@ -92,5 +93,8 @@
 	},
 	"peerDependencies": {
 		"effect": "catalog:"
+	},
+	"inlinedDependencies": {
+		"arkregex": "0.0.15"
 	}
 }
