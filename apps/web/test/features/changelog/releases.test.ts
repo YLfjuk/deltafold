@@ -1,10 +1,7 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-
 import { describe, expect, it } from "vite-plus/test";
 
 import { parseChangelog } from "@/features/changelog/parse";
-import { collectReleases, packageChangelogUrl, releaseDates } from "@/features/changelog/releases";
+import { collectReleases, packageChangelogUrl } from "@/features/changelog/releases";
 
 const changelog = `# @acme/widgets
 
@@ -65,22 +62,6 @@ describe("collectReleases", () => {
 
 	it("names the release that has no date", () => {
 		expect(() => collectReleases([changelog], {})).toThrow("@acme/widgets@2.0.0");
-	});
-
-	it("has a date for every release in the workspace changelogs", () => {
-		const packages = fileURLToPath(new URL("../../../../../packages/", import.meta.url));
-		const changelogs = readdirSync(packages, { withFileTypes: true })
-			.filter((entry) => entry.isDirectory())
-			.flatMap((entry) => {
-				try {
-					return [readFileSync(`${packages}${entry.name}/CHANGELOG.md`, "utf8")];
-				} catch {
-					return [];
-				}
-			});
-
-		expect(changelogs.length).toBeGreaterThan(0);
-		expect(() => collectReleases(changelogs, releaseDates)).not.toThrow();
 	});
 });
 

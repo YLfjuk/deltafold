@@ -106,8 +106,8 @@ stop-on-failure.
   highlights the strings with Shiki, so the browser loads no highlighter.
 - **Global changelog.** `/changelog` reads every `packages/*/CHANGELOG.md` at
   build time. Changesets changelogs carry no dates, so each release needs an
-  entry in `releaseDates` in `apps/web/src/features/changelog/releases.ts`; a
-  test fails when one is missing. Generating dated entries from package
+  entry in `releaseDates` in `apps/web/src/features/changelog/releases.ts`; the
+  build fails when one is missing. Generating dated entries from package
   histories would replace that table.
 - **Prerendering.** The prerenderer crawls from `/` and each package's `next`
   docs, which only the browser-rendered version picker links to. `/llms*`
