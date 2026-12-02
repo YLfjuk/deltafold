@@ -1,31 +1,23 @@
 import { Effect, Option } from "effect";
 import { Command } from "effect/cli";
 
-import type { Definition } from "./definition.ts";
-import { emitDocument, renderDocument } from "./document.ts";
-import {
-	explainFlag,
-	formatFlag,
-	fromFlag,
-	outputFlag,
-	policyFlag,
-	routeFlag,
-	toFlag,
-} from "./flags.ts";
-import { examples, programOf, withOutput } from "./program.ts";
-import { resolve, selectionArgs } from "./selection.ts";
+import * as Flags from "../arguments/flags.ts";
+import { resolve, selectionArgs } from "../arguments/selection.ts";
+import type { Definition } from "../definition.ts";
+import { emitDocument, renderDocument } from "../output/document.ts";
+import { examples, programOf, withOutput } from "../program.ts";
 
 export const guideCommand = (definition: Definition) =>
 	Command.make(
 		"guide",
 		{
-			from: fromFlag,
-			to: toFlag,
-			route: routeFlag,
-			policy: policyFlag,
-			explain: explainFlag,
-			format: formatFlag,
-			output: outputFlag,
+			from: Flags.from,
+			to: Flags.to,
+			route: Flags.route,
+			policy: Flags.policy,
+			explain: Flags.explain,
+			format: Flags.format,
+			output: Flags.output,
 		},
 		(input, commandPath?: ReadonlyArray<string>) =>
 			withOutput(programOf(definition, commandPath))(

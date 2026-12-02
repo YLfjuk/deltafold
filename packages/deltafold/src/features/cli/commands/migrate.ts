@@ -13,15 +13,15 @@ import {
 import type { Report } from "../../execution/executor.ts";
 import type * as Handler from "../../execution/handler.ts";
 import * as Observer from "../../execution/observer.ts";
-import * as Encode from "../encode.ts";
+import * as Flags from "../arguments/flags.ts";
+import { resolve, selectionArgs } from "../arguments/selection.ts";
+import type { Definition } from "../definition.ts";
 import { capped, CliFailure, fail, schemaVersion } from "../failure.ts";
-import { Output, stringify } from "../output.ts";
+import * as Encode from "../output/encode.ts";
+import * as Render from "../output/render.ts";
+import { Output, stringify } from "../output/service.ts";
+import { examples, programOf, withOutput } from "../program.ts";
 import * as Prompt from "../prompt.ts";
-import * as Render from "../render.ts";
-import type { Definition } from "./definition.ts";
-import { durationFlag, fromFlag, policyFlag, routeFlag, toFlag } from "./flags.ts";
-import { examples, programOf, withOutput } from "./program.ts";
-import { resolve, selectionArgs } from "./selection.ts";
 
 /** `--action-timeout` and `--settle-timeout` as given, for suggested commands. */
 const limitArgs = (input: {
@@ -30,11 +30,11 @@ const limitArgs = (input: {
 }) => [
 	...Option.match(input.actionTimeout, {
 		onNone: () => [],
-		onSome: (value) => ["--action-timeout", `${Duration.toMillis(value)}ms`],
+		onSome: (value) => ["--action-timeout", Duration.format(value)],
 	}),
 	...Option.match(input.settleTimeout, {
 		onNone: () => [],
-		onSome: (value) => ["--settle-timeout", `${Duration.toMillis(value)}ms`],
+		onSome: (value) => ["--settle-timeout", Duration.format(value)],
 	}),
 ];
 
@@ -59,19 +59,19 @@ export const migrateCommand = (
 	Command.make(
 		"migrate",
 		{
-			from: fromFlag,
-			to: toFlag,
-			route: routeFlag,
-			policy: policyFlag,
+			from: Flags.from,
+			to: Flags.to,
+			route: Flags.route,
+			policy: Flags.policy,
 			dryRun: Flag.Boolean("dry-run").pipe(
 				Flag.withDefault(false),
 				Flag.withDescription("Run prepare phases without applying any action"),
 			),
-			actionTimeout: durationFlag(
+			actionTimeout: Flags.duration(
 				"action-timeout",
 				"Interrupt a prepare, apply, or verification phase that runs longer, and start no new actions",
 			),
-			settleTimeout: durationFlag(
+			settleTimeout: Flags.duration(
 				"settle-timeout",
 				"How long to wait for an interrupted action to stop (default: 5s)",
 			),

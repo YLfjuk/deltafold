@@ -2,19 +2,25 @@ import { Effect } from "effect";
 import { Command } from "effect/cli";
 
 import * as Plan from "../../../foundation/plan.ts";
-import * as Encode from "../encode.ts";
+import * as Flags from "../arguments/flags.ts";
+import { resolve, selectionArgs } from "../arguments/selection.ts";
+import type { Definition } from "../definition.ts";
 import { invocation, schemaVersion } from "../failure.ts";
-import { Output, stringify } from "../output.ts";
-import * as Render from "../render.ts";
-import type { Definition } from "./definition.ts";
-import { explainFlag, fromFlag, policyFlag, routeFlag, toFlag } from "./flags.ts";
-import { examples, programOf, withOutput } from "./program.ts";
-import { resolve, selectionArgs } from "./selection.ts";
+import * as Encode from "../output/encode.ts";
+import * as Render from "../output/render.ts";
+import { Output, stringify } from "../output/service.ts";
+import { examples, programOf, withOutput } from "../program.ts";
 
 export const planCommand = (definition: Definition) =>
 	Command.make(
 		"plan",
-		{ from: fromFlag, to: toFlag, route: routeFlag, policy: policyFlag, explain: explainFlag },
+		{
+			from: Flags.from,
+			to: Flags.to,
+			route: Flags.route,
+			policy: Flags.policy,
+			explain: Flags.explain,
+		},
 		(input, commandPath?: ReadonlyArray<string>) =>
 			withOutput(programOf(definition, commandPath))(
 				Effect.gen(function* () {

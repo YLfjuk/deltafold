@@ -673,7 +673,7 @@ describe("migrate", () => {
 			]);
 
 			expect(result.code).toBe(2);
-			expect(result.stderr).toContain("Expected a duration such as 500ms, 30s, or 2m");
+			expect(result.stderr).toContain("Expected a duration such as 500ms, 30s, or 1m 30s");
 		}),
 	);
 
@@ -716,7 +716,7 @@ describe("migrate", () => {
 				"--to",
 				"3.0.0",
 				"--action-timeout",
-				"1s",
+				"1.5s",
 				"--settle-timeout",
 				"500ms",
 				"--json",
@@ -725,7 +725,12 @@ describe("migrate", () => {
 
 			expect(result.code).toBe(2);
 			expect(argv).toEqual(
-				expect.arrayContaining(["--action-timeout", "1000ms", "--settle-timeout", "500ms"]),
+				expect.arrayContaining([
+					"--action-timeout",
+					"1s 500ms",
+					"--settle-timeout",
+					"500ms",
+				]),
 			);
 		}),
 	);

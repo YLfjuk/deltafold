@@ -1,7 +1,7 @@
 import { Effect, Logger } from "effect";
 
-import { make as makeOutput, Output } from "../output.ts";
 import type { Definition } from "./definition.ts";
+import { make as makeOutput, Output } from "./output/service.ts";
 
 /**
  * Drops the subcommand from the command path that effect/cli passes a handler. When the

@@ -2,16 +2,16 @@ import { Effect, Result } from "effect";
 import { Command } from "effect/cli";
 
 import * as History from "../../planning/history.ts";
-import * as Encode from "../encode.ts";
+import * as Flags from "../arguments/flags.ts";
+import type { Definition } from "../definition.ts";
 import { fail, resolveProblem, schemaVersion } from "../failure.ts";
-import { Output, stringify } from "../output.ts";
-import * as Render from "../render.ts";
-import type { Definition } from "./definition.ts";
-import { fromFlag } from "./flags.ts";
-import { examples, programOf, withOutput } from "./program.ts";
+import * as Encode from "../output/encode.ts";
+import * as Render from "../output/render.ts";
+import { Output, stringify } from "../output/service.ts";
+import { examples, programOf, withOutput } from "../program.ts";
 
 export const destinationsCommand = (definition: Definition, kind: "upgrade" | "downgrade") =>
-	Command.make(`${kind}s`, { from: fromFlag }, (input, commandPath?: ReadonlyArray<string>) =>
+	Command.make(`${kind}s`, { from: Flags.from }, (input, commandPath?: ReadonlyArray<string>) =>
 		withOutput(programOf(definition, commandPath))(
 			Effect.gen(function* () {
 				const output = yield* Output;

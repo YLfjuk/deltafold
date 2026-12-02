@@ -1,9 +1,10 @@
 import { Cause } from "effect";
 
-import type { Any as AnyPlan } from "../../foundation/plan.ts";
-import type { Outcome, Report } from "../execution/executor.ts";
-import type * as Observer from "../execution/observer.ts";
-import type { Destination, Issue } from "../planning/history.ts";
+import type { Any as AnyPlan } from "../../../foundation/plan.ts";
+import type { Outcome, Report } from "../../execution/executor.ts";
+import type * as Observer from "../../execution/observer.ts";
+import type { Destination, Issue } from "../../planning/history.ts";
+import { failureMark } from "../failure.ts";
 import {
 	counts,
 	error as encodeError,
@@ -13,8 +14,7 @@ import {
 	unsettled,
 } from "./encode.ts";
 import type { OutcomeStatus } from "./encode.ts";
-import { failureMark } from "./failure.ts";
-import type { Style } from "./output.ts";
+import type { Style } from "./service.ts";
 
 export const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
 

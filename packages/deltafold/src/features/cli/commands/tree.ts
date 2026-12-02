@@ -1,7 +1,7 @@
 import { Command } from "effect/cli";
 
+import type { Definition } from "../definition.ts";
 import { changelogCommand } from "./changelog.ts";
-import type { Definition } from "./definition.ts";
 import { destinationsCommand } from "./destinations.ts";
 import { guideCommand } from "./guide.ts";
 import { migrateCommand } from "./migrate.ts";

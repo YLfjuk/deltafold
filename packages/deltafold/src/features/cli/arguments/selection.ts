@@ -2,8 +2,8 @@ import { Effect, Option, Result } from "effect";
 
 import * as History from "../../planning/history.ts";
 import type { RoutePolicy } from "../../planning/resolve.ts";
+import type { Definition } from "../definition.ts";
 import { fail, resolveProblem } from "../failure.ts";
-import type { Definition } from "./definition.ts";
 
 export type Selection = {
 	readonly from: string;

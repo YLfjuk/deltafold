@@ -4,7 +4,7 @@ import { CliConfig, CliError, CliOutput, Command, GlobalFlag } from "effect/cli"
 
 import type { CliFailure, Reason } from "./failure.ts";
 import { fail } from "./failure.ts";
-import { Json, make as makeOutput, NoColor, Output } from "./output.ts";
+import { Json, make as makeOutput, NoColor, Output } from "./output/service.ts";
 
 export { Json, NoColor };
 

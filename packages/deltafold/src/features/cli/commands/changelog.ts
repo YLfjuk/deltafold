@@ -2,12 +2,12 @@ import { Effect, Option } from "effect";
 import { Command, Flag } from "effect/cli";
 
 import type { Release } from "../../../foundation/version.ts";
-import * as Encode from "../encode.ts";
+import * as Flags from "../arguments/flags.ts";
+import type { Definition } from "../definition.ts";
 import { fail } from "../failure.ts";
-import type { Definition } from "./definition.ts";
-import { emitDocument, renderDocument } from "./document.ts";
-import { formatFlag, outputFlag } from "./flags.ts";
-import { examples, programOf, withOutput } from "./program.ts";
+import { emitDocument, renderDocument } from "../output/document.ts";
+import * as Encode from "../output/encode.ts";
+import { examples, programOf, withOutput } from "../program.ts";
 
 export const changelogCommand = (
 	definition: Definition,
@@ -21,8 +21,8 @@ export const changelogCommand = (
 				Flag.withDescription("Render only this release"),
 				Flag.optional,
 			),
-			format: formatFlag,
-			output: outputFlag,
+			format: Flags.format,
+			output: Flags.output,
 		},
 		(input, commandPath?: ReadonlyArray<string>) =>
 			withOutput(programOf(definition, commandPath))(

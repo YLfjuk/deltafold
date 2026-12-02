@@ -1,18 +1,14 @@
 import { Effect, FileSystem, Option, Result } from "effect";
 
 import type { Document } from "../../documents/document.ts";
+import { renderers } from "../../documents/renderers/formats.ts";
+import type { Format } from "../../documents/renderers/formats.ts";
+import type { Definition } from "../definition.ts";
 import { fail, schemaVersion } from "../failure.ts";
-import { Output, stringify } from "../output.ts";
-import type { Definition } from "./definition.ts";
+import { Output, stringify } from "./service.ts";
 
-export const renderDocument = (document: Document, format: "markdown" | "html") =>
-	format === "html"
-		? Effect.promise(() => import("../../documents/renderers/html.ts")).pipe(
-				Effect.map((module) => module.render(document)),
-			)
-		: Effect.promise(() => import("../../documents/renderers/markdown.ts")).pipe(
-				Effect.map((module) => module.render(document)),
-			);
+export const renderDocument = (document: Document, format: Format) =>
+	Effect.promise(renderers[format]).pipe(Effect.map((module) => module.render(document)));
 
 export type DocumentKind = "guide" | "history" | "release";
 
@@ -20,7 +16,7 @@ const printDocument = (
 	definition: Definition,
 	kind: DocumentKind,
 	content: string,
-	format: "markdown" | "html",
+	format: Format,
 ) =>
 	Effect.gen(function* () {
 		const output = yield* Output;
@@ -40,7 +36,7 @@ const writeDocument = (
 	definition: Definition,
 	kind: DocumentKind,
 	content: string,
-	format: "markdown" | "html",
+	format: Format,
 	path: string,
 ) =>
 	Effect.gen(function* () {
@@ -74,7 +70,7 @@ export const emitDocument = (
 	definition: Definition,
 	kind: DocumentKind,
 	content: string,
-	format: "markdown" | "html",
+	format: Format,
 	path: Option.Option<string>,
 ) =>
 	Option.isNone(path)

@@ -1,7 +1,7 @@
 import { Config, Context, Effect, LogLevel, Option, References, Stdio, Stream } from "effect";
 import { Flag, GlobalFlag } from "effect/cli";
 
-import * as PackageConfig from "../../configs/package.ts";
+import * as PackageConfig from "../../../configs/package.ts";
 
 /**
  * `Cli.run` installs it. Effect matches global flags by object identity, so a root that

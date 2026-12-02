@@ -1,10 +1,10 @@
 import { Cause } from "effect";
 
-import * as PackageConfig from "../../configs/package.ts";
-import type { Any as AnyChange } from "../../foundation/change.ts";
-import type { Any as AnyPlan, Explanation, Occurrence, Step } from "../../foundation/plan.ts";
-import type { OccurrenceReport, Outcome, Report } from "../execution/executor.ts";
-import type { Destination, Issue } from "../planning/history.ts";
+import * as PackageConfig from "../../../configs/package.ts";
+import type { Any as AnyChange } from "../../../foundation/change.ts";
+import type { Any as AnyPlan, Explanation, Occurrence, Step } from "../../../foundation/plan.ts";
+import type { OccurrenceReport, Outcome, Report } from "../../execution/executor.ts";
+import type { Destination, Issue } from "../../planning/history.ts";
 
 // JSON projections for `schemaVersion` 1. Absent values are `null`, never omitted. Action
 // payloads are not included: they are package-defined values without a runtime schema.

@@ -3,7 +3,7 @@ import { Data, Effect, Runtime } from "effect";
 import * as PackageConfig from "../../configs/package.ts";
 import type { ResolveError, RouteSummary } from "../planning/resolve-error.ts";
 import type { RoutePolicy } from "../planning/resolve.ts";
-import { Output, stringify } from "./output.ts";
+import { Output, stringify } from "./output/service.ts";
 
 /**
  * New reasons may be added. Existing ones keep their meaning and exit code.

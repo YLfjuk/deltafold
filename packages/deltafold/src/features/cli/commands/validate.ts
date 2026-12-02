@@ -2,12 +2,12 @@ import { Effect } from "effect";
 import { Command } from "effect/cli";
 
 import * as History from "../../planning/history.ts";
-import * as Encode from "../encode.ts";
+import type { Definition } from "../definition.ts";
 import { CliFailure, schemaVersion } from "../failure.ts";
-import { Output, stringify } from "../output.ts";
-import * as Render from "../render.ts";
-import type { Definition } from "./definition.ts";
-import { examples, programOf, withOutput } from "./program.ts";
+import * as Encode from "../output/encode.ts";
+import * as Render from "../output/render.ts";
+import { Output, stringify } from "../output/service.ts";
+import { examples, programOf, withOutput } from "../program.ts";
 
 export const validateCommand = (definition: Definition) =>
 	Command.make("validate", {}, (_input, commandPath?: ReadonlyArray<string>) =>

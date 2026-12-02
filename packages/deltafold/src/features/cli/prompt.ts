@@ -3,7 +3,7 @@ import { Effect, Result, Semaphore, Terminal } from "effect";
 import type { Occurrence } from "../../foundation/plan.ts";
 import * as Interaction from "../execution/interaction.ts";
 import type * as Observer from "../execution/observer.ts";
-import type { Output } from "./output.ts";
+import type { Output } from "./output/service.ts";
 
 /** The first action that was declined, failed, or timed out. */
 type Stop = {
