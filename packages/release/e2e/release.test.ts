@@ -177,7 +177,6 @@ describe("fixture workspace consumer", () => {
 				);
 			}).pipe(provide);
 		},
-		// The first test pays the cold start; parallel CI on Windows took 7.6s.
 		15_000,
 	);
 

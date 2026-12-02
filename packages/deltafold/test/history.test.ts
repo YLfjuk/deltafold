@@ -813,7 +813,6 @@ describe("search limits", () => {
 		});
 	};
 
-	// About 0.5s alone, but near 5s when every package tests in parallel.
 	it("explores at most 10 000 rewrite states", () => {
 		// 13 independent rewrites reach 2^13 = 8192 states; 14 reach 16 384.
 		expect(
@@ -824,7 +823,7 @@ describe("search limits", () => {
 		expect(
 			failure(History.resolve(independentRewrites(14), { from: "1.0.0", to: "2.0.0" })),
 		).toMatchObject({ _tag: "deltafold/RewriteLimitExceeded", limit: "states", value: 10_000 });
-	}, 15_000);
+	}, 10_000);
 
 	it("chains at most 256 rule applications", () => {
 		expect(
