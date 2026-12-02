@@ -1,0 +1,12 @@
+{
+	"name": "@acme/solution",
+	"type": "module",
+	"exports": {
+		".": {
+			"@deltafold/dev.src": "./src/index.ts"
+		},
+		"./extra": {
+			"@deltafold/dev.src": "./extra/index.ts"
+		}
+	}
+}

@@ -12,6 +12,7 @@ import * as TypeDoc from "../src/typedoc.ts";
 
 const fixture = fileURLToPath(new URL("__fixtures__/widgets", import.meta.url));
 const aliased = fileURLToPath(new URL("__fixtures__/aliased", import.meta.url));
+const solution = fileURLToPath(new URL("__fixtures__/solution", import.meta.url));
 
 const render = (dir: string) =>
 	Effect.gen(function* () {
@@ -127,6 +128,15 @@ describe("pages", () => {
 		for (const file of rendered.slice(1)) {
 			expect(file.contents).toContain("const greet: (name: string) => string;");
 		}
+	});
+
+	it("finds entry points in the projects a solution tsconfig references", async () => {
+		const rendered = new Map(
+			(await render(solution)).map((file) => [file.path, file.contents]),
+		);
+
+		expect(rendered.get("index.mdx")).toContain("const add: (a: number, b: number) => number;");
+		expect(rendered.get("extra.mdx")).toContain("const double: (n: number) => number;");
 	});
 
 	it("keeps @since versions, including @next on a re-exported namespace", () => {

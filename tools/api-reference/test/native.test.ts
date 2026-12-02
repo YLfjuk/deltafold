@@ -128,6 +128,33 @@ describe("generateWorkspace on a native file system", () => {
 		expect(result.outside).toStrictEqual(["sentinel.txt"]);
 	});
 
+	it("leaves a broken link under an unselected package alone", async () => {
+		const result = await inWorkspace((root) =>
+			Effect.gen(function* () {
+				const fs = yield* FileSystem.FileSystem;
+				const out = `${root}/out`;
+				const gone = `${root}/gone`;
+				yield* fs.makeDirectory(`${out}/single`, { recursive: true });
+				yield* fs.makeDirectory(gone);
+				symlinkSync(gone, `${out}/single/broken`, "junction");
+				yield* fs.remove(gone, { recursive: true });
+
+				return {
+					filtered: yield* generateWorkspace({ root, out, packages: ["widgets"] }),
+					kept: yield* fs.readDirectory(`${out}/single`),
+					unfiltered: yield* Effect.flip(generateWorkspace({ root, out })),
+				};
+			}),
+		);
+
+		expect(result.filtered.written).toContain("widgets/index.mdx");
+		expect(result.kept).toStrictEqual(["broken"]);
+		expect(result.unfiltered).toMatchObject({
+			_tag: "@deltafold/api-reference/OutputError",
+			reason: "cannot be resolved, so it may be a broken link",
+		});
+	});
+
 	it("renames a package directory spelled in another case", async () => {
 		const result = await inWorkspace((root) =>
 			Effect.gen(function* () {

@@ -1,3 +1,4 @@
+import type { PlatformError } from "effect";
 import { Array as Arr, Data, Effect, FileSystem, Order, Path } from "effect";
 
 import * as PackageConfig from "./configs/package.ts";
@@ -138,13 +139,11 @@ export const pages = (pkg: Package, options: RenderOptions = {}) =>
 		return rendered;
 	});
 
-const isUnder = (file: string, parents: ReadonlyArray<string>) =>
-	parents.some((parent) => file.startsWith(`${parent}/`));
-
 /**
- * Makes the entries of `dir` that it owns hold exactly the given pages. Files that already have the right contents
- * are left alone, so file watchers only see pages that changed. Stale files are removed
- * after the pages are written, except where they stand in the way of a page.
+ * Makes the entries of `dir` that it owns hold exactly the given pages. Files that already
+ * have the right contents are left alone, so file watchers only see pages that changed.
+ * Stale files are removed after the pages are written, except where they stand in the way
+ * of a page.
  */
 const sync = (
 	dir: string,
@@ -168,35 +167,55 @@ const sync = (
 				.pipe(Effect.orElseSucceed(() => undefined));
 			if (real !== undefined) targets.set(real, file);
 		}
-		// Parents sort before their contents.
-		const existing = Arr.sort(
-			(yield* fs.readDirectory(dir, { recursive: true })).map((file) =>
-				file.replaceAll("\\", "/"),
-			),
-			Order.String,
-		);
+		const pagePaths = new Set([...directories, ...pageFiles].map((file) => file.toLowerCase()));
 		const conflicts: Array<string> = [];
 		const stale: Array<string> = [];
-		for (const file of existing) {
-			if (isUnder(file, conflicts) || isUnder(file, stale)) continue;
-			const real = yield* fs.realPath(absoluteOf(file));
-			const target = targets.get(real);
-			if (target === undefined && !owns(file)) continue;
-			// A link could lead removal or writes outside `dir`.
-			if (real !== path.join(root, ...file.split("/"))) {
-				return yield* new OutputError({ path: absoluteOf(file), reason: "is a link" });
-			}
-			const { type } = yield* fs.stat(absoluteOf(file));
-			if (target === undefined) {
-				stale.push(file);
-			} else if (
+		type Kind = "skip" | "stale" | "conflict" | "keep" | "visit";
+		const classify = (
+			file: string,
+		): Effect.Effect<Kind, OutputError | PlatformError.PlatformError> =>
+			Effect.gen(function* () {
+				const real = yield* fs
+					.realPath(absoluteOf(file))
+					.pipe(Effect.orElseSucceed(() => undefined));
+				if (real === undefined) {
+					if (!owns(file) && !pagePaths.has(file.toLowerCase())) return "skip";
+
+					return yield* new OutputError({
+						path: absoluteOf(file),
+						reason: "cannot be resolved, so it may be a broken link",
+					});
+				}
+				const target = targets.get(real);
+				if (target === undefined && !owns(file)) return "skip";
+				// A link could lead removal or writes outside `dir`.
+				if (real !== path.join(root, ...file.split("/"))) {
+					return yield* new OutputError({ path: absoluteOf(file), reason: "is a link" });
+				}
+				const { type } = yield* fs.stat(absoluteOf(file));
+				if (target === undefined) return "stale";
 				// Replace an entry spelled in another case, so the output keeps page names.
-				target !== file ||
-				type !== (pageFiles.has(file) ? "File" : "Directory")
-			) {
-				conflicts.push(file);
-			}
-		}
+				if (target !== file || type !== (pageFiles.has(file) ? "File" : "Directory")) {
+					return "conflict";
+				}
+
+				return type === "Directory" ? "visit" : "keep";
+			});
+		// Walks only into directories that pages need, so other packages' directories stay unlisted.
+		const visit = (
+			parent: string,
+		): Effect.Effect<void, OutputError | PlatformError.PlatformError> =>
+			Effect.gen(function* () {
+				const names = yield* fs.readDirectory(parent === "" ? dir : absoluteOf(parent));
+				for (const name of Arr.sort(names, Order.String)) {
+					const file = parent === "" ? name : `${parent}/${name}`;
+					const kind = yield* classify(file);
+					if (kind === "stale") stale.push(file);
+					else if (kind === "conflict") conflicts.push(file);
+					else if (kind === "visit") yield* visit(file);
+				}
+			});
+		yield* visit("");
 
 		for (const file of conflicts) yield* fs.remove(absoluteOf(file), { recursive: true });
 		const written: Array<string> = [];

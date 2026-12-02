@@ -230,10 +230,25 @@ const flatten = (diagnostic: ts.Diagnostic) =>
 	ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n");
 
 /**
- * The package's program, as its tsconfig describes it, set up to emit declarations. TypeDoc
- * converts it and the declaration index emits from it, so the sources are checked once.
+ * A program for one tsconfig, set up to emit declarations. TypeDoc converts it and the
+ * declaration index emits from it, so the sources are checked once.
  */
-const programOf = (pkg: Package, tsconfig: string) => {
+const programOf = (config: ts.ParsedCommandLine) =>
+	ts.createProgram({
+		rootNames: config.fileNames,
+		projectReferences: config.projectReferences,
+		options: {
+			...config.options,
+			noEmit: false,
+			declaration: true,
+			emitDeclarationOnly: true,
+			declarationMap: false,
+			removeComments: false,
+			newLine: ts.NewLineKind.LineFeed,
+		},
+	});
+
+const configOf = (pkg: Package, tsconfig: string) => {
 	const errors: Array<string> = [];
 	const config = ts.getParsedCommandLineOfConfigFile(
 		tsconfig,
@@ -248,19 +263,52 @@ const programOf = (pkg: Package, tsconfig: string) => {
 		throw new ConversionError({ package: pkg.name, messages: errors });
 	}
 
-	return ts.createProgram({
-		rootNames: config.fileNames,
-		projectReferences: config.projectReferences,
-		options: {
-			...config.options,
-			noEmit: false,
-			declaration: true,
-			emitDeclarationOnly: true,
-			declarationMap: false,
-			removeComments: false,
-			newLine: ts.NewLineKind.LineFeed,
-		},
+	return config;
+};
+
+/**
+ * Finds each entry point's source in the package's tsconfig, or in a project it references,
+ * such as from a solution tsconfig. A project's program is made only when an entry point
+ * is not in the programs made before it.
+ */
+const sourcesOf = (pkg: Package, root: string, tsconfig: string) => {
+	const pending = [tsconfig];
+	const seen = new Set<string>();
+	const programs: Array<ts.Program> = [];
+	const nextProgram = () => {
+		for (let path = pending.shift(); path !== undefined; path = pending.shift()) {
+			if (seen.has(path)) continue;
+			seen.add(path);
+			const config = configOf(pkg, path);
+			for (const reference of config.projectReferences ?? []) {
+				pending.push(ts.resolveProjectReferencePath(reference));
+			}
+			const program = programOf(config);
+			programs.push(program);
+
+			return program;
+		}
+
+		return undefined;
+	};
+	const sources = pkg.entries.map((entry) => {
+		const path = ts.sys.resolvePath(`${root}/${entry.source}`);
+		for (let i = 0; ; i++) {
+			const program = programs[i] ?? nextProgram();
+			if (program === undefined) {
+				throw new ConversionError({
+					package: pkg.name,
+					messages: [
+						`${entry.source} is not in the package's tsconfig or its references`,
+					],
+				});
+			}
+			const sourceFile = program.getSourceFile(path);
+			if (sourceFile !== undefined) return { program, sourceFile };
+		}
 	});
+
+	return { sources, programs };
 };
 
 const convert = (pkg: Package) =>
@@ -288,20 +336,12 @@ const convert = (pkg: Package) =>
 			);
 			app.logger = logger;
 
-			const program = programOf(pkg, tsconfig);
+			const located = sourcesOf(pkg, root, tsconfig);
+			const sources = located.sources.map((source) => source.sourceFile);
 			// Entry points that share a source file share its module.
-			const sources = pkg.entries.map((entry) => {
-				const source = program.getSourceFile(ts.sys.resolvePath(`${root}/${entry.source}`));
-				if (source === undefined) {
-					throw new ConversionError({
-						package: pkg.name,
-						messages: [`${entry.source} is not in the package's tsconfig`],
-					});
-				}
-
-				return source;
-			});
-			const unique = [...new Set(sources)];
+			const unique = [
+				...new Map(located.sources.map((source) => [source.sourceFile, source])),
+			];
 
 			const declarations = new Map<Reflection, ts.Declaration>();
 			const modules = new Map<ts.SourceFile, ContainerReflection>();
@@ -335,7 +375,7 @@ const convert = (pkg: Package) =>
 			});
 
 			const project: ProjectReflection = app.converter.convert(
-				unique.map((sourceFile) => ({
+				unique.map(([sourceFile, { program }]) => ({
 					displayName: sourceFile.fileName,
 					program,
 					sourceFile,
@@ -345,11 +385,20 @@ const convert = (pkg: Package) =>
 				throw new ConversionError({ package: pkg.name, messages: logger.errors });
 			}
 
-			const index = declarationIndex(
-				program,
-				new Set(
-					[...declarations.values()].map((declaration) => declaration.getSourceFile()),
-				),
+			const declared = new Set(
+				[...declarations.values()].map((declaration) => declaration.getSourceFile()),
+			);
+			const index = new Map(
+				located.programs.flatMap((program) => [
+					...declarationIndex(
+						program,
+						new Set(
+							[...declared].filter(
+								(source) => program.getSourceFile(source.fileName) === source,
+							),
+						),
+					),
+				]),
 			);
 			const result: Conversion = {
 				modules: pkg.entries.map((entry, i) => {

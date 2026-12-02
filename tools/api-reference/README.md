@@ -4,7 +4,8 @@ Generates API reference pages in MDX for the workspace packages, ready for a Fum
 content directory.
 
 Each package's entry points come from `package.json#exports`. The tool reads the source
-behind the `@deltafold/dev.src` condition and skips `./package.json`. Packages and
+behind the `@deltafold/dev.src` condition and skips `./package.json`. That source must
+be in the package's `tsconfig.json` or in a project it references. Packages and
 subpaths added later are picked up without configuration.
 
 TypeDoc reads the exports and doc comments. TypeScript 6 emits the declarations shown in
