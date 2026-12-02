@@ -1,0 +1,199 @@
+import { relative } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
+import * as NodePath from "@effect/platform-node-shared/NodePath";
+import { compile } from "@mdx-js/mdx";
+import { Effect, Layer } from "effect";
+import { beforeAll, describe, expect, it } from "vite-plus/test";
+
+import { pages, read } from "../src/index.ts";
+import * as TypeDoc from "../src/typedoc.ts";
+
+const fixture = fileURLToPath(new URL("__fixtures__/widgets", import.meta.url));
+const aliased = fileURLToPath(new URL("__fixtures__/aliased", import.meta.url));
+const solution = fileURLToPath(new URL("__fixtures__/solution", import.meta.url));
+
+const render = (dir: string) =>
+	Effect.gen(function* () {
+		return yield* pages(yield* read(dir));
+	}).pipe(
+		// Each fixture is rendered once.
+		// oxlint-disable-next-line effecttsgo/strict-effect-provide
+		Effect.provide(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer, TypeDoc.layer)),
+		Effect.runPromise,
+	);
+
+let files: ReadonlyMap<string, string> = new Map();
+
+beforeAll(async () => {
+	// A relative directory resolves against the working directory.
+	const rendered = await render(relative(process.cwd(), fixture));
+	files = new Map(rendered.map((page) => [page.path, page.contents]));
+});
+
+const count = (text: string, part: string) => text.split(part).length - 1;
+
+const page = (path: string) => {
+	const contents = files.get(path);
+	if (contents === undefined) throw new Error(`No page at ${path}`);
+
+	return contents;
+};
+
+const mdxPages = () => [...files].filter(([path]) => path.endsWith(".mdx"));
+
+const frontmatterOf = (contents: string) => {
+	const match = /^---\n((?:.*\n)*?)---\n/.exec(contents);
+	if (match === null) throw new Error("No frontmatter");
+	const fields = Object.fromEntries(
+		(match[1] ?? "")
+			.trimEnd()
+			.split("\n")
+			.map((line) => {
+				const field = /^(\w+): (".*")$/.exec(line);
+				if (field === null) throw new Error(`Unexpected frontmatter line: ${line}`);
+
+				return [field[1], JSON.parse(field[2] ?? "")];
+			}),
+	);
+
+	return { fields, body: contents.slice(match[0].length) };
+};
+
+describe("pages", () => {
+	it("writes one page per entry point, titled by its import specifier", () => {
+		expect(
+			Object.fromEntries(
+				mdxPages().map(([path, contents]) => [path, frontmatterOf(contents).fields]),
+			),
+		).toStrictEqual({
+			"index.mdx": {
+				title: "@acme/widgets",
+				description: "Widgets for testing the API reference.",
+			},
+			"changelog.mdx": {
+				title: "@acme/widgets/changelog",
+				description: "API reference for @acme/widgets/changelog.",
+			},
+		});
+		expect(page("index.mdx")).toContain(
+			'import { Gadget, Shapes, Widget, WidgetError } from "@acme/widgets";',
+		);
+	});
+
+	it("names exports by public namespace, not by source file", () => {
+		expect(
+			mdxPages().flatMap(([, contents]) => contents.match(/^#+ .*$/gm) ?? []),
+		).toStrictEqual([
+			"## Gadget",
+			"### Gadget.spin",
+			"## Shapes",
+			"### Shapes.Circle",
+			"## Widget",
+			"### Widget.Widget",
+			"### Widget.make",
+			"## WidgetError",
+			"## format",
+		]);
+	});
+
+	it("shows the declaration that consumers see", () => {
+		expect(page("index.mdx")).toContain(
+			"const make: <A = never>(id: string, options: {\n    readonly value: A;\n}) => Widget<A>;",
+		);
+		expect(page("index.mdx")).toContain('readonly _tag: "@acme/widgets/WidgetError";');
+		expect(page("index.mdx")).toContain("class WidgetError extends WidgetError_base {");
+	});
+
+	it("shows a type and a value that share a name once each", () => {
+		expect(count(page("index.mdx"), "type Widget<A = never> = {")).toBe(1);
+		expect(count(page("index.mdx"), "const Widget: {")).toBe(1);
+	});
+
+	it("shows declarations inside a TypeScript namespace", () => {
+		expect(page("index.mdx")).toContain(
+			"### Shapes.Circle\n\n```ts\ntype Circle = {\n    readonly radius: number;\n};\n```",
+		);
+	});
+
+	it("writes a page for each export of a shared source file", async () => {
+		const rendered = await render(aliased);
+
+		expect(rendered.map((file) => file.path)).toStrictEqual([
+			"meta.json",
+			"index.mdx",
+			"also.mdx",
+		]);
+		for (const file of rendered.slice(1)) {
+			expect(file.contents).toContain("const greet: (name: string) => string;");
+		}
+	});
+
+	it("finds entry points in the projects a solution tsconfig references", async () => {
+		const rendered = new Map(
+			(await render(solution)).map((file) => [file.path, file.contents]),
+		);
+
+		expect(rendered.get("index.mdx")).toContain("const add: (a: number, b: number) => number;");
+		expect(rendered.get("extra.mdx")).toContain("const double: (n: number) => number;");
+	});
+
+	it("keeps @since versions, including @next on a re-exported namespace", () => {
+		expect(page("index.mdx")).toContain(
+			"## Gadget\n\nGadgets, re-exported through this file.\n\n**Since** `@next`",
+		);
+		expect(page("index.mdx")).toContain(
+			"Raised when a widget is missing.\n\n**Since** `1.1.0`",
+		);
+		expect(
+			mdxPages().flatMap(([path, contents]) =>
+				/\*\*Next\*\*|\*\*Since\*\* ``/.test(contents) ? path : [],
+			),
+		).toStrictEqual([]);
+	});
+
+	it("renders @example blocks as code without checking them", () => {
+		expect(page("index.mdx")).toContain(
+			'**Example**\n\n```ts\nconst widget = Widget.make("a", { value: 1 });\n```',
+		);
+	});
+
+	it("escapes prose and keeps inline code", () => {
+		expect(page("changelog.mdx")).toContain(
+			String.raw`Formats a ` +
+				"`Record<string, number>`" +
+				String.raw` as text, such as \{a: 1\} or \<b\>.`,
+		);
+	});
+
+	it("writes MDX that compiles", async () => {
+		const failures: Array<string> = [];
+		for (const [path, contents] of mdxPages()) {
+			await compile(frontmatterOf(contents).body).catch((error: unknown) =>
+				failures.push(`${path}: ${String(error)}`),
+			);
+		}
+
+		expect(failures).toStrictEqual([]);
+	});
+
+	it("writes LF line endings and no machine-local paths", () => {
+		const local = [fixture, fixture.replaceAll("\\", "/")].map((path) => path.toLowerCase());
+		const absolute = /\b[A-Za-z]:[\\/]|file:\/\/|\/(?:Users|home)\/|node_modules|import\("/;
+		const failures = [...files].flatMap(([path, contents]) =>
+			[
+				contents.includes("\r") ? "CR" : [],
+				contents.endsWith("\n") ? [] : "no final LF",
+				absolute.test(contents) ? "absolute path" : [],
+				local.some((prefix) => contents.toLowerCase().includes(prefix))
+					? "fixture path"
+					: [],
+			]
+				.flat()
+				.map((problem) => `${path}: ${problem}`),
+		);
+
+		expect(failures).toStrictEqual([]);
+	});
+});

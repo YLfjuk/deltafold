@@ -1,0 +1,31 @@
+{
+	"name": "@deltafold/api-reference",
+	"version": "0.0.0",
+	"private": true,
+	"description": "Generate API reference MDX pages from the public entry points of workspace packages.",
+	"license": "MIT",
+	"bin": {
+		"api-reference": "./src/bin.ts"
+	},
+	"type": "module",
+	"exports": {
+		".": "./src/index.ts",
+		"./package.json": "./package.json"
+	},
+	"scripts": {
+		"generate": "node src/bin.ts",
+		"typecheck": "tsc --noEmit",
+		"test": "vp test run"
+	},
+	"dependencies": {
+		"@effect/platform-node-shared": "catalog:",
+		"effect": "catalog:",
+		"typedoc": "catalog:",
+		"typescript": "6.0.3"
+	},
+	"devDependencies": {
+		"@mdx-js/mdx": "catalog:",
+		"@types/node": "22.18.0",
+		"vite-plus": "catalog:"
+	}
+}

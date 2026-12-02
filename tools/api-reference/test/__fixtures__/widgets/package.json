@@ -1,0 +1,16 @@
+{
+	"name": "@acme/widgets",
+	"description": "Widgets for testing the API reference.",
+	"type": "module",
+	"exports": {
+		".": {
+			"@deltafold/dev.src": "./src/index.ts",
+			"default": "./dist/index.js"
+		},
+		"./changelog": {
+			"@deltafold/dev.src": "./src/changelog.ts",
+			"default": "./dist/changelog.js"
+		},
+		"./package.json": "./package.json"
+	}
+}
