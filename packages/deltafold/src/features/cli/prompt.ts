@@ -89,8 +89,8 @@ const ask = (output: Output["Service"], cancel: () => void, stops: Stops, occurr
 /**
  * Asks one prompt at a time and holds progress lines while a prompt is open. At the end of
  * input, `cancel` runs before the prompt stops, so the executor records the confirmation as
- * interrupted, never as declined. `observe` learns from the run's events when it starts
- * stopping.
+ * interrupted, never as declined. `observe` reads the run's events to learn when the run
+ * starts stopping.
  */
 export const make = (output: Output["Service"], cancel: () => void) =>
 	Effect.gen(function* () {

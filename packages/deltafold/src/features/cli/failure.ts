@@ -6,8 +6,7 @@ import type { RoutePolicy } from "../planning/resolve.ts";
 import { Output, stringify } from "./output.ts";
 
 /**
- * Stable machine-readable failure reasons. New reasons may be added; existing ones keep
- * their meaning and exit code.
+ * New reasons may be added. Existing ones keep their meaning and exit code.
  *
  * @since @next
  */
@@ -50,8 +49,8 @@ export const policies: ReadonlyArray<RoutePolicy> = [
 ];
 
 /**
- * Already reported on stderr or in a result document. It carries the exit code and is not
- * logged again.
+ * Raised once the failure is reported on stderr or in a result document. It carries the
+ * exit code.
  *
  * @since @next
  */

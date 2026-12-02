@@ -24,8 +24,8 @@ const reasonByTag: Record<CliError.CliError["_tag"], Reason> = {
 	ShowHelp: "invalid_arguments",
 };
 
-// Help and version go to stdout. Usage errors are reported by `run` on stderr instead of
-// printing the full help, so stdout only ever holds a requested result.
+// `run` reports usage errors on stderr without the full help, so stdout holds only help,
+// the version, or a requested result.
 const presenter: CliOutput.Presenter = {
 	present: (event) =>
 		event._tag === "InvalidInvocation"
@@ -33,13 +33,13 @@ const presenter: CliOutput.Presenter = {
 			: CliOutput.defaultPresenter.present(event),
 };
 
-// No wizard: the only prompts are manual-handler confirmations.
+// Leaves out the wizard, so the only prompts are manual-handler confirmations.
 const config = CliConfig.make({
 	builtIns: [GlobalFlag.Help, GlobalFlag.Version, GlobalFlag.Completions, GlobalFlag.LogLevel],
 });
 
-// Parsing stopped before `--json` and `--no-color` had values, so usage errors are always
-// text, with color from the environment and the terminal.
+// Parsing stopped before `--json` and `--no-color` got values, so a usage error is text,
+// colored as the environment and terminal allow.
 const usageFailure = (error: CliError.ShowHelp) => {
 	const [first] = error.errors;
 	const message = first?.message.split("\n")[0] ?? "Invalid arguments";
@@ -67,15 +67,13 @@ const usageFailure = (error: CliError.ShowHelp) => {
 };
 
 /**
- * Reads `argv` from the `Stdio` service unless it is passed. The shared `Json` and
- * `NoColor` settings are installed here, at the root, and apply once the arguments parse.
- * A usage error is always reported as text on stderr, instead of the full help, with exit
- * code 2. The interactive wizard is off.
+ * Installs `Json` and `NoColor` at the root and reads `argv` from `Stdio` unless
+ * `options.argv` is given. A usage error prints as text on stderr, without the full help,
+ * and exits 2, even with `--json`. There is no interactive wizard.
  *
- * Provide the platform services and the handlers' and observers' services, and run it with
- * the platform's main runner, which maps failures to exit codes: 0 on success, 1 for
- * operational failures, 2 for usage errors and choices the caller must make, and 130 when
- * interrupted.
+ * Provide the platform services and the services that handlers and observers need. The
+ * platform's main runner sets the exit code: 0 on success, 1 for an operational failure, 2
+ * for a usage error or a choice the caller must make, and 130 on interrupt.
  *
  * @since @next
  */
@@ -92,8 +90,8 @@ export const run = <Name extends string, Input, ContextInput, E, R>(
 > =>
 	Effect.gen(function* () {
 		const args = options.argv ?? (yield* (yield* Stdio.Stdio).args);
-		// A root that already installs them keeps one copy: Effect dedupes global flags by
-		// object identity.
+		// Effect dedupes global flags by object identity, so a root that already installs
+		// these keeps one copy.
 		const root = Command.withGlobalFlags(command, [Json, NoColor]);
 
 		return yield* Command.runWith(root, { version: options.version })(args).pipe(

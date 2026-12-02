@@ -17,6 +17,7 @@ The planner never reads or writes your consumers' files.
 - [Observe execution](#observe-execution)
 - [Simplify routes with rules and shortcuts](#simplify-routes-with-rules-and-shortcuts)
 - [Render changelogs and guides](#render-changelogs-and-guides)
+- [Ship a migrator command](#ship-a-migrator-command)
 - [License](#license)
 
 ## Install
@@ -384,11 +385,8 @@ Cli.run(command, { version: "2.0.0" }).pipe(
 ```
 
 `Command.make` returns an ordinary `effect/cli` command, named after the package
-unless you pass `name`. `Cli.run` runs it as the
-program: it reports usage errors and sets exit statuses. It has no interactive
-wizard; the only prompts are the manual-handler confirmations described below,
-and there are none with `--json`, in CI, without a terminal, or in a dry run. The
-command has these subcommands:
+unless you pass `name`. `Cli.run` runs it as the program, reports usage errors,
+and sets the exit status. The command has these subcommands:
 
 | Command     | What it does                                                                                 |
 | ----------- | -------------------------------------------------------------------------------------------- |
@@ -399,41 +397,44 @@ command has these subcommands:
 | `guide`     | Renders the upgrade or downgrade guide as Markdown or HTML (`--format`, `--output`).         |
 | `changelog` | Renders the release history, or one `--release`. Needs `releases` metadata.                  |
 
-When several routes connect two versions, the command fails and lists them;
-pass `--route` with one of the listed identifiers, or `--policy`. A missing or
-unknown version never falls back to another one.
+When several routes connect two versions, the command fails and lists them.
+Pass `--route` with one of the listed identifiers, or pass `--policy`. A missing
+or unknown version never falls back to another one.
 
-Help, `validate`, `plan`, `upgrades`, `downgrades`, `guide`, and `changelog`
-never load handlers or run prepare phases. Pass `handlers` as a function that
-imports the handler module, so that only `migrate` loads it. Importing the
-module that declares your package still runs that module's top-level code.
+Only `migrate` loads handlers or runs prepare phases. Pass `handlers` as a
+function that imports the handler module, so that the other commands and help
+never load it. Importing the module that declares your package still runs that
+module's top-level code.
 
-Results go to stdout; progress, diagnostics, and errors go to stderr.
-`--log-level` filters diagnostics only, never results or failures. Effect logs
-from your handlers go to stderr; Promise handlers that write to stdout
-themselves would mix with results. With `--json`, stdout holds one JSON document
-with `schemaVersion: 1`, and a failure that happens before there is a result
-prints one JSON error document on stderr instead, with a stable `reason`,
-structured `data`, and suggested follow-up commands as `argv`. `--json` and
-`--no-color` apply once the arguments parse: a usage error, such as an unknown flag or
-a missing `--from`, is always reported as text on stderr with exit status 2. `migrate`
-prints its execution report on stdout even when the run fails or is cancelled. A failure before the run starts, such as a handler module that
-fails to load, has no report and goes to stderr.
-Action payloads are not included in JSON output. A change's `metadata` keeps
-every key: plain JSON values stay as they are, `undefined` becomes `null`, and
-other values are named by type, such as `"[Date]"`, `"[Map]"`, or `"[Circular]"`.
-Outcome statuses and phases use the executor's names, for example
-`preparation-failed` and the `prepare`, `apply`, `confirmation`, and
-`verification` phases.
+Results go to stdout. Progress, diagnostics, and errors go to stderr, and
+`--log-level` filters only diagnostics. Effect logs from your handlers go to
+stderr, but a Promise handler that writes to stdout mixes its text with the
+results.
 
-Pass `observers` beside `handlers`, as an array or a function that loads one;
-like handlers, they are loaded only when `migrate` runs. `migrate` passes them
-to the executor, in order, and then adds its own observer that prints each step
-and action outcome on stderr. With `--json` it adds none. An observer failure never changes the outcome: it is
-printed as a warning, and the JSON report lists it under `observation`.
+With `--json`, stdout holds one JSON document with `schemaVersion: 1`. A failure
+before there is a result prints one JSON error document on stderr instead, with
+a stable `reason`, structured `data`, and suggested follow-up commands as
+`argv`. A usage error, such as an unknown flag or a missing `--from`, comes
+before `--json` takes effect, so it is always text on stderr with exit status 2.
+`migrate` prints its execution report on stdout even when the run fails or is
+cancelled. A failure before the run starts, such as a handler module that fails
+to load, has no report and goes to stderr.
+
+JSON output leaves out action payloads. A change's `metadata` keeps every key:
+plain JSON values stay as they are, `undefined` becomes `null`, and other values
+are named by type, such as `"[Date]"`, `"[Map]"`, or `"[Circular]"`. Outcome
+statuses and phases use the executor's names, such as `preparation-failed` and
+the `prepare`, `apply`, `confirmation`, and `verification` phases.
+
+Pass `observers` beside `handlers`, as an array or a function that loads one.
+Only `migrate` loads them. It passes them to the executor in order, then adds
+its own observer, which prints each step and action outcome on stderr; `--json`
+leaves that one out. An observer failure never changes the outcome. The command
+prints it as a warning, and the JSON report lists it under `observation`.
 
 Actions with a manual handler (`Handler.manual`) need a person to confirm the
-work. `migrate` asks on the terminal, showing each action's instruction:
+work. These confirmations are the command's only prompts. `migrate` asks on the
+terminal, one action at a time, and shows each action's instruction:
 
 ```text
 Manual step 1.0.0-to-2.0.0/update-dns
@@ -441,13 +442,13 @@ Manual step 1.0.0-to-2.0.0/update-dns
 Did you complete it? (y/n) y
 ```
 
-It asks only when stdin and stderr are terminals, `--json` is not set, and `CI`
-is not set, one prompt at a time. Otherwise a run with manual actions does not
-start: the command exits 2 with `interaction_required` and lists them. Answering
-`n` declines the work and stops the run. A prompt that was already waiting in
-another branch is still asked, and first says that the run is stopping. Ctrl+C or the end of input cancels the
-run instead. `--dry-run` never asks, and reports which actions would need a
-person.
+It asks only when stdin and stderr are terminals and neither `--json` nor `CI`
+is set. Otherwise a run with manual actions does not start. The command exits 2
+with `interaction_required` and lists the actions. Answering `n` declines the
+work and stops the run, though a prompt already waiting in another branch is
+still asked, and first says that the run is stopping. Ctrl+C or the end of
+input cancels the run. `--dry-run` never asks, and reports which actions would
+need a person.
 
 | Exit status | Meaning                                                                               |
 | ----------- | ------------------------------------------------------------------------------------- |
@@ -457,15 +458,17 @@ person.
 | 130         | Interrupted. The report shows which actions completed and which may still be running. |
 
 To ship one tool that migrates several related packages, build one command per
-package and mount them as subcommands of your own `effect/cli` command, then run
+package, mount them as subcommands of your own `effect/cli` command, and run
 that with `Cli.run`. Import `effect/cli` under another name, such as `EffectCli`,
-so that its `Command` does not hide deltafold's. `--json` and `--no-color` are
-shared settings that the root installs once: `Cli.run` does it for you. A root
-that you run with `effect/cli` itself installs the same objects with
-`EffectCli.Command.withGlobalFlags([Cli.Json, Cli.NoColor])`; Effect recognizes
-global flags by object identity, so never define flags with those names yourself. deltafold does not order
-migrations across packages; your command decides that order. `effect/cli` is
-marked unstable in Effect 4, so the command type can change with Effect releases.
+so that its `Command` does not hide deltafold's. Your command decides the order
+in which packages migrate; deltafold does not order migrations across packages.
+
+`Cli.run` installs the shared `--json` and `--no-color` flags at the root. A root
+that you run with `effect/cli` itself installs them with
+`EffectCli.Command.withGlobalFlags([Cli.Json, Cli.NoColor])`. Effect matches
+global flags by object identity, so never define flags with those names
+yourself. `effect/cli` is marked unstable in Effect 4, so the command type can
+change with Effect releases.
 
 ```ts
 import * as EffectCli from "effect/cli";

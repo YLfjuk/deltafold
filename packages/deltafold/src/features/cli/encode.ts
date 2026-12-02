@@ -292,7 +292,7 @@ export const unsettled = (value: Report) =>
 		entry.outcome._tag === "Interrupted" && !entry.outcome.settled ? entry.occurrence.id : [],
 	);
 
-/** Observer failures are reduced to plain fields. */
+/** Reduces observer failures to plain fields. */
 export const report = (value: Report, resolved: AnyPlan) => {
 	const steps = stepIds(resolved);
 

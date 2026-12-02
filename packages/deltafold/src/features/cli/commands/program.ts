@@ -4,8 +4,8 @@ import { make as makeOutput, Output } from "../output.ts";
 import type { Definition } from "./definition.ts";
 
 /**
- * effect/cli passes a handler its command path, which ends with the subcommand. Without
- * one, the migrator's own name.
+ * Drops the subcommand from the command path that effect/cli passes a handler. When the
+ * path has no subcommand, falls back to the migrator's own name.
  */
 export const programOf = (definition: Definition, commandPath: ReadonlyArray<string> | undefined) =>
 	commandPath === undefined || commandPath.length < 2

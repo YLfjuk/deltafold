@@ -14,8 +14,8 @@ import type { Reason } from "./failure.ts";
 export { CliFailure, schemaVersion, type Reason };
 
 /**
- * A loader function is called only when `migrate` runs, so help and the inspection
- * commands never import handler modules.
+ * Only `migrate` calls a loader, so help and the inspection commands never import handler
+ * modules.
  *
  * @since @next
  */
@@ -24,7 +24,7 @@ export type Handlers<H> =
 	| (() => ReadonlyArray<H> | PromiseLike<ReadonlyArray<H>>);
 
 /**
- * A loader function is called only when `migrate` runs.
+ * Only `migrate` calls a loader.
  *
  * @since @next
  */
@@ -46,7 +46,7 @@ export type Options<
 	readonly name?: string;
 	/** Defaults to "Plan and run migrations between versions of <package>". */
 	readonly description?: string;
-	/** Enables the `migrate` command. Coverage is checked at run time, before any action. */
+	/** Enables the `migrate` command, which checks coverage before it runs any action. */
 	readonly handlers?: Handlers<H>;
 	/** Run before the CLI's progress observer. Their services join the command's requirements. */
 	readonly observers?: Observers<O>;
@@ -65,17 +65,14 @@ const loader = <T>(
 		: async () => (typeof value === "function" ? await value() : value);
 
 /**
- * The command has `validate`, `plan`, `upgrades`, `downgrades`, and `guide`, plus
- * `migrate` when handlers are supplied and `changelog` when release metadata is supplied.
- * Building it and showing help never load handlers, run prepare phases, or touch consumer
- * files.
+ * Has `validate`, `plan`, `upgrades`, `downgrades`, and `guide`, plus `migrate` with
+ * `handlers` and `changelog` with `releases`. Building the command and showing help never
+ * load handlers, run prepare phases, or touch consumer files.
  *
- * Its requirements include the handlers' and observers' services and the shared `--json`
- * and `--no-color` settings. `Cli.run` installs those settings; another root installs
- * `Cli.Json` and `Cli.NoColor` with `Command.withGlobalFlags`. `migrate` runs
- * `observers` in order before its own progress observer, which `--json` leaves out.
- * `effect/cli` is unstable in Effect 4, so the command type can change with Effect
- * releases.
+ * Besides the handlers' and observers' services, the command requires the shared `--json`
+ * and `--no-color` settings. `Cli.run` installs them; another root installs `Cli.Json` and
+ * `Cli.NoColor` with `Command.withGlobalFlags`. `effect/cli` is unstable in Effect 4, so
+ * the command type can change with Effect releases.
  *
  * @example
  * ```ts

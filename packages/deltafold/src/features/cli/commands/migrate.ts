@@ -130,26 +130,26 @@ export const migrateCommand = (
 							: `Running ${actions} from ${plan.from.id} to ${plan.to.id}`,
 					);
 
-					// Runs at the Promise boundary so that cancellation still produces the partial
-					// report: interrupting this fiber aborts the signal and waits for the report.
-					// The handlers' services are whatever the caller provided; `Command.make`'s return
-					// type carries them, not the erased handler array here.
+					// Runs at the Promise boundary so that a cancelled run still produces its partial
+					// report. Interrupting this fiber aborts the signal and waits for the report.
+					// `Command.make`'s return type carries the handlers' services, which the erased
+					// handler array here cannot.
 					// oxlint-disable-next-line typescript/no-unsafe-type-assertion
 					const services = (yield* Effect.context()) as Context.Context<any>;
 					const controller = new AbortController();
-					// Without an interaction, the executor refuses to start a run that has manual
-					// handlers. A dry run never asks.
 					let cancelledAtPrompt = false;
 					const terminal = yield* Prompt.make(output, () => {
 						cancelledAtPrompt = true;
 						controller.abort();
 					});
+					// Without an interaction, the executor refuses to start a run that has manual
+					// handlers. A dry run never asks.
 					const interaction =
 						output.interactive && !input.dryRun
 							? { interaction: terminal.interaction }
 							: {};
-					// Runs after the supplied observers, waits while a prompt is open, and is left out
-					// with --json.
+					// Runs after the supplied observers and waits while a prompt is open. `--json`
+					// leaves it out.
 					const progress = Observer.effect((event) => {
 						const lines = Render.progress(event, output.err);
 
@@ -313,8 +313,8 @@ export const migrateCommand = (
 					if (error instanceof ExecutionInterrupted) {
 						yield* printReport(error.report);
 						if (error.reason === "cancelled" || cancelledAtPrompt) {
-							// The CLI cancelled the run itself, at the end of input to a prompt, even
-							// when an earlier timeout is the run's recorded stop.
+							// The end of input at a prompt cancelled the run, even when an earlier timeout
+							// is the run's recorded stop.
 							yield* output.diagnostic("Canceled.", "Warn");
 
 							return yield* Effect.interrupt;

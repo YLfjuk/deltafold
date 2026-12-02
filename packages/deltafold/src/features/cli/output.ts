@@ -4,8 +4,9 @@ import { Flag, GlobalFlag } from "effect/cli";
 import * as PackageConfig from "../../configs/package.ts";
 
 /**
- * Install it once at the root with `Command.withGlobalFlags`; mounted commands read it.
- * Effect matches global flags by object identity, so every command must use this object.
+ * `Cli.run` installs it. Effect matches global flags by object identity, so a root that
+ * skips `Cli.run` installs this object with `Command.withGlobalFlags` and never defines its
+ * own `--json`.
  *
  * @since @next
  */
@@ -17,7 +18,7 @@ export const Json = GlobalFlag.Setting("json")({
 });
 
 /**
- * Install it once at the root, like `Json`.
+ * Installed like `Json`.
  *
  * @since @next
  */
@@ -71,8 +72,8 @@ export class Output extends Context.Service<
 		/** Writes to stderr at any log level. */
 		readonly failure: (lines: string | ReadonlyArray<string>) => Effect.Effect<void>;
 		/**
-		 * Writes to stderr when the minimum log level admits `level`. Dropped with `--json`,
-		 * so stderr holds at most one error document.
+		 * Writes to stderr when the minimum log level admits `level`. `--json` drops it, so
+		 * stderr holds at most one error document.
 		 */
 		readonly diagnostic: (
 			lines: string | ReadonlyArray<string>,
@@ -125,7 +126,7 @@ export const make = (program: ReadonlyArray<string>) =>
 		});
 		const interactive = !json && !ci && stderrIsTerminal && (yield* stdio.stdinIsTerminal);
 
-		// A closed stream (for example `| head`) ends output quietly instead of failing.
+		// A closed stream, such as one piped to `head`, ends output quietly instead of failing.
 		const writeText = (stream: "stdout" | "stderr", text: string) =>
 			Stream.make(text).pipe(
 				Stream.run(stream === "stdout" ? stdio.stdout() : stdio.stderr()),
