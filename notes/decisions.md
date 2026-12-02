@@ -92,9 +92,17 @@ stop-on-failure.
   tokens for light and dark themes, and `fumadocs-ui/css/shadcn.css` maps the
   Fumadocs tokens onto them. Code and terminal panels stay dark in both themes.
   `@shadcn/lint` reads the theme through `apps/web/components.json`.
-- **Homepage examples.** The showcase code lives as strings in
-  `apps/web/src/features/landing/examples.ts`. A test runs the same calls
-  against the workspace packages and compares the printed results. The server
+- **shadcn output and our design.** `apps/web/src/ui/` holds what the shadcn CLI
+  generates, kept close to stock so it can be regenerated: `components/`,
+  `hooks/`, `lib/` (with `utils.ts` re-exporting `cn` from the `cn` package for
+  registry items that import the `utils` alias), and unedited `blocks/`.
+  `apps/web/src/design/` holds the site's own pieces, such as the logo and
+  banner, and wrappers that adapt `ui/` components; a block moves there once it
+  is customized. `ui/` never imports from `design/`. The lint config relaxes the
+  rules stock output breaks for `ui/` only.
+- **Homepage examples.** The showcase code lives in type-checked files under
+  `apps/web/src/features/landing/snippets/`, and the panels show marked regions
+  of them. A test imports the same files and checks the printed results. The server
   highlights the strings with Shiki, so the browser loads no highlighter.
 - **Global changelog.** `/changelog` reads every `packages/*/CHANGELOG.md` at
   build time. Changesets changelogs carry no dates, so each release needs an

@@ -4,8 +4,8 @@ import { BookOpen, House, SquareTerminal } from "lucide-react";
 import type { PointerEvent } from "react";
 import { useRef } from "react";
 
+import { Button } from "@/design/button";
 import { HingeBannerBackground } from "@/design/hinge-banner";
-import { Button } from "@/design/ui/button";
 import { SiteLayout } from "@/layouts/site";
 
 export function NotFound() {

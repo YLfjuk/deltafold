@@ -25,8 +25,8 @@ import {
 import type { FormEvent, KeyboardEvent, ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 
-import { Button } from "@/design/ui/button";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/design/ui/tabs";
+import { Button } from "@/design/button";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/design/tabs";
 import { workspaceChanges, workspaceTreePaths } from "./changes";
 import { greeting, prompt } from "./greeting";
 import { justBashRuntime, normalizeWorkspacePath } from "./just-bash";

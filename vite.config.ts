@@ -120,6 +120,16 @@ export default defineConfig({
 					"shadcn/require-static-classes": "error",
 				},
 			},
+			{
+				// shadcn CLI output stays close to stock so it can be regenerated.
+				files: ["apps/web/src/ui/**"],
+				plugins: ["react"],
+				rules: {
+					"shadcn/no-arbitrary-values": "off",
+					"react/jsx-curly-brace-presence": "off",
+					"import/consistent-type-specifier-style": "off",
+				},
+			},
 		],
 		settings: {
 			shadcn: {

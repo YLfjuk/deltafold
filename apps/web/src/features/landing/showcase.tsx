@@ -1,5 +1,5 @@
 import { HingeMark } from "@/design/hinge-mark";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/design/ui/tabs";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/design/tabs";
 import type { HighlightedExample, HighlightedPanel } from "./highlight";
 import { Section } from "./section";
 

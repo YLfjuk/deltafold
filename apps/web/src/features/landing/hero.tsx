@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { ArrowRight, BookOpen } from "lucide-react";
 
-import { Button } from "@/design/ui/button";
+import { Button } from "@/design/button";
 import { CopyCommand } from "./copy-command";
 
 export function Hero() {

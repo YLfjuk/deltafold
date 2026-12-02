@@ -2,7 +2,7 @@ import { Check, Copy } from "lucide-react";
 
 import { useState } from "react";
 
-import { Button } from "@/design/ui/button";
+import { Button } from "@/design/button";
 
 type Props = {
 	command: string;
