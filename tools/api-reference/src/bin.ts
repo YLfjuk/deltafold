@@ -8,38 +8,78 @@ import * as NodeRuntime from "@effect/platform-node-shared/NodeRuntime";
 import * as NodeStdio from "@effect/platform-node-shared/NodeStdio";
 import * as NodeTerminal from "@effect/platform-node-shared/NodeTerminal";
 import { Effect, Layer, Path } from "effect";
-import { Command, Flag } from "effect/cli";
+import { Argument, Command, Flag } from "effect/cli";
 
 import manifest from "../package.json" with { type: "json" };
-import { generate } from "./generate.ts";
+import type { Generated } from "./generate.ts";
+import { generatePackage, generateWorkspace } from "./generate.ts";
 import * as TypeDoc from "./typedoc.ts";
 
-const command = Command.make(
-	"api-reference",
+/** The workspace root, relative to this file. */
+const workspaceRoot = Effect.gen(function* () {
+	const path = yield* Path.Path;
+
+	return path.resolve(
+		path.dirname(yield* path.fromFileUrl(new URL(import.meta.url))),
+		"../../..",
+	);
+});
+
+const report = (generated: Generated) =>
+	Effect.log(
+		`Generated ${generated.packages.map((pkg) => pkg.name).join(", ")}: ` +
+			`${generated.written.length} written, ${generated.removed.length} removed`,
+	);
+
+const workspace = Command.make(
+	"workspace",
 	{
 		out: Flag.Directory("out").pipe(
-			Flag.withDescription("Directory to write MDX pages and meta.json files to"),
+			Flag.withDescription("Directory that gets one directory per package, named by its id"),
 		),
 		packages: Flag.String("package").pipe(
 			Flag.atLeast(0),
-			Flag.withDescription("Generate only this package; repeat for more"),
+			Flag.withDescription("Generate only this package, by name or id; repeat for more"),
 		),
 	},
 	({ out, packages }) =>
 		Effect.gen(function* () {
 			const path = yield* Path.Path;
-			const root = path.resolve(
-				path.dirname(yield* path.fromFileUrl(new URL(import.meta.url))),
-				"../../..",
-			);
-			const generated = yield* generate({
-				root,
+			const generated = yield* generateWorkspace({
+				root: yield* workspaceRoot,
 				out: path.resolve(out),
 				...(packages.length === 0 ? {} : { packages }),
 			});
-			yield* Effect.log(`Generated ${generated.map((pkg) => pkg.name).join(", ")}`);
+			yield* report(generated);
 		}),
-).pipe(Command.withDescription("Generate API reference pages for workspace packages"));
+).pipe(Command.withDescription("Generate every package, each in its own directory"));
+
+const pkg = Command.make(
+	"package",
+	{
+		target: Argument.String("package").pipe(
+			Argument.withDescription("The package's name or id"),
+		),
+		out: Flag.Directory("out").pipe(
+			Flag.withDescription("Directory to write the package's pages to"),
+		),
+	},
+	({ target, out }) =>
+		Effect.gen(function* () {
+			const path = yield* Path.Path;
+			const generated = yield* generatePackage({
+				root: yield* workspaceRoot,
+				package: target,
+				out: path.resolve(out),
+			});
+			yield* report(generated);
+		}),
+).pipe(Command.withDescription("Generate one package straight into a directory"));
+
+const command = Command.make("api-reference").pipe(
+	Command.withDescription("Generate API reference pages for workspace packages"),
+	Command.withSubcommands([workspace, pkg]),
+);
 
 const services = NodeChildProcessSpawner.layer.pipe(
 	Layer.provideMerge(

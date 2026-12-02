@@ -7,7 +7,8 @@ import type { Path } from "effect";
 import { Array as Arr, Effect, Exit, FileSystem, Layer, Order, Scope } from "effect";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
-import { discover, generate } from "../src/index.ts";
+import type { Generated } from "../src/index.ts";
+import { discover, generatePackage, generateWorkspace } from "../src/index.ts";
 import * as TypeDoc from "../src/typedoc.ts";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
@@ -26,27 +27,56 @@ const run = <A, E>(
 		Effect.runPromise,
 	);
 
-const generateFiles = (options: { readonly packages?: ReadonlyArray<string> }) =>
+const readTree = (dir: string) =>
+	Effect.gen(function* () {
+		const fs = yield* FileSystem.FileSystem;
+		const files = new Map<string, string>();
+		for (const file of yield* fs.readDirectory(dir, { recursive: true })) {
+			const absolute = `${dir}/${file}`;
+			if ((yield* fs.stat(absolute)).type !== "File") continue;
+			files.set(file.replaceAll("\\", "/"), yield* fs.readFileString(absolute));
+		}
+
+		return files;
+	});
+
+/** Runs `generate` in a temporary directory that already holds `seed`. */
+const inTemp = <A, E>(
+	seed: Readonly<Record<string, string>>,
+	generate: (
+		out: string,
+	) => Effect.Effect<A, E, FileSystem.FileSystem | Path.Path | TypeDoc.TypeDoc>,
+) =>
 	run(
 		Effect.gen(function* () {
 			const fs = yield* FileSystem.FileSystem;
 			const out = yield* fs.makeTempDirectoryScoped();
-			yield* generate({ root, out, ...options });
-			const files = new Map<string, string>();
-			for (const file of yield* fs.readDirectory(out, { recursive: true })) {
-				const absolute = `${out}/${file}`;
-				if ((yield* fs.stat(absolute)).type !== "File") continue;
-				files.set(file.replaceAll("\\", "/"), yield* fs.readFileString(absolute));
+			for (const [file, contents] of Object.entries(seed)) {
+				yield* fs.makeDirectory(`${out}/${file.split("/").slice(0, -1).join("/")}`, {
+					recursive: true,
+				});
+				yield* fs.writeFileString(`${out}/${file}`, contents);
 			}
+			const result = yield* generate(out);
 
-			return files;
+			return { out, result, files: yield* readTree(out) };
 		}),
 	);
 
+let workspace: Generated = { packages: [], written: [], removed: [] };
 let files: ReadonlyMap<string, string> = new Map();
 
 beforeAll(async () => {
-	files = await generateFiles({});
+	const generated = await inTemp(
+		{
+			"meta.json": "{}",
+			"deltafold-release/index.mdx": "",
+			"release/stale.mdx": "",
+		},
+		(out) => generateWorkspace({ root, out }),
+	);
+	workspace = generated.result;
+	files = generated.files;
 });
 
 afterAll(() => Effect.runPromise(Scope.close(scope, Exit.void)));
@@ -80,27 +110,13 @@ const frontmatterOf = (contents: string) => {
 
 const mdxPages = () => [...files].filter(([path]) => path.endsWith(".mdx"));
 
-describe("generate", () => {
-	it("lists every package in the top-level meta.json", () => {
-		expect(json("meta.json")).toStrictEqual({
-			title: "API Reference",
-			pages: ["deltafold", "deltafold-release", "deltafold-typescript"],
-		});
-	});
-
-	it("writes one page per public entry point, ordered by meta.json", () => {
-		expect(json("deltafold/meta.json")).toStrictEqual({
-			title: "deltafold",
-			pages: ["index", "changelog", "html", "markdown"],
-		});
-		expect(json("deltafold-release/meta.json")).toStrictEqual({
-			title: "@deltafold/release",
-			pages: ["index", "changelog"],
-		});
-		expect(json("deltafold-typescript/meta.json")).toStrictEqual({
-			title: "@deltafold/typescript",
-			pages: ["index", "node"],
-		});
+describe("generateWorkspace", () => {
+	it("writes each package to a directory named by its id", () => {
+		expect(workspace.packages.map((pkg) => [pkg.id, pkg.name])).toStrictEqual([
+			["deltafold", "deltafold"],
+			["release", "@deltafold/release"],
+			["typescript", "@deltafold/typescript"],
+		]);
 		expect(
 			Object.fromEntries(
 				mdxPages().map(([path, contents]) => [
@@ -113,11 +129,41 @@ describe("generate", () => {
 			"deltafold/changelog.mdx": "deltafold/changelog",
 			"deltafold/html.mdx": "deltafold/html",
 			"deltafold/markdown.mdx": "deltafold/markdown",
-			"deltafold-release/index.mdx": "@deltafold/release",
-			"deltafold-release/changelog.mdx": "@deltafold/release/changelog",
-			"deltafold-typescript/index.mdx": "@deltafold/typescript",
-			"deltafold-typescript/node.mdx": "@deltafold/typescript/node",
+			"release/index.mdx": "@deltafold/release",
+			"release/changelog.mdx": "@deltafold/release/changelog",
+			"typescript/index.mdx": "@deltafold/typescript",
+			"typescript/node.mdx": "@deltafold/typescript/node",
 		});
+	});
+
+	it("orders each package's pages in its meta.json, with no top-level meta.json", () => {
+		expect(files.has("meta.json")).toBe(false);
+		expect(json("deltafold/meta.json")).toStrictEqual({
+			title: "API Reference",
+			defaultOpen: true,
+			pages: ["index", "changelog", "html", "markdown"],
+		});
+		expect(json("release/meta.json")).toStrictEqual({
+			title: "API Reference",
+			defaultOpen: true,
+			pages: ["index", "changelog"],
+		});
+		expect(json("typescript/meta.json")).toStrictEqual({
+			title: "API Reference",
+			defaultOpen: true,
+			pages: ["index", "node"],
+		});
+	});
+
+	it("removes everything in out that it did not generate", () => {
+		expect(workspace.removed).toStrictEqual([
+			"deltafold-release",
+			"meta.json",
+			"release/stale.mdx",
+		]);
+		expect(Arr.sort(workspace.written, Order.String)).toStrictEqual(
+			Arr.sort([...files.keys()], Order.String),
+		);
 	});
 
 	it("covers every exports subpath of every workspace package", async () => {
@@ -150,15 +196,15 @@ describe("generate", () => {
 		);
 		expect(page("deltafold/index.mdx")).toMatch(/^### Version\.make$/m);
 		expect(page("deltafold/html.mdx")).toMatch(/^## render$/m);
-		expect(page("deltafold-release/index.mdx")).toMatch(/^## PlanError$/m);
-		expect(page("deltafold-typescript/index.mdx")).toMatch(/^#### TypeScript\.File\.Context$/m);
+		expect(page("release/index.mdx")).toMatch(/^## PlanError$/m);
+		expect(page("typescript/index.mdx")).toMatch(/^#### TypeScript\.File\.Context$/m);
 	});
 
 	it("shows the declaration that consumers see", () => {
 		expect(page("deltafold/index.mdx")).toContain(
 			"const make: <C extends Change.Any = never>(id: string, options: Options<C>) => Version<C>;",
 		);
-		expect(page("deltafold-release/index.mdx")).toContain(
+		expect(page("release/index.mdx")).toContain(
 			'readonly _tag: "@deltafold/release/PlanError";',
 		);
 	});
@@ -168,8 +214,8 @@ describe("generate", () => {
 
 		expect(index).toMatch(/^## Interaction\n\n\*\*Since\*\* `0\.2\.0`$/m);
 		expect(index).toMatch(/^## Observer\n\n\*\*Since\*\* `0\.2\.1`$/m);
-		expect(page("deltafold-release/index.mdx")).toContain("**Since** `0.0.1`");
-		expect(page("deltafold-typescript/node.mdx")).toMatch(
+		expect(page("release/index.mdx")).toContain("**Since** `0.0.1`");
+		expect(page("typescript/node.mdx")).toMatch(
 			/^## TypeScriptNode\n\n\*\*Since\*\* `@next`$/m,
 		);
 		expect(
@@ -180,7 +226,7 @@ describe("generate", () => {
 	});
 
 	it("renders @example blocks as code without checking them", () => {
-		expect(page("deltafold-typescript/node.mdx")).toContain(
+		expect(page("typescript/node.mdx")).toContain(
 			"**Example**\n\n```ts\nawait Executor.runPromise(plan, {",
 		);
 	});
@@ -223,18 +269,38 @@ describe("generate", () => {
 
 		expect(failures).toStrictEqual([]);
 	});
+});
 
-	it("generates the same pages for one package, without the top-level meta.json", async () => {
-		const single = await generateFiles({ packages: ["@deltafold/typescript"] });
-
-		expect(Arr.sort([...single.keys()], Order.String)).toStrictEqual([
-			"deltafold-typescript/index.mdx",
-			"deltafold-typescript/meta.json",
-			"deltafold-typescript/node.mdx",
-		]);
-		expect(Object.fromEntries(single)).toStrictEqual(
-			Object.fromEntries([...files].filter(([path]) => single.has(path))),
+describe("generatePackage", () => {
+	it("writes one package flat into out, the same as in a workspace", async () => {
+		const generated = await inTemp({ "old/page.mdx": "", "notes.txt": "" }, (out) =>
+			generatePackage({ root, package: "@deltafold/typescript", out }),
 		);
+
+		expect(generated.result.removed).toStrictEqual(["notes.txt", "old"]);
+		expect(Object.fromEntries(generated.files)).toStrictEqual(
+			Object.fromEntries(
+				[...files].flatMap(([path, contents]) =>
+					path.startsWith("typescript/")
+						? [[path.slice("typescript/".length), contents]]
+						: [],
+				),
+			),
+		);
+	});
+
+	it("leaves files with unchanged contents alone", async () => {
+		const generated = await inTemp({}, (out) =>
+			Effect.gen(function* () {
+				yield* generatePackage({ root, package: "typescript", out });
+				const fs = yield* FileSystem.FileSystem;
+				yield* fs.writeFileString(`${out}/node.mdx`, "edited");
+
+				return yield* generatePackage({ root, package: "typescript", out });
+			}),
+		);
+
+		expect(generated.result).toMatchObject({ written: ["node.mdx"], removed: [] });
 	});
 
 	it("fails for a package that is not in the workspace", async () => {
@@ -243,10 +309,10 @@ describe("generate", () => {
 				Effect.gen(function* () {
 					const fs = yield* FileSystem.FileSystem;
 
-					return yield* generate({
+					return yield* generatePackage({
 						root,
+						package: "@acme/missing",
 						out: yield* fs.makeTempDirectoryScoped(),
-						packages: ["@acme/missing"],
 					});
 				}),
 			),
@@ -256,5 +322,24 @@ describe("generate", () => {
 			_tag: "@deltafold/api-reference/UnknownPackage",
 			package: "@acme/missing",
 		});
+	});
+});
+
+describe("generateWorkspace with packages", () => {
+	it("selects packages by name or id and leaves the others alone", async () => {
+		const generated = await inTemp({ "deltafold/keep.mdx": "kept" }, (out) =>
+			generateWorkspace({ root, out, packages: ["typescript", "@deltafold/typescript"] }),
+		);
+
+		expect(generated.result.packages.map((pkg) => pkg.name)).toStrictEqual([
+			"@deltafold/typescript",
+		]);
+		expect(generated.result.removed).toStrictEqual([]);
+		expect(Arr.sort([...generated.files.keys()], Order.String)).toStrictEqual([
+			"deltafold/keep.mdx",
+			"typescript/index.mdx",
+			"typescript/meta.json",
+			"typescript/node.mdx",
+		]);
 	});
 });

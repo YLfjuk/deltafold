@@ -3,10 +3,9 @@ import { Comment, DeclarationReflection, ReferenceReflection, ReflectionKind } f
 
 import { codeBlock, document, escapeText, frontmatter, inlineCode } from "./mdx.ts";
 import type { Entry, Package } from "./packages.ts";
-import { slugOf } from "./packages.ts";
 import type { Conversion, Module } from "./typedoc.ts";
 
-/** A generated file, with a `/`-separated path relative to the output directory. */
+/** A generated file, with a `/`-separated path relative to the package's directory. */
 export type Page = {
 	readonly path: string;
 	readonly contents: string;
@@ -174,24 +173,39 @@ const renderModule = (pkg: Package, module: Module, conversion: Conversion) =>
 		...renderExports(module.reflection, "", 2, conversion),
 	]);
 
-/** The pages of one package: one per entry point, and a `meta.json` that orders them. */
-export const renderPackage = (pkg: Package, conversion: Conversion): ReadonlyArray<Page> => {
-	const slug = slugOf(pkg.name);
+export type RenderOptions = {
+	/** The title of the package's `meta.json`. Defaults to `API Reference`. */
+	readonly title?: string;
+};
+
+/**
+ * The pages of one package: one per entry point, and a `meta.json`. A package with one
+ * entry point gets a single `index.mdx` and a `meta.json` without `pages`, so the
+ * folder links straight to it.
+ */
+export const renderPackage = (
+	pkg: Package,
+	conversion: Conversion,
+	options: RenderOptions = {},
+): ReadonlyArray<Page> => {
+	const title = options.title ?? "API Reference";
 	const entries = conversion.modules.map((module) => module.entry);
+	const single = entries.length === 1;
 	const pages = conversion.modules.map((module) => ({
-		path: [slug, ...segmentsOf(module.entry, entries)].join("/") + ".mdx",
+		path: `${(single ? ["index"] : segmentsOf(module.entry, entries)).join("/")}.mdx`,
 		contents: renderModule(pkg, module, conversion),
 	}));
 	const order = [...new Set(entries.map((entry) => segmentsOf(entry, entries)[0] ?? "index"))];
+	const meta = single
+		? { title }
+		: {
+				title,
+				defaultOpen: true,
+				pages: [
+					...order.filter((page) => page === "index"),
+					...order.filter((page) => page !== "index"),
+				],
+			};
 
-	return [
-		{ path: `${slug}/meta.json`, contents: json({ title: pkg.name, pages: order }) },
-		...pages,
-	];
+	return [{ path: "meta.json", contents: json(meta) }, ...pages];
 };
-
-/** The `meta.json` that lists every package directory. */
-export const renderIndex = (packages: ReadonlyArray<Package>): Page => ({
-	path: "meta.json",
-	contents: json({ title: "API Reference", pages: packages.map((pkg) => slugOf(pkg.name)) }),
-});

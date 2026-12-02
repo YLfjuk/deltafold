@@ -14,6 +14,8 @@ export type Entry = {
 };
 
 export type Package = {
+	/** The package directory's name, such as `release`. */
+	readonly id: string;
 	readonly name: string;
 	readonly description: string | undefined;
 	readonly dir: string;
@@ -24,6 +26,13 @@ export class ManifestError extends Data.TaggedError(`${PackageConfig.name}/Manif
 	readonly path: string;
 	readonly message: string;
 	readonly cause?: unknown;
+}> {}
+
+export class DuplicatePackageId extends Data.TaggedError(
+	`${PackageConfig.name}/DuplicatePackageId`,
+)<{
+	readonly id: string;
+	readonly dirs: ReadonlyArray<string>;
 }> {}
 
 const ManifestSchema = Schema.Struct({
@@ -96,9 +105,6 @@ export const entriesOf = (
 	});
 };
 
-/** The directory name of a package's pages, such as `deltafold-release`. */
-export const slugOf = (name: string) => name.replace(/^@/, "").replaceAll("/", "-");
-
 /** Reads the package in `dir`. */
 export const read = (dir: string) =>
 	Effect.gen(function* () {
@@ -123,6 +129,7 @@ export const read = (dir: string) =>
 		);
 
 		return {
+			id: path.basename(dir),
 			name: manifest.name,
 			description: manifest.description,
 			dir,
@@ -132,7 +139,7 @@ export const read = (dir: string) =>
 
 /**
  * Finds the packages with public entry points in the given directories of a workspace,
- * sorted by slug.
+ * sorted by id.
  */
 export const discover = (root: string, directories: ReadonlyArray<string> = ["packages"]) =>
 	Effect.gen(function* () {
@@ -150,5 +157,10 @@ export const discover = (root: string, directories: ReadonlyArray<string> = ["pa
 			}
 		}
 
-		return Arr.sortWith(packages, (pkg) => slugOf(pkg.name), Order.String);
+		for (const pkg of packages) {
+			const dirs = packages.flatMap((other) => (other.id === pkg.id ? other.dir : []));
+			if (dirs.length > 1) return yield* new DuplicatePackageId({ id: pkg.id, dirs });
+		}
+
+		return Arr.sortWith(packages, (pkg) => pkg.id, Order.String);
 	});

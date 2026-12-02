@@ -1,7 +1,7 @@
 import { Effect, FileSystem, Layer, Path, PlatformError } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
-import { discover, entriesOf, slugOf } from "../src/packages.ts";
+import { discover, entriesOf } from "../src/packages.ts";
 
 const conditions = ["@deltafold/dev.src"];
 
@@ -80,13 +80,6 @@ describe("entriesOf", () => {
 	});
 });
 
-describe("slugOf", () => {
-	it("turns a package name into one directory name", () => {
-		expect(slugOf("deltafold")).toBe("deltafold");
-		expect(slugOf("@deltafold/release")).toBe("deltafold-release");
-	});
-});
-
 const manifest = (name: string, exports?: unknown) =>
 	JSON.stringify(exports === undefined ? { name } : { name, exports });
 
@@ -137,16 +130,16 @@ const memory = (tree: Readonly<Record<string, string>>) =>
 	);
 
 describe("discover", () => {
-	it("finds packages with public entry points, sorted by slug", async () => {
+	it("finds packages with public entry points, sorted by directory name", async () => {
 		const packages = await Effect.runPromise(
 			discover("/repo").pipe(Effect.provide(memory(files))),
 		);
 
 		expect(
-			packages.map((pkg) => [pkg.name, pkg.entries.map((entry) => entry.specifier)]),
+			packages.map((pkg) => [pkg.id, pkg.name, pkg.entries.map((entry) => entry.specifier)]),
 		).toStrictEqual([
-			["a", ["a/x"]],
-			["@scope/b", ["@scope/b"]],
+			["a", "a", ["a/x"]],
+			["b", "@scope/b", ["@scope/b"]],
 		]);
 		expect(packages.map((pkg) => pkg.dir)).toStrictEqual([
 			"/repo/packages/a",
@@ -164,6 +157,25 @@ describe("discover", () => {
 		expect(error).toMatchObject({
 			_tag: "@deltafold/api-reference/ManifestError",
 			path: "/repo/packages/c/package.json",
+		});
+	});
+
+	it("fails when two directories hold packages with the same id", async () => {
+		const error = await Effect.runPromise(
+			Effect.flip(discover("/repo", ["packages", "tools"])).pipe(
+				Effect.provide(
+					memory({
+						...files,
+						"/repo/tools/b/package.json": manifest("@tools/b", "./src/index.ts"),
+					}),
+				),
+			),
+		);
+
+		expect(error).toMatchObject({
+			_tag: "@deltafold/api-reference/DuplicatePackageId",
+			id: "b",
+			dirs: ["/repo/packages/b", "/repo/tools/b"],
 		});
 	});
 });
