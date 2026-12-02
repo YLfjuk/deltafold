@@ -728,12 +728,12 @@ describe("preparation details", () => {
 		}).pipe(provide);
 	});
 
-	it.effect("skips hidden and excluded paths and keeps a leading `!` in names", () => {
+	it.effect("applies hidden-name, exclusion, and leading `!` rules to replacement globs", () => {
 		const selective = Release.make("widgets", {
 			...release.config,
 			replacements: [
 				{
-					files: ["docs/**/*.md", "!notes.md"],
+					files: ["docs/**/*.md", ".config/**/*.md", "!notes.md"],
 					exclude: ["docs/archive"],
 					match: "@next",
 					versionOf: widgets,
@@ -752,6 +752,10 @@ describe("preparation details", () => {
 			"docs/.hidden.md": "@next\n",
 			"docs/.drafts/guide.md": "@next\n",
 			"docs/archive/old.md": "@next\n",
+			".config/a.md": "@next\n",
+			".config/nested/b.md": "@next\n",
+			".config/.c.md": "@next\n",
+			".config/.private/d.md": "@next\n",
 			"!notes.md": "@next\n",
 		});
 
@@ -759,6 +763,8 @@ describe("preparation details", () => {
 			const prepared = yield* ReleaseFiles.prepare(result.success, options);
 			expect(prepared.replacements[0]?.files.map((file) => file.path)).toEqual([
 				"!notes.md",
+				".config/a.md",
+				".config/nested/b.md",
 				"docs/guide.md",
 			]);
 		}).pipe(provide);

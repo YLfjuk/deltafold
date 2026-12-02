@@ -184,19 +184,33 @@ layer(NodeFileSystem.layer)("TypeScript.Workspace", (it) => {
 		}),
 	);
 
-	it.effect("skips hidden names in wildcards and keeps a leading `!` in names", () =>
+	it.effect("matches hidden names only where a pattern writes them and keeps a leading `!`", () =>
 		Effect.gen(function* () {
 			const root = yield* fixture({
 				"src/a.ts": "",
 				"src/.hidden.ts": "",
 				".cache/b.ts": "",
+				".config/c.ts": "",
+				".config/nested/d.ts": "",
+				".config/.e.ts": "",
+				".config/.private/f.ts": "",
 				"!literal.ts": "",
 			});
 			const matched = yield* withWorkspace(root, (workspace) =>
-				internals(workspace).match("test", ["src/**/*.ts", "**/b.ts", "!literal.ts"]),
+				internals(workspace).match("test", [
+					"src/**/*.ts",
+					"**/b.ts",
+					".config/**/*.ts",
+					"!literal.ts",
+				]),
 			);
 
-			expect(matched).toEqual(["!literal.ts", "src/a.ts"]);
+			expect(matched).toEqual([
+				"!literal.ts",
+				".config/c.ts",
+				".config/nested/d.ts",
+				"src/a.ts",
+			]);
 		}),
 	);
 
