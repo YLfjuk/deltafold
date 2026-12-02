@@ -14,9 +14,13 @@ const isUnit = (unit: string): unit is keyof typeof units => Object.hasOwn(units
 const whole = /^(?:\d+(?:\.\d+)?(?:ns|ms|[smhd])\s*)+$/;
 const piece = /(\d+(?:\.\d+)?)(ns|ms|[smhd])/g;
 
-/** Reads the compact form that `Duration.format` prints, such as `500ms`, `30s`, or `1m 30s`. */
+/**
+ * Reads the compact form that `Duration.format` prints, such as `500ms`, `30s`, `1m 30s`, or
+ * `0`.
+ */
 export const parse = (text: string): Option.Option<Duration.Duration> => {
 	const trimmed = text.trim();
+	if (trimmed === "0") return Option.some(Duration.zero);
 	if (!whole.test(trimmed)) return Option.none();
 
 	return Option.some(

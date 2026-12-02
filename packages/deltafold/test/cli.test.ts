@@ -735,6 +735,27 @@ describe("migrate", () => {
 		}),
 	);
 
+	it.effect("replays a zero limit from a suggested route command", () =>
+		Effect.gen(function* () {
+			const result = yield* run([
+				"migrate",
+				"--from",
+				"1.0.0",
+				"--to",
+				"3.0.0",
+				"--settle-timeout",
+				"0ms",
+				"--json",
+			]);
+			const { argv } = json(result.stderr).next[0];
+			const replay = yield* run(argv.slice(1));
+
+			expect(argv).toEqual(expect.arrayContaining(["--settle-timeout", "0"]));
+			expect(replay.stderr).not.toContain("Invalid value");
+			expect(replay.code).toBe(0);
+		}),
+	);
+
 	it.live("prints the failed run's report when an interruption follows a failure", () =>
 		Effect.gen(function* () {
 			const failed = yield* Deferred.make<void>();
