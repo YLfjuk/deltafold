@@ -24,7 +24,7 @@ updates:
           # The vite and vitest overrides in pnpm-workspace.yaml must match the
           # vite-plus version, so update vite-plus by hand together with them.
           - dependency-name: vite-plus
-          # Keep Node declarations on the oldest supported major.
+          # Match the oldest supported Node major.
           - dependency-name: "@types/node"
             versions: [">=23.0.0"]
       groups:
