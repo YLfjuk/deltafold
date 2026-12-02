@@ -184,6 +184,22 @@ layer(NodeFileSystem.layer)("TypeScript.Workspace", (it) => {
 		}),
 	);
 
+	it.effect("skips hidden paths in wildcards and reads a leading `!` literally", () =>
+		Effect.gen(function* () {
+			const root = yield* fixture({
+				"src/a.ts": "",
+				"src/.hidden.ts": "",
+				".cache/b.ts": "",
+				"!literal.ts": "",
+			});
+			const matched = yield* withWorkspace(root, (workspace) =>
+				internals(workspace).match("test", ["src/**/*.ts", "**/b.ts", "!literal.ts"]),
+			);
+
+			expect(matched).toEqual(["!literal.ts", "src/a.ts"]);
+		}),
+	);
+
 	it.effect("refuses patterns that are absolute or leave the root", () =>
 		Effect.gen(function* () {
 			const base = yield* fixture({
