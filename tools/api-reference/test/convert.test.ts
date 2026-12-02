@@ -1,0 +1,155 @@
+import { fileURLToPath } from "node:url";
+
+import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
+import * as NodePath from "@effect/platform-node-shared/NodePath";
+import { compile } from "@mdx-js/mdx";
+import { Effect, Layer } from "effect";
+import { beforeAll, describe, expect, it } from "vite-plus/test";
+
+import { pages, read } from "../src/index.ts";
+import * as TypeDoc from "../src/typedoc.ts";
+
+const fixture = fileURLToPath(new URL("__fixtures__/widgets", import.meta.url));
+
+let files: ReadonlyMap<string, string> = new Map();
+
+beforeAll(async () => {
+	const rendered = await Effect.gen(function* () {
+		return yield* pages(yield* read(fixture));
+	}).pipe(
+		// The suite renders the fixture once.
+		// oxlint-disable-next-line effecttsgo/strict-effect-provide
+		Effect.provide(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer, TypeDoc.layer)),
+		Effect.runPromise,
+	);
+	files = new Map(rendered.map((page) => [page.path, page.contents]));
+});
+
+const page = (path: string) => {
+	const contents = files.get(path);
+	if (contents === undefined) throw new Error(`No page at ${path}`);
+
+	return contents;
+};
+
+const mdxPages = () => [...files].filter(([path]) => path.endsWith(".mdx"));
+
+const frontmatterOf = (contents: string) => {
+	const match = /^---\n((?:.*\n)*?)---\n/.exec(contents);
+	if (match === null) throw new Error("No frontmatter");
+	const fields = Object.fromEntries(
+		(match[1] ?? "")
+			.trimEnd()
+			.split("\n")
+			.map((line) => {
+				const field = /^(\w+): (".*")$/.exec(line);
+				if (field === null) throw new Error(`Unexpected frontmatter line: ${line}`);
+
+				return [field[1], JSON.parse(field[2] ?? "")];
+			}),
+	);
+
+	return { fields, body: contents.slice(match[0].length) };
+};
+
+describe("pages", () => {
+	it("writes one page per entry point, titled by its import specifier", () => {
+		expect(
+			Object.fromEntries(
+				mdxPages().map(([path, contents]) => [path, frontmatterOf(contents).fields]),
+			),
+		).toStrictEqual({
+			"index.mdx": {
+				title: "@acme/widgets",
+				description: "Widgets for testing the API reference.",
+			},
+			"changelog.mdx": {
+				title: "@acme/widgets/changelog",
+				description: "API reference for @acme/widgets/changelog.",
+			},
+		});
+		expect(page("index.mdx")).toContain(
+			'import { Gadget, Widget, WidgetError } from "@acme/widgets";',
+		);
+	});
+
+	it("names exports by public namespace, not by source file", () => {
+		expect(
+			mdxPages().flatMap(([, contents]) => contents.match(/^#+ .*$/gm) ?? []),
+		).toStrictEqual([
+			"## Gadget",
+			"### Gadget.spin",
+			"## Widget",
+			"### Widget.Widget",
+			"### Widget.make",
+			"## WidgetError",
+			"## format",
+		]);
+	});
+
+	it("shows the declaration that consumers see", () => {
+		expect(page("index.mdx")).toContain(
+			"const make: <A = never>(id: string, options: {\n    readonly value: A;\n}) => Widget<A>;",
+		);
+		expect(page("index.mdx")).toContain('readonly _tag: "@acme/widgets/WidgetError";');
+		expect(page("index.mdx")).toContain("class WidgetError extends WidgetError_base {");
+	});
+
+	it("keeps @since versions, including @next on a re-exported namespace", () => {
+		expect(page("index.mdx")).toContain(
+			"## Gadget\n\nGadgets, re-exported through this file.\n\n**Since** `@next`",
+		);
+		expect(page("index.mdx")).toContain(
+			"Raised when a widget is missing.\n\n**Since** `1.1.0`",
+		);
+		expect(
+			mdxPages().flatMap(([path, contents]) =>
+				/\*\*Next\*\*|\*\*Since\*\* ``/.test(contents) ? path : [],
+			),
+		).toStrictEqual([]);
+	});
+
+	it("renders @example blocks as code without checking them", () => {
+		expect(page("index.mdx")).toContain(
+			'**Example**\n\n```ts\nconst widget = Widget.make("a", { value: 1 });\n```',
+		);
+	});
+
+	it("escapes prose and keeps inline code", () => {
+		expect(page("changelog.mdx")).toContain(
+			String.raw`Formats a ` +
+				"`Record<string, number>`" +
+				String.raw` as text, such as \{a: 1\} or \<b\>.`,
+		);
+	});
+
+	it("writes MDX that compiles", async () => {
+		const failures: Array<string> = [];
+		for (const [path, contents] of mdxPages()) {
+			await compile(frontmatterOf(contents).body).catch((error: unknown) =>
+				failures.push(`${path}: ${String(error)}`),
+			);
+		}
+
+		expect(failures).toStrictEqual([]);
+	});
+
+	it("writes LF line endings and no machine-local paths", () => {
+		const local = [fixture, fixture.replaceAll("\\", "/")].map((path) => path.toLowerCase());
+		const absolute = /\b[A-Za-z]:[\\/]|file:\/\/|\/(?:Users|home)\/|node_modules|import\("/;
+		const failures = [...files].flatMap(([path, contents]) =>
+			[
+				contents.includes("\r") ? "CR" : [],
+				contents.endsWith("\n") ? [] : "no final LF",
+				absolute.test(contents) ? "absolute path" : [],
+				local.some((prefix) => contents.toLowerCase().includes(prefix))
+					? "fixture path"
+					: [],
+			]
+				.flat()
+				.map((problem) => `${path}: ${problem}`),
+		);
+
+		expect(failures).toStrictEqual([]);
+	});
+});

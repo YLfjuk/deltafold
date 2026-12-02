@@ -1,7 +1,9 @@
-import { Effect, FileSystem, Layer, Path, PlatformError } from "effect";
+import { Effect } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
 import { discover, entriesOf } from "../src/packages.ts";
+import { manifest } from "./__fixtures__/conversion.ts";
+import { memory } from "./__fixtures__/memory.ts";
 
 const conditions = ["@deltafold/dev.src"];
 
@@ -80,59 +82,17 @@ describe("entriesOf", () => {
 	});
 });
 
-const manifest = (name: string, exports?: unknown) =>
-	JSON.stringify(exports === undefined ? { name } : { name, exports });
-
 const files: Record<string, string> = {
-	"/repo/packages/b/package.json": manifest("@scope/b", {
-		".": { "@deltafold/dev.src": "./src/index.ts" },
-	}),
-	"/repo/packages/a/package.json": manifest("a", {
-		"./x": { "@deltafold/dev.src": "./src/x.ts" },
-		"./package.json": "./package.json",
-	}),
-	"/repo/packages/cli/package.json": manifest("cli", { "./package.json": "./package.json" }),
+	"/repo/packages/b/package.json": manifest("@scope/b", ["."]),
+	"/repo/packages/a/package.json": manifest("a", ["./x"]),
+	"/repo/packages/cli/package.json": manifest("cli"),
 	"/repo/packages/README.md": "",
 };
-
-const notFound = (method: string, path: string) =>
-	PlatformError.systemError({
-		_tag: "NotFound",
-		module: "FileSystem",
-		method,
-		pathOrDescriptor: path,
-	});
-
-/** A file system over a map of files, where directories are implied by file paths. */
-const memory = (tree: Readonly<Record<string, string>>) =>
-	Layer.merge(
-		FileSystem.layerNoop({
-			exists: (path) => Effect.succeed(path in tree),
-			readFileString: (path) => {
-				const contents = tree[path];
-
-				return contents === undefined
-					? Effect.fail(notFound("readFileString", path))
-					: Effect.succeed(contents);
-			},
-			readDirectory: (path) =>
-				Effect.succeed([
-					...new Set(
-						Object.keys(tree).flatMap((file) =>
-							file.startsWith(`${path}/`)
-								? (file.slice(path.length + 1).split("/")[0] ?? [])
-								: [],
-						),
-					),
-				]),
-		}),
-		Path.layer,
-	);
 
 describe("discover", () => {
 	it("finds packages with public entry points, sorted by directory name", async () => {
 		const packages = await Effect.runPromise(
-			discover("/repo").pipe(Effect.provide(memory(files))),
+			discover("/repo").pipe(Effect.provide(memory(files).layer)),
 		);
 
 		expect(
@@ -150,7 +110,7 @@ describe("discover", () => {
 	it("fails on a manifest that is not valid", async () => {
 		const error = await Effect.runPromise(
 			Effect.flip(discover("/repo")).pipe(
-				Effect.provide(memory({ ...files, "/repo/packages/c/package.json": "{" })),
+				Effect.provide(memory({ ...files, "/repo/packages/c/package.json": "{" }).layer),
 			),
 		);
 
@@ -166,8 +126,8 @@ describe("discover", () => {
 				Effect.provide(
 					memory({
 						...files,
-						"/repo/tools/b/package.json": manifest("@tools/b", "./src/index.ts"),
-					}),
+						"/repo/tools/b/package.json": manifest("@tools/b", ["."]),
+					}).layer,
 				),
 			),
 		);

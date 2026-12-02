@@ -1,10 +1,9 @@
-import { DeclarationReflection, ReflectionKind } from "typedoc";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { Entry, Package } from "../src/packages.ts";
 import type { RenderOptions } from "../src/render.ts";
 import { renderPackage } from "../src/render.ts";
-import type { Conversion } from "../src/typedoc.ts";
+import { emptyConversion } from "./__fixtures__/conversion.ts";
 
 const entry = (subpath: string): Entry => ({
 	subpath,
@@ -22,17 +21,8 @@ const render = (subpaths: ReadonlyArray<string>, options?: RenderOptions) => {
 		dir: "/repo/packages/widgets",
 		entries,
 	};
-	const conversion: Conversion = {
-		modules: entries.map((module) => ({
-			entry: module,
-			reflection: new DeclarationReflection(module.specifier, ReflectionKind.Module),
-			comment: undefined,
-		})),
-		declarationOf: () => undefined,
-		warnings: [],
-	};
 
-	return renderPackage(pkg, conversion, options);
+	return renderPackage(pkg, emptyConversion(entries), options);
 };
 
 const paths = (pages: ReturnType<typeof render>) => pages.map((page) => page.path);
