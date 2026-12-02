@@ -33,7 +33,7 @@ function RootDocument(props: PropsWithChildren) {
 				<HeadContent />
 			</head>
 			<body className={"flex min-h-screen flex-col"}>
-				{/* The site registers the theme and search hotkeys itself. */}
+				{/* SiteHotkeys registers the theme and search hotkeys. */}
 				<RootProvider search={{ hotKey: searchHotkeyLabels }} theme={{ hotKey: false }}>
 					<SiteHotkeys>{children}</SiteHotkeys>
 				</RootProvider>

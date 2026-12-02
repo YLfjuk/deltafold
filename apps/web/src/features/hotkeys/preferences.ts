@@ -2,18 +2,14 @@ import { createStore } from "@tanstack/react-store";
 
 const storageKey = "deltafold:single-key-shortcuts";
 
-/**
- * Keyboard preferences. Single-key shortcuts such as `?` can be turned off, as WCAG 2.1.4
- * asks, and the choice is kept in this browser.
- */
+/** WCAG 2.1.4 asks that single-key shortcuts such as `?` can be turned off. */
 export const hotkeyPreferences = createStore({ singleKeyShortcuts: true }, ({ setState }) => ({
-	/** Reads the saved choice. Storage can be unavailable, such as in a private window. */
 	load: () => {
 		try {
 			const saved = localStorage.getItem(storageKey);
 			if (saved !== null) setState(() => ({ singleKeyShortcuts: saved === "on" }));
 		} catch {
-			// Keep the default.
+			// Storage can be unavailable, such as in a private window. Keep the default.
 		}
 	},
 	setSingleKeyShortcuts: (enabled: boolean) => {

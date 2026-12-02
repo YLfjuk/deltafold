@@ -33,7 +33,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/design/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/design/tabs";
-import { hotkeyScopes } from "@/features/hotkeys";
+import { HotkeyScope } from "@/features/hotkeys";
 import { workspaceChanges, workspaceTreePaths } from "./changes";
 import { greeting, prompt } from "./greeting";
 import { justBashRuntime, normalizeWorkspacePath } from "./just-bash";
@@ -137,7 +137,7 @@ export function Playground() {
 	}
 
 	return (
-		<HotkeysProvider scope={hotkeyScopes.playground}>
+		<HotkeysProvider scope={HotkeyScope.Playground}>
 			<Workspace
 				key={session.id}
 				initialPath={initialPath}
@@ -431,8 +431,8 @@ function Workspace(props: WorkspaceProps) {
 	}
 
 	function handleReady(wterm: WTerm) {
-		// The terminal focuses itself when it starts. Hand focus back so the page's
-		// single-key hotkeys work until someone picks the terminal.
+		// wterm focuses the terminal on start, and the terminal keeps every key. Blur it so
+		// page hotkeys work until someone picks the terminal.
 		if (
 			wterm.element.contains(document.activeElement) &&
 			document.activeElement instanceof HTMLElement
@@ -609,7 +609,8 @@ function Workspace(props: WorkspaceProps) {
 		},
 		{ enabled: canEdit && !isEditing, meta: { name: "Edit file" } },
 	);
-	// Leaving edit mode saves the file. Mod+S never opens the browser save dialog here.
+	// Leaving edit mode saves the file. "always" blocks the browser's save dialog on this
+	// page even when the hotkey is disabled.
 	useHotkey("Mod+S", () => setIsEditing(false), {
 		enabled: isEditing,
 		meta: { name: "Save file", description: "Saves and stops editing." },
@@ -625,7 +626,7 @@ function Workspace(props: WorkspaceProps) {
 			setPane("terminal");
 			terminalRef.current?.focus();
 		},
-		// The terminal keeps every key it gets. wterm leaves it on Escape, then Tab.
+		// wterm leaves the terminal on Escape, then Tab.
 		{ meta: { name: "Focus terminal", description: "Press Escape, then Tab to leave it." } },
 	);
 

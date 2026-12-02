@@ -20,7 +20,7 @@ import {
 import { Kbd, KbdGroup } from "@/ui/components/kbd";
 import { Switch } from "@/ui/components/switch";
 import { hotkeyPreferences } from "./preferences";
-import { hotkeyScopes } from "./scopes";
+import { HotkeyScope } from "./scopes";
 import { shortcutSections } from "./shortcuts";
 import type { Shortcut } from "./shortcuts";
 
@@ -31,7 +31,7 @@ const exitDuration = 200;
 export const ShortcutsDialog = createCallable(function ShortcutsDialog({ call }) {
 	return (
 		// The dialog owns the keyboard while it is open.
-		<HotkeysProvider exclusive scope={hotkeyScopes.shortcuts}>
+		<HotkeysProvider exclusive scope={HotkeyScope.Shortcuts}>
 			<ShortcutsDialogContent call={call} />
 		</HotkeysProvider>
 	);

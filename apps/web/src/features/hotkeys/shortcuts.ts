@@ -1,6 +1,6 @@
 import type { HotkeyRegistrationView } from "@tanstack/react-hotkeys";
 
-import { hotkeyScopes, scopeTitles } from "./scopes";
+import { HotkeyScope, titleByScope } from "./scopes";
 
 type Registration = Pick<HotkeyRegistrationView, "hotkey" | "options" | "status">;
 
@@ -9,7 +9,7 @@ export type Shortcut = {
 	readonly description: string | undefined;
 	/** Every hotkey registered under this name, such as `?` and `Mod+/`. */
 	readonly hotkeys: ReadonlyArray<Registration["hotkey"]>;
-	/** Whether every hotkey for it is turned off right now. */
+	/** True when all of its hotkeys are disabled. */
 	readonly isDisabled: boolean;
 };
 
@@ -20,16 +20,15 @@ export type ShortcutSection = {
 };
 
 /**
- * Groups registered hotkeys by scope for the shortcuts dialog. Hotkeys without a name and
- * scopes without a title, such as the dialog's own, are left out. Hotkeys that share a name
- * in a scope become one shortcut.
+ * Groups registrations into the dialog's sections. Unnamed hotkeys are left out, and
+ * hotkeys that share a name in a scope become one shortcut.
  */
 export function shortcutSections(registrations: Iterable<Registration>): ShortcutSection[] {
 	const byScope = new Map<string, Map<string, Shortcut>>();
 
 	for (const registration of registrations) {
-		const { meta, scope = hotkeyScopes.global } = registration.options;
-		if (meta?.name === undefined || !scopeTitles.has(scope)) continue;
+		const { meta, scope = HotkeyScope.Global } = registration.options;
+		if (meta?.name === undefined) continue;
 
 		const shortcuts = byScope.get(scope) ?? new Map<string, Shortcut>();
 		byScope.set(scope, shortcuts);
@@ -43,10 +42,8 @@ export function shortcutSections(registrations: Iterable<Registration>): Shortcu
 		});
 	}
 
-	return [...scopeTitles].flatMap(([scope, title]) => {
+	return Object.entries(titleByScope).flatMap(([scope, title]) => {
 		const shortcuts = byScope.get(scope);
-		return shortcuts === undefined
-			? []
-			: [{ scope, title, shortcuts: [...shortcuts.values()] }];
+		return shortcuts === undefined ? [] : { scope, title, shortcuts: [...shortcuts.values()] };
 	});
 }

@@ -11,10 +11,7 @@ import { flushSync } from "react-dom";
 import { hotkeyPreferences } from "./preferences";
 import { ShortcutsDialog } from "./shortcuts-dialog";
 
-/**
- * Registers the site-wide hotkeys and hosts the shortcuts dialog. Render it inside
- * Fumadocs' `RootProvider`, whose theme and search state the hotkeys drive.
- */
+/** Render inside Fumadocs' `RootProvider`. The hotkeys change its theme and search. */
 export function SiteHotkeys(props: PropsWithChildren) {
 	const { children } = props;
 	const singleKeyShortcuts = useStore(hotkeyPreferences, (state) => state.singleKeyShortcuts);
@@ -64,11 +61,11 @@ function GlobalHotkeys() {
 }
 
 /**
- * Labels for the search button, which shows the search hotkey. Platform labels such as ⌘
- * wait for hydration, because prerendered pages cannot know the platform.
+ * Labels for the search button. The ⌘ label waits for hydration, because prerendered pages
+ * cannot know the platform.
  */
 export const searchHotkeyLabels = [
-	// Fumadocs matches these against key presses too, which the registered hotkey handles.
+	// `key` never matches, so only the Mod+K hotkey opens search.
 	{ key: () => false, display: <SearchModifierLabel /> },
 	{ key: () => false, display: "K" },
 ];

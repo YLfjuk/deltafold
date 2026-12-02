@@ -1,16 +1,17 @@
-/** Hotkey scopes, one per part of the site. Hotkeys outside a scoped provider are global. */
-export const hotkeyScopes = {
-	global: "global",
-	docs: "docs",
-	playground: "playground",
-	shortcuts: "shortcuts",
+import type { ValueOf } from "@/types/value-of";
+
+export const HotkeyScope = {
+	Global: "global",
+	Docs: "docs",
+	Playground: "playground",
+	Shortcuts: "shortcuts",
 } as const;
 
-export type HotkeyScope = (typeof hotkeyScopes)[keyof typeof hotkeyScopes];
+export type HotkeyScope = ValueOf<typeof HotkeyScope>;
 
-/** Section titles in the shortcuts dialog, in display order. */
-export const scopeTitles: ReadonlyMap<string, string> = new Map([
-	[hotkeyScopes.global, "General"],
-	[hotkeyScopes.docs, "Docs"],
-	[hotkeyScopes.playground, "Playground"],
-]);
+/** Sections of the shortcuts dialog, in order. Scopes left out get no section. */
+export const titleByScope = {
+	[HotkeyScope.Global]: "General",
+	[HotkeyScope.Docs]: "Docs",
+	[HotkeyScope.Playground]: "Playground",
+} as const satisfies Partial<Record<HotkeyScope, string>>;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { hotkeyScopes } from "@/features/hotkeys/scopes";
+import { HotkeyScope } from "@/features/hotkeys/scopes";
 import { shortcutSections } from "@/features/hotkeys/shortcuts";
 
 describe("shortcutSections", () => {
@@ -9,13 +9,13 @@ describe("shortcutSections", () => {
 			{
 				hotkey: "N",
 				status: "active",
-				options: { scope: hotkeyScopes.playground, meta: { name: "New file" } },
+				options: { scope: HotkeyScope.Playground, meta: { name: "New file" } },
 			},
 			{ hotkey: "D", status: "active", options: { meta: { name: "Toggle dark mode" } } },
 			{
 				hotkey: "Mod+B",
 				status: "active",
-				options: { scope: hotkeyScopes.docs, meta: { name: "Toggle sidebar" } },
+				options: { scope: HotkeyScope.Docs, meta: { name: "Toggle sidebar" } },
 			},
 		]);
 
@@ -69,7 +69,7 @@ describe("shortcutSections", () => {
 				{
 					hotkey: "?",
 					status: "active",
-					options: { scope: hotkeyScopes.shortcuts, meta: { name: "Close" } },
+					options: { scope: HotkeyScope.Shortcuts, meta: { name: "Close" } },
 				},
 			]),
 		).toEqual([]);

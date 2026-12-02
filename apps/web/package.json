@@ -44,6 +44,7 @@
 		"@tailwindcss/vite": "4.3.5",
 		"@tanstack/devtools-vite": "0.8.7",
 		"@tanstack/react-devtools": "0.10.15",
+		"@tanstack/react-hotkeys-devtools": "0.14.25",
 		"@tanstack/react-router-devtools": "1.167.4",
 		"@types/mdx": "2.0.14",
 		"@types/node": "22.18.0",
