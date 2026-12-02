@@ -210,4 +210,23 @@ describe("output safety", () => {
 			paths: ["Sample.mdx", "sample.mdx"],
 		});
 	});
+
+	it("fails before writing when a page stands where another needs a directory", async () => {
+		const { result, files } = await run(
+			Effect.flip(generatePackage({ root, package: "nested", out: "/out" })),
+			{
+				"/repo/packages/nested/package.json": manifest("@acme/nested", [
+					"./guide",
+					"./Guide.mdx/detail",
+				]),
+				"/out/old.mdx": "kept",
+			},
+		);
+
+		expect(result).toMatchObject({
+			_tag: "@deltafold/api-reference/DuplicatePage",
+			paths: ["guide.mdx", "Guide.mdx/detail.mdx"],
+		});
+		expect(filesUnder(files, "/out")).toStrictEqual({ "old.mdx": "kept" });
+	});
 });

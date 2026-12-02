@@ -48,13 +48,16 @@ export class UnknownPackage extends Data.TaggedError(`${PackageConfig.name}/Unkn
 	}
 }
 
-/** Two entry points of a package render to the same page, compared without case. */
+/**
+ * Two pages of a package would share a path, or one would stand where another needs a
+ * directory. Paths are compared without case.
+ */
 export class DuplicatePage extends Data.TaggedError(`${PackageConfig.name}/DuplicatePage`)<{
 	readonly package: string;
 	readonly paths: ReadonlyArray<string>;
 }> {
 	override get message() {
-		return `${this.package} renders more than one entry point to ${this.paths.join(" and ")}`;
+		return `${this.package} renders pages that collide: ${this.paths.join(" and ")}`;
 	}
 }
 
@@ -73,6 +76,12 @@ export const requireOutput = (out: string) =>
 	out.trim() === ""
 		? Effect.fail(new OutputError({ path: out, reason: "must not be empty" }))
 		: Effect.void;
+
+const ancestorsOf = (file: string) => {
+	const segments = file.split("/");
+
+	return segments.slice(0, -1).map((_, i) => segments.slice(0, i + 1).join("/"));
+};
 
 /** Picks packages by name, or by id when no name matches. */
 const select = (found: ReadonlyArray<Package>, selectors: ReadonlyArray<string>) =>
@@ -105,23 +114,29 @@ export const pages = (pkg: Package, options: RenderOptions = {}) =>
 		}
 		const rendered = renderPackage(pkg, conversion, options);
 		// Some file systems ignore case, so `./Sample` and `./sample` would share a file.
-		const seen = new Map<string, string>();
+		const files = new Map<string, string>();
+		const directories = new Map<string, string>();
 		for (const page of rendered) {
-			const other = seen.get(page.path.toLowerCase());
+			const key = page.path.toLowerCase();
+			const other = files.get(key) ?? directories.get(key);
 			if (other !== undefined) {
 				return yield* new DuplicatePage({ package: pkg.name, paths: [other, page.path] });
 			}
-			seen.set(page.path.toLowerCase(), page.path);
+			files.set(key, page.path);
+			for (const ancestor of ancestorsOf(key)) {
+				const file = files.get(ancestor);
+				if (file !== undefined) {
+					return yield* new DuplicatePage({
+						package: pkg.name,
+						paths: [file, page.path],
+					});
+				}
+				directories.set(ancestor, page.path);
+			}
 		}
 
 		return rendered;
 	});
-
-const ancestorsOf = (file: string) => {
-	const segments = file.split("/");
-
-	return segments.slice(0, -1).map((_, i) => segments.slice(0, i + 1).join("/"));
-};
 
 const isUnder = (file: string, parents: ReadonlyArray<string>) =>
 	parents.some((parent) => file.startsWith(`${parent}/`));
@@ -144,6 +159,15 @@ const sync = (
 		const absoluteOf = (file: string) => path.join(dir, ...file.split("/"));
 		yield* fs.makeDirectory(dir, { recursive: true });
 		const root = yield* fs.realPath(dir);
+		// Where each page path that already exists resolves. A file system that ignores case
+		// resolves `widgets` to a stored `Widgets`, so entries are matched by this, not by name.
+		const targets = new Map<string, string>();
+		for (const file of [...directories, ...pageFiles]) {
+			const real = yield* fs
+				.realPath(absoluteOf(file))
+				.pipe(Effect.orElseSucceed(() => undefined));
+			if (real !== undefined) targets.set(real, file);
+		}
 		// Parents sort before their contents.
 		const existing = Arr.sort(
 			(yield* fs.readDirectory(dir, { recursive: true })).map((file) =>
@@ -154,18 +178,23 @@ const sync = (
 		const conflicts: Array<string> = [];
 		const stale: Array<string> = [];
 		for (const file of existing) {
-			if (!owns(file) || isUnder(file, conflicts) || isUnder(file, stale)) continue;
+			if (isUnder(file, conflicts) || isUnder(file, stale)) continue;
+			const real = yield* fs.realPath(absoluteOf(file));
+			const target = targets.get(real);
+			if (target === undefined && !owns(file)) continue;
 			// A link could lead removal or writes outside `dir`.
-			if ((yield* fs.realPath(absoluteOf(file))) !== path.join(root, ...file.split("/"))) {
+			if (real !== path.join(root, ...file.split("/"))) {
 				return yield* new OutputError({ path: absoluteOf(file), reason: "is a link" });
 			}
 			const { type } = yield* fs.stat(absoluteOf(file));
-			if (pageFiles.has(file)) {
-				if (type !== "File") conflicts.push(file);
-			} else if (directories.has(file)) {
-				if (type !== "Directory") conflicts.push(file);
-			} else {
+			if (target === undefined) {
 				stale.push(file);
+			} else if (
+				// Replace an entry spelled in another case, so the output keeps page names.
+				target !== file ||
+				type !== (pageFiles.has(file) ? "File" : "Directory")
+			) {
+				conflicts.push(file);
 			}
 		}
 

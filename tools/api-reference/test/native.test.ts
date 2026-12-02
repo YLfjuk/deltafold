@@ -3,7 +3,7 @@ import { symlinkSync } from "node:fs";
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
 import * as NodePath from "@effect/platform-node-shared/NodePath";
 import type { Path, Scope } from "effect";
-import { Effect, FileSystem, Layer } from "effect";
+import { Array as Arr, Effect, FileSystem, Layer, Order } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
 import { generateWorkspace } from "../src/generate.ts";
@@ -97,5 +97,54 @@ describe("generateWorkspace on a native file system", () => {
 		expect(result.filtered).toMatchObject({ _tag: "@deltafold/api-reference/OutputError" });
 		expect(result.unfiltered).toMatchObject({ _tag: "@deltafold/api-reference/OutputError" });
 		expect(result.outside).toStrictEqual(["sentinel.txt"]);
+	});
+
+	it("refuses a link spelled in another case where the file system ignores case", async () => {
+		const result = await inWorkspace((root) =>
+			Effect.gen(function* () {
+				const fs = yield* FileSystem.FileSystem;
+				const out = `${root}/out`;
+				const outside = `${root}/outside`;
+				yield* fs.makeDirectory(out);
+				yield* fs.makeDirectory(outside);
+				yield* fs.writeFileString(`${outside}/sentinel.txt`, "kept");
+				symlinkSync(outside, `${out}/WIDGETS`, "junction");
+
+				return {
+					ignoresCase: yield* fs.exists(`${out}/widgets`),
+					filtered: yield* generateWorkspace({ root, out, packages: ["widgets"] }).pipe(
+						Effect.flip,
+						Effect.map((error) => error._tag),
+						Effect.orElseSucceed(() => "generated"),
+					),
+					outside: yield* fs.readDirectory(outside),
+				};
+			}),
+		);
+
+		expect(result.filtered).toBe(
+			result.ignoresCase ? "@deltafold/api-reference/OutputError" : "generated",
+		);
+		expect(result.outside).toStrictEqual(["sentinel.txt"]);
+	});
+
+	it("renames a package directory spelled in another case", async () => {
+		const result = await inWorkspace((root) =>
+			Effect.gen(function* () {
+				const fs = yield* FileSystem.FileSystem;
+				const out = `${root}/out`;
+				yield* fs.makeDirectory(`${out}/Widgets`, { recursive: true });
+				yield* fs.writeFileString(`${out}/Widgets/index.mdx`, "old");
+				yield* generateWorkspace({ root, out });
+
+				return {
+					entries: yield* fs.readDirectory(out),
+					index: yield* fs.readFileString(`${out}/widgets/index.mdx`),
+				};
+			}),
+		);
+
+		expect(Arr.sort(result.entries, Order.String)).toStrictEqual(["single", "widgets"]);
+		expect(result.index).not.toBe("old");
 	});
 });
