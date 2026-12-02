@@ -207,8 +207,6 @@ export const make = (options: {
 				}
 				const found = new Set<string>();
 				for (const pattern of include) {
-					// Use rules, not strings: a string's leading `!` excludes, and rule
-					// wildcards match hidden names unless `dot` is false.
 					const filter = PathFilter.select([
 						PathFilter.include(toPosix(pattern), { dot: false }),
 						PathFilter.exclude("**/node_modules"),
