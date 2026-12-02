@@ -24,6 +24,8 @@ export default defineConfig({
 		entry: {
 			index: "src/index.ts",
 			changelog: "src/features/documents/index.ts",
+			cli: "src/features/cli/index.ts",
+			delta: "src/delta.ts",
 			markdown: "src/features/documents/renderers/markdown.ts",
 			html: "src/features/documents/renderers/html.ts",
 		},
@@ -31,6 +33,9 @@ export default defineConfig({
 		platform: "neutral",
 		dts: true,
 		sourcemap: true,
+		deps: {
+			onlyBundle: ["arkregex"],
+		},
 		exports: {
 			devExports,
 		},
