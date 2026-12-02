@@ -8,6 +8,24 @@ import type { Files, Terminal } from "./runtime";
 export const workspaceRoot = "/workspace";
 
 /**
+ * Normalizes a workspace-relative path and rejects empty or escaping segments.
+ */
+export function normalizeWorkspacePath(raw: string): string | undefined {
+	const cleaned = raw.trim().replaceAll("\\", "/").replace(/^\/+/, "").replace(/\/+$/, "");
+	if (cleaned === "") return undefined;
+	const segments = cleaned.split("/");
+	if (segments.some((segment) => segment === "" || segment === "." || segment === "..")) {
+		return undefined;
+	}
+	return segments.join("/");
+}
+
+function parentDirectoryOf(path: string): string | undefined {
+	const slash = path.lastIndexOf("/");
+	return slash === -1 ? undefined : path.slice(0, slash);
+}
+
+/**
  * Runs commands in the browser with just-bash over an in-memory file system. Nothing leaves
  * the page.
  */
@@ -55,14 +73,67 @@ export function justBashRuntime(initialFiles: Files): Layer.Layer<PlaygroundRunt
 				new PlaygroundError({ message: "Could not read the workspace.", cause }),
 		});
 
+		const resolveTarget = (
+			raw: string,
+			action: string,
+		): Effect.Effect<string, PlaygroundError> => {
+			const normalized = normalizeWorkspacePath(raw);
+			if (normalized === undefined) {
+				return Effect.fail(new PlaygroundError({ message: `Invalid path to ${action}.` }));
+			}
+			return Effect.succeed(`${workspaceRoot}/${normalized}`);
+		};
+
 		return PlaygroundRuntime.of({
 			files,
 			writeFile: (path, content) =>
-				Effect.tryPromise({
-					try: () => fs.writeFile(`${workspaceRoot}/${path}`, content),
-					catch: (cause) =>
-						new PlaygroundError({ message: `Could not write ${path}.`, cause }),
-				}),
+				resolveTarget(path, "write").pipe(
+					Effect.flatMap((target) =>
+						Effect.tryPromise({
+							try: async () => {
+								const parent = parentDirectoryOf(target);
+								if (parent !== undefined && parent !== workspaceRoot) {
+									await fs.mkdir(parent, { recursive: true });
+								}
+								await fs.writeFile(target, content);
+							},
+							catch: (cause) =>
+								new PlaygroundError({ message: `Could not write ${path}.`, cause }),
+						}),
+					),
+				),
+			renamePath: (from, to) =>
+				Effect.all([resolveTarget(from, "rename"), resolveTarget(to, "rename")]).pipe(
+					Effect.flatMap(([source, target]) =>
+						Effect.tryPromise({
+							try: async () => {
+								const parent = parentDirectoryOf(target);
+								if (parent !== undefined && parent !== workspaceRoot) {
+									await fs.mkdir(parent, { recursive: true });
+								}
+								await fs.mv(source, target);
+							},
+							catch: (cause) =>
+								new PlaygroundError({
+									message: `Could not rename ${from} to ${to}.`,
+									cause,
+								}),
+						}),
+					),
+				),
+			removePath: (path) =>
+				resolveTarget(path, "remove").pipe(
+					Effect.flatMap((target) =>
+						Effect.tryPromise({
+							try: () => fs.rm(target, { recursive: true, force: true }),
+							catch: (cause) =>
+								new PlaygroundError({
+									message: `Could not remove ${path}.`,
+									cause,
+								}),
+						}),
+					),
+				),
 			run: (command, current) =>
 				Effect.acquireUseRelease(
 					Effect.sync(() => {

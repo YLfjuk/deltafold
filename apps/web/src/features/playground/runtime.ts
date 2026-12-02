@@ -25,6 +25,8 @@ export class PlaygroundError extends Data.TaggedError("PlaygroundError")<{
 export type PlaygroundRuntime = {
 	readonly files: Effect.Effect<Files, PlaygroundError>;
 	readonly writeFile: (path: string, content: string) => Effect.Effect<void, PlaygroundError>;
+	readonly renamePath: (from: string, to: string) => Effect.Effect<void, PlaygroundError>;
+	readonly removePath: (path: string) => Effect.Effect<void, PlaygroundError>;
 	/** Runs a shell command line and returns its exit code. */
 	readonly run: (command: string, terminal: Terminal) => Effect.Effect<number, PlaygroundError>;
 };

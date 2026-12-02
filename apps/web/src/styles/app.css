@@ -197,6 +197,42 @@
 		);
 }
 
+/* Soft veil behind centered copy so background construction lines stay out of letterforms. */
+@utility bg-scene-scrim {
+	background-image: radial-gradient(
+		closest-side at 50% 50%,
+		color-mix(in oklab, var(--background) 92%, transparent) 0%,
+		color-mix(in oklab, var(--background) 82%, transparent) 52%,
+		color-mix(in oklab, var(--background) 42%, transparent) 78%,
+		transparent 100%
+	);
+}
+
+/*
+ * Parallax layers follow `--parallax-x` and `--parallax-y`, from -1 to 1, set on an ancestor
+ * from the pointer position. Far layers move the most. Reduced motion keeps them still.
+ */
+@utility parallax-far {
+	@media (prefers-reduced-motion: no-preference) {
+		translate: calc(var(--parallax-x, 0) * 18px) calc(var(--parallax-y, 0) * 12px);
+		transition: translate 350ms ease-out;
+	}
+}
+
+@utility parallax-mid {
+	@media (prefers-reduced-motion: no-preference) {
+		translate: calc(var(--parallax-x, 0) * 11px) calc(var(--parallax-y, 0) * 7px);
+		transition: translate 350ms ease-out;
+	}
+}
+
+@utility parallax-near {
+	@media (prefers-reduced-motion: no-preference) {
+		translate: calc(var(--parallax-x, 0) * 6px) calc(var(--parallax-y, 0) * 4px);
+		transition: translate 350ms ease-out;
+	}
+}
+
 /* The playground fills the viewport below the navigation bar. */
 @utility h-workbench {
 	height: calc(100dvh - var(--fd-nav-height, 3.5rem));
@@ -205,7 +241,17 @@
 /* Playground panes on wide screens: files on the left, the editor above the terminal. */
 @utility grid-workbench {
 	grid-template-columns: 16rem minmax(0, 1fr);
-	grid-template-rows: minmax(0, 1fr) 18rem;
+	grid-template-rows: minmax(0, 1.1fr) minmax(18rem, 0.9fr);
+}
+
+/* Places the custom docs header in Fumadocs' notebook grid below any top banner. */
+@utility docs-header {
+	grid-area: header;
+	top: var(--fd-docs-row-1, 0px);
+}
+
+#nd-notebook-layout:has(#nd-subnav) {
+	--fd-header-height: 3.5rem;
 }
 
 @layer base {
@@ -268,6 +314,9 @@
 	--trees-selected-focused-border-color-override: var(--fold-lower);
 	--trees-focus-ring-color-override: var(--ring);
 	--trees-border-color-override: var(--border);
+	--trees-indent-guide-bg-override: var(--border-strong);
+	--trees-input-bg-override: var(--background);
+	--trees-padding-inline-override: 0.75rem;
 	--trees-font-family-override: var(--font-mono);
 	--trees-font-size-override: 0.8125rem;
 	--trees-git-added-color-override: var(--status-added);

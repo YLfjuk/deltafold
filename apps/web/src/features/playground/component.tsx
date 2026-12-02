@@ -1,36 +1,52 @@
 import { Editor } from "@pierre/diffs/edit";
 import { EditProvider, File, MultiFileDiff } from "@pierre/diffs/react";
 import type { EditorFactory } from "@pierre/diffs/react";
+import type { ContextMenuItem, ContextMenuOpenContext } from "@pierre/trees";
 import { FileTree, useFileTree } from "@pierre/trees/react";
 import { Terminal } from "@wterm/react";
 import type { WTerm } from "@wterm/react";
 import { Effect, Exit, ManagedRuntime, Scope } from "effect";
 import {
 	FileCode,
+	FilePlus,
 	FileText,
 	FolderTree,
 	GitCompare,
 	Pencil,
 	PencilOff,
 	RotateCcw,
+	Search,
+	SearchX,
 	SquareTerminal,
+	Trash2,
+	X,
 } from "lucide-react";
 
+import type { FormEvent, KeyboardEvent } from "react";
 import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/design/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/design/ui/tabs";
 import { workspaceChanges } from "./changes";
 import { greeting, prompt } from "./greeting";
-import { justBashRuntime } from "./just-bash";
+import { justBashRuntime, normalizeWorkspacePath } from "./just-bash";
 import { PlaygroundRuntime } from "./runtime";
 import type { Files } from "./runtime";
 import { starterFiles } from "./starter";
 import { makeTerminalSession } from "./terminal-session";
 import type { TerminalSession } from "./terminal-session";
 
-// Lets edit mode reuse the rendered lines instead of highlighting the file again.
-const editableOptions = { useTokenTransformer: true };
+const defaultPath = "migrate.sh";
+
+// Keep the editor on the site's dark code surface, hide the duplicate filename header,
+// and reuse rendered tokens when switching into edit mode.
+const editableOptions = {
+	useTokenTransformer: true,
+	disableFileHeader: true,
+	themeType: "dark" as const,
+	unsafeCSS:
+		":host, [data-diffs], [data-file] { --diffs-bg: var(--code); --diffs-dark-bg: var(--code); --diffs-light-bg: var(--code); }",
+};
 
 const createEditor: EditorFactory<undefined, undefined> = (type, options, editStateKey) =>
 	new Editor(type, options, editStateKey);
@@ -46,9 +62,27 @@ const writeFile = (path: string, contents: string) =>
 		yield* playground.writeFile(path, contents);
 	});
 
-/** Tree paths include deleted files, so the tree can still mark them. */
+const renamePath = (from: string, to: string) =>
+	Effect.gen(function* () {
+		const playground = yield* PlaygroundRuntime;
+		yield* playground.renamePath(from, to);
+	});
+
+const removePath = (path: string) =>
+	Effect.gen(function* () {
+		const playground = yield* PlaygroundRuntime;
+		yield* playground.removePath(path);
+	});
+
+/** Tree paths include deleted starter files, so the tree can still mark them. */
 function treePaths(files: Files): string[] {
 	return [...new Set([...starterFiles.keys(), ...files.keys()])].toSorted();
+}
+
+function filterPaths(paths: readonly string[], query: string): string[] {
+	const normalized = query.trim().toLowerCase();
+	if (normalized === "") return [...paths];
+	return paths.filter((path) => path.toLowerCase().includes(normalized));
 }
 
 type PlaygroundManagedRuntime = ManagedRuntime.ManagedRuntime<PlaygroundRuntime, never>;
@@ -65,6 +99,7 @@ export function Playground() {
 	const [session, setSession] = useState<Session>();
 	// Bumped by the reset button to start over with a fresh workspace.
 	const [generation, setGeneration] = useState(0);
+	const [initialPath, setInitialPath] = useState(defaultPath);
 
 	useEffect(() => {
 		const next = {
@@ -84,12 +119,19 @@ export function Playground() {
 
 	if (session === undefined) return null;
 
+	function handleReset(currentPath: string) {
+		// Stay on the active file across reset unless reset deletes it.
+		setInitialPath(starterFiles.has(currentPath) ? currentPath : defaultPath);
+		setGeneration((count) => count + 1);
+	}
+
 	return (
 		<Workspace
 			key={session.id}
+			initialPath={initialPath}
 			runtime={session.runtime}
 			scope={session.scope}
-			onReset={() => setGeneration(generation + 1)}
+			onReset={handleReset}
 		/>
 	);
 }
@@ -97,39 +139,228 @@ export function Playground() {
 type Pane = "files" | "editor" | "terminal";
 
 type WorkspaceProps = Omit<Session, "id"> & {
-	onReset: () => void;
+	initialPath: string;
+	onReset: (currentPath: string) => void;
 };
 
 function Workspace(props: WorkspaceProps) {
-	const { runtime, scope, onReset } = props;
+	const { initialPath, runtime, scope, onReset } = props;
 
 	const [files, setFiles] = useState<Files>(starterFiles);
-	const [selectedPath, setSelectedPath] = useState("migrate.sh");
+	const [selectedPath, setSelectedPath] = useState(initialPath);
 	const [isEditing, setIsEditing] = useState(false);
 	const [isShowingChanges, setIsShowingChanges] = useState(false);
 	const [pane, setPane] = useState<Pane>("terminal");
+	const [filterQuery, setFilterQuery] = useState("");
+	const [isCreatingFile, setIsCreatingFile] = useState(false);
+	const [newFilePath, setNewFilePath] = useState("");
+	const [newFileError, setNewFileError] = useState<string>();
+
+	const filesRef = useRef(files);
+	const selectedPathRef = useRef(selectedPath);
+	const filterQueryRef = useRef(filterQuery);
+	const deletingPathsRef = useRef(new Set<string>());
+	const sessionRef = useRef<TerminalSession>(null);
+	const filterInputRef = useRef<HTMLInputElement>(null);
+	const newFileInputRef = useRef<HTMLInputElement>(null);
+
+	useEffect(() => {
+		filesRef.current = files;
+	}, [files]);
+
+	useEffect(() => {
+		selectedPathRef.current = selectedPath;
+	}, [selectedPath]);
+
+	useEffect(() => {
+		filterQueryRef.current = filterQuery;
+	}, [filterQuery]);
+
+	useEffect(() => {
+		if (!isCreatingFile) return;
+		const input = newFileInputRef.current;
+		if (input === null) return;
+		input.focus();
+		input.setSelectionRange(input.value.length, input.value.length);
+	}, [isCreatingFile]);
+
 	const { model } = useFileTree({
 		paths: treePaths(starterFiles),
+		flattenEmptyDirectories: false,
 		initialExpansion: "open",
-		initialSelectedPaths: ["migrate.sh"],
+		initialSelectedPaths: [initialPath],
+		composition: {
+			contextMenu: {
+				enabled: true,
+				triggerMode: "both",
+				buttonVisibility: "always",
+			},
+		},
+		renaming: {
+			canRename: (item) => item.isFolder || filesRef.current.has(item.path),
+			onRename: (event) => {
+				void handleRename(event.sourcePath, event.destinationPath, event.isFolder);
+			},
+		},
 		onSelectionChange: (paths) => {
 			const [path] = paths;
 			if (path === undefined) return;
+			// Clicking a folder expands or collapses it without replacing the open file.
+			if (!filesRef.current.has(path) && !starterFiles.has(path)) return;
+			if (path !== selectedPathRef.current) setIsEditing(false);
+			selectedPathRef.current = path;
 			setSelectedPath(path);
 			// On narrow screens, picking a file opens it.
 			setPane("editor");
 		},
 	});
-	const sessionRef = useRef<TerminalSession>(null);
 
-	function showFiles(next: Files) {
-		setFiles(next);
-		model.resetPaths(treePaths(next));
-		model.setGitStatus(workspaceChanges(starterFiles, next));
+	function selectOnly(path: string) {
+		for (const existing of model.getSelectedPaths()) {
+			if (existing !== path) model.getItem(existing)?.deselect();
+		}
+		model.getItem(path)?.select();
+		model.focusPath(path);
 	}
 
-	function refreshFiles() {
-		void runtime.runPromise(readFiles).then(showFiles);
+	function syncTree(nextFiles: Files, query: string, activePath: string) {
+		const visible = filterPaths(treePaths(nextFiles), query);
+		if (visible.length === 0) return;
+		model.resetPaths(visible);
+		model.setGitStatus(workspaceChanges(starterFiles, nextFiles));
+		if (visible.includes(activePath)) selectOnly(activePath);
+	}
+
+	function showFiles(next: Files, nextSelectedPath?: string, nextFilterQuery?: string) {
+		filesRef.current = next;
+		setFiles(next);
+		const paths = treePaths(next);
+		const query = nextFilterQuery ?? filterQueryRef.current;
+
+		const active = nextSelectedPath ?? selectedPathRef.current;
+		const resolved =
+			next.has(active) || starterFiles.has(active) ? active : (paths[0] ?? defaultPath);
+		if (resolved !== selectedPathRef.current) {
+			selectedPathRef.current = resolved;
+			setSelectedPath(resolved);
+		}
+		if (!next.has(resolved)) setIsEditing(false);
+		syncTree(next, query, resolved);
+	}
+
+	function refreshFiles(nextSelectedPath?: string, nextFilterQuery?: string) {
+		return runtime
+			.runPromise(readFiles)
+			.then((next) => showFiles(next, nextSelectedPath, nextFilterQuery));
+	}
+
+	function handleFilterChange(nextQuery: string) {
+		filterQueryRef.current = nextQuery;
+		setFilterQuery(nextQuery);
+		syncTree(filesRef.current, nextQuery, selectedPathRef.current);
+	}
+
+	function handleClearFilter() {
+		handleFilterChange("");
+		filterInputRef.current?.focus();
+	}
+
+	function handleFilterKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+		if (event.key === "Escape" && filterQuery !== "") {
+			event.preventDefault();
+			handleFilterChange("");
+		}
+	}
+
+	async function handleRename(sourcePath: string, destinationPath: string, isFolder: boolean) {
+		const current = selectedPathRef.current;
+		let nextSelected = current;
+		if (!isFolder && current === sourcePath) {
+			nextSelected = destinationPath;
+		} else if (isFolder && current.startsWith(`${sourcePath}/`)) {
+			nextSelected = `${destinationPath}${current.slice(sourcePath.length)}`;
+		}
+		await runtime.runPromise(renamePath(sourcePath, destinationPath)).catch(() => undefined);
+		await refreshFiles(nextSelected);
+	}
+
+	function isBeingDeleted(path: string) {
+		for (const deleting of deletingPathsRef.current) {
+			if (path === deleting || path.startsWith(`${deleting}/`)) return true;
+		}
+		return false;
+	}
+
+	function handleDelete(path: string) {
+		deletingPathsRef.current.add(path);
+		const active = selectedPathRef.current;
+		if (active === path || active.startsWith(`${path}/`)) {
+			setIsEditing(false);
+		}
+		void runtime
+			.runPromise(removePath(path))
+			.catch(() => undefined)
+			.then(() => refreshFiles())
+			.finally(() => {
+				deletingPathsRef.current.delete(path);
+			});
+	}
+
+	function handleRestore(path: string) {
+		const original = starterFiles.get(path);
+		if (original === undefined) return;
+		void runtime
+			.runPromise(writeFile(path, original))
+			.catch(() => undefined)
+			.then(() => refreshFiles(path));
+	}
+
+	function openNewFileForm(prefix = "") {
+		setNewFilePath(prefix);
+		setNewFileError(undefined);
+		setIsCreatingFile(true);
+	}
+
+	function closeNewFileForm() {
+		setIsCreatingFile(false);
+		setNewFilePath("");
+		setNewFileError(undefined);
+	}
+
+	function handleCreateFile(event: FormEvent<HTMLFormElement>) {
+		event.preventDefault();
+		const normalized = normalizeWorkspacePath(newFilePath);
+		if (normalized === undefined) {
+			setNewFileError("Enter a relative path like src/app.ts.");
+			return;
+		}
+		if (files.has(normalized)) {
+			setNewFileError("A file with that path already exists.");
+			return;
+		}
+		closeNewFileForm();
+		// Clear an active filter if it would hide the file the user just created.
+		const nextQuery =
+			filterQueryRef.current.trim() !== "" &&
+			!normalized.toLowerCase().includes(filterQueryRef.current.trim().toLowerCase())
+				? ""
+				: filterQueryRef.current;
+		if (nextQuery !== filterQueryRef.current) {
+			filterQueryRef.current = nextQuery;
+			setFilterQuery(nextQuery);
+		}
+		void runtime
+			.runPromise(writeFile(normalized, ""))
+			.then(() => refreshFiles(normalized, nextQuery))
+			.then(() => {
+				setIsShowingChanges(false);
+				setIsEditing(true);
+				setPane("editor");
+			});
+	}
+
+	function handleNewFileKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+		if (event.key === "Escape") closeNewFileForm();
 	}
 
 	function handleReady(wterm: WTerm) {
@@ -138,7 +369,9 @@ function Workspace(props: WorkspaceProps) {
 			makeTerminalSession({
 				write: (text) => wterm.write(text),
 				prompt,
-				onExit: refreshFiles,
+				onExit: () => {
+					void refreshFiles();
+				},
 			}).pipe(Scope.provide(scope)),
 		);
 	}
@@ -147,15 +380,103 @@ function Workspace(props: WorkspaceProps) {
 		sessionRef.current?.input(data);
 	}
 
-	function handleEditComplete(contents: string | undefined) {
+	function handleEditComplete(targetPath: string, contents: string | undefined) {
 		if (contents === undefined) return "reject" as const;
-		void runtime.runPromise(writeFile(selectedPath, contents)).then(refreshFiles);
+		if (isBeingDeleted(targetPath) || !filesRef.current.has(targetPath)) {
+			return "reject" as const;
+		}
+		if (filesRef.current.get(targetPath) === contents) return "accept" as const;
+		void runtime.runPromise(writeFile(targetPath, contents)).then(() => refreshFiles());
 		return "accept" as const;
 	}
 
 	function handlePaneChange(value: string) {
 		if (value === "files" || value === "editor" || value === "terminal") setPane(value);
 	}
+
+	function renderContextMenu(item: ContextMenuItem, context: ContextMenuOpenContext) {
+		const isFolder = item.kind === "directory";
+		const existsInWorkspace = isFolder || files.has(item.path);
+		const canRestore = !isFolder && !existsInWorkspace && starterFiles.has(item.path);
+
+		return (
+			<div
+				className={
+					"relative top-4 z-20 flex min-w-36 -translate-x-full flex-col rounded-md border bg-popover p-1 text-popover-foreground shadow-md"
+				}
+				role={"menu"}
+			>
+				{isFolder ? (
+					<button
+						className={
+							"flex items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs transition-colors hover:bg-accent hover:text-accent-foreground"
+						}
+						role={"menuitem"}
+						type={"button"}
+						onClick={() => {
+							context.close({ restoreFocus: false });
+							openNewFileForm(`${item.path}/`);
+						}}
+					>
+						<FilePlus aria-hidden className={"size-3.5"} />
+						New file
+					</button>
+				) : null}
+				{existsInWorkspace ? (
+					<>
+						<button
+							className={
+								"flex items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs transition-colors hover:bg-accent hover:text-accent-foreground"
+							}
+							role={"menuitem"}
+							type={"button"}
+							onClick={() => {
+								context.close({ restoreFocus: false });
+								model.startRenaming(item.path);
+							}}
+						>
+							<Pencil aria-hidden className={"size-3.5"} />
+							Rename
+						</button>
+						<button
+							className={
+								"flex items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs text-destructive transition-colors hover:bg-accent"
+							}
+							role={"menuitem"}
+							type={"button"}
+							onClick={() => {
+								context.close();
+								handleDelete(item.path);
+							}}
+						>
+							<Trash2 aria-hidden className={"size-3.5"} />
+							Delete
+						</button>
+					</>
+				) : null}
+				{canRestore ? (
+					<button
+						className={
+							"flex items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs transition-colors hover:bg-accent hover:text-accent-foreground"
+						}
+						role={"menuitem"}
+						type={"button"}
+						onClick={() => {
+							context.close();
+							handleRestore(item.path);
+						}}
+					>
+						<RotateCcw aria-hidden className={"size-3.5"} />
+						Restore
+					</button>
+				) : null}
+			</div>
+		);
+	}
+
+	const trimmedFilter = filterQuery.trim();
+	const visiblePaths = filterPaths(treePaths(files), filterQuery);
+	const hasNoFilterMatches = trimmedFilter !== "" && visiblePaths.length === 0;
 
 	const oldContents = starterFiles.get(selectedPath);
 	const newContents = files.get(selectedPath);
@@ -185,11 +506,150 @@ function Workspace(props: WorkspaceProps) {
 					forceMount
 					data-slot={"file-tree"}
 					className={
-						"h-full bg-card data-[state=inactive]:hidden md:row-span-2 md:border-e md:data-[state=inactive]:block"
+						"flex h-full min-h-0 flex-col bg-card data-[state=inactive]:hidden md:row-span-2 md:border-e md:data-[state=inactive]:flex"
 					}
 					value={"files"}
 				>
-					<FileTree className={"h-full"} model={model} />
+					<div
+						className={
+							"flex h-11 shrink-0 items-center justify-between gap-2 border-b bg-card px-3"
+						}
+					>
+						<span
+							className={
+								"text-xs font-medium tracking-wider text-muted-foreground uppercase"
+							}
+						>
+							Files
+						</span>
+						<Button
+							aria-label={"New file"}
+							size={"icon-sm"}
+							title={"New file"}
+							type={"button"}
+							variant={"ghost"}
+							onClick={() => openNewFileForm()}
+						>
+							<FilePlus aria-hidden className={"size-4"} />
+						</Button>
+					</div>
+					<div className={"shrink-0 px-3 pt-2.5 pb-1.5"}>
+						<div className={"relative flex items-center"}>
+							<Search
+								aria-hidden
+								className={
+									"pointer-events-none absolute left-2.5 size-3.5 text-subtle-foreground"
+								}
+							/>
+							<input
+								ref={filterInputRef}
+								aria-label={"Filter files"}
+								className={
+									"h-8 w-full rounded-md border bg-background py-1 pr-7 pl-8 font-mono text-xs text-foreground placeholder:text-subtle-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+								}
+								placeholder={"Filter files..."}
+								type={"text"}
+								value={filterQuery}
+								onChange={(event) => handleFilterChange(event.target.value)}
+								onKeyDown={handleFilterKeyDown}
+							/>
+							{filterQuery !== "" ? (
+								<button
+									aria-label={"Clear filter"}
+									className={
+										"absolute right-1.5 flex size-5 items-center justify-center rounded-sm text-subtle-foreground transition-colors hover:bg-accent hover:text-foreground"
+									}
+									title={"Clear filter"}
+									type={"button"}
+									onClick={handleClearFilter}
+								>
+									<X aria-hidden className={"size-3.5"} />
+								</button>
+							) : null}
+						</div>
+					</div>
+					{isCreatingFile ? (
+						<form
+							className={"flex flex-col gap-1 border-b bg-card px-3 pb-2"}
+							onSubmit={handleCreateFile}
+						>
+							<div className={"flex items-center gap-1"}>
+								<input
+									ref={newFileInputRef}
+									aria-label={"New file path"}
+									className={
+										"h-7 min-w-0 flex-1 rounded-sm border bg-background px-2 font-mono text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+									}
+									placeholder={"path/to/file.ts"}
+									type={"text"}
+									value={newFilePath}
+									onChange={(event) => {
+										setNewFilePath(event.target.value);
+										if (newFileError !== undefined) setNewFileError(undefined);
+									}}
+									onKeyDown={handleNewFileKeyDown}
+								/>
+								<Button
+									aria-label={"Cancel new file"}
+									size={"icon-sm"}
+									title={"Cancel"}
+									type={"button"}
+									variant={"ghost"}
+									onClick={closeNewFileForm}
+								>
+									<X aria-hidden className={"size-3.5"} />
+								</Button>
+							</div>
+							{newFileError !== undefined ? (
+								<p className={"text-xs text-destructive"}>{newFileError}</p>
+							) : null}
+						</form>
+					) : null}
+					{hasNoFilterMatches ? (
+						<div
+							className={
+								"flex flex-1 flex-col items-center justify-center gap-3 px-4 py-10 text-center"
+							}
+						>
+							<div
+								className={
+									"flex size-10 items-center justify-center rounded-lg border bg-secondary text-subtle-foreground"
+								}
+							>
+								<SearchX aria-hidden className={"size-4"} />
+							</div>
+							<div className={"flex max-w-full flex-col gap-1"}>
+								<p className={"text-sm font-medium text-foreground"}>
+									No matching files
+								</p>
+								<p className={"text-xs text-balance text-muted-foreground"}>
+									Nothing matched{" "}
+									<span className={"font-mono break-all text-foreground"}>
+										{trimmedFilter}
+									</span>
+									.
+								</p>
+							</div>
+							<Button
+								size={"sm"}
+								type={"button"}
+								variant={"outline"}
+								onClick={handleClearFilter}
+							>
+								Clear filter
+							</Button>
+						</div>
+					) : null}
+					<div
+						data-empty={hasNoFilterMatches ? "true" : "false"}
+						className={"min-h-0 flex-1 data-[empty=true]:hidden"}
+					>
+						<FileTree
+							className={"h-full"}
+							model={model}
+							renderContextMenu={renderContextMenu}
+						/>
+					</div>
 				</TabsContent>
 				<TabsContent
 					forceMount
@@ -243,13 +703,13 @@ function Workspace(props: WorkspaceProps) {
 								title={"Reset workspace"}
 								type={"button"}
 								variant={"ghost"}
-								onClick={onReset}
+								onClick={() => onReset(selectedPath)}
 							>
 								<RotateCcw aria-hidden className={"size-4"} />
 							</Button>
 						</div>
 					</div>
-					<div className={"min-h-0 flex-1 overflow-auto"}>
+					<div className={"min-h-0 flex-1 overflow-auto bg-code"}>
 						<EditProvider createEditor={createEditor}>
 							{showsChanges ? (
 								<MultiFileDiff
@@ -259,7 +719,10 @@ function Workspace(props: WorkspaceProps) {
 									oldFile={{ name: selectedPath, contents: oldContents ?? "" }}
 									newFile={{ name: selectedPath, contents: newContents ?? "" }}
 									onEditComplete={(event) =>
-										handleEditComplete(event.newFile?.contents)
+										handleEditComplete(
+											event.newFile?.name ?? selectedPath,
+											event.newFile?.contents,
+										)
 									}
 								/>
 							) : (
@@ -273,7 +736,7 @@ function Workspace(props: WorkspaceProps) {
 										contents: newContents ?? oldContents ?? "",
 									}}
 									onEditComplete={(event) =>
-										handleEditComplete(event.file.contents)
+										handleEditComplete(event.file.name, event.file.contents)
 									}
 								/>
 							)}

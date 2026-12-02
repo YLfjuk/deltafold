@@ -71,7 +71,11 @@ export function Packages() {
 							</span>
 						</div>
 						<p className={"text-sm text-muted-foreground"}>{pkg.description}</p>
-						<div className={"mt-auto flex gap-3 pt-1 text-sm font-medium text-link"}>
+						<div
+							className={
+								"mt-auto flex items-center gap-2.5 pt-1 text-sm font-medium text-link"
+							}
+						>
 							{pkg.docs !== undefined && pkg.version !== undefined && (
 								<>
 									<Link
@@ -83,6 +87,10 @@ export function Packages() {
 									>
 										Docs
 									</Link>
+									<span
+										aria-hidden
+										className={"h-3.5 w-px shrink-0 bg-border-strong"}
+									/>
 									<Link
 										className={"hover:underline"}
 										to={"/docs/$"}
@@ -90,6 +98,10 @@ export function Packages() {
 									>
 										Changelog
 									</Link>
+									<span
+										aria-hidden
+										className={"h-3.5 w-px shrink-0 bg-border-strong"}
+									/>
 								</>
 							)}
 							<a
