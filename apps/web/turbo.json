@@ -10,7 +10,7 @@
 		},
 		"gen:env": {
 			"inputs": [".env.schema"],
-			"outputs": ["**/*.generated.d.ts"]
+			"outputs": ["@types/env.gen.d.ts"]
 		},
 		"build": {
 			"inputs": ["$TURBO_EXTENDS$", "$TURBO_ROOT$/packages/*/CHANGELOG.md", ".env*"],

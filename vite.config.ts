@@ -55,7 +55,7 @@ export default defineConfig({
 		},
 		ignorePatterns: [
 			"**/routeTree.gen.ts",
-			"apps/web/**/*.generated.d.ts",
+			"**/*.gen.d.ts",
 			"**/CHANGELOG.md",
 			".agents/skills/**",
 			".claude/**",
