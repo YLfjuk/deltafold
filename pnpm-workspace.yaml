@@ -10,23 +10,13 @@ catalog:
     "@effect/tsgo": 0.69.0
     "@effect/vitest": 4.1.4
     "@mdx-js/mdx": 3.1.1
-    "@types/node": 22.20.5
+    "@types/node": 22.18.0
     effect: ^4.1.2
     publint: 0.3.25
-    turbo: 2.11.11
+    turbo: 2.11.13
     typedoc: 0.28.20
     typescript: 7.0.2
     vite-plus: 1.5.0
-
-minimumReleaseAgeExclude:
-    - "@effect/tsgo-darwin-arm64@0.67.7"
-    - "@effect/tsgo-darwin-x64@0.67.7"
-    - "@effect/tsgo-linux-arm64@0.67.7"
-    - "@effect/tsgo-linux-arm@0.67.7"
-    - "@effect/tsgo-linux-x64@0.67.7"
-    - "@effect/tsgo-win32-arm64@0.67.7"
-    - "@effect/tsgo-win32-x64@0.67.7"
-    - "@effect/tsgo@0.67.7"
 
 overrides:
     vite@*: npm:@voidzero-dev/vite-plus-core@1.5.0
