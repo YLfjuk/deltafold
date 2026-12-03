@@ -4,7 +4,7 @@
 	"private": true,
 	"type": "module",
 	"scripts": {
-		"dev": "portless run --name deltafold vp dev",
+		"dev": "pnpm run env:types && portless run --name deltafold vp dev",
 		"build": "vp build",
 		"preview": "vp preview",
 		"env:types": "varlock codegen && vp fmt @types/env.generated.d.ts",
