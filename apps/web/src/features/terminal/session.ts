@@ -1,8 +1,8 @@
 import { Cause, Effect, Exit, Fiber, FiberSet, Queue } from "effect";
 import type { Scope } from "effect";
 
-import { PlaygroundRuntime } from "./runtime";
-import type { Terminal } from "./runtime";
+import { WorkspaceRuntime } from "@/features/workspace";
+import type { Terminal } from "@/features/workspace";
 
 /** Exit code of a command stopped with Ctrl+C, as in bash: 128 + SIGINT. */
 export const interruptedExitCode = 130;
@@ -34,15 +34,15 @@ export const maxLineLength = 4096;
 
 /**
  * Echoes and edits the terminal's input line and runs each entered line through
- * {@link PlaygroundRuntime}. While a command runs, entered lines go to that command, and
+ * {@link WorkspaceRuntime}. While a command runs, entered lines go to that command, and
  * Ctrl+C interrupts it.
  */
 export const makeTerminalSession = Effect.fnUntraced(function* (
 	options: Options,
-): Effect.fn.Return<TerminalSession, never, PlaygroundRuntime | Scope.Scope> {
+): Effect.fn.Return<TerminalSession, never, WorkspaceRuntime | Scope.Scope> {
 	const { write, prompt = "$ ", onExit } = options;
 
-	const runtime = yield* PlaygroundRuntime;
+	const runtime = yield* WorkspaceRuntime;
 	const runFork = yield* FiberSet.makeRuntime<never, number>();
 	const lines = yield* Queue.unbounded<string>();
 

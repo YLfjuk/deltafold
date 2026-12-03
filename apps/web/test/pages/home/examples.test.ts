@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { changelogMarkdown, examples } from "@/features/landing/examples";
-import { markdown } from "@/features/landing/snippets/changelog";
-import { versions } from "@/features/landing/snippets/release";
-import { route, steps } from "@/features/landing/snippets/upgrade";
+import { changelogMarkdown, examples } from "@/pages/home/examples";
+import { markdown } from "@/pages/home/snippets/changelog";
+import { versions } from "@/pages/home/snippets/release";
+import { route, steps } from "@/pages/home/snippets/upgrade";
 
 // The snippet modules run the code the homepage shows. These tests check that the results
 // match what the shown comments print.

@@ -16,7 +16,7 @@ const changelogSource = snippet("changelog");
 
 /**
  * Code shown in the homepage showcase. The TypeScript comes from regions of the type-checked
- * files in `snippets/`, and `test/features/landing/examples.test.ts` runs those files and
+ * files in `snippets/`, and `test/pages/home/examples.test.ts` runs those files and
  * checks the results their comments print.
  */
 

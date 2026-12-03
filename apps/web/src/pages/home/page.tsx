@@ -1,6 +1,10 @@
-import { Hero, InfoCards, Packages, PlaygroundPreview, Showcase } from "@/features/landing";
-import type { HighlightedExample } from "@/features/landing";
 import { SiteLayout } from "@/layouts/site";
+import { Hero } from "./hero";
+import type { HighlightedExample } from "./highlight";
+import { InfoCards } from "./info-cards";
+import { Packages } from "./packages";
+import { PlaygroundPreview } from "./playground-preview";
+import { Showcase } from "./showcase";
 
 type Props = {
 	examples: ReadonlyArray<HighlightedExample>;

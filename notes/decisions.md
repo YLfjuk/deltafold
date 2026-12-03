@@ -100,8 +100,12 @@ stop-on-failure.
   banner, and wrappers that adapt `ui/` components; a block moves there once it
   is customized. `ui/` never imports from `design/`. The lint config relaxes the
   rules stock output breaks for `ui/` only.
+- **Source layout.** `apps/web/src/features/` holds capabilities such as the
+  terminal, file explorer, and workspace runtime. `pages/` composes them into
+  pages, `layouts/` holds shared page frames, and `lib/` adapts third-party
+  libraries. Features never import pages or layouts.
 - **Homepage examples.** The showcase code lives in type-checked files under
-  `apps/web/src/features/landing/snippets/`, and the panels show marked regions
+  `apps/web/src/pages/home/snippets/`, and the panels show marked regions
   of them. A test imports the same files and checks the printed results. The server
   highlights the strings with Shiki, so the browser loads no highlighter.
 - **Global changelog.** `/changelog` reads every `packages/*/CHANGELOG.md` at

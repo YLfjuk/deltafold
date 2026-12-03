@@ -1,7 +1,7 @@
 import { Effect, Layer } from "effect";
 import { Bash, defineCommand, InMemoryFs } from "just-bash";
 
-import { PlaygroundError, PlaygroundRuntime } from "./runtime";
+import { WorkspaceError, WorkspaceRuntime } from "./runtime";
 import type { Files, Terminal } from "./runtime";
 
 /** The working directory of every command, and the root of the workspace files. */
@@ -42,8 +42,8 @@ const maxWorkspaceBytes = 16 * 1024 * 1024;
  * Runs commands in the browser with just-bash over an in-memory file system. Nothing leaves
  * the page.
  */
-export function justBashRuntime(initialFiles: Files): Layer.Layer<PlaygroundRuntime> {
-	return Layer.sync(PlaygroundRuntime, () => {
+export function justBashRuntime(initialFiles: Files): Layer.Layer<WorkspaceRuntime> {
+	return Layer.sync(WorkspaceRuntime, () => {
 		const fs = new InMemoryFs(
 			Object.fromEntries(
 				[...initialFiles].map(([path, content]) => [`${workspaceRoot}/${path}`, content]),
@@ -87,16 +87,16 @@ export function justBashRuntime(initialFiles: Files): Layer.Layer<PlaygroundRunt
 				return new Map([...entries].toSorted(([a], [b]) => a.localeCompare(b)));
 			},
 			catch: (cause) =>
-				new PlaygroundError({ message: "Could not read the workspace.", cause }),
+				new WorkspaceError({ message: "Could not read the workspace.", cause }),
 		});
 
 		const resolveTarget = (
 			raw: string,
 			action: string,
-		): Effect.Effect<string, PlaygroundError> => {
+		): Effect.Effect<string, WorkspaceError> => {
 			const normalized = normalizeWorkspacePath(raw);
 			if (normalized === undefined) {
-				return Effect.fail(new PlaygroundError({ message: `Invalid path to ${action}.` }));
+				return Effect.fail(new WorkspaceError({ message: `Invalid path to ${action}.` }));
 			}
 			return Effect.succeed(`${workspaceRoot}/${normalized}`);
 		};
@@ -121,14 +121,14 @@ export function justBashRuntime(initialFiles: Files): Layer.Layer<PlaygroundRunt
 					file === undefined
 						? Effect.void
 						: Effect.fail(
-								new PlaygroundError({
+								new WorkspaceError({
 									message: `${file} is a file, not a folder.`,
 								}),
 							),
 				),
 			);
 
-		return PlaygroundRuntime.of({
+		return WorkspaceRuntime.of({
 			files,
 			writeFile: (path, content) =>
 				resolveTarget(path, "write").pipe(
@@ -140,7 +140,7 @@ export function justBashRuntime(initialFiles: Files): Layer.Layer<PlaygroundRunt
 							Effect.flatMap((isFolder) =>
 								isFolder
 									? Effect.fail(
-											new PlaygroundError({
+											new WorkspaceError({
 												message: `${relative(target)} is a folder.`,
 											}),
 										)
@@ -159,7 +159,7 @@ export function justBashRuntime(initialFiles: Files): Layer.Layer<PlaygroundRunt
 								await fs.writeFile(target, content);
 							},
 							catch: (cause) =>
-								new PlaygroundError({ message: `Could not write ${path}.`, cause }),
+								new WorkspaceError({ message: `Could not write ${path}.`, cause }),
 						}),
 					),
 				),
@@ -171,7 +171,7 @@ export function justBashRuntime(initialFiles: Files): Layer.Layer<PlaygroundRunt
 							Effect.flatMap((exists) =>
 								exists
 									? Effect.fail(
-											new PlaygroundError({
+											new WorkspaceError({
 												message: `${relative(target)} already exists.`,
 											}),
 										)
@@ -190,7 +190,7 @@ export function justBashRuntime(initialFiles: Files): Layer.Layer<PlaygroundRunt
 								await fs.mv(source, target);
 							},
 							catch: (cause) =>
-								new PlaygroundError({
+								new WorkspaceError({
 									message: `Could not rename ${from} to ${to}.`,
 									cause,
 								}),
@@ -203,7 +203,7 @@ export function justBashRuntime(initialFiles: Files): Layer.Layer<PlaygroundRunt
 						Effect.tryPromise({
 							try: () => fs.rm(target, { recursive: true, force: true }),
 							catch: (cause) =>
-								new PlaygroundError({
+								new WorkspaceError({
 									message: `Could not remove ${path}.`,
 									cause,
 								}),
@@ -219,7 +219,7 @@ export function justBashRuntime(initialFiles: Files): Layer.Layer<PlaygroundRunt
 						Effect.tryPromise({
 							try: (signal) => bash.exec(command, { signal }),
 							catch: (cause) =>
-								new PlaygroundError({ message: "The command failed.", cause }),
+								new WorkspaceError({ message: "The command failed.", cause }),
 						}).pipe(
 							Effect.tap((result) => current.write(toTerminalText(result.stdout))),
 							Effect.tap((result) => current.write(toTerminalText(result.stderr))),

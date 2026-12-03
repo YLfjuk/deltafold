@@ -2,18 +2,18 @@ import { describe, expect, it } from "@effect/vitest";
 import { Effect, Schedule } from "effect";
 import type { Scope } from "effect";
 
-import { justBashRuntime } from "@/features/playground/just-bash";
-import { PlaygroundRuntime } from "@/features/playground/runtime";
 import {
 	interruptedExitCode,
 	makeTerminalSession,
 	maxLineLength,
-} from "@/features/playground/terminal-session";
+} from "@/features/terminal/session";
+import { justBashRuntime } from "@/features/workspace/just-bash";
+import { WorkspaceRuntime } from "@/features/workspace/runtime";
 
 const workspace = new Map([["config.json", '{ "timeout": 30 }\n']]);
 
 /** Each test needs a fresh workspace, so the tests cannot share one layer. */
-const inWorkspace = <A, E>(effect: Effect.Effect<A, E, PlaygroundRuntime | Scope.Scope>) =>
+const inWorkspace = <A, E>(effect: Effect.Effect<A, E, WorkspaceRuntime | Scope.Scope>) =>
 	effect.pipe(
 		Effect.scoped,
 		// oxlint-disable-next-line effecttsgo/strict-effect-provide
@@ -44,7 +44,7 @@ describe("terminal session", () => {
 
 			expect(yield* terminal.settled).toBe(0);
 			expect(output()).toContain('{ "timeout": 60 }\r\n');
-			const files = yield* (yield* PlaygroundRuntime).files;
+			const files = yield* (yield* WorkspaceRuntime).files;
 			expect(files.get("config.json")).toBe('{ "timeout": 60 }\n');
 		}).pipe(inWorkspace),
 	);

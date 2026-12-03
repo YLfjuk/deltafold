@@ -23,6 +23,19 @@ export const Route = createRootRoute({
 	shellComponent: RootDocument,
 });
 
+/**
+ * Toggles the theme on D. The file tree and editor type inside shadow roots, so check the
+ * element the key was typed in, not the shadow host the window sees.
+ */
+function isThemeHotkey(event: KeyboardEvent) {
+	if (event.key.toLowerCase() !== "d" || event.metaKey || event.ctrlKey || event.altKey) {
+		return false;
+	}
+	const [target] = event.composedPath();
+	if (!(target instanceof HTMLElement)) return true;
+	return !target.isContentEditable && !["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
+}
+
 function RootDocument(props: PropsWithChildren) {
 	const { children } = props;
 
@@ -32,7 +45,7 @@ function RootDocument(props: PropsWithChildren) {
 				<HeadContent />
 			</head>
 			<body className={"flex min-h-screen flex-col"}>
-				<RootProvider>{children}</RootProvider>
+				<RootProvider theme={{ hotKey: isThemeHotkey }}>{children}</RootProvider>
 				<Devtools />
 				<Scripts />
 			</body>

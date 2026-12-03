@@ -1,9 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 
 import { siteConfig } from "@/configs/site";
-import { highlightExamples } from "@/features/landing";
 import { seo, websiteJsonLd } from "@/lib/seo";
-import { Home } from "@/pages/home";
+import { highlightExamples, Home } from "@/pages/home";
 
 export const Route = createFileRoute("/")({
 	loader: () => highlightExamples(),

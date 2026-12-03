@@ -1,14 +1,14 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Effect } from "effect";
 
-import { workspaceChanges } from "@/features/playground/changes";
-import { justBashRuntime, normalizeWorkspacePath } from "@/features/playground/just-bash";
-import { PlaygroundRuntime } from "@/features/playground/runtime";
-import type { PlaygroundError } from "@/features/playground/runtime";
-import { starterFiles } from "@/features/playground/starter";
+import { workspaceChanges } from "@/features/workspace/changes";
+import { justBashRuntime, normalizeWorkspacePath } from "@/features/workspace/just-bash";
+import { WorkspaceRuntime } from "@/features/workspace/runtime";
+import type { WorkspaceError } from "@/features/workspace/runtime";
+import { starterFiles } from "@/pages/playground/starter";
 
 /** The message of the error an operation fails with. */
-const message = (effect: Effect.Effect<void, PlaygroundError>) =>
+const message = (effect: Effect.Effect<void, WorkspaceError>) =>
 	effect.pipe(
 		Effect.flip,
 		Effect.map((error) => error.message),
@@ -17,7 +17,7 @@ const message = (effect: Effect.Effect<void, PlaygroundError>) =>
 describe("starter project", () => {
 	it.effect("adds, modifies, and deletes files once the upgrade is confirmed", () =>
 		Effect.gen(function* () {
-			const runtime = yield* PlaygroundRuntime;
+			const runtime = yield* WorkspaceRuntime;
 			let output = "";
 			const exitCode = yield* runtime.run("sh migrate.sh", {
 				write: (text) =>
@@ -45,7 +45,7 @@ describe("starter project", () => {
 
 	it.effect("creates nested files, renames files and folders, and deletes paths", () =>
 		Effect.gen(function* () {
-			const runtime = yield* PlaygroundRuntime;
+			const runtime = yield* WorkspaceRuntime;
 
 			yield* runtime.writeFile("src/utils/math.ts", "export const one = 1;\n");
 			expect((yield* runtime.files).get("src/utils/math.ts")).toBe("export const one = 1;\n");
@@ -72,7 +72,7 @@ describe("starter project", () => {
 
 	it.effect("refuses renames onto existing paths and writes that replace folders", () =>
 		Effect.gen(function* () {
-			const runtime = yield* PlaygroundRuntime;
+			const runtime = yield* WorkspaceRuntime;
 			yield* runtime.writeFile("src/app.ts", "app\n");
 
 			expect(yield* message(runtime.renamePath("app.json", "package.json"))).toBe(
@@ -98,7 +98,7 @@ describe("starter project", () => {
 
 	it.effect("lists the workspace when a link points nowhere", () =>
 		Effect.gen(function* () {
-			const runtime = yield* PlaygroundRuntime;
+			const runtime = yield* WorkspaceRuntime;
 			const exitCode = yield* runtime.run("ln -s missing.json dangling.json", {
 				write: () => Effect.void,
 				readLine: Effect.succeed(""),

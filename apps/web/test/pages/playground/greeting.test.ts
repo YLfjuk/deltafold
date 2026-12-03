@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { bannerColumns, greeting } from "@/features/playground/greeting";
+import { bannerColumns, greeting } from "@/pages/playground/greeting";
 
 // The visible width of a line, without its color codes.
 // oxlint-disable-next-line no-control-regex -- color codes start with the escape character.
