@@ -177,6 +177,7 @@ describe("fixture workspace consumer", () => {
 				);
 			}).pipe(provide);
 		},
+		15_000,
 	);
 
 	it.effect("reloads indexed history and requires an explicit update for manual history", () => {

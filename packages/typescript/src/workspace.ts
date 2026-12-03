@@ -8,6 +8,7 @@ import {
 	Layer,
 	Order,
 	Path,
+	PathFilter,
 	RcMap,
 	Semaphore,
 } from "effect";
@@ -206,11 +207,12 @@ export const make = (options: {
 				}
 				const found = new Set<string>();
 				for (const pattern of include) {
+					const filter = PathFilter.select([
+						PathFilter.include(toPosix(pattern), { dot: false }),
+						PathFilter.exclude("**/node_modules"),
+					]);
 					const matches = yield* fs
-						.glob(toPosix(pattern), {
-							root: realRoot,
-							exclude: ["**/node_modules", "**/node_modules/**"],
-						})
+						.glob(filter, { root: realRoot })
 						.pipe(Effect.mapError(readFailed(actionId, pattern, "unreadable")));
 					for (const matched of matches) {
 						if (!matched.endsWith(temporarySuffix)) found.add(toPosix(matched));
