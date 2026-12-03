@@ -4,8 +4,8 @@ import { ArrowLeft } from "lucide-react";
 
 import { use } from "react";
 
+import { formatDate } from "@/core/date";
 import { blog } from "@/lib/blog";
-import { formatDate } from "@/lib/date";
 import { getMDXComponents } from "@/lib/docs";
 
 type Props = {

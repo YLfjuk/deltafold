@@ -1,8 +1,8 @@
 import { Link } from "@tanstack/react-router";
 import { Rss } from "lucide-react";
 
+import { formatDate } from "@/core/date";
 import { blogPosts } from "@/lib/blog";
-import { formatDate } from "@/lib/date";
 
 export function Blog() {
 	const posts = blogPosts();

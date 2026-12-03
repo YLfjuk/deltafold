@@ -1,9 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 
 import { siteConfig } from "@/configs/site";
-import { loadTimeline } from "@/features/changelog";
 import { seo } from "@/lib/seo";
-import { Changelog } from "@/pages/changelog";
+import { Changelog, loadTimeline } from "@/pages/changelog";
 
 const description = "Every release of every deltafold package, newest first.";
 
