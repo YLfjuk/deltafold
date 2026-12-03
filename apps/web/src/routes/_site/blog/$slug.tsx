@@ -4,8 +4,9 @@ import { siteConfig } from "@/configs/site";
 import { blog } from "@/lib/blog";
 import { blogPostingJsonLd, seo } from "@/lib/seo";
 import { BlogPost } from "@/pages/blog-post";
+import { NotFound } from "@/pages/not-found";
 
-export const Route = createFileRoute("/blog/$slug")({
+export const Route = createFileRoute("/_site/blog/$slug")({
 	loader: async ({ params }) => {
 		const post = blog.getPage([params.slug]);
 		if (!post) throw notFound();
@@ -31,6 +32,8 @@ export const Route = createFileRoute("/blog/$slug")({
 				})
 			: {},
 	component: Page,
+	// Renders inside the site layout, unlike the router's default.
+	notFoundComponent: NotFound,
 });
 
 function Page() {

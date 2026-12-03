@@ -4,15 +4,15 @@ import { siteConfig } from "@/configs/site";
 import { seo, websiteJsonLd } from "@/lib/seo";
 import { highlightExamples, Home } from "@/pages/home";
 
-export const Route = createFileRoute("/")({
+export const Route = createFileRoute("/_site/")({
 	loader: () => highlightExamples(),
 	// The examples are fixed at build time.
 	staleTime: Infinity,
-	head: () =>
+	head: (): ReturnType<typeof seo> =>
 		seo({
 			title: siteConfig.name,
 			description: siteConfig.description,
-			path: "/",
+			path: Route.to,
 			jsonLd: websiteJsonLd(),
 		}),
 	component: Page,

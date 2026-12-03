@@ -6,7 +6,6 @@ import { useRef } from "react";
 
 import { Button } from "@/design/button";
 import { HingeBannerBackground } from "@/design/hinge-banner";
-import { SiteLayout } from "@/layouts/site";
 
 export function NotFound() {
 	const sceneRef = useRef<HTMLDivElement>(null);
@@ -32,62 +31,58 @@ export function NotFound() {
 	}
 
 	return (
-		<SiteLayout>
-			<div
-				ref={sceneRef}
-				className={
-					"relative flex flex-1 flex-col items-center justify-center overflow-hidden"
-				}
-				onPointerLeave={handlePointerLeave}
-				onPointerMove={handlePointerMove}
-			>
-				<HingeBannerBackground />
-				<div className={"relative mx-auto max-w-xl px-4 pt-16 pb-24 text-center"}>
-					<div className={"relative flex flex-col items-center gap-6"}>
-						<div
-							aria-hidden
-							className={
-								"pointer-events-none absolute -inset-x-24 -inset-y-16 bg-scene-scrim"
-							}
-						/>
-						<div className={"relative flex flex-col gap-3"}>
-							<p className={"font-mono text-sm text-primary dark:text-fold-upper"}>
-								404 · Page not found
-							</p>
-							<h1 className={"text-3xl font-bold tracking-tight sm:text-4xl"}>
-								This page is not in the history
-							</h1>
-							<p className={"mx-auto max-w-md text-balance text-muted-foreground"}>
-								It may have moved to another version of the docs, or it never
-								existed. Pick a starting point below.
-							</p>
-						</div>
-						<nav
-							aria-label={"Suggested pages"}
-							className={"relative flex flex-wrap justify-center gap-3"}
-						>
-							<Button asChild>
-								<Link to={"/"}>
-									<House aria-hidden className={"size-4"} />
-									Home
-								</Link>
-							</Button>
-							<Button asChild variant={"outline"}>
-								<Link to={"/docs/$"} params={{ _splat: "" }}>
-									<BookOpen aria-hidden className={"size-4"} />
-									Docs
-								</Link>
-							</Button>
-							<Button asChild variant={"outline"}>
-								<Link to={"/playground"}>
-									<SquareTerminal aria-hidden className={"size-4"} />
-									Playground
-								</Link>
-							</Button>
-						</nav>
+		<div
+			ref={sceneRef}
+			className={"relative flex flex-1 flex-col items-center justify-center overflow-hidden"}
+			onPointerLeave={handlePointerLeave}
+			onPointerMove={handlePointerMove}
+		>
+			<HingeBannerBackground />
+			<div className={"relative mx-auto max-w-xl px-4 pt-16 pb-24 text-center"}>
+				<div className={"relative flex flex-col items-center gap-6"}>
+					<div
+						aria-hidden
+						className={
+							"pointer-events-none absolute -inset-x-24 -inset-y-16 bg-scene-scrim"
+						}
+					/>
+					<div className={"relative flex flex-col gap-3"}>
+						<p className={"font-mono text-sm text-primary dark:text-fold-upper"}>
+							404 · Page not found
+						</p>
+						<h1 className={"text-3xl font-bold tracking-tight sm:text-4xl"}>
+							This page is not in the history
+						</h1>
+						<p className={"mx-auto max-w-md text-balance text-muted-foreground"}>
+							It may have moved to another version of the docs, or it never existed.
+							Pick a starting point below.
+						</p>
 					</div>
+					<nav
+						aria-label={"Suggested pages"}
+						className={"relative flex flex-wrap justify-center gap-3"}
+					>
+						<Button asChild>
+							<Link to={"/"}>
+								<House aria-hidden className={"size-4"} />
+								Home
+							</Link>
+						</Button>
+						<Button asChild variant={"outline"}>
+							<Link to={"/docs/$"} params={{ _splat: "" }}>
+								<BookOpen aria-hidden className={"size-4"} />
+								Docs
+							</Link>
+						</Button>
+						<Button asChild variant={"outline"}>
+							<Link to={"/playground"}>
+								<SquareTerminal aria-hidden className={"size-4"} />
+								Playground
+							</Link>
+						</Button>
+					</nav>
 				</div>
 			</div>
-		</SiteLayout>
+		</div>
 	);
 }

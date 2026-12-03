@@ -1,3 +1,4 @@
+import { Link, linkOptions } from "@tanstack/react-router";
 import { HomeLayout } from "fumadocs-ui/layouts/home";
 
 import type { PropsWithChildren } from "react";
@@ -5,14 +6,14 @@ import type { PropsWithChildren } from "react";
 import { siteConfig } from "@/configs/site";
 import { baseOptions } from "./base";
 
-const footerLinks = [
-	{ label: "Docs", href: "/docs" },
-	{ label: "Changelog", href: "/changelog" },
-	{ label: "Blog", href: "/blog" },
-	{ label: "RSS", href: "/blog/rss.xml" },
-	{ label: "llms.txt", href: "/llms.txt" },
-	{ label: "GitHub", href: siteConfig.repositoryUrl },
-] as const;
+// The feed and llms.txt are server routes, so they load as documents.
+const footerLinks = linkOptions([
+	{ to: "/docs/$", params: { _splat: "" }, children: "Docs" },
+	{ to: "/changelog", children: "Changelog" },
+	{ to: "/blog", children: "Blog" },
+	{ to: "/blog/rss.xml", reloadDocument: true, children: "RSS" },
+	{ to: "/llms.txt", reloadDocument: true, children: "llms.txt" },
+]);
 
 /** The navigation bar, the page, and the footer, for every page outside the docs. */
 export function SiteLayout(props: PropsWithChildren) {
@@ -31,15 +32,21 @@ export function SiteLayout(props: PropsWithChildren) {
 					<nav aria-label={"Footer"}>
 						<ul className={"flex flex-wrap gap-x-4 gap-y-1"}>
 							{footerLinks.map((link) => (
-								<li key={link.href}>
-									<a
+								<li key={link.to}>
+									<Link
 										className={"transition-colors hover:text-foreground"}
-										href={link.href}
-									>
-										{link.label}
-									</a>
+										{...link}
+									/>
 								</li>
 							))}
+							<li>
+								<a
+									className={"transition-colors hover:text-foreground"}
+									href={siteConfig.repositoryUrl}
+								>
+									GitHub
+								</a>
+							</li>
 						</ul>
 					</nav>
 				</div>

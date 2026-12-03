@@ -1,31 +1,11 @@
 import { llms, loader } from "fumadocs-core/source";
-import { applyMdxPreset } from "fumadocs-mdx/config";
-import { defineDocs } from "fumadocs-mdx/macro";
 
-import { dropMarkdownTitles, remarkDropTitle } from "./remark-drop-title";
+import { dropMarkdownTitles } from "./remark-drop-title";
 import { mountSnapshots } from "./snapshots";
+import { docs } from "./sources/docs";
+import { snapshots } from "./sources/snapshots";
 import { docsRoute } from "./urls";
 import { latestRelease } from "./versions";
-
-const docs = defineDocs({
-	dir: "content/docs",
-	docs: {
-		async: true,
-		// Inline, so the macro removes the build-only plugins from the browser bundle.
-		// remarkDropTitle runs after `<include>` has inlined other files.
-		mdxOptions: applyMdxPreset({ remarkPlugins: (plugins) => [...plugins, remarkDropTitle] }),
-		postprocess: { includeProcessedMarkdown: true },
-	},
-});
-
-const snapshots = defineDocs({
-	dir: "content/snapshots",
-	docs: {
-		async: true,
-		mdxOptions: applyMdxPreset({ remarkPlugins: (plugins) => [...plugins, remarkDropTitle] }),
-		postprocess: { includeProcessedMarkdown: true },
-	},
-});
 
 export const source = loader({
 	source: {
