@@ -1,5 +1,5 @@
-import { ChangelogTimeline } from "@/features/changelog";
-import type { TimelineEntry } from "@/features/changelog";
+import type { TimelineEntry } from "./load";
+import { ChangelogTimeline } from "./timeline";
 
 type Props = {
 	description: string;

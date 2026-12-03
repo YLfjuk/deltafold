@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { parseChangelog } from "@/features/changelog/parse";
-import { collectReleases, packageChangelogUrl } from "@/features/changelog/releases";
+import { parseChangelog } from "@/pages/changelog/parse";
+import { collectReleases, packageChangelogUrl } from "@/pages/changelog/releases";
 
 const changelog = `# @acme/widgets
 

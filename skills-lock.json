@@ -13,9 +13,9 @@
       "source": "YLfjuk/skills",
       "sourceType": "github",
       "skillPath": "skills/architecture/codebase-structure/SKILL.md",
-      "computedHash": "09d59a991f27f6c09bfa0010097cefd4690968f49df4d45bffc9e95ff916528d",
+      "computedHash": "a5f4f40ec140b15929e7c0bc5d9355ca0f346cdc722410670984e414326a3186",
       "installMode": "copy",
-      "commit": "790849b8f337fd217bbbcc8a89cfe082ea5fe7c9"
+      "commit": "77e0a3a155ee447ff92836bfd0e13f8eb4ab1c65"
     },
     "deslop": {
       "source": "skills.sh",
