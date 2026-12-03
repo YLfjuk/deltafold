@@ -2,12 +2,19 @@ import { createRootRoute, HeadContent, Scripts } from "@tanstack/react-router";
 
 import type { PropsWithChildren } from "react";
 
+import { envConfig } from "@/configs/env";
 import { siteConfig } from "@/configs/site";
 import { RootLayout } from "@/layouts/root";
 import { Devtools } from "@/lib/devtools";
 import { seo } from "@/lib/seo";
 
 import appCss from "@/styles/app.css?url";
+
+const icons = {
+	development: "/icon-development.svg",
+	preview: "/icon-preview.svg",
+	production: "/icon.svg",
+} as const;
 
 export const Route = createRootRoute({
 	head: () => {
@@ -22,7 +29,7 @@ export const Route = createRootRoute({
 			],
 			links: [
 				{ rel: "stylesheet", href: appCss },
-				{ rel: "icon", type: "image/svg+xml", href: "/icon.svg" },
+				{ rel: "icon", type: "image/svg+xml", href: icons[envConfig.deployment] },
 				...head.links,
 			],
 		};

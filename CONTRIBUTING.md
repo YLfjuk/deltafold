@@ -20,6 +20,24 @@ first.
 pnpm install
 ```
 
+### Website development
+
+Run `pnpm --filter @deltafold/web dev` and open the URL that Portless prints.
+The primary checkout uses `deltafold.localhost`. In a linked Git worktree,
+Portless prefixes the hostname with the last segment of the branch name.
+Use distinct final segments for concurrent worktrees, or set `PORTLESS_PREFIX`
+to choose a different prefix.
+
+Varlock validates the website configuration in
+[`apps/web/.env.schema`](apps/web/.env.schema). The dev server picks up
+`PORTLESS_URL` automatically. Set `VITE_SITE_URL` on deployments to control the
+origin used in canonical links and feeds. Keep local overrides in
+`apps/web/.env.local`.
+
+The favicon uses the development palette in Vite dev and the preview variant
+when Vercel sets `VERCEL_ENV=preview`. Set `VITE_DEPLOY_ENV=preview` to check the
+preview favicon in a local build.
+
 ### Agent skills
 
 Project agent skills come from [skills.sh](https://skills.sh). Restore them with

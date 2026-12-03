@@ -88,6 +88,9 @@ stop-on-failure.
 
 ## Website
 
+- **Development origin.** Portless derives a hostname per linked worktree.
+  Varlock reads the assigned origin from the child process and uses it for
+  site metadata unless a contributor or deployment sets `VITE_SITE_URL`.
 - **One palette.** `apps/web/src/styles/app.css` defines the shadcn/ui semantic
   tokens for light and dark themes, and `fumadocs-ui/css/shadcn.css` maps the
   Fumadocs tokens onto them. Code and terminal panels stay dark in both themes.
