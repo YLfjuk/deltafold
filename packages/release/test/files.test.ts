@@ -728,6 +728,48 @@ describe("preparation details", () => {
 		}).pipe(provide);
 	});
 
+	it.effect("applies hidden-name, exclusion, and leading `!` rules to replacement globs", () => {
+		const selective = Release.make("widgets", {
+			...release.config,
+			replacements: [
+				{
+					files: ["docs/**/*.md", ".config/**/*.md", "!notes.md"],
+					exclude: ["docs/archive"],
+					match: "@next",
+					versionOf: widgets,
+				},
+			],
+		});
+		const result = selective.plan({
+			packages: [
+				{ package: widgets, previous: "1.5.2", changes: [retries, headers] },
+				{ package: react, previous: "1.5.2", changes: [headers] },
+			],
+		});
+		if (Result.isFailure(result)) throw new Error(result.failure.message);
+		const { provide } = memoryFs({
+			...workspace(),
+			"docs/.hidden.md": "@next\n",
+			"docs/.drafts/guide.md": "@next\n",
+			"docs/archive/old.md": "@next\n",
+			".config/a.md": "@next\n",
+			".config/nested/b.md": "@next\n",
+			".config/.c.md": "@next\n",
+			".config/.private/d.md": "@next\n",
+			"!notes.md": "@next\n",
+		});
+
+		return Effect.gen(function* () {
+			const prepared = yield* ReleaseFiles.prepare(result.success, options);
+			expect(prepared.replacements[0]?.files.map((file) => file.path)).toEqual([
+				"!notes.md",
+				".config/a.md",
+				".config/nested/b.md",
+				"docs/guide.md",
+			]);
+		}).pipe(provide);
+	});
+
 	it.effect("edits the top-level manifest version, not a nested one", () => {
 		const nested = `{\n\t"name": "@acme/widgets",\n\t"config": { "version": "1.5.2" },\n\t"version": "1.5.2"\n}\n`;
 		const { files, provide } = memoryFs({
