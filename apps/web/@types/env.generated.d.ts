@@ -4,34 +4,34 @@
 /* eslint-disable */
 // @ts-nocheck
 export type CoercedEnvSchema = {
-	/**
-	 * **VITE_DEPLOY_ENV**  
-	 * Public deployment environment used to select the favicon.  
-	 */
-	VITE_DEPLOY_ENV: "development" | "preview" | "production";
-
-	/**
-	 * **VITE_SITE_URL**  
-	 * Public origin used in canonical links, feeds, and social metadata.  
-	 */
-	VITE_SITE_URL: string;
+  /**
+   * **VITE_DEPLOY_ENV**  
+   * Public deployment environment used to select the favicon.  
+   */
+  VITE_DEPLOY_ENV: "development" | "preview" | "production";
+  
+  /**
+   * **VITE_SITE_URL**  
+   * Public origin used in canonical links, feeds, and social metadata.  
+   */
+  VITE_SITE_URL: string;
+  
 };
 
 type _CoercedEnvSchema_91bc11f7 = CoercedEnvSchema;
 
 export type EnvSchemaAsStrings = {
-	[Property in keyof CoercedEnvSchema]: NonNullable<CoercedEnvSchema[Property]> extends string
-		? NonNullable<CoercedEnvSchema[Property]>
-		: NonNullable<CoercedEnvSchema[Property]> extends boolean
-			? "true" | "false"
-			: string;
+  [Property in keyof CoercedEnvSchema]:
+    NonNullable<CoercedEnvSchema[Property]> extends string ? NonNullable<CoercedEnvSchema[Property]>
+      : (NonNullable<CoercedEnvSchema[Property]> extends boolean ? ('true' | 'false') : string)
 };
 
 type _EnvSchemaAsStrings_91bc11f7 = EnvSchemaAsStrings;
 declare global {
-	// add types for global import.meta.env
-	interface ImportMetaEnv extends _EnvSchemaAsStrings_91bc11f7 {}
-	interface ImportMeta {
-		readonly env: ImportMetaEnv;
-	}
+
+  // add types for global import.meta.env
+  interface ImportMetaEnv extends _EnvSchemaAsStrings_91bc11f7 {}
+  interface ImportMeta {
+    readonly env: ImportMetaEnv;
+  }
 }

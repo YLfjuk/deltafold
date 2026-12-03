@@ -7,7 +7,7 @@
 		"dev": "portless run --name deltafold vp dev",
 		"build": "vp build",
 		"preview": "vp preview",
-		"env:types": "varlock codegen && vp fmt @types/env.generated.d.ts",
+		"gen:env": "varlock codegen",
 		"typecheck": "tsc --noEmit",
 		"test": "vp test run"
 	},

@@ -3,13 +3,14 @@
 	"extends": ["//"],
 	"tasks": {
 		"dev": {
-			"dependsOn": ["env:types"],
+			"dependsOn": ["gen:env"],
 			"cache": false,
 			"persistent": true,
 			"passThroughEnv": ["PORTLESS*", "VITE_*", "VERCEL_ENV", "NODE_EXTRA_CA_CERTS"]
 		},
-		"env:types": {
-			"cache": false
+		"gen:env": {
+			"inputs": [".env.schema"],
+			"outputs": ["**/*.generated.d.ts"]
 		},
 		"build": {
 			"inputs": ["$TURBO_EXTENDS$", "$TURBO_ROOT$/packages/*/CHANGELOG.md", ".env*"],
