@@ -17,10 +17,12 @@ import { FileText, PanelLeft } from "lucide-react";
 
 import { Suspense, use } from "react";
 
-import { HotkeyScope } from "@/features/hotkeys";
 import { baseOptions } from "@/layouts/base";
 import { getMDXComponents, packageTab, source } from "@/lib/docs";
 import type { Release } from "@/lib/docs";
+
+/** The scope of the docs hotkeys. */
+export const docsHotkeyScope = "docs";
 
 type DocsProps = {
 	slugs: string[];
@@ -35,7 +37,7 @@ export function Docs(props: DocsProps) {
 	const base = baseOptions();
 
 	return (
-		<HotkeysProvider scope={HotkeyScope.Docs}>
+		<HotkeysProvider scope={docsHotkeyScope}>
 			{release && (
 				<Banner>
 					<p>

@@ -1,10 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { HomeLayout } from "fumadocs-ui/layouts/home";
 
 import { siteConfig } from "@/configs/site";
-import { Playground } from "@/features/playground";
-import { baseOptions } from "@/layouts/base";
 import { seo } from "@/lib/seo";
+import { Playground } from "@/pages/playground";
 
 export const Route = createFileRoute("/playground")({
 	// The playground runs entirely in the browser.
@@ -16,13 +14,5 @@ export const Route = createFileRoute("/playground")({
 				"Run a scripted upgrade in a browser terminal and review the changes it makes.",
 			path: "/playground",
 		}),
-	component: PlaygroundPage,
+	component: Playground,
 });
-
-function PlaygroundPage() {
-	return (
-		<HomeLayout {...baseOptions()}>
-			<Playground />
-		</HomeLayout>
-	);
-}

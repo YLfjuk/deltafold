@@ -100,15 +100,24 @@ stop-on-failure.
   banner, and wrappers that adapt `ui/` components; a block moves there once it
   is customized. `ui/` never imports from `design/`. The lint config relaxes the
   rules stock output breaks for `ui/` only.
-- **Hotkeys.** Site hotkeys register through TanStack Hotkeys under the
-  `global`, `docs` or `playground` scope. A hotkey with a `meta.name` appears in
-  the cheatsheet dialog, which `?` or `Mod+/` opens. `RootProvider` turns off
+- **Source layout.** `apps/web/src/features/` holds capabilities such as the
+  terminal, file explorer, and workspace runtime. `pages/` composes them into
+  pages, `layouts/` holds shared page frames, and `lib/` adapts third-party
+  libraries. Features never import pages or layouts.
+- **Hotkeys.** `apps/web/src/lib/hotkeys/` wraps TanStack Hotkeys: the root
+  provider, the single-key preference, cheatsheet sections, key chips, and
+  `useDisplayedHotkey`, which registers a hotkey and returns its control label.
+  `layouts/root/` registers the hotkeys for every page and hosts the cheatsheet
+  dialog, which `?` or `Mod+/` opens. Each page that registers hotkeys exports
+  its scope, such as `docs` or `playground`, and features take hotkey hints as
+  props without naming a scope. The cheatsheet lists named hotkeys under their
+  scope id, global first, then active scopes in order. `RootProvider` turns off
   Fumadocs' theme and search keys, and the docs header registers `Mod+B`. A
   switch in the dialog turns off single-key shortcuts, as WCAG 2.1.4 asks. The
   playground terminal keeps every key it receives, so it does not take focus on
   load; Escape, then Tab leaves it.
 - **Homepage examples.** The showcase code lives in type-checked files under
-  `apps/web/src/features/landing/snippets/`, and the panels show marked regions
+  `apps/web/src/pages/home/snippets/`, and the panels show marked regions
   of them. A test imports the same files and checks the printed results. The server
   highlights the strings with Shiki, so the browser loads no highlighter.
 - **Global changelog.** `/changelog` reads every `packages/*/CHANGELOG.md` at

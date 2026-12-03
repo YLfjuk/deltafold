@@ -1,10 +1,9 @@
 import { createRootRoute, HeadContent, Scripts } from "@tanstack/react-router";
-import { RootProvider } from "fumadocs-ui/provider/tanstack";
 
 import type { PropsWithChildren } from "react";
 
 import { siteConfig } from "@/configs/site";
-import { searchHotkeyLabels, SiteHotkeys } from "@/features/hotkeys";
+import { RootLayout } from "@/layouts/root";
 import { Devtools } from "@/lib/devtools";
 
 import appCss from "@/styles/app.css?url";
@@ -33,9 +32,7 @@ function RootDocument(props: PropsWithChildren) {
 				<HeadContent />
 			</head>
 			<body className={"flex min-h-screen flex-col"}>
-				<RootProvider search={{ hotKey: searchHotkeyLabels }} theme={{ hotKey: false }}>
-					<SiteHotkeys>{children}</SiteHotkeys>
-				</RootProvider>
+				<RootLayout>{children}</RootLayout>
 				<Devtools />
 				<Scripts />
 			</body>

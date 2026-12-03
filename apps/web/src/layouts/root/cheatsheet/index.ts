@@ -1,0 +1,1 @@
+export { Cheatsheet } from "./component";
