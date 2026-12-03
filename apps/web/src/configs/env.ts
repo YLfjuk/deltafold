@@ -1,6 +1,8 @@
-const { DEV, VITE_DEPLOY_ENV, VITE_SITE_URL } = import.meta.env;
+export type Env = ImportMetaEnv["VITE_DEPLOY_ENV"];
 
 export const envConfig = {
-	deployment: DEV ? "development" : (VITE_DEPLOY_ENV ?? "production"),
-	siteUrl: VITE_SITE_URL ?? "https://deltafold.localhost",
+	deployment: import.meta.env.DEV
+		? "development"
+		: (import.meta.env.VITE_DEPLOY_ENV ?? "production"),
+	siteUrl: import.meta.env.VITE_SITE_URL ?? "https://deltafold.localhost",
 } as const;

@@ -3,18 +3,12 @@ import { createRootRoute, HeadContent, Scripts } from "@tanstack/react-router";
 import type { PropsWithChildren } from "react";
 
 import { envConfig } from "@/configs/env";
-import { siteConfig } from "@/configs/site";
+import { iconByEnv, siteConfig } from "@/configs/site";
 import { RootLayout } from "@/layouts/root";
 import { Devtools } from "@/lib/devtools";
 import { seo } from "@/lib/seo";
 
 import appCss from "@/styles/app.css?url";
-
-const iconByEnv = {
-	development: "/icon-development.svg",
-	preview: "/icon-preview.svg",
-	production: "/icon.svg",
-} as const;
 
 export const Route = createRootRoute({
 	head: () => {
