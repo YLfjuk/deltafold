@@ -22,7 +22,7 @@ pnpm install
 
 ### Website development
 
-Run `pnpm --filter @deltafold/web dev` and open the URL that Portless prints.
+Run `pnpm exec turbo run dev --filter @deltafold/web` and open the URL that Portless prints.
 The primary checkout uses `deltafold.localhost`. In a linked Git worktree,
 Portless prefixes the hostname with the last segment of the branch name.
 Use distinct final segments for concurrent worktrees, or set `PORTLESS_PREFIX`
