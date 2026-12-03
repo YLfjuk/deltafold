@@ -1,13 +1,6 @@
-const deployEnv: string | undefined = import.meta.env["VITE_DEPLOY_ENV"];
-const isPreview = deployEnv === "preview";
-const siteUrl: string | undefined = import.meta.env["VITE_SITE_URL"];
+const { DEV, VITE_DEPLOY_ENV, VITE_SITE_URL } = import.meta.env;
 
 export const envConfig = {
-	deployment:
-		import.meta.env.DEV || deployEnv === "development"
-			? "development"
-			: isPreview
-				? "preview"
-				: "production",
-	siteUrl: siteUrl ?? "https://deltafold.localhost",
+	deployment: DEV ? "development" : (VITE_DEPLOY_ENV ?? "production"),
+	siteUrl: VITE_SITE_URL ?? "https://deltafold.localhost",
 } as const;

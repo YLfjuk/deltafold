@@ -10,7 +10,7 @@ import { seo } from "@/lib/seo";
 
 import appCss from "@/styles/app.css?url";
 
-const icons = {
+const iconByEnv = {
 	development: "/icon-development.svg",
 	preview: "/icon-preview.svg",
 	production: "/icon.svg",
@@ -29,7 +29,7 @@ export const Route = createRootRoute({
 			],
 			links: [
 				{ rel: "stylesheet", href: appCss },
-				{ rel: "icon", type: "image/svg+xml", href: icons[envConfig.deployment] },
+				{ rel: "icon", type: "image/svg+xml", href: iconByEnv[envConfig.deployment] },
 				...head.links,
 			],
 		};

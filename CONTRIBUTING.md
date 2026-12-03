@@ -32,7 +32,8 @@ Varlock validates the website configuration in
 [`apps/web/.env.schema`](apps/web/.env.schema). The dev server picks up
 `PORTLESS_URL` automatically. Set `VITE_SITE_URL` on deployments to control the
 origin used in canonical links and feeds. Keep local overrides in
-`apps/web/.env.local`.
+`apps/web/.env.local`. Run `pnpm --filter @deltafold/web env:types` after
+editing the schema to refresh the checked-in TypeScript declarations.
 
 The favicon uses the development palette in Vite dev and the preview variant
 when Vercel sets `VERCEL_ENV=preview`. Set `VITE_DEPLOY_ENV=preview` to check the
