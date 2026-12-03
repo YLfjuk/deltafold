@@ -1,12 +1,10 @@
 import { HotkeysProvider } from "@tanstack/react-hotkeys";
 import { Exit, ManagedRuntime, Scope } from "effect";
-import { HomeLayout } from "fumadocs-ui/layouts/home";
 
 import { useEffect, useState } from "react";
 
 import { justBashRuntime } from "@/features/workspace";
 import type { WorkspaceRuntime } from "@/features/workspace";
-import { baseOptions } from "@/layouts/base";
 import { defaultPath, starterFiles } from "./starter";
 import { Workspace } from "./workspace";
 
@@ -49,19 +47,17 @@ export function Playground() {
 		setGeneration((count) => count + 1);
 	}
 
+	if (session === undefined) return null;
+
 	return (
-		<HomeLayout {...baseOptions()}>
-			<HotkeysProvider scope={playgroundHotkeyScope}>
-				{session === undefined ? null : (
-					<Workspace
-						key={session.id}
-						initialPath={initialPath}
-						runtime={session.runtime}
-						scope={session.scope}
-						onReset={handleReset}
-					/>
-				)}
-			</HotkeysProvider>
-		</HomeLayout>
+		<HotkeysProvider scope={playgroundHotkeyScope}>
+			<Workspace
+				key={session.id}
+				initialPath={initialPath}
+				runtime={session.runtime}
+				scope={session.scope}
+				onReset={handleReset}
+			/>
+		</HotkeysProvider>
 	);
 }

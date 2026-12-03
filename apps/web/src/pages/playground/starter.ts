@@ -1,8 +1,8 @@
 import type { Files } from "@/features/workspace";
 
-const folder = "./starter-files/";
+const folder = "./__fixtures__/";
 
-const fixtures = import.meta.glob<string>("./starter-files/*", {
+const fixtures = import.meta.glob<string>("./__fixtures__/*", {
 	query: "?raw",
 	import: "default",
 	eager: true,

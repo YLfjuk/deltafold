@@ -7,19 +7,32 @@ export type JsonLd = { readonly "@type": string } & Readonly<Record<string, unkn
 type Options = {
 	title: string;
 	description: string;
-	/** Relative to the site root, like the other paths. */
-	path: string;
+	/**
+	 * Relative to the site root, like the other paths. Without it, no canonical link or
+	 * `og:url`, as for the root defaults that pages override.
+	 */
+	path?: string;
 	/** A 1200 × 630 WebP card, as the docs image route renders. */
 	image?: { path: string; alt: string };
 	markdownPath?: string;
+	feed?: { title: string; path: string };
 	jsonLd?: JsonLd;
 	/** `article` for docs pages and posts. */
 	type?: "website" | "article";
 };
 
 export function seo(options: Options) {
-	const { title, description, path, image, markdownPath, jsonLd, type = "website" } = options;
-	const url = absoluteUrl(path);
+	const {
+		title,
+		description,
+		path,
+		image,
+		markdownPath,
+		feed,
+		jsonLd,
+		type = "website",
+	} = options;
+	const url = path === undefined ? undefined : absoluteUrl(path);
 
 	return {
 		meta: [
@@ -29,7 +42,7 @@ export function seo(options: Options) {
 			{ property: "og:description", content: description },
 			{ property: "og:type", content: type },
 			{ property: "og:site_name", content: siteConfig.name },
-			{ property: "og:url", content: url },
+			...(url ? [{ property: "og:url", content: url }] : []),
 			...(image
 				? [
 						{ property: "og:image", content: absoluteUrl(image.path) },
@@ -43,9 +56,19 @@ export function seo(options: Options) {
 			{ name: "twitter:card", content: image ? "summary_large_image" : "summary" },
 		],
 		links: [
-			{ rel: "canonical", href: url },
+			...(url ? [{ rel: "canonical", href: url }] : []),
 			...(markdownPath
 				? [{ rel: "alternate", type: "text/markdown", href: absoluteUrl(markdownPath) }]
+				: []),
+			...(feed
+				? [
+						{
+							rel: "alternate",
+							type: "application/rss+xml",
+							title: feed.title,
+							href: absoluteUrl(feed.path),
+						},
+					]
 				: []),
 		],
 		scripts: jsonLd

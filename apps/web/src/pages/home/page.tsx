@@ -1,4 +1,3 @@
-import { SiteLayout } from "@/layouts/site";
 import { Hero } from "./hero";
 import type { HighlightedExample } from "./highlight";
 import { InfoCards } from "./info-cards";
@@ -14,12 +13,12 @@ export function Home(props: Props) {
 	const { examples } = props;
 
 	return (
-		<SiteLayout>
+		<>
 			<Hero />
 			<Showcase examples={examples} />
 			<Packages />
 			<PlaygroundPreview />
 			<InfoCards />
-		</SiteLayout>
+		</>
 	);
 }

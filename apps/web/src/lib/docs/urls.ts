@@ -1,7 +1,9 @@
 import { createGetUrl } from "fumadocs-core/source";
 
-export const docsRoute = "/docs";
-export const docsImageRoute = "/og/docs";
+import type { SplatRouteBase } from "@/lib/router";
+
+export const docsRoute = "/docs" satisfies SplatRouteBase;
+export const docsImageRoute = "/og/docs" satisfies SplatRouteBase;
 
 const getImageUrl = createGetUrl(docsImageRoute);
 

@@ -103,7 +103,12 @@ stop-on-failure.
 - **Source layout.** `apps/web/src/features/` holds capabilities such as the
   terminal, file explorer, and workspace runtime. `pages/` composes them into
   pages, `layouts/` holds shared page frames, and `lib/` adapts third-party
-  libraries. Features never import pages or layouts.
+  libraries. Features never import pages or layouts. Routes apply shared
+  layouts: the pathless `_site` route wraps the home page, changelog, and blog
+  in the site layout, and the router wraps its default 404 in it. Paths in
+  `lib/` are literals checked with `satisfies` against the router's generated
+  route types, because route objects have no path until the router builds its
+  tree. Route files read their own path from `Route.to`.
 - **Hotkeys.** `apps/web/src/lib/hotkeys/` wraps TanStack Hotkeys: the root
   provider, the single-key preference, cheatsheet sections, key chips, and
   `useDisplayedHotkey`, which registers a hotkey and returns its control label.
@@ -117,7 +122,7 @@ stop-on-failure.
   playground terminal keeps every key it receives, so it does not take focus on
   load; Escape, then Tab leaves it.
 - **Homepage examples.** The showcase code lives in type-checked files under
-  `apps/web/src/pages/home/snippets/`, and the panels show marked regions
+  `apps/web/src/pages/home/__fixtures__/`, and the panels show marked regions
   of them. A test imports the same files and checks the printed results. The server
   highlights the strings with Shiki, so the browser loads no highlighter.
 - **Global changelog.** `/changelog` reads every `packages/*/CHANGELOG.md` at

@@ -7,11 +7,12 @@ import { Changelog } from "@/pages/changelog";
 
 const description = "Every release of every deltafold package, newest first.";
 
-export const Route = createFileRoute("/changelog")({
+export const Route = createFileRoute("/_site/changelog")({
 	loader: () => loadTimeline(),
 	// Changelogs change only with a new build.
 	staleTime: Infinity,
-	head: () => seo({ title: `Changelog | ${siteConfig.name}`, description, path: "/changelog" }),
+	head: (): ReturnType<typeof seo> =>
+		seo({ title: `Changelog | ${siteConfig.name}`, description, path: Route.to }),
 	component: Page,
 });
 

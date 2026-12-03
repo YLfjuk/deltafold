@@ -5,21 +5,28 @@ import type { PropsWithChildren } from "react";
 import { siteConfig } from "@/configs/site";
 import { RootLayout } from "@/layouts/root";
 import { Devtools } from "@/lib/devtools";
+import { seo } from "@/lib/seo";
 
 import appCss from "@/styles/app.css?url";
 
 export const Route = createRootRoute({
-	head: () => ({
-		meta: [
-			{ charSet: "utf-8" },
-			{ name: "viewport", content: "width=device-width, initial-scale=1" },
-			{ title: siteConfig.name },
-		],
-		links: [
-			{ rel: "stylesheet", href: appCss },
-			{ rel: "icon", type: "image/svg+xml", href: "/icon.svg" },
-		],
-	}),
+	head: () => {
+		// Defaults for pages without their own head. Pages replace the title and tags.
+		const head = seo({ title: siteConfig.name, description: siteConfig.description });
+		return {
+			...head,
+			meta: [
+				{ charSet: "utf-8" },
+				{ name: "viewport", content: "width=device-width, initial-scale=1" },
+				...head.meta,
+			],
+			links: [
+				{ rel: "stylesheet", href: appCss },
+				{ rel: "icon", type: "image/svg+xml", href: "/icon.svg" },
+				...head.links,
+			],
+		};
+	},
 	shellComponent: RootDocument,
 });
 

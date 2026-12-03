@@ -2,7 +2,9 @@ import { Schema } from "effect";
 import { loader } from "fumadocs-core/source";
 import { defineCollections } from "fumadocs-mdx/macro";
 
-export const blogRoute = "/blog";
+import type { RoutePath } from "@/lib/router";
+
+export const blogRoute = "/blog" satisfies RoutePath;
 
 const Frontmatter = Schema.Struct({
 	title: Schema.NonEmptyString,

@@ -1,5 +1,6 @@
 import { createRouter } from "@tanstack/react-router";
 
+import { SiteLayout } from "@/layouts/site";
 import { NotFound } from "@/pages/not-found";
 import { routeTree } from "./routeTree.gen";
 
@@ -8,6 +9,14 @@ export function getRouter() {
 		routeTree,
 		defaultPreload: "intent",
 		scrollRestoration: true,
-		defaultNotFoundComponent: NotFound,
+		defaultNotFoundComponent: SiteNotFound,
 	});
+}
+
+function SiteNotFound() {
+	return (
+		<SiteLayout>
+			<NotFound />
+		</SiteLayout>
+	);
 }
