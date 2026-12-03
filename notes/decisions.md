@@ -102,8 +102,10 @@ stop-on-failure.
   rules stock output breaks for `ui/` only.
 - **Source layout.** `apps/web/src/features/` holds capabilities such as the
   terminal, file explorer, and workspace runtime. `pages/` composes them into
-  pages, `layouts/` holds shared page frames, and `lib/` adapts third-party
-  libraries. Features never import pages or layouts. Routes apply shared
+  pages, `layouts/` holds shared page frames, `lib/` adapts third-party
+  libraries, and `core/` holds generic helpers that use no library. Code that
+  only one page uses, such as the global changelog, stays in that page's
+  directory. Features never import pages or layouts. Routes apply shared
   layouts: the pathless `_site` route wraps the home page, changelog, and blog
   in the site layout, and the router wraps its default 404 in it. Paths in
   `lib/` are literals checked with `satisfies` against the router's generated
@@ -127,7 +129,7 @@ stop-on-failure.
   highlights the strings with Shiki, so the browser loads no highlighter.
 - **Global changelog.** `/changelog` reads every `packages/*/CHANGELOG.md` at
   build time. Changesets changelogs carry no dates, so each release needs an
-  entry in `releaseDates` in `apps/web/src/features/changelog/releases.ts`; the
+  entry in `releaseDates` in `apps/web/src/pages/changelog/releases.ts`; the
   build fails when one is missing. Generating dated entries from package
   histories would replace that table.
 - **Prerendering.** The prerenderer crawls from `/` and each package's `next`
