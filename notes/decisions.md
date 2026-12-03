@@ -102,7 +102,7 @@ stop-on-failure.
   rules stock output breaks for `ui/` only.
 - **Hotkeys.** Site hotkeys register through TanStack Hotkeys under the
   `global`, `docs` or `playground` scope. A hotkey with a `meta.name` appears in
-  the shortcuts dialog, which `?` or `Mod+/` opens. `RootProvider` turns off
+  the cheatsheet dialog, which `?` or `Mod+/` opens. `RootProvider` turns off
   Fumadocs' theme and search keys, and the docs header registers `Mod+B`. A
   switch in the dialog turns off single-key shortcuts, as WCAG 2.1.4 asks. The
   playground terminal keeps every key it receives, so it does not take focus on

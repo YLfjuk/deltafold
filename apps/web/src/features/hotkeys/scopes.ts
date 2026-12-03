@@ -4,12 +4,12 @@ export const HotkeyScope = {
 	Global: "global",
 	Docs: "docs",
 	Playground: "playground",
-	Shortcuts: "shortcuts",
+	Cheatsheet: "cheatsheet",
 } as const;
 
 export type HotkeyScope = ValueOf<typeof HotkeyScope>;
 
-/** Sections of the shortcuts dialog, in order. Scopes left out get no section. */
+/** Sections of the cheatsheet, in order. Scopes left out get no section. */
 export const titleByScope = {
 	[HotkeyScope.Global]: "General",
 	[HotkeyScope.Docs]: "Docs",

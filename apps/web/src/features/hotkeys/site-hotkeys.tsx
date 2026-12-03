@@ -8,8 +8,8 @@ import { useEffect } from "react";
 import type { PropsWithChildren } from "react";
 import { flushSync } from "react-dom";
 
+import { Cheatsheet } from "./cheatsheet";
 import { hotkeyPreferences } from "./preferences";
-import { ShortcutsDialog } from "./shortcuts-dialog";
 
 /** Render inside Fumadocs' `RootProvider`. The hotkeys change its theme and search. */
 export function SiteHotkeys(props: PropsWithChildren) {
@@ -22,22 +22,22 @@ export function SiteHotkeys(props: PropsWithChildren) {
 		<HotkeysProvider suspendCharacterKeys={!singleKeyShortcuts}>
 			<GlobalHotkeys />
 			{children}
-			<ShortcutsDialog />
+			<Cheatsheet />
 		</HotkeysProvider>
 	);
 }
 
-function openShortcuts() {
-	void ShortcutsDialog.upsert();
+function openCheatsheet() {
+	void Cheatsheet.upsert();
 }
 
 function GlobalHotkeys() {
 	const { resolvedTheme, setTheme } = useTheme();
 	const { open: isSearchOpen, setOpenSearch } = useSearchContext();
 
-	useHotkey("?", openShortcuts, { meta: { name: "Keyboard shortcuts" } });
+	useHotkey("?", openCheatsheet, { meta: { name: "Cheatsheet" } });
 	// Works while single-key shortcuts are turned off.
-	useHotkey("Mod+/", openShortcuts, { meta: { name: "Keyboard shortcuts" } });
+	useHotkey("Mod+/", openCheatsheet, { meta: { name: "Cheatsheet" } });
 
 	useHotkey("Mod+K", () => setOpenSearch(!isSearchOpen), {
 		meta: { name: "Search" },

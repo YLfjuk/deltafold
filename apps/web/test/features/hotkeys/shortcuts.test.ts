@@ -33,11 +33,11 @@ describe("shortcutSections", () => {
 
 	it("merges hotkeys that share a name and keeps a shortcut on while one of them is", () => {
 		const [general] = shortcutSections([
-			{ hotkey: "?", status: "disabled", options: { meta: { name: "Keyboard shortcuts" } } },
+			{ hotkey: "?", status: "disabled", options: { meta: { name: "Cheatsheet" } } },
 			{
 				hotkey: "Mod+/",
 				status: "active",
-				options: { meta: { name: "Keyboard shortcuts" } },
+				options: { meta: { name: "Cheatsheet" } },
 			},
 			{
 				hotkey: "C",
@@ -48,7 +48,7 @@ describe("shortcutSections", () => {
 
 		expect(general?.shortcuts).toEqual([
 			{
-				name: "Keyboard shortcuts",
+				name: "Cheatsheet",
 				description: undefined,
 				hotkeys: ["?", "Mod+/"],
 				isDisabled: false,
@@ -69,7 +69,7 @@ describe("shortcutSections", () => {
 				{
 					hotkey: "?",
 					status: "active",
-					options: { scope: HotkeyScope.Shortcuts, meta: { name: "Close" } },
+					options: { scope: HotkeyScope.Cheatsheet, meta: { name: "Close" } },
 				},
 			]),
 		).toEqual([]);

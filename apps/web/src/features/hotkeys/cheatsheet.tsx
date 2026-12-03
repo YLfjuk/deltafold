@@ -27,21 +27,21 @@ import type { Shortcut } from "./shortcuts";
 /** Matches the dialog's exit animation, so it plays before the dialog unmounts. */
 const exitDuration = 200;
 
-/** Lists the hotkeys registered on the current page. Open it with `ShortcutsDialog.upsert()`. */
-export const ShortcutsDialog = createCallable(function ShortcutsDialog({ call }) {
+/** Lists the hotkeys registered on the current page. Open it with `Cheatsheet.upsert()`. */
+export const Cheatsheet = createCallable(function Cheatsheet({ call }) {
 	return (
 		// The dialog owns the keyboard while it is open.
-		<HotkeysProvider exclusive scope={HotkeyScope.Shortcuts}>
-			<ShortcutsDialogContent call={call} />
+		<HotkeysProvider exclusive scope={HotkeyScope.Cheatsheet}>
+			<CheatsheetContent call={call} />
 		</HotkeysProvider>
 	);
 }, exitDuration);
 
-type ShortcutsDialogContentProps = {
+type CheatsheetContentProps = {
 	call: CallContext<void, void, {}>;
 };
 
-function ShortcutsDialogContent(props: ShortcutsDialogContentProps) {
+function CheatsheetContent(props: CheatsheetContentProps) {
 	const { call } = props;
 	const sections = shortcutSections(useHotkeyRegistrations());
 	const singleKeyShortcuts = useStore(hotkeyPreferences, (state) => state.singleKeyShortcuts);
@@ -60,7 +60,7 @@ function ShortcutsDialogContent(props: ShortcutsDialogContentProps) {
 		>
 			<DialogContent className={"max-h-dvh overflow-y-auto"}>
 				<DialogHeader>
-					<DialogTitle>Keyboard shortcuts</DialogTitle>
+					<DialogTitle>Cheatsheet</DialogTitle>
 					<DialogDescription>Shortcuts that work on this page.</DialogDescription>
 				</DialogHeader>
 				{sections.map((section) => (

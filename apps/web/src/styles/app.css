@@ -264,6 +264,13 @@
 		scrollbar-gutter: stable;
 	}
 
+	/* Dialogs lock scrolling with a body margin as wide as the scrollbar. The stable
+	   gutter already keeps that space, so the margin would shift the page. */
+	html body[data-scroll-locked] {
+		--removed-body-scroll-bar-size: 0px;
+		margin-right: 0 !important;
+	}
+
 	body {
 		@apply bg-background text-foreground;
 		text-wrap: pretty;
