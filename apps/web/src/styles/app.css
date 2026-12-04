@@ -250,6 +250,40 @@
 	top: var(--fd-docs-row-1, 0px);
 }
 
+/*
+ * Starts a labelled group in a Fumadocs tab dropdown: a rule across the popover and the
+ * item's `data-group` text above it, both outside the item's hover background.
+ */
+@utility tab-group-start {
+	position: relative;
+	margin-top: 1.75rem;
+
+	&::before {
+		content: "";
+		position: absolute;
+		inset-inline: -0.25rem;
+		top: -1.625rem;
+		height: 1px;
+		background: var(--color-border);
+		pointer-events: none;
+	}
+
+	&::after {
+		/* The empty alternative text keeps the label out of the link's accessible name. */
+		content: attr(data-group) / "";
+		position: absolute;
+		inset-inline-start: 0.375rem;
+		top: -1.25rem;
+		font-size: 0.6875rem;
+		font-weight: 500;
+		line-height: 1rem;
+		letter-spacing: 0.05em;
+		text-transform: uppercase;
+		color: var(--color-muted-foreground);
+		pointer-events: none;
+	}
+}
+
 #nd-notebook-layout:has(#nd-subnav) {
 	--fd-header-height: 3.5rem;
 }

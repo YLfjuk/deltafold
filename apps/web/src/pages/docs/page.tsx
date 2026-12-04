@@ -3,13 +3,13 @@ import type * as PageTree from "fumadocs-core/page-tree";
 import { Banner } from "fumadocs-ui/components/banner";
 import { DocsLayout } from "fumadocs-ui/layouts/notebook";
 
-import { Suspense } from "react";
+import { Suspense, useMemo } from "react";
 
 import { baseOptions } from "@/layouts/base";
-import { packageTab } from "@/lib/docs";
 import type { Release } from "@/lib/docs";
 import { Content } from "./content";
 import { DocsHeader } from "./header";
+import { docsTabs } from "./tabs";
 
 type Props = {
 	slugs: string[];
@@ -22,6 +22,7 @@ type Props = {
 export function Docs(props: Props) {
 	const { slugs, release, pageTree, markdownUrl } = props;
 	const base = baseOptions();
+	const tabs = useMemo(() => docsTabs(pageTree), [pageTree]);
 
 	return (
 		<>
@@ -46,7 +47,7 @@ export function Docs(props: Props) {
 					},
 				]}
 				slots={{ header: DocsHeader }}
-				tabs={{ transform: packageTab }}
+				tabs={tabs}
 				tree={pageTree}
 			>
 				<Suspense>

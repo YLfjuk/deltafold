@@ -8,6 +8,7 @@ export type Release = {
 	readonly url: string;
 };
 
+const versionsPrefix = new RegExp(`^${docsRoute}/packages/[^/]+/versions/`);
 const nextPage = new RegExp(`^(${docsRoute}/packages/[^/]+/versions/)next(/.*)?$`);
 
 /**
@@ -35,14 +36,33 @@ export function latestRelease(urls: Iterable<string>, url: string): Release | un
 export function packageTab(option: LayoutTab, folder: PageTree.Folder): LayoutTab {
 	if (folder.root !== true) return option;
 	const urls = folderUrls(folder);
-	const versionsRoute = new RegExp(`^${docsRoute}/packages/[^/]+/versions/`).exec(
+	const route = versionsPrefix.exec(
 		[...urls].find((url) => url.includes("/versions/")) ?? "",
 	)?.[0];
-	if (versionsRoute === undefined) return option;
+	if (route === undefined) return option;
 
-	const version = newestVersion(urls, versionsRoute) ?? "next";
-	const url = `${versionsRoute}${version}`;
+	const version = newestVersion(urls, route) ?? "next";
+	const url = `${route}${version}`;
 	return urls.has(url) ? { ...option, url } : option;
+}
+
+/**
+ * The newest published version of every package in `tree`, as the URL its version tab
+ * opens, such as `/docs/packages/deltafold/versions/0.2.2`.
+ */
+export function latestVersionUrls(tree: PageTree.Root): Set<string> {
+	const urls = folderUrls(tree);
+	const versionsRoutes = new Set<string>();
+	for (const url of urls) {
+		const route = versionsPrefix.exec(url)?.[0];
+		if (route !== undefined) versionsRoutes.add(route);
+	}
+	return new Set(
+		[...versionsRoutes].flatMap((route) => {
+			const newest = newestVersion(urls, route);
+			return newest === undefined ? [] : `${route}${newest}`;
+		}),
+	);
 }
 
 function newestVersion(urls: Iterable<string>, versionsRoute: string): string | undefined {
@@ -56,7 +76,10 @@ function newestVersion(urls: Iterable<string>, versionsRoute: string): string | 
 	return newest;
 }
 
-function folderUrls(folder: PageTree.Folder, urls = new Set<string>()): Set<string> {
+function folderUrls(
+	folder: Pick<PageTree.Folder, "index" | "children">,
+	urls = new Set<string>(),
+): Set<string> {
 	if (folder.index) urls.add(folder.index.url);
 	for (const child of folder.children) {
 		if (child.type === "page" && child.external !== true) urls.add(child.url);
