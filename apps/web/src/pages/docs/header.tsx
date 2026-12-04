@@ -1,80 +1,15 @@
-import { HotkeysProvider, useHotkey } from "@tanstack/react-hotkeys";
-import { Link, notFound } from "@tanstack/react-router";
-import type * as PageTree from "fumadocs-core/page-tree";
-import { Banner } from "fumadocs-ui/components/banner";
+import { useHotkey } from "@tanstack/react-hotkeys";
 import { useSidebar } from "fumadocs-ui/components/sidebar/base";
 import { buttonVariants } from "fumadocs-ui/components/ui/button";
-import { DocsLayout, useNotebookLayout } from "fumadocs-ui/layouts/notebook";
-import {
-	DocsBody,
-	DocsDescription,
-	DocsPage,
-	DocsTitle,
-	MarkdownCopyButton,
-} from "fumadocs-ui/layouts/notebook/page";
+import { useNotebookLayout } from "fumadocs-ui/layouts/notebook";
 import { LinkItem } from "fumadocs-ui/layouts/shared";
-import { FileText, PanelLeft } from "lucide-react";
-
-import { Suspense, use } from "react";
-
-import { baseOptions } from "@/layouts/base";
-import { getMDXComponents, packageTab, source } from "@/lib/docs";
-import type { Release } from "@/lib/docs";
-
-/** The scope of the docs hotkeys. */
-export const docsHotkeyScope = "docs";
-
-type DocsProps = {
-	slugs: string[];
-	/** Set on `next` pages once the package has a published version. */
-	release: Release | undefined;
-	pageTree: PageTree.Root;
-	markdownUrl: string;
-};
-
-export function Docs(props: DocsProps) {
-	const { slugs, release, pageTree, markdownUrl } = props;
-	const base = baseOptions();
-
-	return (
-		<HotkeysProvider scope={docsHotkeyScope}>
-			{release && (
-				<Banner>
-					<p>
-						You are reading docs for unreleased changes.{" "}
-						<Link className={"font-medium underline"} to={release.url}>
-							Read the {release.version} docs
-						</Link>
-					</p>
-				</Banner>
-			)}
-			<DocsLayout
-				{...base}
-				links={[
-					...(base.links ?? []),
-					{
-						type: "custom",
-						on: "menu",
-						children: <div aria-hidden className={"mt-2 border-t"} />,
-					},
-				]}
-				slots={{ header: DocsHeader }}
-				tabs={{ transform: packageTab }}
-				tree={pageTree}
-			>
-				<Suspense>
-					<Content slugs={slugs} markdownUrl={markdownUrl} />
-				</Suspense>
-			</DocsLayout>
-		</HotkeysProvider>
-	);
-}
+import { PanelLeft } from "lucide-react";
 
 /**
  * Docs top bar matching the rest of the site: global links on the left, search, theme
  * switch, and repository icon on the right.
  */
-function DocsHeader() {
+export function DocsHeader() {
 	const { slots, navItems, isNavTransparent, props } = useNotebookLayout();
 	const {
 		open: isSidebarOpen,
@@ -193,44 +128,5 @@ function DocsHeader() {
 				</div>
 			</div>
 		</header>
-	);
-}
-
-type ContentProps = {
-	slugs: string[];
-	markdownUrl: string;
-};
-
-function Content(props: ContentProps) {
-	const { slugs, markdownUrl } = props;
-
-	const page = source.getPage(slugs);
-	if (!page) throw notFound();
-
-	const { toc } = use(page.data.load());
-	const MDX = page.data.body;
-
-	return (
-		<DocsPage toc={toc}>
-			<DocsTitle>{page.data.title}</DocsTitle>
-			<DocsDescription>{page.data.description}</DocsDescription>
-			<div className={"-mt-4 flex flex-row items-center gap-2 border-b pb-6"}>
-				<MarkdownCopyButton markdownUrl={markdownUrl} />
-				<a
-					className={buttonVariants({
-						color: "secondary",
-						size: "sm",
-						className: "gap-2",
-					})}
-					href={markdownUrl}
-				>
-					<FileText aria-hidden className={"size-3.5"} />
-					View Markdown
-				</a>
-			</div>
-			<DocsBody>
-				<MDX components={getMDXComponents()} />
-			</DocsBody>
-		</DocsPage>
 	);
 }
