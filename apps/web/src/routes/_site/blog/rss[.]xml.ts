@@ -1,7 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 
 import { siteConfig } from "@/configs/site";
-import { blogPosts, blogRoute, renderRss } from "@/lib/blog";
+import { renderRss } from "@/core/rss";
+import { blogPosts, blogRoute } from "@/lib/blog";
 import { absoluteUrl } from "@/lib/seo";
 
 export const Route = createFileRoute("/_site/blog/rss.xml")({

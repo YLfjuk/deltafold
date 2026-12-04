@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { renderRss } from "@/lib/blog/rss";
+import { renderRss } from "@/core/rss";
 
 describe("renderRss", () => {
 	it("renders escaped items with RFC 822 dates", () => {
