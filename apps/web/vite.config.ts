@@ -3,6 +3,7 @@ import { readdirSync } from "node:fs";
 import tailwindcss from "@tailwindcss/vite";
 import { devtools } from "@tanstack/devtools-vite";
 import { tanstackStart } from "@tanstack/react-start/plugin/vite";
+import { varlockVitePlugin } from "@varlock/vite-integration";
 import react from "@vitejs/plugin-react";
 import { fumadocsMdx } from "fumadocs-mdx/vite";
 import { nitro } from "nitro/vite";
@@ -49,6 +50,7 @@ export default defineConfig(({ mode }) => ({
 		mode === "test"
 			? []
 			: [
+					varlockVitePlugin(),
 					devtools(),
 					fumadocsMdx(),
 					tailwindcss(),

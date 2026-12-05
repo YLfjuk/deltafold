@@ -5,6 +5,7 @@ Thumbs.db
 .env
 .env.*
 !.env.example
+!.env.schema
 
 # Workspace tooling
 .turbo/
