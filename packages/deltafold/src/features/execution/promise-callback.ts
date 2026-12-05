@@ -46,7 +46,7 @@ export const adaptPromise = <S extends ServiceMap, G extends ReadonlyArray<Error
 	const resolve = Effect.map(
 		Effect.context<ServiceIds<S>>(),
 		(context) =>
-			// oxlint-disable-next-line typescript/no-unsafe-type-assertion
+			// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- `Object.fromEntries` does not track keys
 			Object.fromEntries(
 				Reflect.ownKeys(services).flatMap((name) => {
 					const service = services[name];

@@ -1,8 +1,6 @@
 import { Context, Schema } from "effect";
 import type { Effect } from "effect";
 
-import { packageConfig } from "@/configs/package";
-
 /** Workspace files keyed by path relative to the workspace root. */
 export type Files = ReadonlyMap<string, string>;
 
@@ -15,7 +13,7 @@ export type Terminal = {
 export class WorkspaceError extends Schema.TaggedError<
 	WorkspaceError,
 	{ readonly brand: unique symbol }
->()(`${packageConfig.name}/WorkspaceError`, {
+>()("@deltafold/web/WorkspaceError", {
 	message: Schema.String,
 	cause: Schema.optionalKey(Schema.Unknown),
 }) {}
@@ -30,5 +28,5 @@ export type WorkspaceRuntime = {
 };
 
 export const WorkspaceRuntime = Context.Service<WorkspaceRuntime>(
-	`${packageConfig.name}/WorkspaceRuntime`,
+	"@deltafold/web/WorkspaceRuntime",
 );

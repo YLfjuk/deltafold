@@ -32,7 +32,7 @@ export const section = (
 export class ReleaseMetadataError extends Schema.TaggedError<
 	ReleaseMetadataError,
 	{ readonly brand: unique symbol }
->()(`${PackageConfig.name}/ReleaseMetadataError`, {
+>()("deltafold/ReleaseMetadataError", {
 	reason: Schema.Literals(["duplicate", "unrelated", "missing"]),
 	versions: Schema.Array(Schema.String),
 	message: Schema.String,
@@ -105,7 +105,7 @@ const paragraphsOf = (text: string): ReadonlyArray<Document.Paragraph> =>
  * Selectors read metadata fields by name. Reading any field of an object yields a value
  * or `undefined`, so viewing the metadata as fields of type `unknown` is sound.
  */
-// oxlint-disable-next-line typescript/no-unsafe-type-assertion
+// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- reading any field yields a value or `undefined`
 const selectable = (change: Change.Any) => change as Change.Change;
 
 const changeList = (changes: ReadonlyArray<Change.Any>) =>

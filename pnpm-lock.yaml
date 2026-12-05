@@ -185,6 +185,9 @@ catalogs:
     '@mdx-js/mdx':
       specifier: 3.1.1
       version: 3.1.1
+    '@oxlint/plugins':
+      specifier: 1.94.0
+      version: 1.94.0
     '@shadcn/lint':
       specifier: 0.2.5
       version: 0.2.5
@@ -197,6 +200,9 @@ catalogs:
     knip:
       specifier: 6.51.1
       version: 6.51.1
+    oxlint:
+      specifier: 1.94.0
+      version: 1.94.0
     portless:
       specifier: 0.18.1
       version: 0.18.1
@@ -227,6 +233,9 @@ importers:
       '@changesets/cli':
         specifier: 'catalog:'
         version: 3.1.0
+      '@deltafold/oxlint-plugin':
+        specifier: workspace:*
+        version: link:tools/oxlint-plugin
       '@effect/tsgo':
         specifier: 'catalog:'
         version: 0.74.1
@@ -547,6 +556,22 @@ importers:
       vite-plus:
         specifier: 'catalog:'
         version: 1.8.0(@arethetypeswrong/core@0.18.5)(@types/node@22.18.0)(@vitest/ui@5.1.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(typescript@6.0.3)(yaml@2.9.1)
+
+  tools/oxlint-plugin:
+    dependencies:
+      '@oxlint/plugins':
+        specifier: 'catalog:'
+        version: 1.94.0
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 22.18.0
+      oxlint:
+        specifier: 'catalog:'
+        version: 1.94.0(vite-plus@1.8.0(@arethetypeswrong/core@0.18.5)(@types/node@22.18.0)(@vitest/ui@5.1.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(typescript@7.0.2)(yaml@2.9.1))
+      vite-plus:
+        specifier: 'catalog:'
+        version: 1.8.0(@arethetypeswrong/core@0.18.5)(@types/node@22.18.0)(@vitest/ui@5.1.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(typescript@7.0.2)(yaml@2.9.1)
 
 packages:
 

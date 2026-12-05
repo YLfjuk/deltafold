@@ -125,9 +125,7 @@ export const resolve = <A extends Action.Any, C extends Change.Any>(
 	history: History<A, C>,
 	options: ResolveOptions,
 ): Result.Result<Plan<A, "static", C>, ResolveError> =>
-	// Every occurrence and change comes from the history's declarations, whose unions are
-	// `A` and `C`.
-	// oxlint-disable-next-line typescript/no-unsafe-type-assertion
+	// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- every occurrence and change comes from the history's declarations, whose unions are `A` and `C`
 	Result.flatMap(valid(history), (context) => resolveRoute(context, options)) as Result.Result<
 		Plan<A, "static", C>,
 		ResolveError

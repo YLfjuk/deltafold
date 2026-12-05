@@ -20,6 +20,7 @@
 	},
 	"devDependencies": {
 		"@changesets/cli": "catalog:",
+		"@deltafold/oxlint-plugin": "workspace:*",
 		"@effect/tsgo": "catalog:",
 		"@shadcn/lint": "catalog:",
 		"knip": "catalog:",

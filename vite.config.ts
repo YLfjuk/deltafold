@@ -66,6 +66,7 @@ export default defineConfig({
 	lint: {
 		extends: [recommended],
 		plugins: ["typescript", "unicorn", "oxc", "import", "vitest"],
+		jsPlugins: ["@deltafold/oxlint-plugin"],
 		categories: {
 			correctness: "error",
 			suspicious: "error",
@@ -108,6 +109,7 @@ export default defineConfig({
 			"typescript/consistent-type-imports": ["error", { fixStyle: "separate-type-imports" }],
 			"import/consistent-type-specifier-style": ["error", "prefer-top-level"],
 			"import/no-default-export": "error",
+			"deltafold/suppression-reason": "error",
 			// @effect/vitest adds Effect-aware test blocks.
 			"vitest/no-standalone-expect": [
 				"error",
@@ -125,6 +127,14 @@ export default defineConfig({
 			],
 		},
 		overrides: [
+			{
+				files: ["{apps,packages,tools}/*/src/**/*.{ts,tsx}"],
+				rules: {
+					"deltafold/no-package-name-literal": "error",
+					"deltafold/package-config": "error",
+					"deltafold/tag-name": "error",
+				},
+			},
 			{
 				files: ["*.config.*", "**/*.config.*"],
 				rules: {

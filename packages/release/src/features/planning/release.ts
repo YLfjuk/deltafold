@@ -348,8 +348,7 @@ const memberOf = (entry: unknown): Member => {
 			input: undefined,
 		};
 	}
-	// Plan input elements are packages or selections; the public types guarantee the shape.
-	// oxlint-disable-next-line typescript/no-unsafe-type-assertion
+	// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- plan input elements are packages or selections, as the public types guarantee
 	const selection = entry as {
 		readonly package: AnyPackage;
 		readonly previous?: Version.Version | string;
@@ -498,8 +497,7 @@ const validateInput = (strategy: LooseStrategy, value: unknown, where: string): 
 			[strategy.name],
 		);
 	}
-	// A synchronous Standard Schema result.
-	// oxlint-disable-next-line typescript/no-unsafe-type-assertion
+	// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- a synchronous Standard Schema result
 	const outcome = result as StandardSchemaV1.Result<unknown>;
 	if (outcome.issues !== undefined) {
 		return fail(
@@ -785,8 +783,7 @@ const buildPlan = (release: LooseRelease, input: LooseInput, owner: Release): Pl
 		if (ignoreAsync(result) || !Array.isArray(result)) {
 			fail("InvalidPolicyResult", "A dependents policy must synchronously return proposals.");
 		}
-		// The array shape is checked above.
-		// oxlint-disable-next-line typescript/no-unsafe-type-assertion
+		// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the array shape is checked above
 		proposals = result as ReadonlyArray<Proposal>;
 		let added = false;
 		for (const proposal of proposals) {
@@ -964,8 +961,7 @@ export const make = <M extends object, V, I, D, const Rs extends ReadonlyArray<R
 	if (duplicates.length > 0)
 		throw new PlanError(issue("DuplicatePackage", "Register each package once.", duplicates));
 
-	// The loose planner checks values the public types already constrain.
-	// oxlint-disable-next-line typescript/no-unsafe-type-assertion
+	// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the loose planner checks values the public types already constrain
 	const loose = { group, config } as unknown as LooseRelease;
 	const release = {
 		_tag: "Release" as const,
@@ -973,8 +969,7 @@ export const make = <M extends object, V, I, D, const Rs extends ReadonlyArray<R
 		config,
 		plan: (input: LooseInput) => planOrError(() => buildPlan(loose, input, owner)),
 	};
-	// The plan method's generic signature is enforced at the call site.
-	// oxlint-disable-next-line typescript/no-unsafe-type-assertion
+	// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the plan method's generic signature is enforced at the call site
 	const owner = release as unknown as Release<M, V, I, D, Rs>;
 
 	return owner;

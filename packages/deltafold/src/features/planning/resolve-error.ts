@@ -1,6 +1,5 @@
 import { Schema } from "effect";
 
-import * as PackageConfig from "../../configs/package.ts";
 import { RequestDirection } from "../../foundation/plan.ts";
 import { Issue } from "./validate.ts";
 
@@ -37,7 +36,7 @@ export type Blocker = typeof Blocker.Type;
 export class InvalidHistory extends Schema.TaggedError<
 	InvalidHistory,
 	{ readonly brand: unique symbol }
->()(`${PackageConfig.name}/InvalidHistory`, {
+>()("deltafold/InvalidHistory", {
 	issues: Schema.Array(Issue),
 }) {
 	override get message() {
@@ -51,7 +50,7 @@ export class InvalidHistory extends Schema.TaggedError<
 export class UnknownVersion extends Schema.TaggedError<
 	UnknownVersion,
 	{ readonly brand: unique symbol }
->()(`${PackageConfig.name}/UnknownVersion`, {
+>()("deltafold/UnknownVersion", {
 	version: Schema.String,
 	known: Schema.Array(Schema.String),
 }) {
@@ -69,7 +68,7 @@ export class UnknownVersion extends Schema.TaggedError<
 export class UnsupportedRoute extends Schema.TaggedError<
 	UnsupportedRoute,
 	{ readonly brand: unique symbol }
->()(`${PackageConfig.name}/UnsupportedRoute`, {
+>()("deltafold/UnsupportedRoute", {
 	from: Schema.String,
 	to: Schema.String,
 	direction: RequestDirection,
@@ -91,7 +90,7 @@ export class UnsupportedRoute extends Schema.TaggedError<
 export class AmbiguousRoute extends Schema.TaggedError<
 	AmbiguousRoute,
 	{ readonly brand: unique symbol }
->()(`${PackageConfig.name}/AmbiguousRoute`, {
+>()("deltafold/AmbiguousRoute", {
 	from: Schema.String,
 	to: Schema.String,
 	candidates: Schema.Array(RouteSummary),
@@ -110,7 +109,7 @@ export class AmbiguousRoute extends Schema.TaggedError<
 export class UnknownRoute extends Schema.TaggedError<
 	UnknownRoute,
 	{ readonly brand: unique symbol }
->()(`${PackageConfig.name}/UnknownRoute`, {
+>()("deltafold/UnknownRoute", {
 	route: Schema.String,
 	candidates: Schema.Array(RouteSummary),
 }) {
@@ -125,7 +124,7 @@ export class UnknownRoute extends Schema.TaggedError<
 export class RewriteCycle extends Schema.TaggedError<
 	RewriteCycle,
 	{ readonly brand: unique symbol }
->()(`${PackageConfig.name}/RewriteCycle`, {
+>()("deltafold/RewriteCycle", {
 	route: Schema.String,
 	rules: Schema.Array(Schema.String),
 	actions: Schema.String,
@@ -143,7 +142,7 @@ export class RewriteCycle extends Schema.TaggedError<
 export class ConflictingRewrites extends Schema.TaggedError<
 	ConflictingRewrites,
 	{ readonly brand: unique symbol }
->()(`${PackageConfig.name}/ConflictingRewrites`, {
+>()("deltafold/ConflictingRewrites", {
 	route: Schema.String,
 	outcomes: Schema.Array(
 		Schema.Struct({ actions: Schema.String, rules: Schema.Array(Schema.String) }),
@@ -163,7 +162,7 @@ export class ConflictingRewrites extends Schema.TaggedError<
 export class RewriteLimitExceeded extends Schema.TaggedError<
 	RewriteLimitExceeded,
 	{ readonly brand: unique symbol }
->()(`${PackageConfig.name}/RewriteLimitExceeded`, {
+>()("deltafold/RewriteLimitExceeded", {
 	route: Schema.String,
 	limit: Schema.Literals(["states", "depth"]),
 	value: Schema.Finite,
@@ -179,7 +178,7 @@ export class RewriteLimitExceeded extends Schema.TaggedError<
 export class TooManyRoutes extends Schema.TaggedError<
 	TooManyRoutes,
 	{ readonly brand: unique symbol }
->()(`${PackageConfig.name}/TooManyRoutes`, {
+>()("deltafold/TooManyRoutes", {
 	from: Schema.String,
 	to: Schema.String,
 	limit: Schema.Finite,

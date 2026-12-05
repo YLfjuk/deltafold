@@ -18,7 +18,6 @@ import {
 } from "typedoc";
 import ts from "typescript";
 
-import * as PackageConfig from "./configs/package.ts";
 import type { Entry, Package } from "./packages.ts";
 
 /** The exports of one entry point. */
@@ -43,7 +42,7 @@ export type Conversion = {
 export class ConversionError extends Schema.TaggedError<
 	ConversionError,
 	{ readonly brand: unique symbol }
->()(`${PackageConfig.name}/ConversionError`, {
+>()("@deltafold/api-reference/ConversionError", {
 	package: Schema.String,
 	messages: Schema.Array(Schema.String),
 	cause: Schema.optionalKey(Schema.Unknown),
@@ -53,7 +52,7 @@ export type TypeDoc = {
 	readonly convert: (pkg: Package) => Effect.Effect<Conversion, ConversionError>;
 };
 
-export const TypeDoc = Context.Service<TypeDoc>(`${PackageConfig.name}/TypeDoc`);
+export const TypeDoc = Context.Service<TypeDoc>("@deltafold/api-reference/TypeDoc");
 
 class CollectingLogger extends Logger {
 	readonly errors: Array<string> = [];

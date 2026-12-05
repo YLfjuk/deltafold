@@ -33,7 +33,7 @@ export type Request<A extends Action.Any = Action.Any> = {
 export class UnexpectedInteractionError extends Schema.TaggedError<
 	UnexpectedInteractionError,
 	{ readonly brand: unique symbol }
->()(`${PackageConfig.name}/UnexpectedInteractionError`, {
+>()("deltafold/UnexpectedInteractionError", {
 	occurrenceId: Schema.String,
 	reason: Schema.Literals(["rejected", "invalid-answer"]),
 	/** The rejection. Always `undefined` for an invalid answer. */

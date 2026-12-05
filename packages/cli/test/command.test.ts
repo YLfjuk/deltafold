@@ -19,8 +19,7 @@ const run = (argv: ReadonlyArray<string>) =>
 		const stderr: Array<string> = [];
 		const exit = yield* Effect.exit(
 			Cli.run(root, { version: "0.0.0", argv }).pipe(
-				// Each test runs the command as its own program.
-				// oxlint-disable-next-line effecttsgo/strict-effect-provide
+				// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test runs the command as its own program
 				Effect.provide(
 					Layer.mergeAll(
 						Stdio.layerTest({ stdout: collect(stdout), stderr: collect(stderr) }),
@@ -41,7 +40,7 @@ const help = (argv: ReadonlyArray<string>) =>
 	Cli.run(root, { version: "0.0.0", argv: [...argv, "--help"] }).pipe(
 		Effect.andThen(TestConsole.logLines),
 		Effect.map((lines) => lines.join("\n")),
-		// oxlint-disable-next-line effecttsgo/strict-effect-provide
+		// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each help request runs as its own program
 		Effect.provide(Layer.provideMerge(TestConsole.layer, NodeServices.layer)),
 	);
 

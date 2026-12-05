@@ -1,7 +1,6 @@
 import { Array as Arr, Effect, FileSystem, Order, Path, Schema } from "effect";
 
 import { sourceConditions } from "./configs/conditions.ts";
-import * as PackageConfig from "./configs/package.ts";
 
 /** A public entry point of a package, read from `package.json#exports`. */
 export type Entry = {
@@ -25,7 +24,7 @@ export type Package = {
 export class ManifestError extends Schema.TaggedError<
 	ManifestError,
 	{ readonly brand: unique symbol }
->()(`${PackageConfig.name}/ManifestError`, {
+>()("@deltafold/api-reference/ManifestError", {
 	path: Schema.String,
 	message: Schema.String,
 	cause: Schema.optionalKey(Schema.Unknown),
@@ -34,7 +33,7 @@ export class ManifestError extends Schema.TaggedError<
 export class DuplicatePackageId extends Schema.TaggedError<
 	DuplicatePackageId,
 	{ readonly brand: unique symbol }
->()(`${PackageConfig.name}/DuplicatePackageId`, {
+>()("@deltafold/api-reference/DuplicatePackageId", {
 	id: Schema.String,
 	dirs: Schema.Array(Schema.String),
 }) {}

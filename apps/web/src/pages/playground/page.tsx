@@ -27,8 +27,7 @@ export function Playground() {
 			runtime: ManagedRuntime.make(justBashRuntime(starterFiles)),
 			scope: Scope.makeUnsafe(),
 		};
-		// The runtime is created outside React, so render reads it from state.
-		// oxlint-disable-next-line react/set-state-in-effect
+		// oxlint-disable-next-line react/set-state-in-effect -- the runtime is created outside React, so render reads it from state
 		setSession(next);
 		return () => {
 			void next.runtime

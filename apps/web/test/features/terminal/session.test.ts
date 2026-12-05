@@ -15,7 +15,7 @@ const workspace = new Map([["config.json", '{ "timeout": 30 }\n']]);
 const inWorkspace = <A, E>(effect: Effect.Effect<A, E, WorkspaceRuntime | Scope.Scope>) =>
 	effect.pipe(
 		Effect.scoped,
-		// oxlint-disable-next-line effecttsgo/strict-effect-provide
+		// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test needs a fresh workspace
 		Effect.provide(justBashRuntime(workspace)),
 	);
 

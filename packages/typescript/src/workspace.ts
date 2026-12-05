@@ -38,7 +38,7 @@ export type Compiler = {
 export class CompilerUnavailable extends Schema.TaggedError<
 	CompilerUnavailable,
 	{ readonly brand: unique symbol }
->()(`${PackageConfig.name}/CompilerUnavailable`, { cause: Schema.Unknown }) {}
+>()("@deltafold/typescript/CompilerUnavailable", { cause: Schema.Unknown }) {}
 
 /** `expected` is the content the file must still have. */
 export type Write = {
@@ -89,7 +89,7 @@ export type Workspace = {
 };
 
 /** @since @next */
-export const Workspace = Context.Service<Workspace>(`${PackageConfig.name}/Workspace`);
+export const Workspace = Context.Service<Workspace>("@deltafold/typescript/Workspace");
 
 export const internals = (workspace: Workspace): Internals => workspace[InternalId];
 

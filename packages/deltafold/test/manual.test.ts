@@ -740,8 +740,7 @@ describe("Manual handlers", () => {
 
 	it.effect("never completes on, or keeps, an answer other than a confirmation", () =>
 		Effect.gen(function* () {
-			// An untyped caller answers with the text that the person typed.
-			// oxlint-disable-next-line typescript/no-unsafe-type-assertion
+			// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- an untyped caller answers with the text that the person typed
 			const typed = "yes, the token is abc123" as Interaction.Answer;
 			const handlers = [
 				Handler.effect(before, () => Effect.void),

@@ -18,8 +18,7 @@ const render = (dir: string) =>
 	Effect.gen(function* () {
 		return yield* pages(yield* read(dir));
 	}).pipe(
-		// Each fixture is rendered once.
-		// oxlint-disable-next-line effecttsgo/strict-effect-provide
+		// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each fixture is rendered once
 		Effect.provide(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer, TypeDoc.layer)),
 		Effect.runPromise,
 	);

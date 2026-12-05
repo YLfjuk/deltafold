@@ -31,8 +31,7 @@ const inWorkspace = <A, E>(
 		return yield* test(root);
 	}).pipe(
 		Effect.scoped,
-		// Each test runs its own program.
-		// oxlint-disable-next-line effecttsgo/strict-effect-provide
+		// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test runs its own program
 		Effect.provide(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer, emptyTypeDoc)),
 		Effect.runPromise,
 	);

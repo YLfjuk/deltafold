@@ -1,7 +1,6 @@
 import type { PlatformError } from "effect";
 import { Array as Arr, Effect, FileSystem, Order, Path, Schema } from "effect";
 
-import * as PackageConfig from "./configs/package.ts";
 import type { Package } from "./packages.ts";
 import { discover } from "./packages.ts";
 import type { Page, RenderOptions } from "./render.ts";
@@ -43,7 +42,7 @@ export type Generated = {
 export class UnknownPackage extends Schema.TaggedError<
 	UnknownPackage,
 	{ readonly brand: unique symbol }
->()(`${PackageConfig.name}/UnknownPackage`, {
+>()("@deltafold/api-reference/UnknownPackage", {
 	package: Schema.String,
 	known: Schema.Array(Schema.String),
 }) {
@@ -59,7 +58,7 @@ export class UnknownPackage extends Schema.TaggedError<
 export class DuplicatePage extends Schema.TaggedError<
 	DuplicatePage,
 	{ readonly brand: unique symbol }
->()(`${PackageConfig.name}/DuplicatePage`, {
+>()("@deltafold/api-reference/DuplicatePage", {
 	package: Schema.String,
 	paths: Schema.Array(Schema.String),
 }) {
@@ -72,7 +71,7 @@ export class DuplicatePage extends Schema.TaggedError<
 export class OutputError extends Schema.TaggedError<
 	OutputError,
 	{ readonly brand: unique symbol }
->()(`${PackageConfig.name}/OutputError`, { path: Schema.String, reason: Schema.String }) {
+>()("@deltafold/api-reference/OutputError", { path: Schema.String, reason: Schema.String }) {
 	override get message() {
 		return `${this.path === "" ? "The output directory" : this.path} ${this.reason}`;
 	}

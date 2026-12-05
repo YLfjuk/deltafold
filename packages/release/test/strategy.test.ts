@@ -442,8 +442,7 @@ describe("strategy input validation", () => {
 		// A Promise from another realm has that realm's prototype, so `instanceof` misses it.
 		const foreignPromise = () => {
 			const promise = Promise.resolve<StandardSchemaV1.Result<Step>>({ value: { step: 4 } });
-			// The stand-in prototype is a thenable on purpose: it plays the other realm's Promise.
-			// oxlint-disable-next-line unicorn/no-thenable, typescript/unbound-method
+			// oxlint-disable-next-line unicorn/no-thenable, typescript/unbound-method -- the stand-in prototype plays the other realm's Promise
 			Object.setPrototypeOf(promise, { then: Promise.prototype.then });
 			return promise;
 		};

@@ -30,8 +30,7 @@ const withWorkspace = <A, E>(
 			return yield* use(yield* TypeScript.Workspace);
 		}),
 	).pipe(
-		// Each test builds a workspace for its own temporary root.
-		// oxlint-disable-next-line effecttsgo/strict-effect-provide
+		// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds a workspace for its own temporary root
 		Effect.provide(TypeScriptNode.layer({ root })),
 	);
 
@@ -50,7 +49,7 @@ const withFileSystem = <A, E>(
 			use,
 		),
 	).pipe(
-		// oxlint-disable-next-line effecttsgo/strict-effect-provide
+		// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds a workspace for its own temporary root
 		Effect.provide(
 			Layer.mergeAll(
 				Layer.effect(
@@ -82,7 +81,7 @@ const canLinkFiles = await Effect.runPromise(
 			);
 		}),
 	).pipe(
-		// oxlint-disable-next-line effecttsgo/strict-effect-provide
+		// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test runs its own program
 		Effect.provide(NodeFileSystem.layer),
 	),
 );

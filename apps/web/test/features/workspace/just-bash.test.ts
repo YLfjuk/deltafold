@@ -39,7 +39,7 @@ describe("justBashRuntime", () => {
 			yield* runtime.removePath("src");
 			expect((yield* runtime.files).has("src/lib/numbers.ts")).toBe(false);
 		}).pipe(
-			// oxlint-disable-next-line effecttsgo/strict-effect-provide
+			// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test needs a fresh workspace
 			Effect.provide(justBashRuntime(initialFiles)),
 		),
 	);
@@ -65,7 +65,7 @@ describe("justBashRuntime", () => {
 			expect(files.get("package.json")).toBe(initialFiles.get("package.json"));
 			expect(files.get("src/app.ts")).toBe("app\n");
 		}).pipe(
-			// oxlint-disable-next-line effecttsgo/strict-effect-provide
+			// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test needs a fresh workspace
 			Effect.provide(justBashRuntime(initialFiles)),
 		),
 	);
@@ -81,7 +81,7 @@ describe("justBashRuntime", () => {
 			expect(exitCode).toBe(0);
 			expect((yield* runtime.files).has("app.json")).toBe(true);
 		}).pipe(
-			// oxlint-disable-next-line effecttsgo/strict-effect-provide
+			// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test needs a fresh workspace
 			Effect.provide(justBashRuntime(initialFiles)),
 		),
 	);

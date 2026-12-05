@@ -1,7 +1,5 @@
 import { Schema } from "effect";
 
-import * as PackageConfig from "../configs/package.ts";
-
 /** @since @next */
 export const Reason = Schema.Literals([
 	"GroupId",
@@ -75,7 +73,7 @@ export const issue = (reason: Reason, message: string, subjects: ReadonlyArray<s
  * @since 0.0.1
  */
 export class PlanError extends Schema.TaggedError<PlanError, { readonly brand: unique symbol }>()(
-	`${PackageConfig.name}/PlanError`,
+	"@deltafold/release/PlanError",
 	Issue.fields,
 ) {}
 
@@ -88,7 +86,7 @@ export class PlanError extends Schema.TaggedError<PlanError, { readonly brand: u
 export class PrepareError extends Schema.TaggedError<
 	PrepareError,
 	{ readonly brand: unique symbol }
->()(`${PackageConfig.name}/PrepareError`, {
+>()("@deltafold/release/PrepareError", {
 	issues: Schema.Array(Issue),
 }) {}
 
@@ -99,7 +97,7 @@ export class PrepareError extends Schema.TaggedError<
  * @since 0.0.1
  */
 export class StalePlan extends Schema.TaggedError<StalePlan, { readonly brand: unique symbol }>()(
-	`${PackageConfig.name}/StalePlan`,
+	"@deltafold/release/StalePlan",
 	{ paths: Schema.Array(Schema.String) },
 ) {}
 
@@ -116,7 +114,7 @@ export class StalePlan extends Schema.TaggedError<StalePlan, { readonly brand: u
 export class ApplyFailed extends Schema.TaggedError<
 	ApplyFailed,
 	{ readonly brand: unique symbol }
->()(`${PackageConfig.name}/ApplyFailed`, {
+>()("@deltafold/release/ApplyFailed", {
 	path: Schema.String,
 	cause: Schema.Unknown,
 	restored: Schema.Array(Schema.String),
@@ -131,4 +129,4 @@ export class ApplyFailed extends Schema.TaggedError<
 export class ChangedDuringApply extends Schema.TaggedError<
 	ChangedDuringApply,
 	{ readonly brand: unique symbol }
->()(`${PackageConfig.name}/ChangedDuringApply`, { path: Schema.String }) {}
+>()("@deltafold/release/ChangedDuringApply", { path: Schema.String }) {}

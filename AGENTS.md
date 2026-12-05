@@ -30,10 +30,8 @@ These settle choices that the skills in `.agents/skills/` leave open.
 - Prefer `type` to `interface`, unless declaration merging is the point.
 - Keep `readonly` on object fields where the code already uses it.
 - Avoid `!` non-null assertions in `src/` and `test/`. Narrow instead.
-- Each package declares its name in `src/configs/package.ts` as a literal,
+- A package that uses its own name declares it in `src/configs/package.ts` as
   `export const name = "<package-name>"`.
-- Error `_tag` values have the form `<package-name>/<ErrorName>`, built from
-  that constant.
 - Files under `src/configs/` drop the `.config.` suffix.
 - Ambient types shared by packages live in the root `@types/` directory.
 - Give a multi-file feature or foundation directory a curated `index.ts`.
