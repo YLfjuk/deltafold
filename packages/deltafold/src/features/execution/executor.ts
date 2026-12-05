@@ -171,7 +171,7 @@ const isOccurrence = (value: unknown): value is Occurrence =>
 
 /** Checks the outcome fields that error messages read. */
 const isOutcome = (value: unknown) => {
-	if (!Predicate.hasProperty(value, "_tag")) return false;
+	if (!Predicate.hasProperty(value, "_tag") || !Predicate.isString(value._tag)) return false;
 
 	switch (value._tag) {
 		case "Failed":
