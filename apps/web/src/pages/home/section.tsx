@@ -2,7 +2,6 @@ import type { PropsWithChildren, ReactNode } from "react";
 
 type Props = {
 	title: string;
-	/** Shown across from the title, such as tabs or a short note. */
 	aside?: ReactNode;
 };
 

@@ -8,10 +8,6 @@ import { VersionBadge } from "./version-badge";
 // Spread into the tab's props, because object literals reject `data-*` keys.
 const packagesGroup = { className: "tab-group-start", "data-group": "Packages" };
 
-/**
- * The sidebar tabs: each package opens its newest version, a label starts the package
- * list, and each package's newest version carries a badge.
- */
 export function docsTabs(tree: PageTree.Root): LayoutTab[] {
 	const latest = latestVersionUrls(tree);
 	const tabs = getLayoutTabs(tree, { transform: packageTab });

@@ -3,7 +3,7 @@ import type { ComponentProps } from "react";
 import { envConfig } from "@/configs/env";
 import { siteConfig } from "@/configs/site";
 
-export type JsonLd = { readonly "@type": string } & Readonly<Record<string, unknown>>;
+type JsonLd = { readonly "@type": string } & Readonly<Record<string, unknown>>;
 
 type Options = {
 	title: string;

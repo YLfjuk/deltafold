@@ -143,7 +143,7 @@ export function FileExplorer(props: Props) {
 
 	function handleCreated(path: string) {
 		setNewFile(undefined);
-		// Clear an active filter if it would hide the new file.
+
 		const query = filterQuery.trim().toLowerCase();
 
 		if (query !== "" && !path.toLowerCase().includes(query)) setFilterQuery("");

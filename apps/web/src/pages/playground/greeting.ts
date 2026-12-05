@@ -10,7 +10,6 @@ const upper = "\x1b[38;2;249;115;22m";
 const lower = "\x1b[38;2;99;102;241m";
 const output = "\x1b[38;2;251;191;36m";
 
-/** The prompt before each command line. */
 export const prompt = `${green}~/workspace${reset} ${upper}$${reset} `;
 
 const commands = ["sh migrate.sh", "cat app.json", "ls", "help"];
@@ -32,10 +31,6 @@ const compactBanner = [
 /** The banner's width in columns. Narrower terminals get the compact banner. */
 export const bannerColumns = 60;
 
-/**
- * ASCII hinge mark and wordmark, what the playground is, and commands to try. Terminals
- * narrower than the wordmark get a compact banner, so the prompt stays in view on phones.
- */
 export function greeting(columns: number): string {
 	return [
 		...(columns >= bannerColumns ? banner : compactBanner),

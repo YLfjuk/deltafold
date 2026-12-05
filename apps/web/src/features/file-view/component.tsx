@@ -2,8 +2,7 @@ import { Editor } from "@pierre/diffs/edit";
 import { EditProvider, File, MultiFileDiff } from "@pierre/diffs/react";
 import type { EditorFactory } from "@pierre/diffs/react";
 
-// Keep the editor on the site's dark code surface, hide the duplicate filename header,
-// and reuse rendered tokens when switching into edit mode.
+// `useTokenTransformer` reuses the rendered tokens when switching into edit mode.
 const editableOptions = {
 	useTokenTransformer: true,
 	disableFileHeader: true,
@@ -22,9 +21,7 @@ type Props = {
 	/** The file's current contents, or undefined for a deleted file. */
 	newContents: string | undefined;
 	isEditing: boolean;
-	/** Shows the diff against the original instead of the file. */
 	showsChanges: boolean;
-	/** Reports unsaved contents while the user types. */
 	onEditChange: (path: string, contents: string) => void;
 	/** Saves the edited contents, or rejects them to restore the file. */
 	onEditComplete: (path: string, contents: string | undefined) => "accept" | "reject";

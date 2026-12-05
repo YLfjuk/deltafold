@@ -5,7 +5,7 @@ import { WorkspaceError, WorkspaceRuntime } from "./runtime";
 import type { Files, Terminal } from "./runtime";
 
 /** The working directory of every command, and the root of the workspace files. */
-export const workspaceRoot = "/workspace";
+const workspaceRoot = "/workspace";
 
 /**
  * Normalizes a workspace-relative path and rejects empty or escaping segments.

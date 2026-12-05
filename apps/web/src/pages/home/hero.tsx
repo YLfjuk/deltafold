@@ -47,7 +47,6 @@ export function Hero() {
 	);
 }
 
-/** Construction lines of the hinge: two dashed arms meet and leave as one beam. */
 function HeroLines() {
 	return (
 		<svg

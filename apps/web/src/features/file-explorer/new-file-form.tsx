@@ -5,20 +5,17 @@ import type { FormEvent, KeyboardEvent } from "react";
 
 import { Button } from "@/design/button";
 
-/** The outcome of creating a file: its workspace path, or why it was rejected. */
 export type CreateResult =
 	| { readonly isCreated: true; readonly path: string }
 	| { readonly isCreated: false; readonly error: string };
 
 type Props = {
-	/** Prefills the path, such as a folder the file goes in. */
 	initialPath: string;
 	onCreate: (path: string) => Promise<CreateResult>;
 	onCreated: (path: string) => void;
 	onClose: () => void;
 };
 
-/** Asks for a new file's path. It stays open with the error when creating fails. */
 export function NewFileForm(props: Props) {
 	const { initialPath, onCreate, onCreated, onClose } = props;
 

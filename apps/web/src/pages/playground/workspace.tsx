@@ -42,7 +42,6 @@ type Props = {
 	onReset: (currentPath: string) => void;
 };
 
-/** The file tree, editor, and terminal over one workspace. */
 export function Workspace(props: Props) {
 	const { initialPath, runtime, scope, onReset } = props;
 

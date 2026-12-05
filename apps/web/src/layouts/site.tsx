@@ -15,7 +15,6 @@ const footerLinks = linkOptions([
 	{ to: "/llms.txt", reloadDocument: true, children: "llms.txt" },
 ]);
 
-/** The navigation bar, the page, and the footer, for every page outside the docs. */
 export function SiteLayout(props: PropsWithChildren) {
 	const { children } = props;
 

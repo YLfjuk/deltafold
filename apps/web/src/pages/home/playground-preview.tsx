@@ -19,7 +19,6 @@ const tree: ReadonlyArray<TreeRow> = [
 
 const selectedPath = "app.json";
 
-/** A still picture of the playground that links to the real one. */
 export function PlaygroundPreview() {
 	return (
 		<Section

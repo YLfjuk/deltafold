@@ -16,7 +16,7 @@ export type HighlightedExample = Omit<Example, "input" | "output"> & {
 // Token colors come from CSS variables, so app.css themes them with the rest of the site.
 const theme = createCssVariablesTheme({ name: siteConfig.name, variablePrefix: "--shiki-" });
 
-/** Highlights the showcase on the server. The prerendered homepage ships HTML, not Shiki. */
+/** The prerendered homepage ships HTML, not Shiki. */
 export const highlightExamples = createServerFn({ method: "GET" }).handler(async () => {
 	const highlighter = await createHighlighter({
 		themes: [theme],

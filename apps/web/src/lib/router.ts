@@ -2,7 +2,6 @@ import type { RegisteredRouter } from "@tanstack/react-router";
 
 type FileRouteTypes = RegisteredRouter["routeTree"]["types"]["fileRouteTypes"];
 
-/** A path a link can point to, such as `/blog`. */
 export type RoutePath = FileRouteTypes["to"];
 
 type SplatBaseOf<T> = T extends `${infer Base}/$` ? Base : never;

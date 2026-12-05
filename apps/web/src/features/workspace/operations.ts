@@ -25,7 +25,6 @@ export const removePath = (path: string) =>
 		yield* workspace.removePath(path);
 	});
 
-/** The message of a rejected workspace operation, such as a path that already exists. */
 export function errorMessage(error: unknown, fallback: string): string {
 	return error instanceof WorkspaceError ? error.message : fallback;
 }

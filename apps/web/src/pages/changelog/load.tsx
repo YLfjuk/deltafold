@@ -6,7 +6,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 import { collectReleases, packageChangelogUrl } from "./releases";
 
-/** A changelog entry whose Markdown `content` is already rendered to `html`. */
 export type TimelineEntry = Omit<ChangelogEntry, "content"> & { readonly html: string };
 
 const changelogs = import.meta.glob<string>("../../../../../packages/*/CHANGELOG.md", {
@@ -15,7 +14,6 @@ const changelogs = import.meta.glob<string>("../../../../../packages/*/CHANGELOG
 	eager: true,
 });
 
-/** Releases from every package changelog, rendered to HTML on the server. */
 export const loadTimeline = createServerFn({ method: "GET" }).handler(() =>
 	Promise.all(
 		collectReleases(Object.values(changelogs)).map(async (release): Promise<TimelineEntry> => ({

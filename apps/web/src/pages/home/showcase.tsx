@@ -7,7 +7,6 @@ type Props = {
 	examples: ReadonlyArray<HighlightedExample>;
 };
 
-/** One history in, three results out: an upgrade plan, a release plan, and a changelog. */
 export function Showcase(props: Props) {
 	const { examples } = props;
 

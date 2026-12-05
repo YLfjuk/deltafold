@@ -92,32 +92,23 @@ stop-on-failure.
   tokens for light and dark themes, and `fumadocs-ui/css/shadcn.css` maps the
   Fumadocs tokens onto them. Code and terminal panels stay dark in both themes.
   `@shadcn/lint` reads the theme through `apps/web/components.json`.
-- **shadcn output and our design.** `apps/web/src/ui/` holds what the shadcn CLI
-  generates, kept close to stock so it can be regenerated: `components/`,
-  `hooks/`, `lib/` (with `utils.ts` re-exporting `cn` from the `cn` package for
-  registry items that import the `utils` alias), and unedited `blocks/`.
-  `apps/web/src/design/` holds the site's own pieces, such as the logo and
-  banner, and wrappers that adapt `ui/` components; a block moves there once it
-  is customized. `ui/` never imports from `design/`. The lint config relaxes the
+- **shadcn output.** `apps/web/src/ui/` holds what the shadcn CLI generates,
+  kept close to stock so it can be regenerated; `ui/lib/utils.ts` re-exports `cn`
+  for registry items that import the `utils` alias. The site's own components
+  and wrappers live in `apps/web/src/design/`, and a block moves there once it is
+  customized. `ui/` never imports from `design/`, and the lint config relaxes the
   rules stock output breaks for `ui/` only.
-- **Source layout.** `apps/web/src/features/` holds capabilities such as the
-  terminal, file explorer, and workspace runtime. `pages/` composes them into
-  pages, `layouts/` holds shared page frames, `lib/` adapts third-party
-  libraries, and `core/` holds generic helpers that use no library. Code that
-  only one page uses, such as the global changelog, stays in that page's
-  directory. Features never import pages or layouts. Routes apply shared
-  layouts: the pathless `_site` route wraps the home page, changelog, and blog
-  in the site layout, and the router wraps its default 404 in it. Paths in
-  `lib/` are literals checked with `satisfies` against the router's generated
-  route types, because route objects have no path until the router builds its
-  tree. Route files read their own path from `Route.to`.
+- **Route paths.** Paths in `apps/web/src/lib/` are literals checked with
+  `satisfies` against the router's generated route types, because route objects
+  have no path until the router builds its tree. Route files read their own path
+  from `Route.to`.
 - **Homepage examples.** The showcase code lives in type-checked files under
   `apps/web/src/pages/home/__fixtures__/`, and the panels show marked regions
   of them. A test imports the same files and checks the printed results. The server
   highlights the strings with Shiki, so the browser loads no highlighter.
 - **Global changelog.** `/changelog` reads every `packages/*/CHANGELOG.md` at
   build time. Changesets changelogs carry no dates, so each release needs an
-  entry in `releaseDates` in `apps/web/src/pages/changelog/releases.ts`; the
+  entry in `dateByRelease` in `apps/web/src/pages/changelog/releases.ts`; the
   build fails when one is missing. Generating dated entries from package
   histories would replace that table.
 - **Prerendering.** The prerenderer crawls from `/` and each package's `next`

@@ -6,7 +6,6 @@ import { packageConfig } from "@/configs/package";
 /** Workspace files keyed by path relative to the workspace root. */
 export type Files = ReadonlyMap<string, string>;
 
-/** The terminal a running command talks to. */
 export type Terminal = {
 	readonly write: (text: string) => Effect.Effect<void>;
 	/** Waits for the next line the user enters, without its line break. */
@@ -18,10 +17,7 @@ export class WorkspaceError extends Data.TaggedError(`${packageConfig.name}/Work
 	readonly cause?: unknown;
 }> {}
 
-/**
- * Where shell commands run and workspace files live. Interrupting `run` cancels the
- * command, which is how the terminal implements Ctrl+C.
- */
+/** Interrupting `run` cancels the command, which is how the terminal implements Ctrl+C. */
 export type WorkspaceRuntime = {
 	readonly files: Effect.Effect<Files, WorkspaceError>;
 	readonly writeFile: (path: string, content: string) => Effect.Effect<void, WorkspaceError>;

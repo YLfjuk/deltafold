@@ -29,7 +29,6 @@ const brandVariants = cva("", {
 	},
 });
 
-/** The shadcn button with the site's weights, outline surface, and compact icon size. */
 export function Button({
 	className,
 	variant = "default",

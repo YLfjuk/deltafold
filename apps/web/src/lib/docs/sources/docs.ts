@@ -3,7 +3,6 @@ import { defineDocs } from "fumadocs-mdx/macro";
 
 import { remarkDropTitle } from "../remark-drop-title";
 
-/** The live docs, which describe `next`. */
 export const docs = defineDocs({
 	dir: "content/docs",
 	docs: {

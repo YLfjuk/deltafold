@@ -34,7 +34,7 @@ export const changelogMarkdown = `# @acme/widgets
 
 - \`@acme/core@1.1.0\``;
 
-export type Language = "ts" | "md";
+type Language = "ts" | "md";
 
 export type Panel = {
 	readonly title: string;

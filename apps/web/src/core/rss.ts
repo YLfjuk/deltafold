@@ -11,9 +11,9 @@ type Item = {
 type Feed = {
 	readonly title: string;
 	readonly description: string;
-	/** Absolute URL of the page that lists the items. */
+	/** Absolute. */
 	readonly url: string;
-	/** Absolute URL of the feed itself. */
+	/** Absolute. */
 	readonly feedUrl: string;
 	readonly items: ReadonlyArray<Item>;
 };

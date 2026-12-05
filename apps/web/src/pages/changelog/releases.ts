@@ -5,7 +5,7 @@ import { parseChangelog } from "./parse";
  * Release dates by `<package>@<version>`. Changesets changelogs carry no dates, so each
  * release needs one here.
  */
-export const releaseDates: Readonly<Record<string, string>> = {
+const dateByRelease: Readonly<Record<string, string>> = {
 	"deltafold@0.0.1": "2026-11-14",
 	"deltafold@0.1.0": "2026-11-15",
 	"deltafold@0.2.0": "2026-11-15",
@@ -24,11 +24,11 @@ export type Release = PackageRelease & {
 /**
  * Every release in the given changelogs, newest first.
  *
- * @throws Error when a release has no date in {@link releaseDates}.
+ * @throws Error when a release has no date in {@link dateByRelease}.
  */
 export function collectReleases(
 	changelogs: Iterable<string>,
-	dates: Readonly<Record<string, string>> = releaseDates,
+	dates: Readonly<Record<string, string>> = dateByRelease,
 ): Release[] {
 	const releases: Release[] = [];
 
@@ -38,7 +38,7 @@ export function collectReleases(
 			const date = dates[id];
 
 			if (date === undefined) {
-				throw new Error(`Add a release date for ${id} to releaseDates.`);
+				throw new Error(`Add a release date for ${id} to dateByRelease.`);
 			}
 
 			releases.push({ ...release, id, date });
@@ -48,7 +48,6 @@ export function collectReleases(
 	return releases.toSorted((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
 }
 
-/** Where a package's changelog lives in the docs, keyed by package name. */
 export function packageChangelogUrl(release: PackageRelease): string {
 	const folder = release.name.replace(/^@deltafold\//, "");
 	return `/docs/packages/${folder}/changelog#${release.version.replaceAll(".", "")}`;

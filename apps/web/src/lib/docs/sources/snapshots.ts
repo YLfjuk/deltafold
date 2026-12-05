@@ -3,7 +3,6 @@ import { defineDocs } from "fumadocs-mdx/macro";
 
 import { remarkDropTitle } from "../remark-drop-title";
 
-/** Frozen docs for each release. */
 export const snapshots = defineDocs({
 	dir: "content/snapshots",
 	docs: {

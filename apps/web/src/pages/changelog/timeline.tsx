@@ -84,7 +84,6 @@ function TimelineItem(props: TimelineItemProps) {
 			</h3>
 			<div
 				className={"prose prose-sm text-muted-foreground"}
-				// Server-rendered from the package changelogs in the repository.
 				dangerouslySetInnerHTML={{ __html: entry.html }}
 			/>
 		</li>

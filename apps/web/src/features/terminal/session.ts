@@ -17,7 +17,6 @@ export type TerminalSession = {
 type Options = {
 	readonly write: (text: string) => void;
 	readonly prompt?: string;
-	/** Called after each command exits, for example to show the files it changed. */
 	readonly onExit?: (exitCode: number) => void;
 };
 
@@ -34,11 +33,7 @@ const graphemes = new Intl.Segmenter();
 /** Longest input line the terminal accepts. Longer pastes are cut off. */
 export const maxLineLength = 4096;
 
-/**
- * Echoes and edits the terminal's input line and runs each entered line through
- * {@link WorkspaceRuntime}. While a command runs, entered lines go to that command, and
- * Ctrl+C interrupts it.
- */
+/** While a command runs, entered lines go to that command, and Ctrl+C interrupts it. */
 export const makeTerminalSession = Effect.fnUntraced(function* (
 	options: Options,
 ): Effect.fn.Return<TerminalSession, never, WorkspaceRuntime | Scope.Scope> {

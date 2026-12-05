@@ -6,10 +6,6 @@ type Props = {
 	onClose: () => void;
 };
 
-/**
- * The file tree's action menu. It takes focus when it opens, moves between items with the
- * arrow keys, and closes on Escape, which returns focus to the tree row.
- */
 export function FileMenu(props: PropsWithChildren<Props>) {
 	const { label, onClose, children } = props;
 

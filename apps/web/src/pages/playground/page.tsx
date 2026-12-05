@@ -17,7 +17,6 @@ type Session = {
 
 export function Playground() {
 	const [session, setSession] = useState<Session>();
-	// Bumped by the reset button to start over with a fresh workspace.
 	const [generation, setGeneration] = useState(0);
 	const [initialPath, setInitialPath] = useState(defaultPath);
 
