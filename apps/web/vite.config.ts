@@ -36,9 +36,6 @@ export default defineConfig(({ mode }) => ({
 	resolve: {
 		tsconfigPaths: true,
 		conditions: [...customConditions, ...defaultClientConditions],
-		alias: {
-			tslib: "tslib/tslib.es6.js",
-		},
 	},
 	ssr: {
 		resolve: {
@@ -50,7 +47,8 @@ export default defineConfig(({ mode }) => ({
 		mode === "test"
 			? []
 			: [
-					varlockVitePlugin(),
+					// The server runs without `varlock run`, so it reads the env resolved at build time.
+					varlockVitePlugin({ ssrInjectMode: "resolved-env" }),
 					devtools(),
 					fumadocsMdx(),
 					tailwindcss(),
