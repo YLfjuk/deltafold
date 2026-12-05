@@ -54,11 +54,12 @@ individual checks.
 
 While you iterate, `pnpm run check:affected` is faster. It runs the format check
 and lint on the whole workspace, then typechecks, builds, and tests only the
-packages that differ from `origin/main`, including uncommitted and untracked
-changes, and the packages that depend on them. A change to a file listed in
-`globalDependencies` in [turbo.json](turbo.json), or to `turbo.json` itself,
-selects every package. CI always runs the full check, so run `pnpm run check`
-before you push.
+packages that changed, including uncommitted and untracked changes, and the
+packages that depend on them. Turbo compares against your local `main`
+branch, so keep it current, or set `TURBO_SCM_BASE=origin/main` to compare
+against the remote. A change to a file listed in `globalDependencies` in
+[turbo.json](turbo.json), or to `turbo.json` itself, selects every package. CI
+always runs the full check, so run `pnpm run check` before you push.
 
 ### Lint and editor setup
 

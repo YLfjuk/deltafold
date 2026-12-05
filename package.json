@@ -11,7 +11,7 @@
 		"format": "vp fmt",
 		"format:check": "vp fmt --check",
 		"check": "pnpm run format:check && pnpm run lint && pnpm run typecheck && pnpm run build && pnpm run test",
-		"check:affected": "pnpm run format:check && pnpm run lint && turbo run typecheck --filter=\"...[origin/main]\" && turbo run build --filter=\"...[origin/main]\" && turbo run test --filter=\"...[origin/main]\"",
+		"check:affected": "pnpm run format:check && pnpm run lint && turbo run typecheck build test --affected",
 		"changeset": "changeset",
 		"version": "changeset version",
 		"prerelease": "pnpm run build",
