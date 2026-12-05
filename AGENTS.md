@@ -31,9 +31,10 @@ These settle choices that the skills in `.agents/skills/` leave open.
 - Keep `readonly` on object fields where the code already uses it.
 - Avoid `!` non-null assertions in `src/` and `test/`. Narrow instead.
 - Each package declares its name in `src/configs/package.ts` as a literal,
-  `export const name = "<package-name>"`.
-- Error `_tag` values have the form `<package-name>/<ErrorName>`, built from
-  that constant.
+  `export const name = "<package-name>"`. Other source reads it from there.
+- Tagged errors and services use the literal tag `<package-name>/<ClassName>`.
+  `pnpm run lint --fix` writes it.
+- Give every lint suppression a reason on the same comment, after `--`.
 - Files under `src/configs/` drop the `.config.` suffix.
 - Ambient types shared by packages live in the root `@types/` directory.
 - Give a multi-file feature or foundation directory a curated `index.ts`.
