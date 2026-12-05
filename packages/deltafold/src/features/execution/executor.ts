@@ -1449,9 +1449,7 @@ export const runPromise = <
 				);
 
 	return Effect.runPromiseExit(
-		// `ServicesOption` requires services that cover every requirement. A layer that
-		// fails to build rejects with its own error.
-		// oxlint-disable-next-line typescript/no-unsafe-type-assertion, effecttsgo/unsafe-effect-type-assertion
+		// oxlint-disable-next-line typescript/no-unsafe-type-assertion, effecttsgo/unsafe-effect-type-assertion -- `ServicesOption` covers every requirement and a failing layer rejects with its own error
 		cancellable as Effect.Effect<Report<A, Errors<H, I>>, ExecutionError<A, Errors<H, I>> | LE>,
 	)
 		.finally(() => signal?.removeEventListener("abort", onAbort))

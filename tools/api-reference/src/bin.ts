@@ -102,8 +102,7 @@ const services = NodeChildProcessSpawner.layer.pipe(
 );
 
 Command.run(command, { version: manifest.version }).pipe(
-	// This is the entry point.
-	// oxlint-disable-next-line effecttsgo/strict-effect-provide
+	// oxlint-disable-next-line effecttsgo/strict-effect-provide -- this is the entry point
 	Effect.provide(services),
 	NodeRuntime.runMain,
 );

@@ -116,8 +116,7 @@ export const resolve = <
 		}> = [];
 		const manifests: Array<{ readonly path: string; readonly manifest: Manifest }> = [];
 		for (const member of options.packages as ReadonlyArray<unknown>) {
-			// Entries are bare packages or selections; the public types check them.
-			// oxlint-disable-next-line typescript/no-unsafe-type-assertion
+			// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- entries are bare packages or selections, as the public types check
 			const selection = (
 				Package.isPackage(member) ? { package: member, changes: [] } : member
 			) as { readonly package: Package.Package<any> };
@@ -176,8 +175,7 @@ export const resolve = <
 						: [],
 				),
 		);
-		// Each entry keeps its own fields, with the manifest's version as `previous`.
-		// oxlint-disable-next-line typescript/no-unsafe-type-assertion
+		// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- each entry keeps its own fields, with the manifest's version as `previous`
 		const input = {
 			...Struct.omit(options, ["manifests", "root", "base"]),
 			packages,

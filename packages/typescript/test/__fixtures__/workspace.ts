@@ -86,8 +86,7 @@ export const outcomeOf = <A extends Action.Any, E>(
 			handlers: [handler],
 			dryRun: options.dryRun ?? false,
 		}).pipe(
-			// Each test builds a workspace for its own temporary root.
-			// oxlint-disable-next-line effecttsgo/strict-effect-provide
+			// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds a workspace for its own temporary root
 			Effect.provide(TypeScriptNode.layer({ root })),
 			Effect.result,
 		);

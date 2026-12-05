@@ -28,7 +28,7 @@ describe("starter project", () => {
 				{ path: "widgets.config.json", status: "added" },
 			]);
 		}).pipe(
-			// oxlint-disable-next-line effecttsgo/strict-effect-provide
+			// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test needs a fresh workspace
 			Effect.provide(justBashRuntime(starterFiles)),
 		),
 	);

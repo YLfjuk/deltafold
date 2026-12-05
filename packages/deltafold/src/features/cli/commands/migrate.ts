@@ -136,9 +136,7 @@ export const migrate = (
 
 					// Runs at the Promise boundary so that a cancelled run still produces its partial
 					// report. Interrupting this fiber aborts the signal and waits for the report.
-					// `Command.make`'s return type carries the handlers' services, which the erased
-					// handler array here cannot.
-					// oxlint-disable-next-line typescript/no-unsafe-type-assertion
+					// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- `Command.make` carries the handlers' services, which the erased handler array cannot
 					const services = (yield* Effect.context()) as Context.Context<any>;
 					const controller = new AbortController();
 					let cancelledAtPrompt = false;

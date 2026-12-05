@@ -23,8 +23,7 @@ const run = async <A, E>(
 ) => {
 	const fs = memory({ ...workspace, ...seed }, options);
 	const result = await effect.pipe(
-		// Each test runs its own program.
-		// oxlint-disable-next-line effecttsgo/strict-effect-provide
+		// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test runs its own program
 		Effect.provide(Layer.merge(fs.layer, emptyTypeDoc)),
 		Effect.runPromise,
 	);
