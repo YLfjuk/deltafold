@@ -83,6 +83,18 @@ export class TransformFailed<out E = never> extends Schema.TaggedError<
 }) {
 	declare readonly failures: ReadonlyArray<Failure<E | AdapterCause>>;
 
+	// oxlint-disable-next-line eslint/no-useless-constructor -- binds the input to the type parameters
+	constructor(
+		props: {
+			readonly actionId: string;
+			readonly root: string;
+			readonly failures: ReadonlyArray<Failure<E | AdapterCause>>;
+		},
+		options?: Schema.MakeOptions,
+	) {
+		super(props, options);
+	}
+
 	override get message() {
 		const count = this.failures.length;
 

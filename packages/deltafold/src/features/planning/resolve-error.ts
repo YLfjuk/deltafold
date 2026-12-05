@@ -1,48 +1,44 @@
-import { Predicate, Schema } from "effect";
+import { Schema } from "effect";
 
 import * as PackageConfig from "../../configs/package.ts";
 import { RequestDirection } from "../../foundation/plan.ts";
-import type { Issue } from "./validate.ts";
+import { Issue } from "./validate.ts";
+
+/** @since @next */
+export const RouteSummary = Schema.Struct({
+	/** Pass this as the `route` option to select the route. */
+	id: Schema.String,
+	migrations: Schema.Array(Schema.String),
+	shortcuts: Schema.Array(Schema.String),
+	/** Optimized action count, or `undefined` when the route failed to optimize. */
+	actions: Schema.UndefinedOr(Schema.Number),
+	cost: Schema.Number,
+	failure: Schema.UndefinedOr(Schema.String),
+});
 
 /** @since 0.0.1 */
-export type RouteSummary = {
-	/** Pass this as the `route` option to select the route. */
-	readonly id: string;
-	readonly migrations: ReadonlyArray<string>;
-	readonly shortcuts: ReadonlyArray<string>;
-	/** Optimized action count, or `undefined` when the route failed to optimize. */
-	readonly actions: number | undefined;
-	readonly cost: number;
-	readonly failure: string | undefined;
-};
+export type RouteSummary = typeof RouteSummary.Type;
+
+/** @since @next */
+export const Blocker = Schema.Struct({
+	from: Schema.String,
+	to: Schema.String,
+	reason: Schema.String,
+});
 
 /**
  * An ancestry hop with no declared route in the requested direction.
  *
  * @since 0.0.1
  */
-export type Blocker = {
-	readonly from: string;
-	readonly to: string;
-	readonly reason: string;
-};
-
-const hasStrings = (value: unknown, keys: ReadonlyArray<string>) =>
-	keys.every((key) => Predicate.hasProperty(value, key) && Predicate.isString(value[key]));
-
-const isIssue = (value: unknown): value is Issue =>
-	hasStrings(value, ["_tag", "subject", "message"]);
-
-const isBlocker = (value: unknown): value is Blocker => hasStrings(value, ["from", "to", "reason"]);
-
-const isRouteSummary = (value: unknown): value is RouteSummary => hasStrings(value, ["id"]);
+export type Blocker = typeof Blocker.Type;
 
 /** @since 0.0.1 */
 export class InvalidHistory extends Schema.TaggedError<
 	InvalidHistory,
 	{ readonly brand: unique symbol }
 >()(`${PackageConfig.name}/InvalidHistory`, {
-	issues: Schema.Array(Schema.declare(isIssue)),
+	issues: Schema.Array(Issue),
 }) {
 	override get message() {
 		return `The history has ${this.issues.length} declaration issue(s): ${this.issues
@@ -81,7 +77,7 @@ export class UnsupportedRoute extends Schema.TaggedError<
 	reachable: Schema.Array(Schema.String),
 	/** Reachable versions closest to `to` along release ancestry. Ties are all listed. */
 	closest: Schema.Array(Schema.String),
-	blockers: Schema.Array(Schema.declare(isBlocker)),
+	blockers: Schema.Array(Blocker),
 }) {
 	override get message() {
 		const closest =
@@ -98,7 +94,7 @@ export class AmbiguousRoute extends Schema.TaggedError<
 >()(`${PackageConfig.name}/AmbiguousRoute`, {
 	from: Schema.String,
 	to: Schema.String,
-	candidates: Schema.Array(Schema.declare(isRouteSummary)),
+	candidates: Schema.Array(RouteSummary),
 	policy: Schema.UndefinedOr(Schema.String),
 }) {
 	override get message() {
@@ -116,7 +112,7 @@ export class UnknownRoute extends Schema.TaggedError<
 	{ readonly brand: unique symbol }
 >()(`${PackageConfig.name}/UnknownRoute`, {
 	route: Schema.String,
-	candidates: Schema.Array(Schema.declare(isRouteSummary)),
+	candidates: Schema.Array(RouteSummary),
 }) {
 	override get message() {
 		return `No candidate route has the identifier "${this.route}". Candidates: ${this.candidates

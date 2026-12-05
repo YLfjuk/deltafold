@@ -10,6 +10,7 @@ import {
 	Layer,
 	Option,
 	Predicate,
+	References,
 	Schema,
 	Scope,
 } from "effect";
@@ -19,6 +20,7 @@ import type * as Action from "../../foundation/action.ts";
 import type * as Plan from "../../foundation/plan.ts";
 import type { Node, Occurrence } from "../../foundation/plan.ts";
 import type * as Handler from "./handler.ts";
+import { Phase } from "./handler.ts";
 import type * as Interaction from "./interaction.ts";
 import { makeEmitter } from "./observation.ts";
 import type { Emitter } from "./observation.ts";
@@ -140,27 +142,26 @@ export type Report<A extends Action.Any = Action.Any, E = unknown> = {
 	readonly observation: ReadonlyArray<Observer.ObservationFailure>;
 };
 
-/** @since 0.0.1 */
-export type CoverageIssue = {
-	readonly _tag: "Missing" | "Duplicate" | "Mismatched";
-	readonly occurrenceId: string;
-	readonly actionId: string;
-	readonly description: string;
-	readonly migrationId: string;
+/** @since @next */
+export const CoverageIssue = Schema.Struct({
+	_tag: Schema.Literals(["Missing", "Duplicate", "Mismatched"]),
+	occurrenceId: Schema.String,
+	actionId: Schema.String,
+	description: Schema.String,
+	migrationId: Schema.String,
 	/** The rule that produced the occurrence, for replacements. */
-	readonly rule: string | undefined;
+	rule: Schema.UndefinedOr(Schema.String),
 	/** The occurrences a replacement stands for, so the missing handler is discoverable. */
-	readonly replaces: ReadonlyArray<{
-		readonly occurrenceId: string;
-		readonly description: string;
-	}>;
-};
+	replaces: Schema.Array(
+		Schema.Struct({ occurrenceId: Schema.String, description: Schema.String }),
+	),
+});
+
+/** @since 0.0.1 */
+export type CoverageIssue = typeof CoverageIssue.Type;
 
 const hasStrings = (value: unknown, keys: ReadonlyArray<string>) =>
 	keys.every((key) => Predicate.hasProperty(value, key) && Predicate.isString(value[key]));
-
-const isCoverageIssue = (value: unknown): value is CoverageIssue =>
-	hasStrings(value, ["_tag", "actionId", "description"]);
 
 const isOccurrence = (value: unknown): value is Occurrence =>
 	Predicate.isTagged(value, "Occurrence") &&
@@ -168,11 +169,30 @@ const isOccurrence = (value: unknown): value is Occurrence =>
 	Predicate.hasProperty(value, "action") &&
 	hasStrings(value.action, ["description"]);
 
+/** Checks the outcome fields that error messages read. */
+const isOutcome = (value: unknown) => {
+	if (!Predicate.hasProperty(value, "_tag")) return false;
+
+	switch (value._tag) {
+		case "Failed":
+			return Predicate.hasProperty(value, "phase") && Schema.is(Phase)(value.phase);
+		case "Interrupted":
+			return (
+				Predicate.hasProperty(value, "phase") &&
+				Schema.is(Phase)(value.phase) &&
+				Predicate.hasProperty(value, "settled") &&
+				Predicate.isBoolean(value.settled)
+			);
+		default:
+			return true;
+	}
+};
+
 const isOccurrenceReport = (value: unknown): value is OccurrenceReport =>
 	Predicate.hasProperty(value, "occurrence") &&
 	isOccurrence(value.occurrence) &&
 	Predicate.hasProperty(value, "outcome") &&
-	hasStrings(value.outcome, ["_tag"]);
+	isOutcome(value.outcome);
 
 const isReport = (value: unknown): value is Report =>
 	Predicate.isTagged(value, "Report") &&
@@ -192,10 +212,18 @@ export class HandlerCoverageError<A extends Action.Any = Action.Any> extends Sch
 	HandlerCoverageError,
 	{ readonly brand: unique symbol }
 >()(`${PackageConfig.name}/HandlerCoverageError`, {
-	issues: Schema.Array(Schema.declare(isCoverageIssue)),
+	issues: Schema.Array(CoverageIssue),
 	report: Schema.declare(isReport),
 }) {
 	declare readonly report: Report<A, never>;
+
+	// oxlint-disable-next-line eslint/no-useless-constructor -- binds the input to the type parameters
+	constructor(
+		props: { readonly issues: ReadonlyArray<CoverageIssue>; readonly report: Report<A, never> },
+		options?: Schema.MakeOptions,
+	) {
+		super(props, options);
+	}
 
 	override get message() {
 		return `Handler coverage failed for ${this.issues.length} occurrence(s): ${this.issues
@@ -223,6 +251,17 @@ export class InteractionUnavailable<A extends Action.Any = Action.Any> extends S
 	/** The occurrences that a manual handler covers, in plan order. */
 	declare readonly occurrences: ReadonlyArray<Occurrence<A>>;
 	declare readonly report: Report<A, never>;
+
+	// oxlint-disable-next-line eslint/no-useless-constructor -- binds the input to the type parameters
+	constructor(
+		props: {
+			readonly occurrences: ReadonlyArray<Occurrence<A>>;
+			readonly report: Report<A, never>;
+		},
+		options?: Schema.MakeOptions,
+	) {
+		super(props, options);
+	}
 
 	override get message() {
 		return `No interaction is available to confirm manual work for ${this.occurrences
@@ -263,6 +302,18 @@ export class ExecutionFailed<
 	/** @since 0.2.0 */
 	declare readonly declined: ReadonlyArray<OccurrenceReport<A, E>>;
 	declare readonly report: Report<A, E>;
+
+	// oxlint-disable-next-line eslint/no-useless-constructor -- binds the input to the type parameters
+	constructor(
+		props: {
+			readonly failures: ReadonlyArray<OccurrenceReport<A, E>>;
+			readonly declined: ReadonlyArray<OccurrenceReport<A, E>>;
+			readonly report: Report<A, E>;
+		},
+		options?: Schema.MakeOptions,
+	) {
+		super(props, options);
+	}
 
 	override get message() {
 		const parts = [
@@ -305,6 +356,14 @@ export class ExecutionInterrupted<
 	{ reason: InterruptReason, report: Schema.declare(isReport) },
 ) {
 	declare readonly report: Report<A, E>;
+
+	// oxlint-disable-next-line eslint/no-useless-constructor -- binds the input to the type parameters
+	constructor(
+		props: { readonly reason: InterruptReason; readonly report: Report<A, E> },
+		options?: Schema.MakeOptions,
+	) {
+		super(props, options);
+	}
 
 	override get message() {
 		const pending = this.report.occurrences.filter(
@@ -731,9 +790,9 @@ const withOccurrenceSpan =
 				Effect.withParentSpan(self, span).pipe(
 					Effect.andThen(
 						Effect.clockWith((clock) =>
-							Effect.sync(() =>
+							Effect.map(References.TracerTimingEnabled, (timing) =>
 								span.end(
-									clock.currentTimeNanosUnsafe(),
+									timing ? clock.currentTimeNanosUnsafe() : 0n,
 									exitOf(outcomes.get(occurrence.id)),
 								),
 							),

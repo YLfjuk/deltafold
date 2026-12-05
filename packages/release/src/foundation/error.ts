@@ -51,13 +51,16 @@ export const Reason = Schema.Literals([
  */
 export type Reason = typeof Reason.Type;
 
-/** @since 0.0.1 */
-export type Issue = {
-	readonly reason: Reason;
-	readonly message: string;
+/** @since @next */
+export const Issue = Schema.Struct({
+	reason: Reason,
+	message: Schema.String,
 	/** Package names, version ids, change ids, or paths the issue is about. */
-	readonly subjects: ReadonlyArray<string>;
-};
+	subjects: Schema.Array(Schema.String),
+});
+
+/** @since 0.0.1 */
+export type Issue = typeof Issue.Type;
 
 /** @since 0.0.1 */
 export const issue = (reason: Reason, message: string, subjects: ReadonlyArray<string> = []) => ({
@@ -66,12 +69,6 @@ export const issue = (reason: Reason, message: string, subjects: ReadonlyArray<s
 	subjects,
 });
 
-const issueFields = {
-	reason: Reason,
-	message: Schema.String,
-	subjects: Schema.Array(Schema.String),
-};
-
 /**
  * Nothing was read or written.
  *
@@ -79,7 +76,7 @@ const issueFields = {
  */
 export class PlanError extends Schema.TaggedError<PlanError, { readonly brand: unique symbol }>()(
 	`${PackageConfig.name}/PlanError`,
-	issueFields,
+	Issue.fields,
 ) {}
 
 /**
@@ -92,7 +89,7 @@ export class PrepareError extends Schema.TaggedError<
 	PrepareError,
 	{ readonly brand: unique symbol }
 >()(`${PackageConfig.name}/PrepareError`, {
-	issues: Schema.Array(Schema.Struct(issueFields)),
+	issues: Schema.Array(Issue),
 }) {}
 
 /**

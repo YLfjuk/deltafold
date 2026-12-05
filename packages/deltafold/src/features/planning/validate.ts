@@ -1,4 +1,4 @@
-import { Array as Arr, Equal, Graph, Option, Order } from "effect";
+import { Array as Arr, Equal, Graph, Option, Order, Schema } from "effect";
 
 import type * as Action from "../../foundation/action.ts";
 import type * as Change from "../../foundation/change.ts";
@@ -8,27 +8,31 @@ import type * as Shortcut from "../../foundation/shortcut.ts";
 import type { Version } from "../../foundation/version.ts";
 import { stepKey } from "./rewrite.ts";
 
-/** @since 0.0.1 */
-export type Issue = {
-	readonly _tag:
-		| "DuplicateVersion"
-		| "UnregisteredVersion"
-		| "AncestryCycle"
-		| "ConflictingChange"
-		| "ConflictingAction"
-		| "DuplicateMigration"
-		| "DuplicateEdge"
-		| "SelfMigration"
-		| "EmptyMigration"
-		| "DuplicateOccurrence"
-		| "DuplicateRule"
-		| "InvalidRule"
-		| "DuplicateShortcut"
-		| "InvalidShortcut";
+/** @since @next */
+export const Issue = Schema.Struct({
+	_tag: Schema.Literals([
+		"DuplicateVersion",
+		"UnregisteredVersion",
+		"AncestryCycle",
+		"ConflictingChange",
+		"ConflictingAction",
+		"DuplicateMigration",
+		"DuplicateEdge",
+		"SelfMigration",
+		"EmptyMigration",
+		"DuplicateOccurrence",
+		"DuplicateRule",
+		"InvalidRule",
+		"DuplicateShortcut",
+		"InvalidShortcut",
+	]),
 	/** The identifier of the declaration the issue is about. */
-	readonly subject: string;
-	readonly message: string;
-};
+	subject: Schema.String,
+	message: Schema.String,
+});
+
+/** @since 0.0.1 */
+export type Issue = typeof Issue.Type;
 
 export type Declarations = {
 	readonly versions: ReadonlyArray<Version>;

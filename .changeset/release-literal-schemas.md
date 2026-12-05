@@ -2,4 +2,4 @@
 "@deltafold/release": patch
 ---
 
-Export `Reason` as a schema.
+Export `Reason` and `Issue` as schemas.

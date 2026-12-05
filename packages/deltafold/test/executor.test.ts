@@ -1127,7 +1127,7 @@ describe("Executor dry runs", () => {
 	);
 });
 
-/** Runs `effect` with a recording tracer and returns how each occurrence span ended. */
+/** Runs `effect` with a recording tracer and returns its spans and how each occurrence span ended. */
 const traced = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 	Effect.suspend(() => {
 		const spans: Array<Tracer.NativeSpan> = [];
@@ -1143,6 +1143,7 @@ const traced = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 		return Effect.exit(Effect.withTracer(effect, tracer)).pipe(
 			Effect.map((exit) => ({
 				exit,
+				spans,
 				occurrences: Object.fromEntries(
 					spans
 						.filter((span) => span.name === "Executor.occurrence")
@@ -1227,6 +1228,32 @@ describe("Executor tracing", () => {
 				done: "Success",
 				broken: "Failure",
 			});
+		}),
+	);
+
+	it.effect("ends occurrence spans at zero when tracer timing is off", () =>
+		Effect.gen(function* () {
+			yield* TestClock.adjust("1 second");
+			const run = yield* traced(
+				Executor.effect(tracedPlan, {
+					handlers: [
+						Handler.effect(done, () => Effect.void),
+						Handler.effect(broken, () => Effect.void),
+					],
+				}).pipe(Effect.withTracerTiming(false)),
+			);
+
+			expect(
+				run.spans
+					.filter((span) => span.name === "Executor.occurrence")
+					.map((span) => [
+						span.startTime,
+						span.status._tag === "Ended" ? span.status.endTime : undefined,
+					]),
+			).toEqual([
+				[0n, 0n],
+				[0n, 0n],
+			]);
 		}),
 	);
 });
