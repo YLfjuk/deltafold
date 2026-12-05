@@ -1,7 +1,6 @@
 import { Predicate, Schema } from "effect";
 
 import type { Handler } from "deltafold";
-import * as PackageConfig from "./configs/package.ts";
 import type { Info } from "./project.ts";
 
 /**
@@ -14,7 +13,7 @@ import type { Info } from "./project.ts";
 export class EditRejected extends Schema.TaggedError<
 	EditRejected,
 	{ readonly brand: unique symbol }
->()(`${PackageConfig.name}/EditRejected`, {
+>()("@deltafold/typescript/EditRejected", {
 	path: Schema.String,
 	reason: Schema.String,
 	ranges: Schema.Array(Schema.Struct({ pos: Schema.Number, end: Schema.Number })),
@@ -33,7 +32,7 @@ export class EditRejected extends Schema.TaggedError<
 export class SyntaxErrors extends Schema.TaggedError<
 	SyntaxErrors,
 	{ readonly brand: unique symbol }
->()(`${PackageConfig.name}/SyntaxErrors`, {
+>()("@deltafold/typescript/SyntaxErrors", {
 	path: Schema.String,
 	messages: Schema.Array(Schema.String),
 }) {
@@ -71,7 +70,7 @@ export type AdapterCause = Handler.UnexpectedHandlerError | EditRejected | Synta
 export class TransformFailed<out E = never> extends Schema.TaggedError<
 	TransformFailed,
 	{ readonly brand: unique symbol }
->()(`${PackageConfig.name}/TransformFailed`, {
+>()("@deltafold/typescript/TransformFailed", {
 	actionId: Schema.String,
 	root: Schema.String,
 	failures: Schema.Array(
@@ -137,7 +136,7 @@ export type WriteStatus = typeof WriteStatus.Type;
 export class WriteFailed extends Schema.TaggedError<
 	WriteFailed,
 	{ readonly brand: unique symbol }
->()(`${PackageConfig.name}/WriteFailed`, {
+>()("@deltafold/typescript/WriteFailed", {
 	actionId: Schema.String,
 	root: Schema.String,
 	writtenPaths: Schema.Array(Schema.String),
@@ -171,7 +170,7 @@ export type ReadReason = typeof ReadReason.Type;
  * @since @next
  */
 export class ReadFailed extends Schema.TaggedError<ReadFailed, { readonly brand: unique symbol }>()(
-	`${PackageConfig.name}/ReadFailed`,
+	"@deltafold/typescript/ReadFailed",
 	{
 		actionId: Schema.String,
 		root: Schema.String,
@@ -199,7 +198,7 @@ export type CompilerStage = typeof CompilerStage.Type;
 export class CompilerFailed extends Schema.TaggedError<
 	CompilerFailed,
 	{ readonly brand: unique symbol }
->()(`${PackageConfig.name}/CompilerFailed`, {
+>()("@deltafold/typescript/CompilerFailed", {
 	actionId: Schema.String,
 	root: Schema.String,
 	stage: CompilerStage,

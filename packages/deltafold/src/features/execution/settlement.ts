@@ -1,7 +1,5 @@
 import { Context, Duration, Effect, Option } from "effect";
 
-import * as PackageConfig from "../../configs/package.ts";
-
 /**
  * How the executor learns whether an interrupted Promise callback settled. Effect stops
  * waiting for a Promise when it is interrupted, but the Promise itself can keep running.
@@ -13,12 +11,9 @@ export type Settlement = {
 	readonly unsettled: (promise: Promise<void>) => void;
 };
 
-export const SettlementReference = Context.Reference<Settlement>(
-	`${PackageConfig.name}/Settlement`,
-	{
-		defaultValue: () => ({ grace: Duration.zero, unsettled: () => {} }),
-	},
-);
+export const SettlementReference = Context.Reference<Settlement>("deltafold/SettlementReference", {
+	defaultValue: () => ({ grace: Duration.zero, unsettled: () => {} }),
+});
 
 /**
  * If interrupted after the Promise starts, waits up to the settlement grace period and

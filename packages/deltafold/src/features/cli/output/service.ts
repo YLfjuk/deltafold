@@ -1,8 +1,6 @@
 import { Config, Context, Effect, LogLevel, Option, References, Stdio, Stream } from "effect";
 import { Flag, GlobalFlag } from "effect/cli";
 
-import * as PackageConfig from "../../../configs/package.ts";
-
 /**
  * `Cli.run` installs it. Effect matches global flags by object identity, so a root that
  * skips `Cli.run` installs this object with `Command.withGlobalFlags` and never defines its
@@ -80,7 +78,7 @@ export class Output extends Context.Service<
 			level?: LogLevel.LogLevel,
 		) => Effect.Effect<void>;
 	}
->()(`${PackageConfig.name}/cli/Output`) {}
+>()("deltafold/Output") {}
 
 const isPresent = (value: Option.Option<string>) => Option.isSome(value) && value.value.length > 0;
 

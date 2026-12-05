@@ -32,7 +32,7 @@ export type Performer = "automated" | "manual";
 export class VerificationFailed extends Schema.TaggedError<
 	VerificationFailed,
 	{ readonly brand: unique symbol }
->()(`${PackageConfig.name}/VerificationFailed`, { actionId: Schema.String, kind: Schema.String }) {
+>()("deltafold/VerificationFailed", { actionId: Schema.String, kind: Schema.String }) {
 	override get message() {
 		return `Manual work for action "${this.actionId}" was confirmed, but its verification check did not pass`;
 	}
@@ -48,7 +48,7 @@ export class VerificationFailed extends Schema.TaggedError<
 export class UnexpectedHandlerError extends Schema.TaggedError<
 	UnexpectedHandlerError,
 	{ readonly brand: unique symbol }
->()(`${PackageConfig.name}/UnexpectedHandlerError`, {
+>()("deltafold/UnexpectedHandlerError", {
 	actionId: Schema.String,
 	kind: Schema.String,
 	phase: Phase,

@@ -250,7 +250,7 @@ export const append =
 export class DocumentError extends Schema.TaggedError<
 	DocumentError,
 	{ readonly brand: unique symbol }
->()(`${PackageConfig.name}/DocumentError`, {
+>()("deltafold/DocumentError", {
 	reason: Schema.Literals(["duplicate-section", "heading-level", "reserved-id"]),
 	message: Schema.String,
 }) {}

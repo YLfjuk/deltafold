@@ -32,7 +32,7 @@ export const section = (
 export class ReleaseMetadataError extends Schema.TaggedError<
 	ReleaseMetadataError,
 	{ readonly brand: unique symbol }
->()(`${PackageConfig.name}/ReleaseMetadataError`, {
+>()("deltafold/ReleaseMetadataError", {
 	reason: Schema.Literals(["duplicate", "unrelated", "missing"]),
 	versions: Schema.Array(Schema.String),
 	message: Schema.String,

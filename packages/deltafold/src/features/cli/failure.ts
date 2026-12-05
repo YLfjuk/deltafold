@@ -58,7 +58,7 @@ export const policies: ReadonlyArray<History.RoutePolicy> = [
  * @since @next
  */
 export class CliFailure extends Schema.TaggedError<CliFailure, { readonly brand: unique symbol }>()(
-	`${PackageConfig.name}/CliFailure`,
+	"deltafold/CliFailure",
 	{ reason: Reason, message: Schema.String, exitCode: Schema.Literals([1, 2]) },
 ) {
 	override get [Runtime.errorExitCode]() {

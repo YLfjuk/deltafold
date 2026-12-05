@@ -211,7 +211,7 @@ const isReport = (value: unknown): value is Report =>
 export class HandlerCoverageError<A extends Action.Any = Action.Any> extends Schema.TaggedError<
 	HandlerCoverageError,
 	{ readonly brand: unique symbol }
->()(`${PackageConfig.name}/HandlerCoverageError`, {
+>()("deltafold/HandlerCoverageError", {
 	issues: Schema.Array(CoverageIssue),
 	report: Schema.declare(isReport),
 }) {
@@ -244,7 +244,7 @@ export class HandlerCoverageError<A extends Action.Any = Action.Any> extends Sch
 export class InteractionUnavailable<A extends Action.Any = Action.Any> extends Schema.TaggedError<
 	InteractionUnavailable,
 	{ readonly brand: unique symbol }
->()(`${PackageConfig.name}/InteractionUnavailable`, {
+>()("deltafold/InteractionUnavailable", {
 	occurrences: Schema.Array(Schema.declare(isOccurrence)),
 	report: Schema.declare(isReport),
 }) {
@@ -291,7 +291,7 @@ export class ExecutionFailed<
 	A extends Action.Any = Action.Any,
 	E = unknown,
 > extends Schema.TaggedError<ExecutionFailed, { readonly brand: unique symbol }>()(
-	`${PackageConfig.name}/ExecutionFailed`,
+	"deltafold/ExecutionFailed",
 	{
 		failures: Schema.Array(Schema.declare(isOccurrenceReport)),
 		declined: Schema.Array(Schema.declare(isOccurrenceReport)),
@@ -352,7 +352,7 @@ export class ExecutionInterrupted<
 	A extends Action.Any = Action.Any,
 	E = unknown,
 > extends Schema.TaggedError<ExecutionInterrupted, { readonly brand: unique symbol }>()(
-	`${PackageConfig.name}/ExecutionInterrupted`,
+	"deltafold/ExecutionInterrupted",
 	{ reason: InterruptReason, report: Schema.declare(isReport) },
 ) {
 	declare readonly report: Report<A, E>;
