@@ -48,15 +48,21 @@ stop-on-failure.
   release tag fails, reruns only publish missing versions and do not recreate the
   tag; tag the release commit with `git tag <package>@<version> <commit>`, push
   the tag, and create its GitHub release.
-- **API reference generation.** Generated API docs with `@effect/docgen` are
-  deferred. A trial with Effect 4.1.2 type-checked `@example` blocks with
-  TypeScript 7 and wrote Markdown docs. `@effect/docgen` requires `@since` on
-  every public export, so released exports carry their release version and
+- **API reference generation.** TypeDoc builds the reference from each
+  package's `package.json#exports` entry points, so pages show public namespaces,
+  not source paths. TypeDoc needs the TypeScript JavaScript API, which
+  TypeScript 7 does not ship. It runs with TypeScript 6 from its own workspace
+  package under `tools/`, so the catalog stays on TypeScript 7. pnpm overrides
+  and package extensions cannot change which TypeScript a peer dependency
+  resolves to. The website generates the reference pages at build time and does
+  not commit them. Released exports carry their release version in `@since`, and
   unreleased additions carry `@since @next`.
 - **The `deltafold` bin.** `@deltafold/cli` declares its bin in
   `vite.config.ts` as `pack.exports.bin` and excludes the entry from `exports`,
   so importing the package never runs the CLI. It ships no types, so its pack
   config skips attw. `@effect/platform-node` brings a required `redis` peer.
+- **Example checks.** `@example` blocks are not type-checked yet. Most are
+  fragments without imports.
 
 ## Integrations
 
@@ -79,6 +85,36 @@ stop-on-failure.
   boundaries, and writing once per migration would let the report and the disk
   disagree. File locks only narrow concurrency; `Action.parallel` still states
   that branches are independent.
+
+## Website
+
+- **One palette.** `apps/web/src/styles/app.css` defines the shadcn/ui semantic
+  tokens for light and dark themes, and `fumadocs-ui/css/shadcn.css` maps the
+  Fumadocs tokens onto them. Code and terminal panels stay dark in both themes.
+  `@shadcn/lint` reads the theme through `apps/web/components.json`.
+- **shadcn output.** `apps/web/src/ui/` holds what the shadcn CLI generates,
+  kept close to stock so it can be regenerated; `ui/lib/utils.ts` re-exports `cn`
+  for registry items that import the `utils` alias. The site's own components
+  and wrappers live in `apps/web/src/design/`, and a block moves there once it is
+  customized. `ui/` never imports from `design/`, and the lint config relaxes the
+  rules stock output breaks for `ui/` only.
+- **Route paths.** Paths in `apps/web/src/lib/` are literals checked with
+  `satisfies` against the router's generated route types, because route objects
+  have no path until the router builds its tree. Route files read their own path
+  from `Route.to`.
+- **Homepage examples.** The showcase code lives in type-checked files under
+  `apps/web/src/pages/home/__fixtures__/`, and the panels show marked regions
+  of them. A test imports the same files and checks the printed results. The server
+  highlights the strings with Shiki, so the browser loads no highlighter.
+- **Global changelog.** `/changelog` reads every `packages/*/CHANGELOG.md` at
+  build time. Changesets changelogs carry no dates, so each release needs an
+  entry in `dateByRelease` in `apps/web/src/pages/changelog/releases.ts`; the
+  build fails when one is missing. Generating dated entries from package
+  histories would replace that table.
+- **Prerendering.** The prerenderer crawls from `/` and each package's `next`
+  docs, which only the browser-rendered version picker links to. `/llms*`
+  routes and `/blog/rss.xml` render on request, because the prerenderer fetches
+  every path with a trailing slash and file routes do not match it.
 
 ## Provisional choices
 
@@ -176,4 +212,3 @@ These work today but need confirmation before 1.0:
   commands, such as in `AGENTS.md`, and `@deltafold/release` could migrate its own
   changes. One proposal is `deltafold cli` and `deltafold release`, but
   `deltafold release` would collide with release commands in the same bin.
-- Whether generated API docs are committed or only produced in CI.

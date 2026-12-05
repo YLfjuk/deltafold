@@ -1,0 +1,57 @@
+import { Terminal as TerminalView } from "@wterm/react";
+import type { WTerm } from "@wterm/react";
+import { Scope } from "effect";
+import type { ManagedRuntime } from "effect";
+
+import { useRef } from "react";
+
+import type { WorkspaceRuntime } from "@/features/workspace";
+import { makeTerminalSession } from "./session";
+import type { TerminalSession } from "./session";
+
+type Props = {
+	runtime: ManagedRuntime.ManagedRuntime<WorkspaceRuntime, never>;
+	/** Holds the session. Close it before disposing the runtime. */
+	scope: Scope.Closeable;
+	prompt: string;
+	/** Text written before the first prompt, sized to the terminal's columns. */
+	greeting: (columns: number) => string;
+	onExit: () => void;
+};
+
+export function Terminal(props: Props) {
+	const { runtime, scope, prompt, greeting, onExit } = props;
+
+	const sessionRef = useRef<TerminalSession>(null);
+
+	function handleReady(wterm: WTerm) {
+		// The terminal measures its columns after the next layout, so wait for it before
+		// writing the greeting.
+		requestAnimationFrame(() => requestAnimationFrame(() => startSession(wterm)));
+	}
+
+	function startSession(wterm: WTerm) {
+		wterm.write(greeting(wterm.cols));
+		sessionRef.current = runtime.runSync(
+			makeTerminalSession({
+				write: (text) => wterm.write(text),
+				prompt,
+				onExit,
+			}).pipe(Scope.provide(scope)),
+		);
+	}
+
+	function handleData(data: string) {
+		sessionRef.current?.input(data);
+	}
+
+	return (
+		<TerminalView
+			autoResize
+			className={"h-full"}
+			cursorBlink={false}
+			onData={handleData}
+			onReady={handleReady}
+		/>
+	);
+}

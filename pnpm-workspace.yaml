@@ -1,4 +1,5 @@
 packages:
+    - apps/*
     - packages/*
     - tools/*
 
@@ -10,8 +11,10 @@ catalog:
     "@effect/tsgo": 0.74.1
     "@effect/vitest": 4.2.0
     "@mdx-js/mdx": 3.1.1
+    "@shadcn/lint": 0.2.5
     "@types/node": 22.18.0
     effect: ^4.2.0
+    portless: 0.18.1
     publint: 0.3.25
     turbo: 2.11.13
     typedoc: 0.28.20
@@ -21,3 +24,15 @@ catalog:
 overrides:
     vite@*: npm:@voidzero-dev/vite-plus-core@8.3.8001
     vitest@*: 5.1.1
+
+peerDependencyRules:
+    allowedVersions:
+        # @pierre/trees depends on a Preact 11 prerelease, outside the @takumi-rs/helpers peer range.
+        "@takumi-rs/helpers>preact": 11.0.0-beta.0
+
+# The browser playground never loads the native compression modules that just-bash lists as
+# optional dependencies. esbuild ships prebuilt binaries, so it needs no install script.
+allowBuilds:
+    "@mongodb-js/zstd": false
+    esbuild: false
+    node-liblzma: false

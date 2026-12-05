@@ -1,0 +1,58 @@
+---
+title: Introducing deltafold
+description: A library for version histories you can run, and the site that documents it.
+author: YLfjuk
+date: "2026-11-28"
+---
+
+A package's version history usually lives in three places that drift apart: the
+changelog, the upgrade guide, and whatever script moves users from one version
+to the next. deltafold keeps them in one TypeScript module.
+
+## One history, three outputs
+
+You declare versions, the changes each one introduced, and the migrations that
+connect them. Each migration names the exact versions it joins and the actions
+it runs.
+
+```ts
+const toV2 = Migration.make("1.0.0-to-2.0.0", {
+	from: v1,
+	to: v2,
+	addresses: [timeoutRenamed],
+})`
+	${Migration.instruction(renameTimeout)`Rename the timeout option.`}
+`;
+
+export const history = History.make({ versions: [v1, v2], migrations: [toV2] });
+```
+
+From that history:
+
+- `History.resolve` finds the route the history declares between two versions
+  and returns a plan. When no route connects them, or several do and no policy
+  picks one, it fails and says why. Shortcuts and rules can shorten the route
+  before it runs.
+- `Executor.runPromise` and `Executor.effect` run the plan with handlers you
+  supply. A handler can also leave an action to a person.
+- `deltafold/changelog` renders release notes and upgrade guides as Markdown or
+  HTML.
+
+The planner never reads or writes your users' files. Handlers do that, and you
+write them.
+
+## Releases
+
+`@deltafold/release` plans the next versions of the packages in a workspace. It
+reads pending changes, bumps shared version groups together, updates dependent
+ranges, and writes the version modules. It edits local files only. It never
+commits, tags, or publishes.
+
+## This site
+
+Each package's docs are versioned, so the docs you read can match the version
+you installed. The [playground](/playground) runs a scripted upgrade in a
+sandboxed shell inside your browser tab and shows each file it changed. The
+[changelog](/changelog) collects releases from every package on one timeline.
+
+To start, read [Getting started](/docs/getting-started).

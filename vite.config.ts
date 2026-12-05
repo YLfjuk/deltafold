@@ -98,7 +98,45 @@ export default defineConfig({
 					"import/no-default-export": "off",
 				},
 			},
+			{
+				files: ["apps/web/**/*.{ts,tsx}"],
+				plugins: ["react"],
+				jsPlugins: ["@shadcn/lint"],
+				rules: {
+					// TanStack Router names catch-all route params `_splat`.
+					"no-underscore-dangle": ["error", { allow: ["_tag", "_splat"] }],
+					// React 19 compiles JSX without React in scope.
+					"react/react-in-jsx-scope": "off",
+					"react/jsx-curly-brace-presence": [
+						"error",
+						{ props: "always", children: "never" },
+					],
+					"react/no-array-index-key": "error",
+					"react/rules-of-hooks": "error",
+					"shadcn/no-arbitrary-values": "error",
+					"shadcn/no-inline-styles": "error",
+					"shadcn/no-raw-colors": "error",
+					"shadcn/no-unknown-classes": "error",
+					"shadcn/require-static-classes": "error",
+				},
+			},
+			{
+				// shadcn CLI output stays close to stock so it can be regenerated.
+				files: ["apps/web/src/ui/**"],
+				plugins: ["react"],
+				rules: {
+					"shadcn/no-arbitrary-values": "off",
+					"react/jsx-curly-brace-presence": "off",
+					"import/consistent-type-specifier-style": "off",
+				},
+			},
 		],
+		settings: {
+			shadcn: {
+				// Fumadocs color tokens, such as `bg-fd-primary`, count as theme colors.
+				themeImports: ["^fumadocs-ui/css/"],
+			},
+		},
 		options: {
 			typeAware: true,
 			typeCheck: true,

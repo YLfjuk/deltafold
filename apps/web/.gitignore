@@ -1,0 +1,5 @@
+.nitro/
+.output/
+.source/
+.tanstack/
+.vercel/

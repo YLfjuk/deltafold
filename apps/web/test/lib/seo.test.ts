@@ -1,0 +1,70 @@
+import { describe, expect, it, vi } from "vite-plus/test";
+
+// The site origin comes from the environment when the module loads, so pin it first.
+vi.stubEnv("VITE_SITE_URL", "https://deltafold.localhost");
+const { blogPostingJsonLd, seo } = await import("@/lib/seo");
+
+describe("seo", () => {
+	it("resolves page, image, and Markdown paths against the site URL", () => {
+		const { meta, links } = seo({
+			title: "Overview",
+			description: "Get started.",
+			path: "/docs/packages/deltafold",
+			image: { path: "/og/docs/packages/deltafold/image.webp", alt: "Overview" },
+			markdownPath: "/llms.mdx/docs/packages/deltafold",
+		});
+
+		expect(meta).toContainEqual({
+			property: "og:image",
+			content: "https://deltafold.localhost/og/docs/packages/deltafold/image.webp",
+		});
+		expect(meta).toContainEqual({ name: "twitter:card", content: "summary_large_image" });
+		expect(links).toEqual([
+			{ rel: "canonical", href: "https://deltafold.localhost/docs/packages/deltafold" },
+			{
+				rel: "alternate",
+				type: "text/markdown",
+				href: "https://deltafold.localhost/llms.mdx/docs/packages/deltafold",
+			},
+		]);
+	});
+
+	it("leaves out image tags when the page has no image", () => {
+		const { meta } = seo({ title: "deltafold", description: "Plan migrations.", path: "/" });
+
+		expect(meta).not.toContainEqual(expect.objectContaining({ property: "og:image" }));
+		expect(meta).toContainEqual({ name: "twitter:card", content: "summary" });
+	});
+
+	it("renders JSON-LD that cannot close its script element", () => {
+		const { scripts } = seo({
+			title: "Introducing deltafold",
+			description: "Ends with </script>",
+			path: "/blog/introducing-deltafold",
+			jsonLd: blogPostingJsonLd({
+				title: "Introducing deltafold",
+				description: "Ends with </script>",
+				path: "/blog/introducing-deltafold",
+				date: "2026-11-28",
+				author: "YLfjuk",
+			}),
+		});
+
+		const [script] = scripts;
+		expect(script?.type).toBe("application/ld+json");
+		expect(script?.children).not.toContain("</script>");
+		expect(JSON.parse(script?.children ?? "")).toMatchObject({
+			"@context": "https://schema.org",
+			"@type": "BlogPosting",
+			url: "https://deltafold.localhost/blog/introducing-deltafold",
+			datePublished: "2026-11-28",
+			description: "Ends with </script>",
+		});
+	});
+
+	it("adds no scripts without JSON-LD", () => {
+		expect(
+			seo({ title: "deltafold", description: "Plan migrations.", path: "/" }).scripts,
+		).toEqual([]);
+	});
+});
