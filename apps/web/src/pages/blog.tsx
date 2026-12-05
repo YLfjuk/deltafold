@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { Rss } from "lucide-react";
 
+import { blogConfig } from "@/configs/blog";
 import { formatDate } from "@/core/date";
 import { blogPosts } from "@/lib/blog";
 
@@ -12,9 +13,7 @@ export function Blog() {
 			<div className={"mb-10 flex items-end justify-between gap-4 border-b pb-6"}>
 				<div>
 					<h1 className={"text-3xl font-bold tracking-tight"}>Blog</h1>
-					<p className={"mt-2 text-muted-foreground"}>
-						Releases, design notes, and how deltafold works.
-					</p>
+					<p className={"mt-2 text-muted-foreground"}>{blogConfig.description}</p>
 				</div>
 				<Link
 					reloadDocument

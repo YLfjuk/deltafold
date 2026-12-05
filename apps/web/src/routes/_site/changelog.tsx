@@ -4,7 +4,7 @@ import { siteConfig } from "@/configs/site";
 import { seo } from "@/lib/seo";
 import { Changelog, loadTimeline } from "@/pages/changelog";
 
-const description = "Every release of every deltafold package, newest first.";
+const description = `Every release of every ${siteConfig.name} package, newest first.`;
 
 export const Route = createFileRoute("/_site/changelog")({
 	loader: () => loadTimeline(),

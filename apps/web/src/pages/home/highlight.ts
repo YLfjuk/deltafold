@@ -2,6 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { createCssVariablesTheme, createHighlighter } from "shiki";
 import { createJavaScriptRegexEngine } from "shiki/engine/javascript";
 
+import { siteConfig } from "@/configs/site";
 import { examples } from "./examples";
 import type { Example, Panel } from "./examples";
 
@@ -13,7 +14,7 @@ export type HighlightedExample = Omit<Example, "input" | "output"> & {
 };
 
 // Token colors come from CSS variables, so app.css themes them with the rest of the site.
-const theme = createCssVariablesTheme({ name: "deltafold", variablePrefix: "--shiki-" });
+const theme = createCssVariablesTheme({ name: siteConfig.name, variablePrefix: "--shiki-" });
 
 /** Highlights the showcase on the server. The prerendered homepage ships HTML, not Shiki. */
 export const highlightExamples = createServerFn({ method: "GET" }).handler(async () => {
@@ -27,7 +28,7 @@ export const highlightExamples = createServerFn({ method: "GET" }).handler(async
 		...panel,
 		html: highlighter.codeToHtml(panel.code, {
 			lang: panel.language,
-			theme: "deltafold",
+			theme,
 			transformers: [
 				{
 					// Fumadocs restyles every `.shiki` block for its own dual themes.

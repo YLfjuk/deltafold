@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { ArrowRight, BookOpen } from "lucide-react";
 
+import { siteConfig } from "@/configs/site";
 import { Button } from "@/design/button";
 import { CopyCommand } from "./copy-command";
 
@@ -21,9 +22,9 @@ export function Hero() {
 						</span>
 					</h1>
 					<p className={"mt-5 text-lg text-muted-foreground"}>
-						Define changes, shortcuts, and migration handlers in TypeScript. deltafold
-						resolves the upgrade paths your package history declares, runs the
-						migrations, bumps workspace packages, and writes changelogs.
+						Define changes, shortcuts, and migration handlers in TypeScript.{" "}
+						{siteConfig.name} resolves the upgrade paths your package history declares,
+						runs the migrations, bumps workspace packages, and writes changelogs.
 					</p>
 					<div className={"mt-8 flex flex-wrap items-center gap-3"}>
 						<Button asChild>

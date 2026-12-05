@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import { siteConfig } from "@/configs/site";
+import { blogConfig } from "@/configs/blog";
 import { renderRss } from "@/core/rss";
 import { blogPosts, blogRoute } from "@/lib/blog";
 import { absoluteUrl } from "@/lib/seo";
@@ -11,8 +11,8 @@ export const Route = createFileRoute("/_site/blog/rss.xml")({
 			GET: (): Response =>
 				new Response(
 					renderRss({
-						title: `${siteConfig.name} blog`,
-						description: "Releases, design notes, and how deltafold works.",
+						title: blogConfig.title,
+						description: blogConfig.description,
 						url: absoluteUrl(blogRoute),
 						feedUrl: absoluteUrl(Route.to),
 						items: blogPosts().map((post) => ({
@@ -28,3 +28,5 @@ export const Route = createFileRoute("/_site/blog/rss.xml")({
 		},
 	},
 });
+
+export { Route as BlogRssRoute };

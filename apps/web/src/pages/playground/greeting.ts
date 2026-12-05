@@ -1,3 +1,5 @@
+import { siteConfig } from "@/configs/site";
+
 const reset = "\x1b[0m";
 const bold = "\x1b[1m";
 const dim = "\x1b[90m";
@@ -23,7 +25,7 @@ const banner = [
 
 const compactBanner = [
 	`${upper} \\${reset}`,
-	`  ${output}━━━${reset}  ${bold}deltafold playground${reset}`,
+	`  ${output}━━━${reset}  ${bold}${siteConfig.name} playground${reset}`,
 	`${lower} /${reset}`,
 ];
 
