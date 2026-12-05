@@ -9,6 +9,7 @@ import {
 	Fiber,
 	Layer,
 	Option,
+	Predicate,
 	Schema,
 	Scope,
 } from "effect";
@@ -155,6 +156,30 @@ export type CoverageIssue = {
 	}>;
 };
 
+const hasStrings = (value: unknown, keys: ReadonlyArray<string>) =>
+	keys.every((key) => Predicate.hasProperty(value, key) && Predicate.isString(value[key]));
+
+const isCoverageIssue = (value: unknown): value is CoverageIssue =>
+	hasStrings(value, ["_tag", "actionId", "description"]);
+
+const isOccurrence = (value: unknown): value is Occurrence =>
+	Predicate.isTagged(value, "Occurrence") &&
+	hasStrings(value, ["id"]) &&
+	Predicate.hasProperty(value, "action") &&
+	hasStrings(value.action, ["description"]);
+
+const isOccurrenceReport = (value: unknown): value is OccurrenceReport =>
+	Predicate.hasProperty(value, "occurrence") &&
+	isOccurrence(value.occurrence) &&
+	Predicate.hasProperty(value, "outcome") &&
+	hasStrings(value.outcome, ["_tag"]);
+
+const isReport = (value: unknown): value is Report =>
+	Predicate.isTagged(value, "Report") &&
+	Predicate.hasProperty(value, "occurrences") &&
+	Array.isArray(value.occurrences) &&
+	value.occurrences.every(isOccurrenceReport);
+
 /**
  * Handler coverage failed before any handler phase ran. Every occurrence needs exactly
  * one handler, for the same action definition: the same identifier, kind, and payload.
@@ -167,10 +192,9 @@ export class HandlerCoverageError<A extends Action.Any = Action.Any> extends Sch
 	HandlerCoverageError,
 	{ readonly brand: unique symbol }
 >()(`${PackageConfig.name}/HandlerCoverageError`, {
-	issues: Schema.Array(Schema.Unknown),
-	report: Schema.Unknown,
+	issues: Schema.Array(Schema.declare(isCoverageIssue)),
+	report: Schema.declare(isReport),
 }) {
-	declare readonly issues: ReadonlyArray<CoverageIssue>;
 	declare readonly report: Report<A, never>;
 
 	override get message() {
@@ -193,8 +217,8 @@ export class InteractionUnavailable<A extends Action.Any = Action.Any> extends S
 	InteractionUnavailable,
 	{ readonly brand: unique symbol }
 >()(`${PackageConfig.name}/InteractionUnavailable`, {
-	occurrences: Schema.Array(Schema.Unknown),
-	report: Schema.Unknown,
+	occurrences: Schema.Array(Schema.declare(isOccurrence)),
+	report: Schema.declare(isReport),
 }) {
 	/** The occurrences that a manual handler covers, in plan order. */
 	declare readonly occurrences: ReadonlyArray<Occurrence<A>>;
@@ -230,9 +254,9 @@ export class ExecutionFailed<
 > extends Schema.TaggedError<ExecutionFailed, { readonly brand: unique symbol }>()(
 	`${PackageConfig.name}/ExecutionFailed`,
 	{
-		failures: Schema.Array(Schema.Unknown),
-		declined: Schema.Array(Schema.Unknown),
-		report: Schema.Unknown,
+		failures: Schema.Array(Schema.declare(isOccurrenceReport)),
+		declined: Schema.Array(Schema.declare(isOccurrenceReport)),
+		report: Schema.declare(isReport),
 	},
 ) {
 	declare readonly failures: ReadonlyArray<OccurrenceReport<A, E>>;
@@ -278,7 +302,7 @@ export class ExecutionInterrupted<
 	E = unknown,
 > extends Schema.TaggedError<ExecutionInterrupted, { readonly brand: unique symbol }>()(
 	`${PackageConfig.name}/ExecutionInterrupted`,
-	{ reason: InterruptReason, report: Schema.Unknown },
+	{ reason: InterruptReason, report: Schema.declare(isReport) },
 ) {
 	declare readonly report: Report<A, E>;
 
@@ -691,13 +715,32 @@ const observed = <A extends Action.Any, T, E, R>(
 		return yield* Effect.onInterrupt(body(emitter), () => emitter.interrupted);
 	});
 
-const withOccurrenceSpan = (occurrence: Occurrence) =>
-	Effect.withSpan("Executor.occurrence", {
-		attributes: {
-			[`${PackageConfig.name}.occurrence`]: occurrence.id,
-			[`${PackageConfig.name}.action`]: occurrence.action.id,
-		},
-	});
+/** An occurrence records its outcome instead of failing, so its span ends with that outcome. */
+const withOccurrenceSpan =
+	(occurrence: Occurrence, outcomes: ReadonlyMap<string, Outcome>) =>
+	<R>(self: Effect.Effect<void, never, R>) =>
+		Effect.useSpan(
+			"Executor.occurrence",
+			{
+				attributes: {
+					[`${PackageConfig.name}.occurrence`]: occurrence.id,
+					[`${PackageConfig.name}.action`]: occurrence.action.id,
+				},
+			},
+			(span) =>
+				Effect.withParentSpan(self, span).pipe(
+					Effect.andThen(
+						Effect.clockWith((clock) =>
+							Effect.sync(() =>
+								span.end(
+									clock.currentTimeNanosUnsafe(),
+									exitOf(outcomes.get(occurrence.id)),
+								),
+							),
+						),
+					),
+				),
+		);
 
 const execute = <A extends Action.Any, E, R>(
 	plan: Plan.Plan<A, Plan.Coverage>,
@@ -868,7 +911,7 @@ const execute = <A extends Action.Any, E, R>(
 					// can no longer change it.
 					return Effect.andThen(
 						inScope(retain, occurrence.id, use, onCleanupFailure).pipe(
-							withOccurrenceSpan(occurrence),
+							withOccurrenceSpan(occurrence, outcomes),
 						),
 						emitter.settled(occurrence),
 					);
@@ -1011,7 +1054,7 @@ const dryRun = <A extends Action.Any, E, R>(
 
 					return Effect.andThen(
 						inScope(retain, id, use, onCleanupFailure).pipe(
-							withOccurrenceSpan(occurrence),
+							withOccurrenceSpan(occurrence, outcomes),
 						),
 						emitter.settled(occurrence),
 					);

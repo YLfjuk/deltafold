@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Predicate, Schema } from "effect";
 
 import * as PackageConfig from "../../configs/package.ts";
 import { RequestDirection } from "../../foundation/plan.ts";
@@ -27,13 +27,23 @@ export type Blocker = {
 	readonly reason: string;
 };
 
+const hasStrings = (value: unknown, keys: ReadonlyArray<string>) =>
+	keys.every((key) => Predicate.hasProperty(value, key) && Predicate.isString(value[key]));
+
+const isIssue = (value: unknown): value is Issue =>
+	hasStrings(value, ["_tag", "subject", "message"]);
+
+const isBlocker = (value: unknown): value is Blocker => hasStrings(value, ["from", "to", "reason"]);
+
+const isRouteSummary = (value: unknown): value is RouteSummary => hasStrings(value, ["id"]);
+
 /** @since 0.0.1 */
 export class InvalidHistory extends Schema.TaggedError<
 	InvalidHistory,
 	{ readonly brand: unique symbol }
->()(`${PackageConfig.name}/InvalidHistory`, { issues: Schema.Array(Schema.Unknown) }) {
-	declare readonly issues: ReadonlyArray<Issue>;
-
+>()(`${PackageConfig.name}/InvalidHistory`, {
+	issues: Schema.Array(Schema.declare(isIssue)),
+}) {
 	override get message() {
 		return `The history has ${this.issues.length} declaration issue(s): ${this.issues
 			.map((issue) => issue.message)
@@ -71,10 +81,8 @@ export class UnsupportedRoute extends Schema.TaggedError<
 	reachable: Schema.Array(Schema.String),
 	/** Reachable versions closest to `to` along release ancestry. Ties are all listed. */
 	closest: Schema.Array(Schema.String),
-	blockers: Schema.Array(Schema.Unknown),
+	blockers: Schema.Array(Schema.declare(isBlocker)),
 }) {
-	declare readonly blockers: ReadonlyArray<Blocker>;
-
 	override get message() {
 		const closest =
 			this.closest.length === 0 ? "" : ` Closest reachable: ${this.closest.join(", ")}.`;
@@ -90,11 +98,9 @@ export class AmbiguousRoute extends Schema.TaggedError<
 >()(`${PackageConfig.name}/AmbiguousRoute`, {
 	from: Schema.String,
 	to: Schema.String,
-	candidates: Schema.Array(Schema.Unknown),
+	candidates: Schema.Array(Schema.declare(isRouteSummary)),
 	policy: Schema.UndefinedOr(Schema.String),
 }) {
-	declare readonly candidates: ReadonlyArray<RouteSummary>;
-
 	override get message() {
 		const ids = this.candidates.map((candidate) => `"${candidate.id}"`).join(", ");
 		const reason =
@@ -110,10 +116,8 @@ export class UnknownRoute extends Schema.TaggedError<
 	{ readonly brand: unique symbol }
 >()(`${PackageConfig.name}/UnknownRoute`, {
 	route: Schema.String,
-	candidates: Schema.Array(Schema.Unknown),
+	candidates: Schema.Array(Schema.declare(isRouteSummary)),
 }) {
-	declare readonly candidates: ReadonlyArray<RouteSummary>;
-
 	override get message() {
 		return `No candidate route has the identifier "${this.route}". Candidates: ${this.candidates
 			.map((candidate) => `"${candidate.id}"`)

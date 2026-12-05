@@ -1,6 +1,6 @@
 import { describe, expect, expectTypeOf, it, vi } from "@effect/vitest";
 import type { Duration } from "effect";
-import { Cause, Context, Effect, Exit, Fiber, Layer, Option, Result, Schema } from "effect";
+import { Cause, Context, Effect, Exit, Fiber, Layer, Option, Result, Schema, Tracer } from "effect";
 import { TestClock } from "effect/testing";
 
 import { Action, Executor, Handler, History, Migration, Plan, Rule, Version } from "deltafold";
@@ -1123,6 +1123,110 @@ describe("Executor dry runs", () => {
 				"PreparationFailed",
 				"Undetermined",
 			]);
+		}),
+	);
+});
+
+/** Runs `effect` with a recording tracer and returns how each occurrence span ended. */
+const traced = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+	Effect.suspend(() => {
+		const spans: Array<Tracer.NativeSpan> = [];
+		const tracer = Tracer.make({
+			span: (options) => {
+				const span = new Tracer.NativeSpan(options);
+				spans.push(span);
+
+				return span;
+			},
+		});
+
+		return Effect.exit(Effect.withTracer(effect, tracer)).pipe(
+			Effect.map((exit) => ({
+				exit,
+				occurrences: Object.fromEntries(
+					spans
+						.filter((span) => span.name === "Executor.occurrence")
+						.map((span) => [
+							span.attributes.get("deltafold.action"),
+							span.status._tag === "Ended" ? span.status.exit._tag : "Open",
+						]),
+				),
+			})),
+		);
+	});
+
+describe("Executor tracing", () => {
+	const done = touch("done");
+	const broken = touch("broken");
+	const history = History.make({
+		versions: [w1, w2],
+		migrations: [Migration.make("1-to-2", { from: w1, to: w2 })`${done}${broken}`],
+	});
+	const tracedPlan = planOf(history, "2.0.0");
+
+	it.effect("ends occurrence spans with failed and interrupted outcomes", () =>
+		Effect.gen(function* () {
+			const failed = yield* traced(
+				Executor.effect(tracedPlan, {
+					handlers: [
+						Handler.effect(done, () => Effect.void),
+						Handler.effect(broken, () => Effect.fail("unwritable")),
+					],
+				}),
+			);
+			const failure = errorOf(failed.exit);
+
+			expect(failure instanceof Executor.ExecutionFailed && outcomes(failure.report)).toEqual(
+				{
+					done: "Completed",
+					broken: "Failed",
+				},
+			);
+			expect(failed.occurrences).toEqual({
+				done: "Success",
+				broken: "Failure",
+			});
+
+			const interrupted = yield* traced(
+				Executor.effect(tracedPlan, {
+					handlers: [
+						Handler.effect(done, () => Effect.interrupt),
+						Handler.effect(broken, () => Effect.void),
+					],
+				}),
+			);
+			const interruption = errorOf(interrupted.exit);
+
+			expect(
+				interruption instanceof Executor.ExecutionInterrupted &&
+					outcomes(interruption.report),
+			).toEqual({ done: "Interrupted", broken: "Unattempted" });
+			expect(interrupted.occurrences).toEqual({ done: "Failure" });
+
+			const dry = yield* traced(
+				Executor.effect(tracedPlan, {
+					dryRun: true,
+					handlers: [
+						Handler.effect(done, {
+							prepare: () => Effect.succeed(Handler.skip("Already renamed")),
+							apply: () => Effect.void,
+						}),
+						Handler.effect(broken, {
+							prepare: () => Effect.fail("unreadable"),
+							apply: () => Effect.void,
+						}),
+					],
+				}),
+			);
+
+			expect(
+				Exit.isSuccess(dry.exit) &&
+					dry.exit.value.occurrences.map((entry) => entry.outcome._tag),
+			).toEqual(["WouldSkip", "PreparationFailed"]);
+			expect(dry.occurrences).toEqual({
+				done: "Success",
+				broken: "Failure",
+			});
 		}),
 	);
 });

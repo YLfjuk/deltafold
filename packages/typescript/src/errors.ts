@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Predicate, Schema } from "effect";
 
 import type { Handler } from "deltafold";
 import * as PackageConfig from "./configs/package.ts";
@@ -17,7 +17,8 @@ export class EditRejected extends Schema.TaggedError<
 >()(`${PackageConfig.name}/EditRejected`, {
 	path: Schema.String,
 	reason: Schema.String,
-	ranges: Schema.Array(Schema.Struct({ pos: Schema.Finite, end: Schema.Finite })),
+	// oxlint-disable-next-line effecttsgo/schema-number -- rejected offsets include NaN and Infinity
+	ranges: Schema.Array(Schema.Struct({ pos: Schema.Number, end: Schema.Number })),
 }) {
 	override get message() {
 		return `Edits for ${this.path} were rejected: ${this.reason}`;
@@ -74,7 +75,12 @@ export class TransformFailed<out E = never> extends Schema.TaggedError<
 >()(`${PackageConfig.name}/TransformFailed`, {
 	actionId: Schema.String,
 	root: Schema.String,
-	failures: Schema.Array(Schema.Unknown),
+	failures: Schema.Array(
+		Schema.declare(
+			(value): value is Failure<unknown> =>
+				Predicate.hasProperty(value, "project") && Predicate.hasProperty(value, "cause"),
+		),
+	),
 }) {
 	declare readonly failures: ReadonlyArray<Failure<E | AdapterCause>>;
 
@@ -101,12 +107,15 @@ export type GuardedError<G> = G extends Schema.Top
 		? E
 		: never;
 
+/** @since @next */
+export const WriteStatus = Schema.Literals(["not-written", "unknown"]);
+
 /**
  * `"not-written"` means the original is unchanged.
  *
  * @since @next
  */
-export type WriteStatus = "not-written" | "unknown";
+export type WriteStatus = typeof WriteStatus.Type;
 
 /**
  * `pendingPaths` were not attempted. A file that changed since it was read fails here
@@ -123,7 +132,7 @@ export class WriteFailed extends Schema.TaggedError<
 	writtenPaths: Schema.Array(Schema.String),
 	failed: Schema.Struct({
 		path: Schema.String,
-		status: Schema.Unknown,
+		status: WriteStatus,
 		reason: Schema.String,
 		cause: Schema.optionalKey(Schema.Unknown),
 	}),

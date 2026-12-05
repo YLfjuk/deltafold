@@ -66,6 +66,12 @@ export const issue = (reason: Reason, message: string, subjects: ReadonlyArray<s
 	subjects,
 });
 
+const issueFields = {
+	reason: Reason,
+	message: Schema.String,
+	subjects: Schema.Array(Schema.String),
+};
+
 /**
  * Nothing was read or written.
  *
@@ -73,7 +79,7 @@ export const issue = (reason: Reason, message: string, subjects: ReadonlyArray<s
  */
 export class PlanError extends Schema.TaggedError<PlanError, { readonly brand: unique symbol }>()(
 	`${PackageConfig.name}/PlanError`,
-	{ reason: Reason, message: Schema.String, subjects: Schema.Array(Schema.String) },
+	issueFields,
 ) {}
 
 /**
@@ -85,9 +91,9 @@ export class PlanError extends Schema.TaggedError<PlanError, { readonly brand: u
 export class PrepareError extends Schema.TaggedError<
 	PrepareError,
 	{ readonly brand: unique symbol }
->()(`${PackageConfig.name}/PrepareError`, { issues: Schema.Array(Schema.Unknown) }) {
-	declare readonly issues: ReadonlyArray<Issue>;
-}
+>()(`${PackageConfig.name}/PrepareError`, {
+	issues: Schema.Array(Schema.Struct(issueFields)),
+}) {}
 
 /**
  * Files that the prepared release read have changed since preparation. Nothing was
