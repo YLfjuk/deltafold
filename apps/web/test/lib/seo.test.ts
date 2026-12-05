@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
-// The site origin comes from the environment when the module loads, so pin it first.
-vi.stubEnv("VITE_SITE_URL", "https://deltafold.localhost");
+// Tests run without the varlock plugin, so pin the site origin.
+vi.mock("varlock/env", () => ({
+	ENV: { VITE_DEPLOY_ENV: "production", VITE_SITE_URL: "https://deltafold.localhost" },
+}));
 const { blogPostingJsonLd, seo } = await import("@/lib/seo");
 
 describe("seo", () => {

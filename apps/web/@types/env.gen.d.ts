@@ -20,6 +20,12 @@ export type CoercedEnvSchema = {
 
 type _CoercedEnvSchema_91bc11f7 = CoercedEnvSchema;
 
+declare module 'varlock/env' {
+  export interface TypedEnvSchema extends Readonly<_CoercedEnvSchema_91bc11f7> {}
+  export interface PublicTypedEnvSchema extends Readonly<Pick<_CoercedEnvSchema_91bc11f7, 'VITE_DEPLOY_ENV' | 'VITE_SITE_URL'>> {}
+}
+
+
 export type EnvSchemaAsStrings = {
   [Property in keyof CoercedEnvSchema]:
     NonNullable<CoercedEnvSchema[Property]> extends string ? NonNullable<CoercedEnvSchema[Property]>
@@ -27,11 +33,3 @@ export type EnvSchemaAsStrings = {
 };
 
 type _EnvSchemaAsStrings_91bc11f7 = EnvSchemaAsStrings;
-declare global {
-
-  // add types for global import.meta.env
-  interface ImportMetaEnv extends _EnvSchemaAsStrings_91bc11f7 {}
-  interface ImportMeta {
-    readonly env: ImportMetaEnv;
-  }
-}
