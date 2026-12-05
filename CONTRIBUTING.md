@@ -65,7 +65,8 @@ so run `pnpm run check` before you push.
 
 `pnpm run knip` lists unused files, exports, and dependencies. Neither `check`
 nor CI runs it, so its findings are leads to review, not failures.
-[knip.config.ts](knip.config.ts) explains each exception.
+[knip.jsonc](knip.jsonc) explains each exception. Tag an export `@knipignore`
+when it is used in a way Knip cannot see.
 
 ### Lint and editor setup
 
