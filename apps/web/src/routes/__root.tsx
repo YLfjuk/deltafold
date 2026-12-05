@@ -2,7 +2,8 @@ import { createRootRoute, HeadContent, Scripts } from "@tanstack/react-router";
 
 import type { PropsWithChildren } from "react";
 
-import { siteConfig } from "@/configs/site";
+import { envConfig } from "@/configs/env";
+import { iconByEnv, siteConfig } from "@/configs/site";
 import { RootLayout } from "@/layouts/root";
 import { Devtools } from "@/lib/devtools";
 import { seo } from "@/lib/seo";
@@ -20,7 +21,7 @@ export const Route = createRootRoute({
 			],
 			links: [
 				{ rel: "stylesheet", href: appCss },
-				{ rel: "icon", type: "image/svg+xml", href: "/icon.svg" },
+				{ rel: "icon", type: "image/svg+xml", href: iconByEnv[envConfig.deployment] },
 			],
 		}),
 	shellComponent: RootDocument,

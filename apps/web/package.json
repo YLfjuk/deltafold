@@ -4,9 +4,10 @@
 	"private": true,
 	"type": "module",
 	"scripts": {
-		"dev": "portless deltafold vp dev",
+		"dev": "portless run --name deltafold vp dev",
 		"build": "vp build",
 		"preview": "vp preview",
+		"gen:env": "varlock codegen",
 		"typecheck": "tsc --noEmit",
 		"test": "vp test run"
 	},
@@ -51,6 +52,7 @@
 		"@types/node": "22.18.0",
 		"@types/react": "19.3.3",
 		"@types/react-dom": "19.3.0",
+		"@varlock/vite-integration": "1.5.6",
 		"@vitejs/plugin-react": "6.3.0",
 		"nitro": "3.0.261103-rc",
 		"portless": "catalog:",
@@ -58,6 +60,7 @@
 		"remark-mdx": "3.1.1",
 		"tailwindcss": "4.3.5",
 		"typescript": "catalog:",
+		"varlock": "1.25.0",
 		"vite-plus": "catalog:"
 	}
 }

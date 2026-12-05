@@ -1,6 +1,8 @@
-// Deployments set VITE_SITE_URL to the public origin. Local builds use the portless address.
-const siteUrl: string | undefined = import.meta.env["VITE_SITE_URL"];
+export type Env = ImportMetaEnv["VITE_DEPLOY_ENV"];
 
 export const envConfig = {
-	siteUrl: siteUrl ?? "https://deltafold.localhost",
+	deployment: import.meta.env.DEV
+		? "development"
+		: (import.meta.env.VITE_DEPLOY_ENV ?? "production"),
+	siteUrl: import.meta.env.VITE_SITE_URL ?? "https://deltafold.localhost",
 } as const;
