@@ -1,0 +1,31 @@
+{
+	"compilerOptions": {
+		"plugins": [
+			{
+				"name": "@effect/language-service",
+				"diagnostics": false,
+				"noExternal": true,
+				"importAliases": { "Array": "Arr" },
+				"allowedUnstableApis": [
+					"@effect/platform-node-shared/NodeFileSystem",
+					"@effect/platform-node-shared/NodePath",
+					"@effect/platform-node/NodeRuntime",
+					"@effect/platform-node/NodeServices",
+					"@effect/vitest",
+					"effect/cli",
+					"effect/FileSystem",
+					"effect/Graph",
+					"effect/Path",
+					"effect/PathFilter",
+					"effect/PlatformError",
+					"effect/process",
+					"effect/SemVer",
+					"effect/SemVerRange",
+					"effect/Stdio",
+					"effect/Terminal",
+					"effect/testing"
+				]
+			}
+		]
+	}
+}

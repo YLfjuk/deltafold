@@ -1173,10 +1173,7 @@ describe("queued manual prompts", () => {
 					Handler.manual(renameTimeout),
 					Handler.manual(addRetryLimit),
 					Handler.effect(addBoth, () =>
-						Effect.andThen(
-							Deferred.await(bothAsked),
-							Effect.fail(new Error("disk full")),
-						),
+						Effect.andThen(Deferred.await(bothAsked), Effect.fail("disk full")),
 					),
 				],
 			});

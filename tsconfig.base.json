@@ -1,4 +1,5 @@
 {
+	"extends": "./tsconfig.effect.json",
 	"compilerOptions": {
 		"customConditions": ["@deltafold/dev.src"],
 		"target": "ES2022",
@@ -23,26 +24,6 @@
 		"skipLibCheck": true,
 		"noEmit": true,
 		"declaration": true,
-		"declarationMap": true,
-		"plugins": [
-			{
-				"name": "@effect/language-service",
-				"diagnostics": false,
-				"noExternal": true,
-				"importAliases": { "Array": "Arr" },
-				"allowedUnstableApis": [
-					"@effect/platform-node-shared/NodeFileSystem",
-					"@effect/platform-node-shared/NodePath",
-					"@effect/vitest#it",
-					"@effect/vitest#layer",
-					"effect/FileSystem",
-					"effect/Graph",
-					"effect/Path",
-					"effect/PlatformError",
-					"effect/SemVer",
-					"effect/SemVerRange"
-				]
-			}
-		]
+		"declarationMap": true
 	}
 }

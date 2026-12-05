@@ -13,7 +13,7 @@
 			"outputs": ["@types/env.gen.d.ts"]
 		},
 		"build": {
-			"inputs": ["$TURBO_EXTENDS$", "$TURBO_ROOT$/packages/*/CHANGELOG.md", ".env*"],
+			"inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/*/CHANGELOG.md", ".env*"],
 			"env": ["PORTLESS_URL", "VERCEL_ENV", "VITE_DEPLOY_ENV", "VITE_SITE_URL"],
 			"outputs": ["$TURBO_EXTENDS$", ".output/**", ".nitro/**", ".vercel/output/**"]
 		}

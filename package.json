@@ -3,6 +3,7 @@
 	"private": true,
 	"type": "module",
 	"scripts": {
+		"prepare": "effect-tsgo patch --no-typescript --oxlint --tsrs",
 		"build": "turbo run build",
 		"typecheck": "turbo run typecheck",
 		"test": "turbo run test",
@@ -10,6 +11,7 @@
 		"format": "vp fmt",
 		"format:check": "vp fmt --check",
 		"check": "pnpm run format:check && pnpm run lint && pnpm run typecheck && pnpm run build && pnpm run test",
+		"check:affected": "pnpm run format:check && pnpm run lint && turbo run typecheck build test --affected",
 		"changeset": "changeset",
 		"version": "changeset version",
 		"prerelease": "pnpm run build",

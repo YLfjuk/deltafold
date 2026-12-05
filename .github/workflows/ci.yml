@@ -10,7 +10,7 @@ permissions:
 
 concurrency:
     group: ci-${{ github.ref }}
-    cancel-in-progress: true
+    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
     TURBO_TELEMETRY_DISABLED: 1
@@ -19,6 +19,7 @@ jobs:
     check:
         name: Check (${{ matrix.os }})
         runs-on: ${{ matrix.os }}
+        timeout-minutes: 10
         strategy:
             fail-fast: false
             matrix:
@@ -45,6 +46,7 @@ jobs:
     node:
         name: Node ${{ matrix.node }}
         runs-on: ubuntu-latest
+        timeout-minutes: 5
         strategy:
             fail-fast: false
             matrix:

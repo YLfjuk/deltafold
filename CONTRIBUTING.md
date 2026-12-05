@@ -52,8 +52,29 @@ typecheck, build, and test. `pnpm run format` rewrites files to fix formatting.
 The `scripts` field of the root [package.json](package.json) lists the
 individual checks.
 
-Lint uses Effect's Oxlint integration. For editor setup and diagnostics,
-see the [Effect language service documentation](https://github.com/Effect-TS/tsgo#readme).
+While you iterate, `pnpm run check:affected` is faster. It runs the format check
+and lint on the whole workspace, then typechecks, builds, and tests only the
+packages that changed, including uncommitted and untracked changes, and the
+packages that depend on them. Turbo compares against your local `main`
+branch, so keep it current, or set `TURBO_SCM_BASE=origin/main` to compare
+against the remote. If Turbo cannot find that ref, use `pnpm run check`. A
+change to a file listed in `globalDependencies` in [turbo.json](turbo.json), or
+to `turbo.json` itself, selects every package. CI always runs the full check,
+so run `pnpm run check` before you push.
+
+### Lint and editor setup
+
+Lint fails on Effect correctness and anti-pattern rules, including use of
+unstable Effect APIs. To adopt an unstable module, add it to
+`allowedUnstableApis` in [tsconfig.effect.json](tsconfig.effect.json). The
+Effect language service keeps its own `diagnostics` off, because lint reports
+the same rules.
+
+`pnpm install` runs `effect-tsgo patch`, which adds the Effect rules to the
+installed Oxlint, so editor extensions that start `vp lint --lsp` report them
+too. If an existing install has no Effect diagnostics, run `pnpm run prepare`
+and restart the editor. For TypeScript language service setup, see the
+[Effect language service documentation](https://github.com/Effect-TS/tsgo#readme).
 
 CI runs the same scripts on Ubuntu and Windows, and builds and tests on the
 minimum and newest supported Node.js lines.
