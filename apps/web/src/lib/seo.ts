@@ -1,3 +1,5 @@
+import type { ComponentProps } from "react";
+
 import { envConfig } from "@/configs/env";
 import { siteConfig } from "@/configs/site";
 
@@ -18,6 +20,9 @@ type Options = {
 	jsonLd?: JsonLd;
 	/** `article` for docs pages and posts. */
 	type?: "website" | "article";
+	/** Placed before the generated tags, so `charSet` can come first. */
+	meta?: ComponentProps<"meta">[];
+	links?: ComponentProps<"link">[];
 };
 
 export function seo(options: Options) {
@@ -30,11 +35,14 @@ export function seo(options: Options) {
 		feed,
 		jsonLd,
 		type = "website",
+		meta = [],
+		links = [],
 	} = options;
 	const url = path === undefined ? undefined : absoluteUrl(path);
 
 	return {
 		meta: [
+			...meta,
 			{ title },
 			{ name: "description", content: description },
 			{ property: "og:title", content: title },
@@ -55,6 +63,7 @@ export function seo(options: Options) {
 			{ name: "twitter:card", content: image ? "summary_large_image" : "summary" },
 		],
 		links: [
+			...links,
 			...(url ? [{ rel: "canonical", href: url }] : []),
 			...(markdownPath
 				? [{ rel: "alternate", type: "text/markdown", href: absoluteUrl(markdownPath) }]
@@ -78,25 +87,6 @@ export function seo(options: Options) {
 					},
 				]
 			: [],
-	};
-}
-
-/** The document defaults for every page. Pages replace the title and tags. */
-export function rootSeo(stylesheet: string) {
-	const head = seo({ title: siteConfig.name, description: siteConfig.description });
-
-	return {
-		...head,
-		meta: [
-			{ charSet: "utf-8" },
-			{ name: "viewport", content: "width=device-width, initial-scale=1" },
-			...head.meta,
-		],
-		links: [
-			{ rel: "stylesheet", href: stylesheet },
-			{ rel: "icon", type: "image/svg+xml", href: "/icon.svg" },
-			...head.links,
-		],
 	};
 }
 

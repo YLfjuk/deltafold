@@ -1,4 +1,5 @@
 import { regex } from "arkregex";
+import { Array, Order, Result, SemVer } from "effect";
 import type * as PageTree from "fumadocs-core/page-tree";
 import type { LayoutTab } from "fumadocs-ui/layouts/shared";
 
@@ -11,7 +12,14 @@ export type Release = {
 
 const versionsPrefix = regex(`^${docsRoute}/packages/[^/]+/versions/`);
 const nextPage = regex(`^(${docsRoute}/packages/[^/]+/versions/)next(/.*)?$`);
-const semVer = regex("^(\\d+)\\.(\\d+)\\.(\\d+)(?:-([0-9A-Za-z.-]+))?$");
+
+type ParsedVersion = { readonly version: string; readonly semVer: SemVer.SemVer };
+
+/** Ranks stable versions above every prerelease, then by SemVer precedence. */
+const releaseOrder = Order.combine(
+	Order.mapInput(Order.Boolean, (release: ParsedVersion) => !SemVer.isPrerelease(release.semVer)),
+	Order.mapInput(SemVer.Order, (release: ParsedVersion) => release.semVer),
+);
 
 /**
  * The newest published version of the package whose `next` docs contain `url`, linking to
@@ -83,11 +91,17 @@ function newestVersion(urls: Iterable<string>, versionsRoute: string): string | 
 
 		const [version] = url.slice(versionsRoute.length).split("/");
 
-		if (version !== undefined && parse(version) !== undefined) versions.add(version);
+		if (version !== undefined) versions.add(version);
 	}
 
-	const [newest] = [...versions].toSorted((a, b) => compareReleases(b, a));
-	return newest;
+	const releases = [...versions].flatMap((version) => {
+		const semVer = Result.getOrUndefined(SemVer.parse(version));
+		return semVer === undefined ? [] : [{ version, semVer }];
+	});
+
+	return Array.isReadonlyArrayNonEmpty(releases)
+		? Array.max(releases, releaseOrder).version
+		: undefined;
 }
 
 function folderUrls(
@@ -103,35 +117,4 @@ function folderUrls(
 	}
 
 	return urls;
-}
-
-type SemVer = { readonly core: [number, number, number]; readonly prerelease?: string };
-
-function parse(version: string): SemVer | undefined {
-	const match = semVer.exec(version);
-
-	if (!match) return undefined;
-
-	const [, major, minor, patch, prerelease] = match;
-	return { core: [Number(major), Number(minor), Number(patch)], prerelease };
-}
-
-/** Orders stable versions after every prerelease, then by SemVer precedence. */
-function compareReleases(a: string, b: string): number {
-	const left = parse(a);
-	const right = parse(b);
-
-	if (left === undefined || right === undefined) return 0;
-
-	const stable = Number(left.prerelease === undefined) - Number(right.prerelease === undefined);
-
-	if (stable !== 0) return stable;
-
-	for (const [index, part] of left.core.entries()) {
-		const difference = part - (right.core[index] ?? 0);
-
-		if (difference !== 0) return difference;
-	}
-
-	return (left.prerelease ?? "").localeCompare(right.prerelease ?? "", "en", { numeric: true });
 }

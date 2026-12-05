@@ -3,13 +3,26 @@ import { RootProvider } from "fumadocs-ui/provider/tanstack";
 
 import type { PropsWithChildren } from "react";
 
+import { siteConfig } from "@/configs/site";
 import { Devtools } from "@/lib/devtools";
-import { rootSeo } from "@/lib/seo";
+import { seo } from "@/lib/seo";
 
 import appCss from "@/styles/app.css?url";
 
 export const Route = createRootRoute({
-	head: () => rootSeo(appCss),
+	head: () =>
+		seo({
+			title: siteConfig.name,
+			description: siteConfig.description,
+			meta: [
+				{ charSet: "utf-8" },
+				{ name: "viewport", content: "width=device-width, initial-scale=1" },
+			],
+			links: [
+				{ rel: "stylesheet", href: appCss },
+				{ rel: "icon", type: "image/svg+xml", href: "/icon.svg" },
+			],
+		}),
 	shellComponent: RootDocument,
 });
 
