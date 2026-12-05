@@ -12,6 +12,10 @@ updates:
     # pnpm workspace; Dependabot uses the npm ecosystem for pnpm.
     - package-ecosystem: npm
       directory: /
+      # @deltafold/api-reference pins TypeScript 6, whose compiler API TypeDoc needs.
+      # Its other dependencies come from the catalog, which stays covered.
+      exclude-paths:
+          - tools/api-reference/package.json
       schedule:
           interval: weekly
       labels: [dependencies]
@@ -27,10 +31,6 @@ updates:
           # The Node.js declarations match the oldest release in engines.node, so
           # raise them by hand when that range changes.
           - dependency-name: "@types/node"
-          # @deltafold/api-reference stays on TypeScript 6, whose compiler API TypeDoc
-          # needs, so raise TypeScript majors by hand.
-          - dependency-name: typescript
-            update-types: ["version-update:semver-major"]
       groups:
           effect:
               patterns: ["effect", "@effect/*"]
