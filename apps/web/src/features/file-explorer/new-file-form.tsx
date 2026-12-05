@@ -30,7 +30,9 @@ export function NewFileForm(props: Props) {
 		// Wait a frame, so a closing file menu does not take focus back to its row.
 		const frame = requestAnimationFrame(() => {
 			const input = inputRef.current;
+
 			if (input === null) return;
+
 			input.focus();
 			input.setSelectionRange(input.value.length, input.value.length);
 		});

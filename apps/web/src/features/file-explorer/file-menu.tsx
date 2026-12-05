@@ -34,6 +34,7 @@ export function FileMenu(props: PropsWithChildren<Props>) {
 				End: -1,
 			};
 			const target = targets[event.key];
+
 			if (target !== undefined) {
 				all.at(target % all.length)?.focus();
 			} else if (event.key === "Escape") {
@@ -41,6 +42,7 @@ export function FileMenu(props: PropsWithChildren<Props>) {
 			} else {
 				return;
 			}
+
 			event.preventDefault();
 			event.stopPropagation();
 		};

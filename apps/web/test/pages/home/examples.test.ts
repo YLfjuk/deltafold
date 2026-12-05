@@ -10,7 +10,9 @@ import { changelogMarkdown, examples } from "@/pages/home/examples";
 
 const shown = (id: string) => {
 	const example = examples.find((candidate) => candidate.id === id);
+
 	if (example === undefined) throw new Error(`No example "${id}".`);
+
 	return example;
 };
 

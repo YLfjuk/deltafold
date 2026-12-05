@@ -19,7 +19,6 @@ type Props = {
 	onExit: () => void;
 };
 
-/** A shell over the workspace, running in the browser. */
 export function Terminal(props: Props) {
 	const { runtime, scope, prompt, greeting, onExit } = props;
 

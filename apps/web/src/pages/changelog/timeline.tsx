@@ -17,14 +17,15 @@ const dayFormat = new Intl.DateTimeFormat("en-US", {
 	timeZone: "UTC",
 });
 
-/** Releases grouped by month, newest first, on a vertical line. */
 export function ChangelogTimeline(props: Props) {
 	const { entries } = props;
 
 	const months = new Map<string, TimelineEntry[]>();
+
 	for (const entry of entries.toSorted((a, b) => b.date.getTime() - a.date.getTime())) {
 		const month = monthFormat.format(entry.date);
 		const items = months.get(month);
+
 		if (items) items.push(entry);
 		else months.set(month, [entry]);
 	}

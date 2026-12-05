@@ -18,6 +18,8 @@ export function workspaceTreePaths(baseline: Files, current: Files): string[] {
 /** The paths that contain the filter query, ignoring case. */
 export function filterPaths(paths: readonly string[], query: string): string[] {
 	const normalized = query.trim().toLowerCase();
+
 	if (normalized === "") return [...paths];
+
 	return paths.filter((path) => path.toLowerCase().includes(normalized));
 }

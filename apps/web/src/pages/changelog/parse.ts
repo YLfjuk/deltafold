@@ -19,6 +19,7 @@ export function parseChangelog(markdown: string): PackageRelease[] {
 		.find((line) => line.startsWith("# "))
 		?.slice(2)
 		.trim();
+
 	if (name === undefined || name === "") {
 		throw new Error("A changelog must start with a `# <package>` title.");
 	}
@@ -28,11 +29,13 @@ export function parseChangelog(markdown: string): PackageRelease[] {
 
 	const flush = () => {
 		if (current === undefined) return;
+
 		releases.push({ name, version: current.version, content: tidy(current.lines) });
 	};
 
 	for (const line of lines) {
 		const heading = versionHeading.exec(line);
+
 		if (heading) {
 			flush();
 			current = { version: heading[1] ?? "", lines: [] };
@@ -40,6 +43,7 @@ export function parseChangelog(markdown: string): PackageRelease[] {
 			current.lines.push(line);
 		}
 	}
+
 	flush();
 
 	return releases;

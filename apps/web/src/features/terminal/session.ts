@@ -23,7 +23,9 @@ type Options = {
 
 function exitCodeOf(exit: Exit.Exit<number, unknown>): number {
 	if (Exit.isSuccess(exit)) return exit.value;
+
 	if (Cause.hasInterruptsOnly(exit.cause)) return interruptedExitCode;
+
 	return 1;
 }
 
@@ -75,6 +77,7 @@ export const makeTerminalSession = Effect.fnUntraced(function* (
 				),
 			),
 		);
+
 		// A command that fails synchronously has already exited by this point.
 		if (fiber.pollUnsafe() === undefined) running = fiber;
 	};
@@ -88,10 +91,12 @@ export const makeTerminalSession = Effect.fnUntraced(function* (
 			Queue.offerUnsafe(lines, entered);
 			return;
 		}
+
 		if (entered.trim() === "") {
 			write(prompt);
 			return;
 		}
+
 		start(entered);
 	};
 
@@ -103,13 +108,16 @@ export const makeTerminalSession = Effect.fnUntraced(function* (
 			running.interruptUnsafe();
 			return;
 		}
+
 		lastExitCode = interruptedExitCode;
 		write(prompt);
 	};
 
 	const erase = () => {
 		const last = Array.from(graphemes.segment(line)).at(-1);
+
 		if (last === undefined) return;
+
 		line = line.slice(0, last.index);
 		write("\b \b");
 	};

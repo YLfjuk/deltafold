@@ -22,6 +22,7 @@ export function Content(props: Props) {
 	const { slugs, markdownUrl } = props;
 
 	const page = source.getPage(slugs);
+
 	if (!page) throw notFound();
 
 	const { toc } = use(page.data.load());

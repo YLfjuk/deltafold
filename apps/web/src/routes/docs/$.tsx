@@ -42,6 +42,7 @@ const serverLoader = createServerFn({ method: "GET" })
 	.validator(Schema.toStandardSchemaV1(Slugs))
 	.handler(async ({ data: slugs }) => {
 		const page = source.getPage(slugs);
+
 		if (!page) throw notFound();
 
 		return {

@@ -1,3 +1,4 @@
+import { regex } from "arkregex";
 import type * as PageTree from "fumadocs-core/page-tree";
 import type { LayoutTab } from "fumadocs-ui/layouts/shared";
 
@@ -8,8 +9,9 @@ export type Release = {
 	readonly url: string;
 };
 
-const versionsPrefix = new RegExp(`^${docsRoute}/packages/[^/]+/versions/`);
-const nextPage = new RegExp(`^(${docsRoute}/packages/[^/]+/versions/)next(/.*)?$`);
+const versionsPrefix = regex(`^${docsRoute}/packages/[^/]+/versions/`);
+const nextPage = regex(`^(${docsRoute}/packages/[^/]+/versions/)next(/.*)?$`);
+const semVer = regex("^(\\d+)\\.(\\d+)\\.(\\d+)(?:-([0-9A-Za-z.-]+))?$");
 
 /**
  * The newest published version of the package whose `next` docs contain `url`, linking to
@@ -18,11 +20,14 @@ const nextPage = new RegExp(`^(${docsRoute}/packages/[^/]+/versions/)next(/.*)?$
  */
 export function latestRelease(urls: Iterable<string>, url: string): Release | undefined {
 	const match = nextPage.exec(url);
+
 	if (!match) return undefined;
-	const [, versionsRoute = "", rest = ""] = match;
+
+	const [, versionsRoute, rest = ""] = match;
 
 	const pages = new Set(urls);
 	const latest = newestVersion(pages, versionsRoute);
+
 	if (latest === undefined) return undefined;
 
 	const samePage = `${versionsRoute}${latest}${rest}`;
@@ -35,10 +40,12 @@ export function latestRelease(urls: Iterable<string>, url: string): Release | un
  */
 export function packageTab(option: LayoutTab, folder: PageTree.Folder): LayoutTab {
 	if (folder.root !== true) return option;
+
 	const urls = folderUrls(folder);
 	const route = versionsPrefix.exec(
 		[...urls].find((url) => url.includes("/versions/")) ?? "",
 	)?.[0];
+
 	if (route === undefined) return option;
 
 	const version = newestVersion(urls, route) ?? "next";
@@ -53,10 +60,13 @@ export function packageTab(option: LayoutTab, folder: PageTree.Folder): LayoutTa
 export function latestVersionUrls(tree: PageTree.Root): Set<string> {
 	const urls = folderUrls(tree);
 	const versionsRoutes = new Set<string>();
+
 	for (const url of urls) {
 		const route = versionsPrefix.exec(url)?.[0];
+
 		if (route !== undefined) versionsRoutes.add(route);
 	}
+
 	return new Set(
 		[...versionsRoutes].flatMap((route) => {
 			const newest = newestVersion(urls, route);
@@ -67,11 +77,15 @@ export function latestVersionUrls(tree: PageTree.Root): Set<string> {
 
 function newestVersion(urls: Iterable<string>, versionsRoute: string): string | undefined {
 	const versions = new Set<string>();
+
 	for (const url of urls) {
 		if (!url.startsWith(versionsRoute)) continue;
+
 		const [version] = url.slice(versionsRoute.length).split("/");
+
 		if (version !== undefined && parse(version) !== undefined) versions.add(version);
 	}
+
 	const [newest] = [...versions].toSorted((a, b) => compareReleases(b, a));
 	return newest;
 }
@@ -81,19 +95,24 @@ function folderUrls(
 	urls = new Set<string>(),
 ): Set<string> {
 	if (folder.index) urls.add(folder.index.url);
+
 	for (const child of folder.children) {
 		if (child.type === "page" && child.external !== true) urls.add(child.url);
+
 		if (child.type === "folder") folderUrls(child, urls);
 	}
+
 	return urls;
 }
 
 type SemVer = { readonly core: [number, number, number]; readonly prerelease?: string };
 
 function parse(version: string): SemVer | undefined {
-	const match = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/.exec(version);
+	const match = semVer.exec(version);
+
 	if (!match) return undefined;
-	const [, major = "", minor = "", patch = "", prerelease] = match;
+
+	const [, major, minor, patch, prerelease] = match;
 	return { core: [Number(major), Number(minor), Number(patch)], prerelease };
 }
 
@@ -101,14 +120,18 @@ function parse(version: string): SemVer | undefined {
 function compareReleases(a: string, b: string): number {
 	const left = parse(a);
 	const right = parse(b);
+
 	if (left === undefined || right === undefined) return 0;
 
 	const stable = Number(left.prerelease === undefined) - Number(right.prerelease === undefined);
+
 	if (stable !== 0) return stable;
 
 	for (const [index, part] of left.core.entries()) {
 		const difference = part - (right.core[index] ?? 0);
+
 		if (difference !== 0) return difference;
 	}
+
 	return (left.prerelease ?? "").localeCompare(right.prerelease ?? "", "en", { numeric: true });
 }

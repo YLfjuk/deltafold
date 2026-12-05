@@ -22,8 +22,11 @@ export function NotFound() {
 	function handlePointerMove(event: PointerEvent<HTMLDivElement>) {
 		// Touch has no hover position to follow.
 		if (event.pointerType === "touch") return;
+
 		const { left, top, width, height } = event.currentTarget.getBoundingClientRect();
+
 		if (width === 0 || height === 0) return;
+
 		setParallax(
 			((event.clientX - left) / width) * 2 - 1,
 			((event.clientY - top) / height) * 2 - 1,

@@ -18,7 +18,6 @@ type Feed = {
 	readonly items: ReadonlyArray<Item>;
 };
 
-/** Renders an RSS 2.0 document. */
 export function renderRss(feed: Feed): string {
 	const { title, description, url, feedUrl, items } = feed;
 	const [latest] = items.toSorted((a, b) => b.date.localeCompare(a.date));

@@ -12,11 +12,15 @@ export const workspaceRoot = "/workspace";
  */
 export function normalizeWorkspacePath(raw: string): string | undefined {
 	const cleaned = raw.trim().replaceAll("\\", "/").replace(/^\/+/, "").replace(/\/+$/, "");
+
 	if (cleaned === "") return undefined;
+
 	const segments = cleaned.split("/");
+
 	if (segments.some((segment) => segment === "" || segment === "." || segment === "..")) {
 		return undefined;
 	}
+
 	return segments.join("/");
 }
 
@@ -57,6 +61,7 @@ export function justBashRuntime(initialFiles: Files): Layer.Layer<WorkspaceRunti
 			if (terminal === undefined) {
 				return { stdout: "", stderr: "confirm: no terminal\n", exitCode: 2 };
 			}
+
 			const ask = terminal.write(`${args.join(" ")} (y/N) `).pipe(
 				Effect.andThen(terminal.readLine),
 				Effect.map((answer) => /^y(es)?$/i.test(answer.trim())),
@@ -76,14 +81,18 @@ export function justBashRuntime(initialFiles: Files): Layer.Layer<WorkspaceRunti
 			try: async () => {
 				const prefix = `${workspaceRoot}/`;
 				const entries = new Map<string, string>();
+
 				for (const path of fs.getAllPaths()) {
 					if (!path.startsWith(prefix)) continue;
+
 					// Links and folders are not workspace files. `lstat` keeps a dangling link
 					// from failing the whole listing.
 					const stat = await fs.lstat(path);
+
 					if (stat.isFile)
 						entries.set(path.slice(prefix.length), await fs.readFile(path));
 				}
+
 				return new Map([...entries].toSorted(([a], [b]) => a.localeCompare(b)));
 			},
 			catch: (cause) =>
@@ -95,9 +104,11 @@ export function justBashRuntime(initialFiles: Files): Layer.Layer<WorkspaceRunti
 			action: string,
 		): Effect.Effect<string, WorkspaceError> => {
 			const normalized = normalizeWorkspacePath(raw);
+
 			if (normalized === undefined) {
 				return Effect.fail(new WorkspaceError({ message: `Invalid path to ${action}.` }));
 			}
+
 			return Effect.succeed(`${workspaceRoot}/${normalized}`);
 		};
 
@@ -115,6 +126,7 @@ export function justBashRuntime(initialFiles: Files): Layer.Layer<WorkspaceRunti
 						return relative(parent);
 					}
 				}
+
 				return undefined;
 			}).pipe(
 				Effect.flatMap((file) =>
@@ -153,9 +165,11 @@ export function justBashRuntime(initialFiles: Files): Layer.Layer<WorkspaceRunti
 						Effect.tryPromise({
 							try: async () => {
 								const parent = parentDirectoryOf(target);
+
 								if (parent !== undefined && parent !== workspaceRoot) {
 									await fs.mkdir(parent, { recursive: true });
 								}
+
 								await fs.writeFile(target, content);
 							},
 							catch: (cause) =>
@@ -184,9 +198,11 @@ export function justBashRuntime(initialFiles: Files): Layer.Layer<WorkspaceRunti
 						Effect.tryPromise({
 							try: async () => {
 								const parent = parentDirectoryOf(target);
+
 								if (parent !== undefined && parent !== workspaceRoot) {
 									await fs.mkdir(parent, { recursive: true });
 								}
+
 								await fs.mv(source, target);
 							},
 							catch: (cause) =>

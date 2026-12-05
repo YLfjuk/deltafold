@@ -9,7 +9,9 @@ import { NotFound } from "@/pages/not-found";
 export const Route = createFileRoute("/_site/blog/$slug")({
 	loader: async ({ params }) => {
 		const post = blog.getPage([params.slug]);
+
 		if (!post) throw notFound();
+
 		await post.data.preload();
 
 		const { title, description, date, author } = post.data;

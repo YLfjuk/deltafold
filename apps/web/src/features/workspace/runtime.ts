@@ -27,7 +27,6 @@ export type WorkspaceRuntime = {
 	readonly writeFile: (path: string, content: string) => Effect.Effect<void, WorkspaceError>;
 	readonly renamePath: (from: string, to: string) => Effect.Effect<void, WorkspaceError>;
 	readonly removePath: (path: string) => Effect.Effect<void, WorkspaceError>;
-	/** Runs a shell command line and returns its exit code. */
 	readonly run: (command: string, terminal: Terminal) => Effect.Effect<number, WorkspaceError>;
 };
 

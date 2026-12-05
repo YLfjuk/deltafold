@@ -6,7 +6,6 @@ type Props = {
 	aside?: ReactNode;
 };
 
-/** A homepage section with a heading row. */
 export function Section(props: PropsWithChildren<Props>) {
 	const { title, aside, children } = props;
 

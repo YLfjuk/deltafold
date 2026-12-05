@@ -21,7 +21,9 @@ export function docsTabs(tree: PageTree.Root): LayoutTab[] {
 
 	return tabs.map((tab) => {
 		if (tab === firstPackage) return { ...tab, props: { ...tab.props, ...packagesGroup } };
+
 		if (tab.$folder?.root !== "version" || !latest.has(tab.url)) return tab;
+
 		return {
 			...tab,
 			title: (

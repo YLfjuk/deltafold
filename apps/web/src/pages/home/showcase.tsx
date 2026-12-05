@@ -12,6 +12,7 @@ export function Showcase(props: Props) {
 	const { examples } = props;
 
 	const [first] = examples;
+
 	if (first === undefined) return null;
 
 	return (

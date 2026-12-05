@@ -8,7 +8,6 @@ type Props = {
 	command: string;
 };
 
-/** A shell command with a button that copies it. */
 export function CopyCommand(props: Props) {
 	const { command } = props;
 

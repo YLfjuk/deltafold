@@ -5,7 +5,6 @@ type Props = {
 	label: string;
 };
 
-/** The Lap hinge mark beside the outlined `deltafold` wordmark. */
 export function Logo(props: Props) {
 	const { label } = props;
 

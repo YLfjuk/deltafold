@@ -14,10 +14,13 @@ export const Route = createFileRoute("/api/search")({
 			GET: async ({ request }) => {
 				const url = new URL(request.url);
 				const supported = new URL(url.pathname, url.origin);
+
 				for (const name of supportedParams) {
 					const value = url.searchParams.get(name);
+
 					if (value !== null) supported.searchParams.set(name, value);
 				}
+
 				return server.GET(new Request(supported, request));
 			},
 		},

@@ -36,7 +36,6 @@ type NewFileRequest = {
 	readonly prefix: string;
 };
 
-/** Lists the workspace files and marks changes. Files can be filtered, created, renamed, deleted, and restored. */
 export function FileExplorer(props: Props) {
 	const { baseline, files, selectedPath, onSelect, onCreate, onRename, onDelete, onRestore } =
 		props;
@@ -73,9 +72,12 @@ export function FileExplorer(props: Props) {
 		},
 		onSelectionChange: (paths) => {
 			const [path] = paths;
+
 			if (path === undefined || isSyncingRef.current) return;
+
 			// Clicking a folder expands or collapses it without replacing the open file.
 			if (!filesRef.current.has(path) && !baseline.has(path)) return;
+
 			onSelect(path);
 		},
 	});
@@ -86,7 +88,9 @@ export function FileExplorer(props: Props) {
 	 */
 	const syncTree = useEffectEvent((focus: boolean) => {
 		const visible = filterPaths(workspaceTreePaths(baseline, files), filterQuery);
+
 		if (visible.length === 0) return;
+
 		const shown = new Set(visible);
 		isSyncingRef.current = true;
 		try {
@@ -94,11 +98,15 @@ export function FileExplorer(props: Props) {
 			model.setGitStatus(
 				workspaceChanges(baseline, files).filter((change) => shown.has(change.path)),
 			);
+
 			if (!shown.has(selectedPath)) return;
+
 			for (const existing of model.getSelectedPaths()) {
 				if (existing !== selectedPath) model.getItem(existing)?.deselect();
 			}
+
 			model.getItem(selectedPath)?.select();
+
 			if (focus) model.focusPath(selectedPath);
 		} finally {
 			isSyncingRef.current = false;
@@ -112,12 +120,14 @@ export function FileExplorer(props: Props) {
 	// Skip the first render, where the tree already shows these files.
 	useEffect(() => {
 		if (syncedQueryRef.current === filterQuery) return;
+
 		syncedQueryRef.current = filterQuery;
 		syncTree(false);
 	}, [filterQuery]);
 
 	useEffect(() => {
 		if (syncedFilesRef.current === files) return;
+
 		syncedFilesRef.current = files;
 		syncTree(true);
 	}, [files]);
@@ -135,6 +145,7 @@ export function FileExplorer(props: Props) {
 		setNewFile(undefined);
 		// Clear an active filter if it would hide the new file.
 		const query = filterQuery.trim().toLowerCase();
+
 		if (query !== "" && !path.toLowerCase().includes(query)) setFilterQuery("");
 	}
 

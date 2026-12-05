@@ -36,9 +36,11 @@ export function collectReleases(
 		for (const release of parseChangelog(markdown)) {
 			const id = `${release.name}@${release.version}`;
 			const date = dates[id];
+
 			if (date === undefined) {
 				throw new Error(`Add a release date for ${id} to releaseDates.`);
 			}
+
 			releases.push({ ...release, id, date });
 		}
 	}

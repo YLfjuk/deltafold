@@ -1,4 +1,3 @@
-/** What the docs offer people and agents. */
 export function InfoCards() {
 	return (
 		<section>

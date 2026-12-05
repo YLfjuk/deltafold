@@ -9,7 +9,6 @@ type Props = {
 	variant: keyof typeof variants;
 };
 
-/** Marks a version in the version picker, such as the newest release. */
 export function VersionBadge(props: Props) {
 	const { variant } = props;
 

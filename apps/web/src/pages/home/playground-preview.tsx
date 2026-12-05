@@ -130,7 +130,10 @@ function StatusLetter(props: StatusLetterProps) {
 	const { status } = props;
 
 	if (status === "added") return <span className={"font-bold text-status-added"}>A</span>;
+
 	if (status === "modified") return <span className={"font-bold text-status-modified"}>M</span>;
+
 	if (status === "deleted") return <span className={"font-bold text-status-deleted"}>D</span>;
+
 	return null;
 }

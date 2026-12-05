@@ -19,6 +19,7 @@
 		"@tanstack/react-start": "1.169.7",
 		"@wterm/dom": "0.6.0",
 		"@wterm/react": "0.6.0",
+		"arkregex": "0.0.18",
 		"class-variance-authority": "0.7.1",
 		"cn": "0.5.2",
 		"deltafold": "workspace:*",

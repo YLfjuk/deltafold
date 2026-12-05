@@ -6,7 +6,9 @@ const sources = import.meta.glob<string>("./__fixtures__/*.ts", {
 
 function snippet(name: string): string {
 	const source = sources[`./__fixtures__/${name}.ts`];
+
 	if (source === undefined) throw new Error(`No snippet "${name}".`);
+
 	return source;
 }
 
@@ -53,7 +55,9 @@ export function region(source: string, name: string): string {
 	const lines = source.replaceAll("\r\n", "\n").split("\n");
 	const start = lines.indexOf(`// #region ${name}`);
 	const end = lines.indexOf(`// #endregion ${name}`);
+
 	if (start === -1 || end <= start) throw new Error(`The snippet has no region "${name}".`);
+
 	return lines
 		.slice(start + 1, end)
 		.map((line) => line.replaceAll("\t", "  "))

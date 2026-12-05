@@ -35,6 +35,8 @@ function unreleasedNotice(url: string): string | undefined {
 		source.getPages().map((page) => page.url),
 		url,
 	);
+
 	if (release === undefined) return undefined;
+
 	return `> These docs describe unreleased changes. Read the ${release.version} docs at /llms.mdx${release.url}.`;
 }

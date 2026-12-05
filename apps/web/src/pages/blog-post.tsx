@@ -16,6 +16,7 @@ export function BlogPost(props: Props) {
 	const { slug } = props;
 
 	const post = blog.getPage([slug]);
+
 	if (!post) throw notFound();
 
 	// The route loader preloads the body, so this does not suspend.

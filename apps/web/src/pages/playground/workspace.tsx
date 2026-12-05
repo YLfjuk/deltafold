@@ -74,10 +74,12 @@ export function Workspace(props: Props) {
 			next.has(active) || starterFiles.has(active)
 				? active
 				: (workspaceTreePaths(starterFiles, next)[0] ?? defaultPath);
+
 		if (resolved !== selectedPathRef.current) {
 			selectedPathRef.current = resolved;
 			setSelectedPath(resolved);
 		}
+
 		if (!next.has(resolved)) setIsEditing(false);
 	}
 
@@ -98,6 +100,7 @@ export function Workspace(props: Props) {
 
 	function handleSelect(path: string) {
 		if (path !== selectedPathRef.current) setIsEditing(false);
+
 		selectedPathRef.current = path;
 		setSelectedPath(path);
 		// On narrow screens, picking a file opens it.
@@ -106,17 +109,23 @@ export function Workspace(props: Props) {
 
 	async function handleCreate(rawPath: string): Promise<CreateResult> {
 		const path = normalizeWorkspacePath(rawPath);
+
 		if (path === undefined) {
 			return { isCreated: false, error: "Enter a relative path like src/app.ts." };
 		}
+
 		if (files.has(path)) {
 			return { isCreated: false, error: "A file with that path already exists." };
 		}
+
 		if ([...files.keys()].some((existing) => existing.startsWith(`${path}/`))) {
 			return { isCreated: false, error: "A folder with that path already exists." };
 		}
+
 		const error = await attempt(writeFile(path, ""), `Could not create ${path}.`);
+
 		if (error !== undefined) return { isCreated: false, error };
+
 		await refreshFiles(path);
 		setIsShowingChanges(false);
 		setIsEditing(true);
@@ -127,11 +136,13 @@ export function Workspace(props: Props) {
 	async function handleRename(sourcePath: string, destinationPath: string, isFolder: boolean) {
 		const current = selectedPathRef.current;
 		let nextSelected = current;
+
 		if (!isFolder && current === sourcePath) {
 			nextSelected = destinationPath;
 		} else if (isFolder && current.startsWith(`${sourcePath}/`)) {
 			nextSelected = `${destinationPath}${current.slice(sourcePath.length)}`;
 		}
+
 		// The editor unmounts once the path changes, so save its unsaved contents first.
 		const draft = draftRef.current;
 		const renamesDraft =
@@ -140,11 +151,14 @@ export function Workspace(props: Props) {
 		const error = await attempt(
 			Effect.gen(function* () {
 				if (renamesDraft) yield* writeFile(draft.path, draft.contents);
+
 				yield* renamePath(sourcePath, destinationPath);
 			}),
 			`Could not rename ${sourcePath}.`,
 		);
+
 		if (error === undefined && renamesDraft) draftRef.current = undefined;
+
 		await refreshFiles(error === undefined ? nextSelected : current);
 		return error;
 	}
@@ -153,13 +167,16 @@ export function Workspace(props: Props) {
 		for (const deleting of deletingPathsRef.current) {
 			if (path === deleting || path.startsWith(`${deleting}/`)) return true;
 		}
+
 		return false;
 	}
 
 	async function handleDelete(path: string) {
 		deletingPathsRef.current.add(path);
 		const active = selectedPathRef.current;
+
 		if (active === path || active.startsWith(`${path}/`)) setIsEditing(false);
+
 		try {
 			const error = await attempt(removePath(path), `Could not delete ${path}.`);
 			await refreshFiles();
@@ -171,7 +188,9 @@ export function Workspace(props: Props) {
 
 	async function handleRestore(path: string) {
 		const original = starterFiles.get(path);
+
 		if (original === undefined) return undefined;
+
 		const error = await attempt(writeFile(path, original), `Could not restore ${path}.`);
 		await refreshFiles(path);
 		return error;
@@ -183,11 +202,15 @@ export function Workspace(props: Props) {
 
 	function handleEditComplete(targetPath: string, contents: string | undefined) {
 		if (draftRef.current?.path === targetPath) draftRef.current = undefined;
+
 		if (contents === undefined) return "reject" as const;
+
 		if (isBeingDeleted(targetPath) || !filesRef.current.has(targetPath)) {
 			return "reject" as const;
 		}
+
 		if (filesRef.current.get(targetPath) === contents) return "accept" as const;
+
 		void runtime.runPromise(writeFile(targetPath, contents)).then(() => refreshFiles());
 		return "accept" as const;
 	}
@@ -197,9 +220,11 @@ export function Workspace(props: Props) {
 		const draft = draftRef.current;
 		const hasDraft = draft !== undefined && filesRef.current.get(draft.path) !== draft.contents;
 		const hasChanges = hasDraft || workspaceChanges(starterFiles, filesRef.current).length > 0;
+
 		if (hasChanges && !window.confirm("Reset the workspace? This discards all your changes.")) {
 			return;
 		}
+
 		onReset(selectedPathRef.current);
 	}
 

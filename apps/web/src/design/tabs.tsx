@@ -6,14 +6,12 @@ import { TabsList as BaseTabsList, TabsTrigger as BaseTabsTrigger } from "@/ui/c
 
 export { Tabs, TabsContent } from "@/ui/components/tabs";
 
-/** A bordered tab list on the card surface. */
 export function TabsList({ className, ...rest }: ComponentProps<typeof BaseTabsList>) {
 	return (
 		<BaseTabsList className={cn("h-auto gap-0.5 border bg-card p-0.75", className)} {...rest} />
 	);
 }
 
-/** A compact trigger whose active tab is outlined on the secondary surface. */
 export function TabsTrigger({ className, ...rest }: ComponentProps<typeof BaseTabsTrigger>) {
 	return (
 		<BaseTabsTrigger

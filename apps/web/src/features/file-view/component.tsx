@@ -30,7 +30,6 @@ type Props = {
 	onEditComplete: (path: string, contents: string | undefined) => "accept" | "reject";
 };
 
-/** Shows a file, or its diff against the original, and edits it in place. */
 export function FileView(props: Props) {
 	const {
 		path,

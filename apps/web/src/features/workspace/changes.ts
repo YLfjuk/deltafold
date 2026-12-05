@@ -8,9 +8,11 @@ export function workspaceChanges(baseline: Files, current: Files): GitStatusEntr
 
 	for (const [path, content] of current) {
 		const original = baseline.get(path);
+
 		if (original === undefined) changes.push({ path, status: "added" });
 		else if (original !== content) changes.push({ path, status: "modified" });
 	}
+
 	for (const path of baseline.keys()) {
 		if (!current.has(path)) changes.push({ path, status: "deleted" });
 	}

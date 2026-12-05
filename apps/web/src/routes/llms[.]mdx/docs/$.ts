@@ -8,6 +8,7 @@ export const Route = createFileRoute("/llms.mdx/docs/$")({
 			GET: async ({ params }) => {
 				const slugs = params._splat?.split("/").filter((slug) => slug.length > 0) ?? [];
 				const page = source.getPage(slugs);
+
 				if (!page) return new Response(undefined, { status: 404 });
 
 				return new Response(await docsLlms.page(page), {

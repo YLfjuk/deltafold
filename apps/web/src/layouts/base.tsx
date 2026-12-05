@@ -4,7 +4,6 @@ import { siteConfig } from "@/configs/site";
 import { Logo } from "@/design/logo";
 import type { RoutePath, SplatRouteBase } from "@/lib/router";
 
-/** Navigation shared by every layout. */
 export function baseOptions(): BaseLayoutProps {
 	return {
 		nav: {

@@ -12,6 +12,7 @@ export const Route = createFileRoute("/og/docs/$")({
 					(segment) => segment.length > 0,
 				);
 				const page = source.getPage(segments.slice(0, -1));
+
 				// Only the canonical image path renders, so other file names cannot add renders.
 				if (!page || getPageImageUrl(page).segments.at(-1) !== segments.at(-1)) {
 					return new Response(undefined, { status: 404 });

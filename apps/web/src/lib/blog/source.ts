@@ -28,7 +28,6 @@ export const blog = loader({
 
 export type BlogPost = ReturnType<typeof blog.getPages>[number];
 
-/** Posts, newest first. */
 export function blogPosts(): BlogPost[] {
 	return blog.getPages().toSorted((a, b) => b.data.date.localeCompare(a.data.date));
 }

@@ -4,10 +4,6 @@ import { useNotebookLayout } from "fumadocs-ui/layouts/notebook";
 import { LinkItem } from "fumadocs-ui/layouts/shared";
 import { PanelLeft } from "lucide-react";
 
-/**
- * Docs top bar matching the rest of the site: global links on the left, search, theme
- * switch, and repository icon on the right.
- */
 export function DocsHeader() {
 	const { slots, navItems, isNavTransparent, props } = useNotebookLayout();
 	const { open: isSidebarOpen, collapsed: isSidebarCollapsed } = useSidebar();

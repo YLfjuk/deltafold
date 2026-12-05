@@ -1,7 +1,6 @@
 import { envConfig } from "@/configs/env";
 import { siteConfig } from "@/configs/site";
 
-/** A schema.org object, rendered as JSON-LD. */
 export type JsonLd = { readonly "@type": string } & Readonly<Record<string, unknown>>;
 
 type Options = {
@@ -79,6 +78,25 @@ export function seo(options: Options) {
 					},
 				]
 			: [],
+	};
+}
+
+/** The document defaults for every page. Pages replace the title and tags. */
+export function rootSeo(stylesheet: string) {
+	const head = seo({ title: siteConfig.name, description: siteConfig.description });
+
+	return {
+		...head,
+		meta: [
+			{ charSet: "utf-8" },
+			{ name: "viewport", content: "width=device-width, initial-scale=1" },
+			...head.meta,
+		],
+		links: [
+			{ rel: "stylesheet", href: stylesheet },
+			{ rel: "icon", type: "image/svg+xml", href: "/icon.svg" },
+			...head.links,
+		],
 	};
 }
 
