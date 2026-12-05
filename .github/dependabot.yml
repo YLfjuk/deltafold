@@ -9,9 +9,11 @@ updates:
           github-actions:
               patterns: ["*"]
 
-    # pnpm workspace; Dependabot uses the npm ecosystem for pnpm.
     - package-ecosystem: npm
       directory: /
+      # The next entry covers this package.
+      exclude-paths:
+          - tools/api-reference/package.json
       schedule:
           interval: weekly
       labels: [dependencies]
@@ -33,3 +35,17 @@ updates:
           routine:
               exclude-patterns: ["effect", "@effect/*"]
               update-types: [minor, patch]
+
+    # @deltafold/api-reference pins TypeScript 6, whose compiler API TypeDoc needs, so
+    # its TypeScript majors are raised by hand.
+    - package-ecosystem: npm
+      directory: /tools/api-reference
+      schedule:
+          interval: weekly
+      labels: [dependencies]
+      versioning-strategy: increase-if-necessary
+      cooldown:
+          default-days: 7
+      ignore:
+          - dependency-name: typescript
+            update-types: ["version-update:semver-major"]
