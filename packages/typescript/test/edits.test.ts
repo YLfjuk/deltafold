@@ -81,6 +81,8 @@ describe("applyEdits", () => {
 			{ pos: 3, end: 2, newText: "" },
 			{ pos: 0, end: 13, newText: "" },
 			{ pos: 0.5, end: 1, newText: "" },
+			{ pos: Number.NaN, end: 1, newText: "" },
+			{ pos: 0, end: Number.POSITIVE_INFINITY, newText: "" },
 		]) {
 			expect(applyEdits("f.ts", text, [edit])).toBeInstanceOf(EditRejected);
 		}

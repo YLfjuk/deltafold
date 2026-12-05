@@ -16,11 +16,11 @@ import {
 	resolve as resolveRoute,
 } from "./resolve.ts";
 import type { Context, Destination, ResolveOptions, RoutePolicy } from "./resolve.ts";
-import { validate as validateDeclarations } from "./validate.ts";
-import type { Issue } from "./validate.ts";
+import { Issue, validate as validateDeclarations } from "./validate.ts";
 
 export * from "./resolve-error.ts";
-export type { Destination, Issue, ResolveOptions, RoutePolicy };
+export type { Destination, ResolveOptions, RoutePolicy };
+export { Issue };
 
 /** @since 0.0.1 */
 export type History<A extends Action.Any = Action.Any, C extends Change.Any = Change.Any> = {

@@ -437,4 +437,4 @@ export const prepare = (
 			reads,
 			globs,
 		} satisfies Prepared;
-	});
+	}).pipe(Effect.withSpan("ReleaseFiles.prepare"));

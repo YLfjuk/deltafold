@@ -7,9 +7,11 @@ import type { Definition } from "../definition.ts";
 import { emitDocument, renderDocument } from "../output/document.ts";
 import { examples, programOf, withOutput } from "../program.ts";
 
+const command = "guide";
+
 export const guide = (definition: Definition) =>
 	Command.make(
-		"guide",
+		command,
 		{
 			from: Flags.from,
 			to: Flags.to,
@@ -20,10 +22,13 @@ export const guide = (definition: Definition) =>
 			output: Flags.output,
 		},
 		(input, commandPath?: ReadonlyArray<string>) =>
-			withOutput(programOf(definition, commandPath))(
+			withOutput(
+				programOf(definition, commandPath),
+				command,
+			)(
 				Effect.gen(function* () {
 					const args = [
-						...selectionArgs("guide", input),
+						...selectionArgs(command, input),
 						...(input.explain ? ["--explain"] : []),
 						...(input.format === "markdown" ? [] : ["--format", input.format]),
 						...(Option.isSome(input.output) ? ["--output", input.output.value] : []),

@@ -9,9 +9,14 @@ import * as Render from "../output/render.ts";
 import { Output, stringify } from "../output/service.ts";
 import { examples, programOf, withOutput } from "../program.ts";
 
+const command = "validate";
+
 export const validate = (definition: Definition) =>
-	Command.make("validate", {}, (_input, commandPath?: ReadonlyArray<string>) =>
-		withOutput(programOf(definition, commandPath))(
+	Command.make(command, {}, (_input, commandPath?: ReadonlyArray<string>) =>
+		withOutput(
+			programOf(definition, commandPath),
+			command,
+		)(
 			Effect.gen(function* () {
 				const output = yield* Output;
 				const { history, name } = definition.package;

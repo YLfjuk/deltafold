@@ -1,5 +1,6 @@
 import { Effect, Logger } from "effect";
 
+import * as PackageConfig from "../../configs/package.ts";
 import type { Definition } from "./definition.ts";
 import { make as makeOutput, Output } from "./output/service.ts";
 
@@ -12,13 +13,15 @@ export const programOf = (definition: Definition, commandPath: ReadonlyArray<str
 		? [definition.name]
 		: commandPath.slice(0, -1);
 
-/** Also keeps Effect logs off stdout. */
 export const withOutput =
-	(program: ReadonlyArray<string>) =>
+	(program: ReadonlyArray<string>, command: string) =>
 	<A, E, R>(effect: Effect.Effect<A, E, R | Output>) =>
 		effect.pipe(
 			Effect.provideServiceEffect(Output, makeOutput(program)),
 			Effect.provideService(Logger.LogToStderr, true),
+			Effect.withSpan(`cli.${command}`, {
+				attributes: { [`${PackageConfig.name}.program`]: program.join(" ") },
+			}),
 		);
 
 export const examples =

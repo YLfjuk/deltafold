@@ -1,4 +1,4 @@
-import { Context, Data, Effect, Layer } from "effect";
+import { Context, Effect, Layer, Schema } from "effect";
 import type {
 	Context as ConverterContext,
 	ContainerReflection,
@@ -40,11 +40,14 @@ export type Conversion = {
 	readonly warnings: ReadonlyArray<string>;
 };
 
-export class ConversionError extends Data.TaggedError(`${PackageConfig.name}/ConversionError`)<{
-	readonly package: string;
-	readonly messages: ReadonlyArray<string>;
-	readonly cause?: unknown;
-}> {}
+export class ConversionError extends Schema.TaggedError<
+	ConversionError,
+	{ readonly brand: unique symbol }
+>()(`${PackageConfig.name}/ConversionError`, {
+	package: Schema.String,
+	messages: Schema.Array(Schema.String),
+	cause: Schema.optionalKey(Schema.Unknown),
+}) {}
 
 export type TypeDoc = {
 	readonly convert: (pkg: Package) => Effect.Effect<Conversion, ConversionError>;
@@ -203,7 +206,7 @@ const declarationIndex = (program: ts.Program, files: ReadonlySet<ts.SourceFile>
 					continue;
 				}
 				let body = bodyOf(statement);
-				// A class that extends a call, such as `Data.TaggedError("…")`, extends a
+				// A class that extends a call, such as `Schema.TaggedError<Self, { readonly brand: unique symbol }>()("…", fields)`, extends a
 				// `<Name>_base` constant that only the declaration file has.
 				const base = ts.isClassDeclaration(statement)
 					? statement.heritageClauses?.[0]?.types[0]?.expression

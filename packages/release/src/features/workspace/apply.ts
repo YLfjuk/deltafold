@@ -129,4 +129,4 @@ export const apply = (
 			written: done.flatMap((edit) => (edit.after !== null ? edit.path : [])),
 			removed: done.flatMap((edit) => (edit.after === null ? edit.path : [])),
 		};
-	});
+	}).pipe(Effect.withSpan("ReleaseFiles.apply"));

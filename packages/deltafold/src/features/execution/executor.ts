@@ -1,7 +1,6 @@
 import {
 	Cause,
 	Context,
-	Data,
 	Deferred,
 	Duration,
 	Effect,
@@ -10,6 +9,9 @@ import {
 	Fiber,
 	Layer,
 	Option,
+	Predicate,
+	References,
+	Schema,
 	Scope,
 } from "effect";
 
@@ -18,6 +20,7 @@ import type * as Action from "../../foundation/action.ts";
 import type * as Plan from "../../foundation/plan.ts";
 import type { Node, Occurrence } from "../../foundation/plan.ts";
 import type * as Handler from "./handler.ts";
+import { Phase } from "./handler.ts";
 import type * as Interaction from "./interaction.ts";
 import { makeEmitter } from "./observation.ts";
 import type { Emitter } from "./observation.ts";
@@ -139,23 +142,63 @@ export type Report<A extends Action.Any = Action.Any, E = unknown> = {
 	readonly observation: ReadonlyArray<Observer.ObservationFailure>;
 };
 
-/** @since 0.0.1 */
-export type CoverageIssue = {
-	readonly _tag: "Missing" | "Duplicate" | "Mismatched";
-	readonly occurrenceId: string;
-	readonly actionId: string;
-	readonly description: string;
-	readonly migrationId: string;
+/** @since @next */
+export const CoverageIssue = Schema.Struct({
+	_tag: Schema.Literals(["Missing", "Duplicate", "Mismatched"]),
+	occurrenceId: Schema.String,
+	actionId: Schema.String,
+	description: Schema.String,
+	migrationId: Schema.String,
 	/** The rule that produced the occurrence, for replacements. */
-	readonly rule: string | undefined;
+	rule: Schema.UndefinedOr(Schema.String),
 	/** The occurrences a replacement stands for, so the missing handler is discoverable. */
-	readonly replaces: ReadonlyArray<{
-		readonly occurrenceId: string;
-		readonly description: string;
-	}>;
+	replaces: Schema.Array(
+		Schema.Struct({ occurrenceId: Schema.String, description: Schema.String }),
+	),
+});
+
+/** @since 0.0.1 */
+export type CoverageIssue = typeof CoverageIssue.Type;
+
+const hasStrings = (value: unknown, keys: ReadonlyArray<string>) =>
+	keys.every((key) => Predicate.hasProperty(value, key) && Predicate.isString(value[key]));
+
+const isOccurrence = (value: unknown): value is Occurrence =>
+	Predicate.isTagged(value, "Occurrence") &&
+	hasStrings(value, ["id"]) &&
+	Predicate.hasProperty(value, "action") &&
+	hasStrings(value.action, ["description"]);
+
+/** Checks the outcome fields that error messages read. */
+const isOutcome = (value: unknown) => {
+	if (!Predicate.hasProperty(value, "_tag") || !Predicate.isString(value._tag)) return false;
+
+	switch (value._tag) {
+		case "Failed":
+			return Predicate.hasProperty(value, "phase") && Schema.is(Phase)(value.phase);
+		case "Interrupted":
+			return (
+				Predicate.hasProperty(value, "phase") &&
+				Schema.is(Phase)(value.phase) &&
+				Predicate.hasProperty(value, "settled") &&
+				Predicate.isBoolean(value.settled)
+			);
+		default:
+			return true;
+	}
 };
 
-const HandlerCoverageBase = Data.TaggedError(`${PackageConfig.name}/HandlerCoverageError`);
+const isOccurrenceReport = (value: unknown): value is OccurrenceReport =>
+	Predicate.hasProperty(value, "occurrence") &&
+	isOccurrence(value.occurrence) &&
+	Predicate.hasProperty(value, "outcome") &&
+	isOutcome(value.outcome);
+
+const isReport = (value: unknown): value is Report =>
+	Predicate.isTagged(value, "Report") &&
+	Predicate.hasProperty(value, "occurrences") &&
+	Array.isArray(value.occurrences) &&
+	value.occurrences.every(isOccurrenceReport);
 
 /**
  * Handler coverage failed before any handler phase ran. Every occurrence needs exactly
@@ -165,10 +208,23 @@ const HandlerCoverageBase = Data.TaggedError(`${PackageConfig.name}/HandlerCover
  *
  * @since 0.0.1
  */
-export class HandlerCoverageError<A extends Action.Any = Action.Any> extends HandlerCoverageBase<{
-	readonly issues: ReadonlyArray<CoverageIssue>;
-	readonly report: Report<A, never>;
-}> {
+export class HandlerCoverageError<A extends Action.Any = Action.Any> extends Schema.TaggedError<
+	HandlerCoverageError,
+	{ readonly brand: unique symbol }
+>()(`${PackageConfig.name}/HandlerCoverageError`, {
+	issues: Schema.Array(CoverageIssue),
+	report: Schema.declare(isReport),
+}) {
+	declare readonly report: Report<A, never>;
+
+	// oxlint-disable-next-line eslint/no-useless-constructor -- binds the input to the type parameters
+	constructor(
+		props: { readonly issues: ReadonlyArray<CoverageIssue>; readonly report: Report<A, never> },
+		options?: Schema.MakeOptions,
+	) {
+		super(props, options);
+	}
+
 	override get message() {
 		return `Handler coverage failed for ${this.issues.length} occurrence(s): ${this.issues
 			.map(
@@ -179,21 +235,34 @@ export class HandlerCoverageError<A extends Action.Any = Action.Any> extends Han
 	}
 }
 
-const InteractionUnavailableBase = Data.TaggedError(`${PackageConfig.name}/InteractionUnavailable`);
-
 /**
  * The plan has manual handlers, and the run has no `interaction` to ask a person. The
  * run fails before any handler phase or prompt.
  *
  * @since 0.2.0
  */
-export class InteractionUnavailable<
-	A extends Action.Any = Action.Any,
-> extends InteractionUnavailableBase<{
+export class InteractionUnavailable<A extends Action.Any = Action.Any> extends Schema.TaggedError<
+	InteractionUnavailable,
+	{ readonly brand: unique symbol }
+>()(`${PackageConfig.name}/InteractionUnavailable`, {
+	occurrences: Schema.Array(Schema.declare(isOccurrence)),
+	report: Schema.declare(isReport),
+}) {
 	/** The occurrences that a manual handler covers, in plan order. */
-	readonly occurrences: ReadonlyArray<Occurrence<A>>;
-	readonly report: Report<A, never>;
-}> {
+	declare readonly occurrences: ReadonlyArray<Occurrence<A>>;
+	declare readonly report: Report<A, never>;
+
+	// oxlint-disable-next-line eslint/no-useless-constructor -- binds the input to the type parameters
+	constructor(
+		props: {
+			readonly occurrences: ReadonlyArray<Occurrence<A>>;
+			readonly report: Report<A, never>;
+		},
+		options?: Schema.MakeOptions,
+	) {
+		super(props, options);
+	}
+
 	override get message() {
 		return `No interaction is available to confirm manual work for ${this.occurrences
 			.map((occurrence) => `"${occurrence.id}" (${occurrence.action.description})`)
@@ -212,8 +281,6 @@ const listIds = (entries: ReadonlyArray<OccurrenceReport>) =>
 		)
 		.join(", ");
 
-const ExecutionFailedBase = Data.TaggedError(`${PackageConfig.name}/ExecutionFailed`);
-
 /**
  * An occurrence failed, or a person declined manual work. Execution stopped admitting
  * new actions; started ones settled.
@@ -223,12 +290,31 @@ const ExecutionFailedBase = Data.TaggedError(`${PackageConfig.name}/ExecutionFai
 export class ExecutionFailed<
 	A extends Action.Any = Action.Any,
 	E = unknown,
-> extends ExecutionFailedBase<{
-	readonly failures: ReadonlyArray<OccurrenceReport<A, E>>;
+> extends Schema.TaggedError<ExecutionFailed, { readonly brand: unique symbol }>()(
+	`${PackageConfig.name}/ExecutionFailed`,
+	{
+		failures: Schema.Array(Schema.declare(isOccurrenceReport)),
+		declined: Schema.Array(Schema.declare(isOccurrenceReport)),
+		report: Schema.declare(isReport),
+	},
+) {
+	declare readonly failures: ReadonlyArray<OccurrenceReport<A, E>>;
 	/** @since 0.2.0 */
-	readonly declined: ReadonlyArray<OccurrenceReport<A, E>>;
-	readonly report: Report<A, E>;
-}> {
+	declare readonly declined: ReadonlyArray<OccurrenceReport<A, E>>;
+	declare readonly report: Report<A, E>;
+
+	// oxlint-disable-next-line eslint/no-useless-constructor -- binds the input to the type parameters
+	constructor(
+		props: {
+			readonly failures: ReadonlyArray<OccurrenceReport<A, E>>;
+			readonly declined: ReadonlyArray<OccurrenceReport<A, E>>;
+			readonly report: Report<A, E>;
+		},
+		options?: Schema.MakeOptions,
+	) {
+		super(props, options);
+	}
+
 	override get message() {
 		const parts = [
 			...(this.failures.length === 0
@@ -245,14 +331,15 @@ export class ExecutionFailed<
 	}
 }
 
-const ExecutionInterruptedBase = Data.TaggedError(`${PackageConfig.name}/ExecutionInterrupted`);
+/** @since @next */
+export const InterruptReason = Schema.Literals(["cancelled", "timeout", "handler"]);
 
 /**
  * `"handler"` means an Effect handler interrupted itself.
  *
  * @since 0.0.1
  */
-export type InterruptReason = "cancelled" | "timeout" | "handler";
+export type InterruptReason = typeof InterruptReason.Type;
 
 const interruptedBy: Record<InterruptReason, string> = {
 	cancelled: "cancelled",
@@ -264,10 +351,20 @@ const interruptedBy: Record<InterruptReason, string> = {
 export class ExecutionInterrupted<
 	A extends Action.Any = Action.Any,
 	E = unknown,
-> extends ExecutionInterruptedBase<{
-	readonly reason: InterruptReason;
-	readonly report: Report<A, E>;
-}> {
+> extends Schema.TaggedError<ExecutionInterrupted, { readonly brand: unique symbol }>()(
+	`${PackageConfig.name}/ExecutionInterrupted`,
+	{ reason: InterruptReason, report: Schema.declare(isReport) },
+) {
+	declare readonly report: Report<A, E>;
+
+	// oxlint-disable-next-line eslint/no-useless-constructor -- binds the input to the type parameters
+	constructor(
+		props: { readonly reason: InterruptReason; readonly report: Report<A, E> },
+		options?: Schema.MakeOptions,
+	) {
+		super(props, options);
+	}
+
 	override get message() {
 		const pending = this.report.occurrences.filter(
 			(entry) => entry.outcome._tag === "Interrupted" && !entry.outcome.settled,
@@ -677,6 +774,33 @@ const observed = <A extends Action.Any, T, E, R>(
 		return yield* Effect.onInterrupt(body(emitter), () => emitter.interrupted);
 	});
 
+/** An occurrence records its outcome instead of failing, so its span ends with that outcome. */
+const withOccurrenceSpan =
+	(occurrence: Occurrence, outcomes: ReadonlyMap<string, Outcome>) =>
+	<R>(self: Effect.Effect<void, never, R>) =>
+		Effect.useSpan(
+			"Executor.occurrence",
+			{
+				attributes: {
+					[`${PackageConfig.name}.occurrence`]: occurrence.id,
+					[`${PackageConfig.name}.action`]: occurrence.action.id,
+				},
+			},
+			(span) =>
+				Effect.withParentSpan(self, span).pipe(
+					Effect.andThen(
+						Effect.clockWith((clock) =>
+							Effect.map(References.TracerTimingEnabled, (timing) =>
+								span.end(
+									timing ? clock.currentTimeNanosUnsafe() : 0n,
+									exitOf(outcomes.get(occurrence.id)),
+								),
+							),
+						),
+					),
+				),
+		);
+
 const execute = <A extends Action.Any, E, R>(
 	plan: Plan.Plan<A, Plan.Coverage>,
 	resolved: Resolved<E, R>,
@@ -845,7 +969,9 @@ const execute = <A extends Action.Any, E, R>(
 					// Observers hear the outcome once the scope has closed, when a cleanup failure
 					// can no longer change it.
 					return Effect.andThen(
-						inScope(retain, occurrence.id, use, onCleanupFailure),
+						inScope(retain, occurrence.id, use, onCleanupFailure).pipe(
+							withOccurrenceSpan(occurrence, outcomes),
+						),
 						emitter.settled(occurrence),
 					);
 				};
@@ -891,7 +1017,7 @@ const execute = <A extends Action.Any, E, R>(
 				);
 				if (reason === undefined) return result;
 				if (reason === "failure") {
-					return yield* new ExecutionFailed({
+					return yield* new ExecutionFailed<A, E>({
 						failures: result.occurrences.filter(
 							(entry) => entry.outcome._tag === "Failed",
 						),
@@ -902,7 +1028,7 @@ const execute = <A extends Action.Any, E, R>(
 					});
 				}
 
-				return yield* new ExecutionInterrupted({ reason, report: result });
+				return yield* new ExecutionInterrupted<A, E>({ reason, report: result });
 			}),
 		);
 	});
@@ -986,7 +1112,9 @@ const dryRun = <A extends Action.Any, E, R>(
 						});
 
 					return Effect.andThen(
-						inScope(retain, id, use, onCleanupFailure),
+						inScope(retain, id, use, onCleanupFailure).pipe(
+							withOccurrenceSpan(occurrence, outcomes),
+						),
 						emitter.settled(occurrence),
 					);
 				};
@@ -1061,7 +1189,7 @@ const dryRun = <A extends Action.Any, E, R>(
 				if (reason !== undefined && reason !== "failure") {
 					yield* emitter.runFinished("interrupted");
 
-					return yield* new ExecutionInterrupted({
+					return yield* new ExecutionInterrupted<A, E>({
 						reason,
 						report: report(
 							plan,
@@ -1110,7 +1238,7 @@ const run = <
 	return Effect.gen(function* () {
 		const checked = coverage(plan, handlers);
 		if (checked.issues.length > 0) {
-			return yield* new HandlerCoverageError({
+			return yield* new HandlerCoverageError<A>({
 				issues: checked.issues,
 				report: report(
 					plan,
@@ -1131,7 +1259,7 @@ const run = <
 			(occurrence) => checked.resolved.get(occurrence.id)?.performer === "manual",
 		);
 		if (manual.length > 0 && interaction === undefined) {
-			return yield* new InteractionUnavailable({
+			return yield* new InteractionUnavailable<A>({
 				occurrences: manual,
 				report: report(
 					plan,
@@ -1152,7 +1280,14 @@ const run = <
 			subscribe,
 			retain,
 		);
-	});
+	}).pipe(
+		Effect.withSpan("Executor.run", {
+			attributes: {
+				[`${PackageConfig.name}.mode`]: options.dryRun === true ? "dry-run" : "execute",
+				[`${PackageConfig.name}.occurrences`]: plan.occurrences.length,
+			},
+		}),
+	);
 };
 
 /**
@@ -1238,7 +1373,7 @@ export const runPromise = <
 ): Promise<Report<A, Errors<H, I>>> => {
 	const { signal } = options;
 	const notStarted = () =>
-		new ExecutionInterrupted({
+		new ExecutionInterrupted<A, Errors<H, I>>({
 			reason: "cancelled",
 			report: report(
 				plan,

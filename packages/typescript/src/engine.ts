@@ -291,16 +291,15 @@ export const prepare = <C, R>(
 		if (writes.length === 0) return Handler.skip("No matched file would change");
 
 		return Handler.prepared<Pending>({ writes });
-	});
+	}).pipe(Effect.withSpan("TypeScript.prepare"));
 
-export const apply = (
+export const apply = Effect.fn("TypeScript.apply")(function* (
 	actionId: string,
 	pending: Pending,
-): Effect.Effect<void, WriteFailed, Workspace> =>
-	Effect.gen(function* () {
-		const service = yield* Workspace;
-		yield* internals(service).write(actionId, pending.writes);
-	});
+): Effect.fn.Return<void, WriteFailed, Workspace> {
+	const service = yield* Workspace;
+	yield* internals(service).write(actionId, pending.writes);
+});
 
 /** Wraps a cause that no guard recognized, as `Handler.promise` does. */
 export const unexpected = (action: Action.Any, cause: unknown) =>

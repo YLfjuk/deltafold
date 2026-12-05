@@ -51,12 +51,14 @@ const coverageLines = (error: HandlerCoverageError) =>
 		return `${issue._tag} handler for ${issue.actionId} (${issue.description}) at ${issue.occurrenceId}${origin}`;
 	});
 
+const command = "migrate";
+
 export const migrate = (
 	definition: Definition,
 	loadHandlers: () => Promise<ReadonlyArray<Handler.Any>>,
 ) =>
 	Command.make(
-		"migrate",
+		command,
 		{
 			from: Flags.from,
 			to: Flags.to,
@@ -76,11 +78,14 @@ export const migrate = (
 			),
 		},
 		(input, commandPath?: ReadonlyArray<string>) =>
-			withOutput(programOf(definition, commandPath))(
+			withOutput(
+				programOf(definition, commandPath),
+				command,
+			)(
 				Effect.gen(function* () {
 					const output = yield* Output;
 					const args = [
-						...selectionArgs("migrate", input),
+						...selectionArgs(command, input),
 						...(input.dryRun ? ["--dry-run"] : []),
 						...limitArgs(input),
 					];
@@ -257,7 +262,7 @@ export const migrate = (
 									purpose: "dry-run",
 									label: "Preview without applying actions",
 									args: [
-										...selectionArgs("migrate", input),
+										...selectionArgs(command, input),
 										"--route",
 										plan.route.id,
 										"--dry-run",

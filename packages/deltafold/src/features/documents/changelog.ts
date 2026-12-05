@@ -1,4 +1,4 @@
-import { Array as Arr, Data, Order, Result, SemVer } from "effect";
+import { Array as Arr, Order, Result, Schema, SemVer } from "effect";
 
 import * as PackageConfig from "../../configs/package.ts";
 import type * as Action from "../../foundation/action.ts";
@@ -29,13 +29,14 @@ export const section = (
 ): SectionDefinition => ({ _tag: "ChangelogSection", id, ...options });
 
 /** @since 0.0.1 */
-export class ReleaseMetadataError extends Data.TaggedError(
-	`${PackageConfig.name}/ReleaseMetadataError`,
-)<{
-	readonly reason: "duplicate" | "unrelated" | "missing";
-	readonly versions: ReadonlyArray<string>;
-	readonly message: string;
-}> {}
+export class ReleaseMetadataError extends Schema.TaggedError<
+	ReleaseMetadataError,
+	{ readonly brand: unique symbol }
+>()(`${PackageConfig.name}/ReleaseMetadataError`, {
+	reason: Schema.Literals(["duplicate", "unrelated", "missing"]),
+	versions: Schema.Array(Schema.String),
+	message: Schema.String,
+}) {}
 
 /** @since 0.0.1 */
 export type HistoryOptions<M> = {

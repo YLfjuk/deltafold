@@ -1,3 +1,5 @@
+import { Schema } from "effect";
+
 import type * as Action from "./action.ts";
 import type * as Change from "./change.ts";
 import type { Instruction, Text } from "./instruction.ts";
@@ -144,12 +146,15 @@ export type Route = {
 	readonly hops: ReadonlyArray<Hop>;
 };
 
+/** @since @next */
+export const RequestDirection = Schema.Literals(["none", "upgrade", "downgrade", "cross-branch"]);
+
 /**
  * How the requested target relates to the source in release ancestry.
  *
  * @since 0.0.1
  */
-export type RequestDirection = "none" | "upgrade" | "downgrade" | "cross-branch";
+export type RequestDirection = typeof RequestDirection.Type;
 
 /**
  * `"static"` also exposes uncovered actions in the execution's type.

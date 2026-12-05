@@ -1,59 +1,66 @@
-import { Data } from "effect";
+import { Schema } from "effect";
 
 import * as PackageConfig from "../configs/package.ts";
+
+/** @since @next */
+export const Reason = Schema.Literals([
+	"GroupId",
+	"DuplicatePackage",
+	"OutsideGroup",
+	"MissingMember",
+	"UnknownPrevious",
+	"PreviousRequired",
+	"NoPrevious",
+	"InvalidVersion",
+	"InvalidBump",
+	"InvalidPre",
+	"InvalidInput",
+	"InvalidStrategyResult",
+	"StrategyRefused",
+	"NotAStrategy",
+	"InvalidPolicyResult",
+	"UnsupportedRange",
+	"StaleRequirement",
+	"StaleSource",
+	"MissingSelection",
+	"BaselineMismatch",
+	"Downgrade",
+	"ExistingVersion",
+	"PrereleaseTarget",
+	"NoIntent",
+	"PrereleaseContext",
+	"NotPrerelease",
+	"MissingSource",
+	"UnplannedPending",
+	"UnsupportedRelocation",
+	"NameCollision",
+	"MissingPreviousSource",
+	"VersionFileExists",
+	"VersionFileName",
+	"InvalidVersionIndex",
+	"SharedVersionsDirectory",
+	"ManifestMismatch",
+	"OutsideWorkspace",
+	"ReplacementConflict",
+]);
 
 /**
  * Why planning or preparation refused a release.
  *
  * @since 0.0.1
  */
-export type Reason =
-	| "GroupId"
-	| "DuplicatePackage"
-	| "OutsideGroup"
-	| "MissingMember"
-	| "UnknownPrevious"
-	| "PreviousRequired"
-	| "NoPrevious"
-	| "InvalidVersion"
-	| "InvalidBump"
-	| "InvalidPre"
-	| "InvalidInput"
-	| "InvalidStrategyResult"
-	| "StrategyRefused"
-	| "NotAStrategy"
-	| "InvalidPolicyResult"
-	| "UnsupportedRange"
-	| "StaleRequirement"
-	| "StaleSource"
-	| "MissingSelection"
-	| "BaselineMismatch"
-	| "Downgrade"
-	| "ExistingVersion"
-	| "PrereleaseTarget"
-	| "NoIntent"
-	| "PrereleaseContext"
-	| "NotPrerelease"
-	| "MissingSource"
-	| "UnplannedPending"
-	| "UnsupportedRelocation"
-	| "NameCollision"
-	| "MissingPreviousSource"
-	| "VersionFileExists"
-	| "VersionFileName"
-	| "InvalidVersionIndex"
-	| "SharedVersionsDirectory"
-	| "ManifestMismatch"
-	| "OutsideWorkspace"
-	| "ReplacementConflict";
+export type Reason = typeof Reason.Type;
+
+/** @since @next */
+export const Issue = Schema.Struct({
+	reason: Reason,
+	message: Schema.String,
+	/** Package names, version ids, change ids, or paths the issue is about. */
+	subjects: Schema.Array(Schema.String),
+});
 
 /** @since 0.0.1 */
-export type Issue = {
-	readonly reason: Reason;
-	readonly message: string;
-	/** Package names, version ids, change ids, or paths the issue is about. */
-	readonly subjects: ReadonlyArray<string>;
-};
+export type Issue = typeof Issue.Type;
 
 /** @since 0.0.1 */
 export const issue = (reason: Reason, message: string, subjects: ReadonlyArray<string> = []) => ({
@@ -67,7 +74,10 @@ export const issue = (reason: Reason, message: string, subjects: ReadonlyArray<s
  *
  * @since 0.0.1
  */
-export class PlanError extends Data.TaggedError(`${PackageConfig.name}/PlanError`)<Issue> {}
+export class PlanError extends Schema.TaggedError<PlanError, { readonly brand: unique symbol }>()(
+	`${PackageConfig.name}/PlanError`,
+	Issue.fields,
+) {}
 
 /**
  * Lists every independent problem found during resolution or preparation. Nothing was
@@ -75,9 +85,12 @@ export class PlanError extends Data.TaggedError(`${PackageConfig.name}/PlanError
  *
  * @since 0.0.1
  */
-export class PrepareError extends Data.TaggedError(`${PackageConfig.name}/PrepareError`)<{
-	readonly issues: ReadonlyArray<Issue>;
-}> {}
+export class PrepareError extends Schema.TaggedError<
+	PrepareError,
+	{ readonly brand: unique symbol }
+>()(`${PackageConfig.name}/PrepareError`, {
+	issues: Schema.Array(Issue),
+}) {}
 
 /**
  * Files that the prepared release read have changed since preparation. Nothing was
@@ -85,9 +98,10 @@ export class PrepareError extends Data.TaggedError(`${PackageConfig.name}/Prepar
  *
  * @since 0.0.1
  */
-export class StalePlan extends Data.TaggedError(`${PackageConfig.name}/StalePlan`)<{
-	readonly paths: ReadonlyArray<string>;
-}> {}
+export class StalePlan extends Schema.TaggedError<StalePlan, { readonly brand: unique symbol }>()(
+	`${PackageConfig.name}/StalePlan`,
+	{ paths: Schema.Array(Schema.String) },
+) {}
 
 /**
  * Applying failed part way. The files this operation changed were restored where they
@@ -99,20 +113,22 @@ export class StalePlan extends Data.TaggedError(`${PackageConfig.name}/StalePlan
  *
  * @since 0.0.1
  */
-export class ApplyFailed extends Data.TaggedError(`${PackageConfig.name}/ApplyFailed`)<{
-	readonly path: string;
-	readonly cause: unknown;
-	readonly restored: ReadonlyArray<string>;
-	readonly unrestored: ReadonlyArray<{ readonly path: string; readonly cause: unknown }>;
-}> {}
+export class ApplyFailed extends Schema.TaggedError<
+	ApplyFailed,
+	{ readonly brand: unique symbol }
+>()(`${PackageConfig.name}/ApplyFailed`, {
+	path: Schema.String,
+	cause: Schema.Unknown,
+	restored: Schema.Array(Schema.String),
+	unrestored: Schema.Array(Schema.Struct({ path: Schema.String, cause: Schema.Unknown })),
+}) {}
 
 /**
  * A file changed while apply was running, so apply left it as it was.
  *
  * @since 0.0.1
  */
-export class ChangedDuringApply extends Data.TaggedError(
-	`${PackageConfig.name}/ChangedDuringApply`,
-)<{
-	readonly path: string;
-}> {}
+export class ChangedDuringApply extends Schema.TaggedError<
+	ChangedDuringApply,
+	{ readonly brand: unique symbol }
+>()(`${PackageConfig.name}/ChangedDuringApply`, { path: Schema.String }) {}
