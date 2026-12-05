@@ -2,6 +2,7 @@ import { describe, expect, expectTypeOf, it } from "@effect/vitest";
 import { Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 
+import type { Action, Executor } from "deltafold";
 import { Handler } from "deltafold";
 import * as deltafold from "deltafold";
 import manifest from "../package.json" with { type: "json" };
@@ -21,6 +22,13 @@ describe("deltafold package", () => {
 			new Handler.VerificationFailed({ actionId: "a", kind: "k" }),
 		).pipe(Effect.catchTag("deltafold/VerificationFailed", () => Effect.void));
 		expectTypeOf(handled).toEqualTypeOf<Effect.Effect<void>>();
+	});
+
+	it("types generic error payloads by their type arguments", () => {
+		type Failed = Executor.ExecutionFailed<Action.Any, "custom">;
+
+		expectTypeOf<Failed["_tag"]>().toEqualTypeOf<"deltafold/ExecutionFailed">();
+		expectTypeOf<Failed["report"]>().toEqualTypeOf<Executor.Report<Action.Any, "custom">>();
 	});
 
 	it.effect("runs Effect tests under the test clock", () =>

@@ -2,7 +2,6 @@ import type { Scope } from "effect";
 import {
 	Array as Arr,
 	Context,
-	Data,
 	Effect,
 	FileSystem,
 	Layer,
@@ -10,6 +9,7 @@ import {
 	Path,
 	PathFilter,
 	RcMap,
+	Schema,
 	Semaphore,
 } from "effect";
 import type { Snapshot } from "typescript-7.1/async";
@@ -35,11 +35,10 @@ export type Compiler = {
 	) => Effect.Effect<Opened, CompilerUnavailable, Scope.Scope>;
 };
 
-export class CompilerUnavailable extends Data.TaggedError(
-	`${PackageConfig.name}/CompilerUnavailable`,
-)<{
-	readonly cause: unknown;
-}> {}
+export class CompilerUnavailable extends Schema.TaggedError<
+	CompilerUnavailable,
+	{ readonly brand: unique symbol }
+>()(`${PackageConfig.name}/CompilerUnavailable`, { cause: Schema.Unknown }) {}
 
 /** `expected` is the content the file must still have. */
 export type Write = {

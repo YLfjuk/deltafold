@@ -1,7 +1,6 @@
 import {
 	Cause,
 	Context,
-	Data,
 	Deferred,
 	Duration,
 	Effect,
@@ -10,6 +9,7 @@ import {
 	Fiber,
 	Layer,
 	Option,
+	Schema,
 	Scope,
 } from "effect";
 
@@ -155,8 +155,6 @@ export type CoverageIssue = {
 	}>;
 };
 
-const HandlerCoverageBase = Data.TaggedError(`${PackageConfig.name}/HandlerCoverageError`);
-
 /**
  * Handler coverage failed before any handler phase ran. Every occurrence needs exactly
  * one handler, for the same action definition: the same identifier, kind, and payload.
@@ -165,10 +163,16 @@ const HandlerCoverageBase = Data.TaggedError(`${PackageConfig.name}/HandlerCover
  *
  * @since 0.0.1
  */
-export class HandlerCoverageError<A extends Action.Any = Action.Any> extends HandlerCoverageBase<{
-	readonly issues: ReadonlyArray<CoverageIssue>;
-	readonly report: Report<A, never>;
-}> {
+export class HandlerCoverageError<A extends Action.Any = Action.Any> extends Schema.TaggedError<
+	HandlerCoverageError,
+	{ readonly brand: unique symbol }
+>()(`${PackageConfig.name}/HandlerCoverageError`, {
+	issues: Schema.Array(Schema.Unknown),
+	report: Schema.Unknown,
+}) {
+	declare readonly issues: ReadonlyArray<CoverageIssue>;
+	declare readonly report: Report<A, never>;
+
 	override get message() {
 		return `Handler coverage failed for ${this.issues.length} occurrence(s): ${this.issues
 			.map(
@@ -179,21 +183,23 @@ export class HandlerCoverageError<A extends Action.Any = Action.Any> extends Han
 	}
 }
 
-const InteractionUnavailableBase = Data.TaggedError(`${PackageConfig.name}/InteractionUnavailable`);
-
 /**
  * The plan has manual handlers, and the run has no `interaction` to ask a person. The
  * run fails before any handler phase or prompt.
  *
  * @since 0.2.0
  */
-export class InteractionUnavailable<
-	A extends Action.Any = Action.Any,
-> extends InteractionUnavailableBase<{
+export class InteractionUnavailable<A extends Action.Any = Action.Any> extends Schema.TaggedError<
+	InteractionUnavailable,
+	{ readonly brand: unique symbol }
+>()(`${PackageConfig.name}/InteractionUnavailable`, {
+	occurrences: Schema.Array(Schema.Unknown),
+	report: Schema.Unknown,
+}) {
 	/** The occurrences that a manual handler covers, in plan order. */
-	readonly occurrences: ReadonlyArray<Occurrence<A>>;
-	readonly report: Report<A, never>;
-}> {
+	declare readonly occurrences: ReadonlyArray<Occurrence<A>>;
+	declare readonly report: Report<A, never>;
+
 	override get message() {
 		return `No interaction is available to confirm manual work for ${this.occurrences
 			.map((occurrence) => `"${occurrence.id}" (${occurrence.action.description})`)
@@ -212,8 +218,6 @@ const listIds = (entries: ReadonlyArray<OccurrenceReport>) =>
 		)
 		.join(", ");
 
-const ExecutionFailedBase = Data.TaggedError(`${PackageConfig.name}/ExecutionFailed`);
-
 /**
  * An occurrence failed, or a person declined manual work. Execution stopped admitting
  * new actions; started ones settled.
@@ -223,12 +227,19 @@ const ExecutionFailedBase = Data.TaggedError(`${PackageConfig.name}/ExecutionFai
 export class ExecutionFailed<
 	A extends Action.Any = Action.Any,
 	E = unknown,
-> extends ExecutionFailedBase<{
-	readonly failures: ReadonlyArray<OccurrenceReport<A, E>>;
+> extends Schema.TaggedError<ExecutionFailed, { readonly brand: unique symbol }>()(
+	`${PackageConfig.name}/ExecutionFailed`,
+	{
+		failures: Schema.Array(Schema.Unknown),
+		declined: Schema.Array(Schema.Unknown),
+		report: Schema.Unknown,
+	},
+) {
+	declare readonly failures: ReadonlyArray<OccurrenceReport<A, E>>;
 	/** @since 0.2.0 */
-	readonly declined: ReadonlyArray<OccurrenceReport<A, E>>;
-	readonly report: Report<A, E>;
-}> {
+	declare readonly declined: ReadonlyArray<OccurrenceReport<A, E>>;
+	declare readonly report: Report<A, E>;
+
 	override get message() {
 		const parts = [
 			...(this.failures.length === 0
@@ -245,14 +256,15 @@ export class ExecutionFailed<
 	}
 }
 
-const ExecutionInterruptedBase = Data.TaggedError(`${PackageConfig.name}/ExecutionInterrupted`);
+/** @since @next */
+export const InterruptReason = Schema.Literals(["cancelled", "timeout", "handler"]);
 
 /**
  * `"handler"` means an Effect handler interrupted itself.
  *
  * @since 0.0.1
  */
-export type InterruptReason = "cancelled" | "timeout" | "handler";
+export type InterruptReason = typeof InterruptReason.Type;
 
 const interruptedBy: Record<InterruptReason, string> = {
 	cancelled: "cancelled",
@@ -264,10 +276,12 @@ const interruptedBy: Record<InterruptReason, string> = {
 export class ExecutionInterrupted<
 	A extends Action.Any = Action.Any,
 	E = unknown,
-> extends ExecutionInterruptedBase<{
-	readonly reason: InterruptReason;
-	readonly report: Report<A, E>;
-}> {
+> extends Schema.TaggedError<ExecutionInterrupted, { readonly brand: unique symbol }>()(
+	`${PackageConfig.name}/ExecutionInterrupted`,
+	{ reason: InterruptReason, report: Schema.Unknown },
+) {
+	declare readonly report: Report<A, E>;
+
 	override get message() {
 		const pending = this.report.occurrences.filter(
 			(entry) => entry.outcome._tag === "Interrupted" && !entry.outcome.settled,
@@ -677,6 +691,14 @@ const observed = <A extends Action.Any, T, E, R>(
 		return yield* Effect.onInterrupt(body(emitter), () => emitter.interrupted);
 	});
 
+const withOccurrenceSpan = (occurrence: Occurrence) =>
+	Effect.withSpan("Executor.occurrence", {
+		attributes: {
+			[`${PackageConfig.name}.occurrence`]: occurrence.id,
+			[`${PackageConfig.name}.action`]: occurrence.action.id,
+		},
+	});
+
 const execute = <A extends Action.Any, E, R>(
 	plan: Plan.Plan<A, Plan.Coverage>,
 	resolved: Resolved<E, R>,
@@ -845,7 +867,9 @@ const execute = <A extends Action.Any, E, R>(
 					// Observers hear the outcome once the scope has closed, when a cleanup failure
 					// can no longer change it.
 					return Effect.andThen(
-						inScope(retain, occurrence.id, use, onCleanupFailure),
+						inScope(retain, occurrence.id, use, onCleanupFailure).pipe(
+							withOccurrenceSpan(occurrence),
+						),
 						emitter.settled(occurrence),
 					);
 				};
@@ -891,7 +915,7 @@ const execute = <A extends Action.Any, E, R>(
 				);
 				if (reason === undefined) return result;
 				if (reason === "failure") {
-					return yield* new ExecutionFailed({
+					return yield* new ExecutionFailed<A, E>({
 						failures: result.occurrences.filter(
 							(entry) => entry.outcome._tag === "Failed",
 						),
@@ -902,7 +926,7 @@ const execute = <A extends Action.Any, E, R>(
 					});
 				}
 
-				return yield* new ExecutionInterrupted({ reason, report: result });
+				return yield* new ExecutionInterrupted<A, E>({ reason, report: result });
 			}),
 		);
 	});
@@ -986,7 +1010,9 @@ const dryRun = <A extends Action.Any, E, R>(
 						});
 
 					return Effect.andThen(
-						inScope(retain, id, use, onCleanupFailure),
+						inScope(retain, id, use, onCleanupFailure).pipe(
+							withOccurrenceSpan(occurrence),
+						),
 						emitter.settled(occurrence),
 					);
 				};
@@ -1061,7 +1087,7 @@ const dryRun = <A extends Action.Any, E, R>(
 				if (reason !== undefined && reason !== "failure") {
 					yield* emitter.runFinished("interrupted");
 
-					return yield* new ExecutionInterrupted({
+					return yield* new ExecutionInterrupted<A, E>({
 						reason,
 						report: report(
 							plan,
@@ -1110,7 +1136,7 @@ const run = <
 	return Effect.gen(function* () {
 		const checked = coverage(plan, handlers);
 		if (checked.issues.length > 0) {
-			return yield* new HandlerCoverageError({
+			return yield* new HandlerCoverageError<A>({
 				issues: checked.issues,
 				report: report(
 					plan,
@@ -1131,7 +1157,7 @@ const run = <
 			(occurrence) => checked.resolved.get(occurrence.id)?.performer === "manual",
 		);
 		if (manual.length > 0 && interaction === undefined) {
-			return yield* new InteractionUnavailable({
+			return yield* new InteractionUnavailable<A>({
 				occurrences: manual,
 				report: report(
 					plan,
@@ -1152,7 +1178,14 @@ const run = <
 			subscribe,
 			retain,
 		);
-	});
+	}).pipe(
+		Effect.withSpan("Executor.run", {
+			attributes: {
+				[`${PackageConfig.name}.mode`]: options.dryRun === true ? "dry-run" : "execute",
+				[`${PackageConfig.name}.occurrences`]: plan.occurrences.length,
+			},
+		}),
+	);
 };
 
 /**
@@ -1238,7 +1271,7 @@ export const runPromise = <
 ): Promise<Report<A, Errors<H, I>>> => {
 	const { signal } = options;
 	const notStarted = () =>
-		new ExecutionInterrupted({
+		new ExecutionInterrupted<A, Errors<H, I>>({
 			reason: "cancelled",
 			report: report(
 				plan,

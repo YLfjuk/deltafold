@@ -185,4 +185,4 @@ export const resolve = <
 		} as unknown as Resolved<M, V, I, D, Rs, Ps>["input"];
 
 		return { input, snapshot: { reads, globs } };
-	});
+	}).pipe(Effect.withSpan("ReleaseFiles.resolve"));

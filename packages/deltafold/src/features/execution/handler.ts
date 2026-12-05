@@ -1,4 +1,4 @@
-import { Data, Effect, Predicate, Scope } from "effect";
+import { Effect, Predicate, Schema, Scope } from "effect";
 
 import * as PackageConfig from "../../configs/package.ts";
 import type * as Action from "../../foundation/action.ts";
@@ -9,6 +9,9 @@ type NoServices = Callback.NoServices;
 type ServiceIds<S extends ServiceMap> = Callback.ServiceIds<S>;
 type GuardedError<G> = Callback.GuardedError<G>;
 
+/** @since @next */
+export const Phase = Schema.Literals(["prepare", "apply", "confirmation", "verification"]);
+
 /**
  * Where a handler failure or interruption happened: the read-only prepare phase, or the
  * apply phase that changes state. A manual handler has neither: the executor waits for a
@@ -16,7 +19,7 @@ type GuardedError<G> = Callback.GuardedError<G>;
  *
  * @since 0.0.1
  */
-export type Phase = "prepare" | "apply" | "confirmation" | "verification";
+export type Phase = typeof Phase.Type;
 
 /** @since 0.2.0 */
 export type Performer = "automated" | "manual";
@@ -26,12 +29,10 @@ export type Performer = "automated" | "manual";
  *
  * @since 0.2.0
  */
-export class VerificationFailed extends Data.TaggedError(
-	`${PackageConfig.name}/VerificationFailed`,
-)<{
-	readonly actionId: string;
-	readonly kind: string;
-}> {
+export class VerificationFailed extends Schema.TaggedError<
+	VerificationFailed,
+	{ readonly brand: unique symbol }
+>()(`${PackageConfig.name}/VerificationFailed`, { actionId: Schema.String, kind: Schema.String }) {
 	override get message() {
 		return `Manual work for action "${this.actionId}" was confirmed, but its verification check did not pass`;
 	}
@@ -44,14 +45,15 @@ export class VerificationFailed extends Data.TaggedError(
  *
  * @since 0.0.1
  */
-export class UnexpectedHandlerError extends Data.TaggedError(
-	`${PackageConfig.name}/UnexpectedHandlerError`,
-)<{
-	readonly actionId: string;
-	readonly kind: string;
-	readonly phase: Phase;
-	readonly cause: unknown;
-}> {
+export class UnexpectedHandlerError extends Schema.TaggedError<
+	UnexpectedHandlerError,
+	{ readonly brand: unique symbol }
+>()(`${PackageConfig.name}/UnexpectedHandlerError`, {
+	actionId: Schema.String,
+	kind: Schema.String,
+	phase: Phase,
+	cause: Schema.Unknown,
+}) {
 	override get message() {
 		return `Handler for action "${this.actionId}" failed unexpectedly in its ${this.phase} phase`;
 	}

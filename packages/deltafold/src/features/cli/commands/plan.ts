@@ -11,9 +11,11 @@ import * as Render from "../output/render.ts";
 import { Output, stringify } from "../output/service.ts";
 import { examples, programOf, withOutput } from "../program.ts";
 
+const command = "plan";
+
 export const plan = (definition: Definition) =>
 	Command.make(
-		"plan",
+		command,
 		{
 			from: Flags.from,
 			to: Flags.to,
@@ -22,11 +24,14 @@ export const plan = (definition: Definition) =>
 			explain: Flags.explain,
 		},
 		(input, commandPath?: ReadonlyArray<string>) =>
-			withOutput(programOf(definition, commandPath))(
+			withOutput(
+				programOf(definition, commandPath),
+				command,
+			)(
 				Effect.gen(function* () {
 					const output = yield* Output;
 					const args = [
-						...selectionArgs("plan", input),
+						...selectionArgs(command, input),
 						...(input.explain ? ["--explain"] : []),
 					];
 					const resolved = yield* resolve(definition, input, args);

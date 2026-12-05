@@ -1,5 +1,5 @@
 import type { PlatformError } from "effect";
-import { Array as Arr, Data, Effect, FileSystem, Order, Path } from "effect";
+import { Array as Arr, Effect, FileSystem, Order, Path, Schema } from "effect";
 
 import * as PackageConfig from "./configs/package.ts";
 import type { Package } from "./packages.ts";
@@ -40,10 +40,13 @@ export type Generated = {
 	readonly removed: ReadonlyArray<string>;
 };
 
-export class UnknownPackage extends Data.TaggedError(`${PackageConfig.name}/UnknownPackage`)<{
-	readonly package: string;
-	readonly known: ReadonlyArray<string>;
-}> {
+export class UnknownPackage extends Schema.TaggedError<
+	UnknownPackage,
+	{ readonly brand: unique symbol }
+>()(`${PackageConfig.name}/UnknownPackage`, {
+	package: Schema.String,
+	known: Schema.Array(Schema.String),
+}) {
 	override get message() {
 		return `Unknown package "${this.package}". Known packages: ${this.known.join(", ")}`;
 	}
@@ -53,20 +56,23 @@ export class UnknownPackage extends Data.TaggedError(`${PackageConfig.name}/Unkn
  * Two pages of a package would share a path, or one would stand where another needs a
  * directory. Paths are compared without case.
  */
-export class DuplicatePage extends Data.TaggedError(`${PackageConfig.name}/DuplicatePage`)<{
-	readonly package: string;
-	readonly paths: ReadonlyArray<string>;
-}> {
+export class DuplicatePage extends Schema.TaggedError<
+	DuplicatePage,
+	{ readonly brand: unique symbol }
+>()(`${PackageConfig.name}/DuplicatePage`, {
+	package: Schema.String,
+	paths: Schema.Array(Schema.String),
+}) {
 	override get message() {
 		return `${this.package} renders pages that collide: ${this.paths.join(" and ")}`;
 	}
 }
 
 /** The output path is empty or holds a link, so generation would touch files outside it. */
-export class OutputError extends Data.TaggedError(`${PackageConfig.name}/OutputError`)<{
-	readonly path: string;
-	readonly reason: string;
-}> {
+export class OutputError extends Schema.TaggedError<
+	OutputError,
+	{ readonly brand: unique symbol }
+>()(`${PackageConfig.name}/OutputError`, { path: Schema.String, reason: Schema.String }) {
 	override get message() {
 		return `${this.path === "" ? "The output directory" : this.path} ${this.reason}`;
 	}
@@ -106,38 +112,40 @@ const select = (found: ReadonlyArray<Package>, selectors: ReadonlyArray<string>)
 	});
 
 /** Renders the pages of one package without writing them. */
-export const pages = (pkg: Package, options: RenderOptions = {}) =>
-	Effect.gen(function* () {
-		const typedoc = yield* TypeDoc;
-		const conversion = yield* typedoc.convert(pkg);
-		for (const warning of conversion.warnings) {
-			yield* Effect.logWarning(warning).pipe(Effect.annotateLogs("package", pkg.name));
+export const pages = Effect.fn(`${PackageConfig.name}/pages`)(function* (
+	pkg: Package,
+	options: RenderOptions = {},
+) {
+	const typedoc = yield* TypeDoc;
+	const conversion = yield* typedoc.convert(pkg);
+	for (const warning of conversion.warnings) {
+		yield* Effect.logWarning(warning).pipe(Effect.annotateLogs("package", pkg.name));
+	}
+	const rendered = renderPackage(pkg, conversion, options);
+	// Some file systems ignore case, so `./Sample` and `./sample` would share a file.
+	const files = new Map<string, string>();
+	const directories = new Map<string, string>();
+	for (const page of rendered) {
+		const key = page.path.toLowerCase();
+		const other = files.get(key) ?? directories.get(key);
+		if (other !== undefined) {
+			return yield* new DuplicatePage({ package: pkg.name, paths: [other, page.path] });
 		}
-		const rendered = renderPackage(pkg, conversion, options);
-		// Some file systems ignore case, so `./Sample` and `./sample` would share a file.
-		const files = new Map<string, string>();
-		const directories = new Map<string, string>();
-		for (const page of rendered) {
-			const key = page.path.toLowerCase();
-			const other = files.get(key) ?? directories.get(key);
-			if (other !== undefined) {
-				return yield* new DuplicatePage({ package: pkg.name, paths: [other, page.path] });
+		files.set(key, page.path);
+		for (const ancestor of ancestorsOf(key)) {
+			const file = files.get(ancestor);
+			if (file !== undefined) {
+				return yield* new DuplicatePage({
+					package: pkg.name,
+					paths: [file, page.path],
+				});
 			}
-			files.set(key, page.path);
-			for (const ancestor of ancestorsOf(key)) {
-				const file = files.get(ancestor);
-				if (file !== undefined) {
-					return yield* new DuplicatePage({
-						package: pkg.name,
-						paths: [file, page.path],
-					});
-				}
-				directories.set(ancestor, page.path);
-			}
+			directories.set(ancestor, page.path);
 		}
+	}
 
-		return rendered;
-	});
+	return rendered;
+});
 
 /**
  * Makes the entries of `dir` that it owns hold exactly the given pages. Files that already
@@ -235,44 +243,46 @@ const sync = (
 	});
 
 /** Generates packages into `<out>/<id>/`. */
-export const generateWorkspace = (options: WorkspaceOptions) =>
-	Effect.gen(function* () {
-		yield* requireOutput(options.out);
-		const found = yield* discover(options.root, options.directories);
-		const selected =
-			options.packages === undefined ? found : yield* select(found, options.packages);
-		// Render everything before writing, so a failed conversion leaves `out` untouched.
-		const rendered = yield* Effect.forEach(selected, (pkg) =>
-			pages(pkg, options).pipe(
-				Effect.map((files) =>
-					files.map((file) => ({ ...file, path: `${pkg.id}/${file.path}` })),
-				),
+export const generateWorkspace = Effect.fn(`${PackageConfig.name}/generateWorkspace`)(function* (
+	options: WorkspaceOptions,
+) {
+	yield* requireOutput(options.out);
+	const found = yield* discover(options.root, options.directories);
+	const selected =
+		options.packages === undefined ? found : yield* select(found, options.packages);
+	// Render everything before writing, so a failed conversion leaves `out` untouched.
+	const rendered = yield* Effect.forEach(selected, (pkg) =>
+		pages(pkg, options).pipe(
+			Effect.map((files) =>
+				files.map((file) => ({ ...file, path: `${pkg.id}/${file.path}` })),
 			),
-		);
-		const ids = selected.map((pkg) => pkg.id);
-		// A filtered run owns only the selected packages' directories.
-		const owns =
-			options.packages === undefined
-				? () => true
-				: (file: string) => ids.some((id) => file === id || file.startsWith(`${id}/`));
-		const changes = yield* sync(options.out, rendered.flat(), owns);
+		),
+	);
+	const ids = selected.map((pkg) => pkg.id);
+	// A filtered run owns only the selected packages' directories.
+	const owns =
+		options.packages === undefined
+			? () => true
+			: (file: string) => ids.some((id) => file === id || file.startsWith(`${id}/`));
+	const changes = yield* sync(options.out, rendered.flat(), owns);
 
-		return { packages: selected, ...changes } satisfies Generated;
-	});
+	return { packages: selected, ...changes } satisfies Generated;
+});
 
 /** Generates one package straight into `out`. */
-export const generatePackage = (options: PackageOptions) =>
-	Effect.gen(function* () {
-		yield* requireOutput(options.out);
-		const found = yield* discover(options.root, options.directories);
-		const selected = yield* select(found, [options.package]);
-		const changes = yield* Effect.forEach(selected, (pkg) =>
-			pages(pkg, options).pipe(Effect.flatMap((files) => sync(options.out, files))),
-		);
+export const generatePackage = Effect.fn(`${PackageConfig.name}/generatePackage`)(function* (
+	options: PackageOptions,
+) {
+	yield* requireOutput(options.out);
+	const found = yield* discover(options.root, options.directories);
+	const selected = yield* select(found, [options.package]);
+	const changes = yield* Effect.forEach(selected, (pkg) =>
+		pages(pkg, options).pipe(Effect.flatMap((files) => sync(options.out, files))),
+	);
 
-		return {
-			packages: selected,
-			written: changes.flatMap((change) => change.written),
-			removed: changes.flatMap((change) => change.removed),
-		} satisfies Generated;
-	});
+	return {
+		packages: selected,
+		written: changes.flatMap((change) => change.written),
+		removed: changes.flatMap((change) => change.removed),
+	} satisfies Generated;
+});
