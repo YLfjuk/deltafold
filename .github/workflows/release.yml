@@ -18,6 +18,7 @@ jobs:
         name: Publish (dry run)
         if: github.event_name == 'pull_request'
         runs-on: ubuntu-latest
+        timeout-minutes: 20
         permissions:
             contents: read
         steps:
@@ -36,6 +37,7 @@ jobs:
         name: Publish
         if: github.event_name == 'push'
         runs-on: ubuntu-latest
+        timeout-minutes: 30
         # Repository settings restrict this environment to main, and npm's trusted
         # publisher requires it, so an edited workflow on another branch cannot publish.
         environment: npm-publish

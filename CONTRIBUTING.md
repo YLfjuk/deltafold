@@ -52,8 +52,33 @@ typecheck, build, and test. `pnpm run format` rewrites files to fix formatting.
 The `scripts` field of the root [package.json](package.json) lists the
 individual checks.
 
-Lint uses Effect's Oxlint integration. For editor setup and diagnostics,
-see the [Effect language service documentation](https://github.com/Effect-TS/tsgo#readme).
+While you iterate, `pnpm run check:affected` is faster. It runs the format check
+and lint on the whole workspace, but typechecks, builds, and tests only the
+packages that changed since your branch left `origin/main` (or `main`), and the
+packages that depend on them. Committed, staged, unstaged, and untracked changes
+all count. When a shared root file changes, such as `package.json`,
+`pnpm-lock.yaml`, `turbo.json`, `vite.config.ts`, a root `tsconfig*.json`, or a
+file in `@types/`, or when Git cannot find the merge base, it runs the full
+check instead. Set `TURBO_SCM_BASE` to compare against a different ref. CI
+always runs the full check, so run `pnpm run check` before you push.
+
+### Lint and editor setup
+
+Lint runs Oxlint through `effect-tsgo`, which adds Effect's rules. Effect
+correctness and anti-pattern rules fail the lint, including use of unstable
+Effect APIs. To adopt an unstable module, add it to `allowedUnstableApis` in
+[tsconfig.effect.json](tsconfig.effect.json). The Effect language service keeps
+its own `diagnostics` off, because lint reports the same rules.
+
+The Oxc extension for VS Code starts the linter without `effect-tsgo`, and the
+stock linter cannot load this configuration, so the editor shows no lint
+results at all. The workspace settings point the extension's `oxc.path.oxlint`
+at [scripts/oxlint-lsp.mjs](scripts/oxlint-lsp.mjs), which starts the language
+server through `effect-tsgo`. The editor then reports the same rules as
+`pnpm run lint`. The extension only applies this setting in a trusted
+workspace. Other editors need the same change: start `effect-tsgo vp lint --lsp`
+instead of `vp lint --lsp`. For TypeScript language service setup, see the
+[Effect language service documentation](https://github.com/Effect-TS/tsgo#readme).
 
 CI runs the same scripts on Ubuntu and Windows, and builds and tests on the
 minimum and newest supported Node.js lines.

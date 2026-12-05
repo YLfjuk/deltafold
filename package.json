@@ -10,6 +10,7 @@
 		"format": "vp fmt",
 		"format:check": "vp fmt --check",
 		"check": "pnpm run format:check && pnpm run lint && pnpm run typecheck && pnpm run build && pnpm run test",
+		"check:affected": "node scripts/check-affected.ts",
 		"changeset": "changeset",
 		"version": "changeset version",
 		"prerelease": "pnpm run build",

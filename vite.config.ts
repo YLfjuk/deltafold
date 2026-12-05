@@ -1,5 +1,13 @@
-import { recommended } from "@effect/tsgo/oxlint-presets";
+import { antipattern, correctness, recommended } from "@effect/tsgo/oxlint-presets";
 import { defineConfig } from "vite-plus";
+
+// Effect correctness and anti-pattern rules that `recommended` enables fail lint. Its other rules
+// stay warnings. Unstable Effect modules are allowed per module in tsconfig.effect.json.
+const effectErrors = Object.fromEntries(
+	[...Object.keys(correctness.rules ?? {}), ...Object.keys(antipattern.rules ?? {})].flatMap(
+		(rule) => (recommended.rules?.[rule] === undefined ? [] : [[rule, "error"] as const]),
+	),
+);
 
 export default defineConfig({
 	fmt: {
@@ -71,6 +79,7 @@ export default defineConfig({
 			suspicious: "error",
 		},
 		rules: {
+			...effectErrors,
 			// Effect data types use `_tag` as their discriminant.
 			"no-underscore-dangle": ["error", { allow: ["_tag"] }],
 			"typescript/consistent-type-imports": ["error", { fixStyle: "separate-type-imports" }],
