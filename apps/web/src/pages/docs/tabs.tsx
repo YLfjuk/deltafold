@@ -27,7 +27,7 @@ export function docsTabs(tree: PageTree.Root): LayoutTab[] {
 		return {
 			...tab,
 			title: (
-				<span className={"inline-flex items-center gap-2 whitespace-nowrap"}>
+				<span className={"inline-flex items-baseline gap-2 whitespace-nowrap"}>
 					{tab.title}
 					<VersionBadge variant={"latest"} />
 				</span>

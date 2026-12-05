@@ -15,7 +15,7 @@ export function VersionBadge(props: Props) {
 	return (
 		<span
 			className={cn(
-				"inline-flex items-center rounded-full px-1.5 py-0.5 text-xs leading-none font-medium ring-1 ring-inset",
+				"inline-flex rounded-full px-1.5 py-0.75 text-xs font-medium ring-1 ring-inset [text-box:trim-both_cap_alphabetic]",
 				variants[variant],
 			)}
 		>
