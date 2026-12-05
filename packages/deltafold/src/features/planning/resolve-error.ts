@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 
 import * as PackageConfig from "../../configs/package.ts";
-import type { RequestDirection } from "../../foundation/plan.ts";
+import { RequestDirection } from "../../foundation/plan.ts";
 import type { Issue } from "./validate.ts";
 
 /** @since 0.0.1 */
@@ -66,14 +66,13 @@ export class UnsupportedRoute extends Schema.TaggedError<
 >()(`${PackageConfig.name}/UnsupportedRoute`, {
 	from: Schema.String,
 	to: Schema.String,
-	direction: Schema.Unknown,
+	direction: RequestDirection,
 	/** Versions that are reachable from `from` in the requested direction. */
 	reachable: Schema.Array(Schema.String),
 	/** Reachable versions closest to `to` along release ancestry. Ties are all listed. */
 	closest: Schema.Array(Schema.String),
 	blockers: Schema.Array(Schema.Unknown),
 }) {
-	declare readonly direction: RequestDirection;
 	declare readonly blockers: ReadonlyArray<Blocker>;
 
 	override get message() {

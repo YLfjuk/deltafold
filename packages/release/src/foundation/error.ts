@@ -2,50 +2,54 @@ import { Schema } from "effect";
 
 import * as PackageConfig from "../configs/package.ts";
 
+/** @since @next */
+export const Reason = Schema.Literals([
+	"GroupId",
+	"DuplicatePackage",
+	"OutsideGroup",
+	"MissingMember",
+	"UnknownPrevious",
+	"PreviousRequired",
+	"NoPrevious",
+	"InvalidVersion",
+	"InvalidBump",
+	"InvalidPre",
+	"InvalidInput",
+	"InvalidStrategyResult",
+	"StrategyRefused",
+	"NotAStrategy",
+	"InvalidPolicyResult",
+	"UnsupportedRange",
+	"StaleRequirement",
+	"StaleSource",
+	"MissingSelection",
+	"BaselineMismatch",
+	"Downgrade",
+	"ExistingVersion",
+	"PrereleaseTarget",
+	"NoIntent",
+	"PrereleaseContext",
+	"NotPrerelease",
+	"MissingSource",
+	"UnplannedPending",
+	"UnsupportedRelocation",
+	"NameCollision",
+	"MissingPreviousSource",
+	"VersionFileExists",
+	"VersionFileName",
+	"InvalidVersionIndex",
+	"SharedVersionsDirectory",
+	"ManifestMismatch",
+	"OutsideWorkspace",
+	"ReplacementConflict",
+]);
+
 /**
  * Why planning or preparation refused a release.
  *
  * @since 0.0.1
  */
-export type Reason =
-	| "GroupId"
-	| "DuplicatePackage"
-	| "OutsideGroup"
-	| "MissingMember"
-	| "UnknownPrevious"
-	| "PreviousRequired"
-	| "NoPrevious"
-	| "InvalidVersion"
-	| "InvalidBump"
-	| "InvalidPre"
-	| "InvalidInput"
-	| "InvalidStrategyResult"
-	| "StrategyRefused"
-	| "NotAStrategy"
-	| "InvalidPolicyResult"
-	| "UnsupportedRange"
-	| "StaleRequirement"
-	| "StaleSource"
-	| "MissingSelection"
-	| "BaselineMismatch"
-	| "Downgrade"
-	| "ExistingVersion"
-	| "PrereleaseTarget"
-	| "NoIntent"
-	| "PrereleaseContext"
-	| "NotPrerelease"
-	| "MissingSource"
-	| "UnplannedPending"
-	| "UnsupportedRelocation"
-	| "NameCollision"
-	| "MissingPreviousSource"
-	| "VersionFileExists"
-	| "VersionFileName"
-	| "InvalidVersionIndex"
-	| "SharedVersionsDirectory"
-	| "ManifestMismatch"
-	| "OutsideWorkspace"
-	| "ReplacementConflict";
+export type Reason = typeof Reason.Type;
 
 /** @since 0.0.1 */
 export type Issue = {
@@ -69,10 +73,8 @@ export const issue = (reason: Reason, message: string, subjects: ReadonlyArray<s
  */
 export class PlanError extends Schema.TaggedError<PlanError, { readonly brand: unique symbol }>()(
 	`${PackageConfig.name}/PlanError`,
-	{ reason: Schema.Unknown, message: Schema.String, subjects: Schema.Array(Schema.String) },
-) {
-	declare readonly reason: Reason;
-}
+	{ reason: Reason, message: Schema.String, subjects: Schema.Array(Schema.String) },
+) {}
 
 /**
  * Lists every independent problem found during resolution or preparation. Nothing was

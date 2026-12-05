@@ -1,7 +1,6 @@
 import { Array as Arr, Effect, FileSystem, Order } from "effect";
 import type { PlatformError } from "effect";
 
-import * as PackageConfig from "../../configs/package.ts";
 import { issue, PrepareError } from "../../foundation/error.ts";
 import type { Issue } from "../../foundation/error.ts";
 import { findRange, jsonContent, locate } from "../../foundation/npm/index.ts";
@@ -438,4 +437,4 @@ export const prepare = (
 			reads,
 			globs,
 		} satisfies Prepared;
-	}).pipe(Effect.withSpan(`${PackageConfig.name}/ReleaseFiles.prepare`));
+	}).pipe(Effect.withSpan("ReleaseFiles.prepare"));

@@ -20,8 +20,8 @@ export const withOutput =
 		effect.pipe(
 			Effect.provideServiceEffect(Output, makeOutput(program)),
 			Effect.provideService(Logger.LogToStderr, true),
-			Effect.withSpan(`${PackageConfig.name}/cli.${command}`, {
-				attributes: { "deltafold.program": program.join(" ") },
+			Effect.withSpan(`cli.${command}`, {
+				attributes: { [`${PackageConfig.name}.program`]: program.join(" ") },
 			}),
 		);
 

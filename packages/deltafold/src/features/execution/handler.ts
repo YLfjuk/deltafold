@@ -9,6 +9,9 @@ type NoServices = Callback.NoServices;
 type ServiceIds<S extends ServiceMap> = Callback.ServiceIds<S>;
 type GuardedError<G> = Callback.GuardedError<G>;
 
+/** @since @next */
+export const Phase = Schema.Literals(["prepare", "apply", "confirmation", "verification"]);
+
 /**
  * Where a handler failure or interruption happened: the read-only prepare phase, or the
  * apply phase that changes state. A manual handler has neither: the executor waits for a
@@ -16,7 +19,7 @@ type GuardedError<G> = Callback.GuardedError<G>;
  *
  * @since 0.0.1
  */
-export type Phase = "prepare" | "apply" | "confirmation" | "verification";
+export type Phase = typeof Phase.Type;
 
 /** @since 0.2.0 */
 export type Performer = "automated" | "manual";
@@ -48,11 +51,9 @@ export class UnexpectedHandlerError extends Schema.TaggedError<
 >()(`${PackageConfig.name}/UnexpectedHandlerError`, {
 	actionId: Schema.String,
 	kind: Schema.String,
-	phase: Schema.Unknown,
+	phase: Phase,
 	cause: Schema.Unknown,
 }) {
-	declare readonly phase: Phase;
-
 	override get message() {
 		return `Handler for action "${this.actionId}" failed unexpectedly in its ${this.phase} phase`;
 	}

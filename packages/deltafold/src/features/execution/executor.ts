@@ -256,12 +256,15 @@ export class ExecutionFailed<
 	}
 }
 
+/** @since @next */
+export const InterruptReason = Schema.Literals(["cancelled", "timeout", "handler"]);
+
 /**
  * `"handler"` means an Effect handler interrupted itself.
  *
  * @since 0.0.1
  */
-export type InterruptReason = "cancelled" | "timeout" | "handler";
+export type InterruptReason = typeof InterruptReason.Type;
 
 const interruptedBy: Record<InterruptReason, string> = {
 	cancelled: "cancelled",
@@ -275,9 +278,8 @@ export class ExecutionInterrupted<
 	E = unknown,
 > extends Schema.TaggedError<ExecutionInterrupted, { readonly brand: unique symbol }>()(
 	`${PackageConfig.name}/ExecutionInterrupted`,
-	{ reason: Schema.Unknown, report: Schema.Unknown },
+	{ reason: InterruptReason, report: Schema.Unknown },
 ) {
-	declare readonly reason: InterruptReason;
 	declare readonly report: Report<A, E>;
 
 	override get message() {
@@ -690,10 +692,10 @@ const observed = <A extends Action.Any, T, E, R>(
 	});
 
 const withOccurrenceSpan = (occurrence: Occurrence) =>
-	Effect.withSpan(`${PackageConfig.name}/Executor.occurrence`, {
+	Effect.withSpan("Executor.occurrence", {
 		attributes: {
-			"deltafold.occurrence": occurrence.id,
-			"deltafold.action": occurrence.action.id,
+			[`${PackageConfig.name}.occurrence`]: occurrence.id,
+			[`${PackageConfig.name}.action`]: occurrence.action.id,
 		},
 	});
 
@@ -1177,10 +1179,10 @@ const run = <
 			retain,
 		);
 	}).pipe(
-		Effect.withSpan(`${PackageConfig.name}/Executor.run`, {
+		Effect.withSpan("Executor.run", {
 			attributes: {
-				"deltafold.mode": options.dryRun === true ? "dry-run" : "execute",
-				"deltafold.occurrences": plan.occurrences.length,
+				[`${PackageConfig.name}.mode`]: options.dryRun === true ? "dry-run" : "execute",
+				[`${PackageConfig.name}.occurrences`]: plan.occurrences.length,
 			},
 		}),
 	);

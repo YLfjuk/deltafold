@@ -4,37 +4,41 @@ import * as PackageConfig from "../../configs/package.ts";
 import type { History } from "../planning/index.ts";
 import { Output, stringify } from "./output/service.ts";
 
+/** @since @next */
+export const Reason = Schema.Literals([
+	"invalid_arguments",
+	"unknown_command",
+	"unknown_option",
+	"missing_option",
+	"invalid_value",
+	"unknown_version",
+	"unknown_route",
+	"ambiguous_route",
+	"unsupported_route",
+	"too_many_routes",
+	"rewrite_cycle",
+	"conflicting_rewrites",
+	"rewrite_limit_exceeded",
+	"invalid_history",
+	"invalid_release_metadata",
+	"handlers_load_failed",
+	"observers_load_failed",
+	"handler_coverage",
+	"interaction_required",
+	"manual_work_declined",
+	"execution_failed",
+	"would_fail",
+	"timeout",
+	"write_failed",
+	"internal_error",
+]);
+
 /**
  * New reasons may be added. Existing ones keep their meaning and exit code.
  *
  * @since @next
  */
-export type Reason =
-	| "invalid_arguments"
-	| "unknown_command"
-	| "unknown_option"
-	| "missing_option"
-	| "invalid_value"
-	| "unknown_version"
-	| "unknown_route"
-	| "ambiguous_route"
-	| "unsupported_route"
-	| "too_many_routes"
-	| "rewrite_cycle"
-	| "conflicting_rewrites"
-	| "rewrite_limit_exceeded"
-	| "invalid_history"
-	| "invalid_release_metadata"
-	| "handlers_load_failed"
-	| "observers_load_failed"
-	| "handler_coverage"
-	| "interaction_required"
-	| "manual_work_declined"
-	| "execution_failed"
-	| "would_fail"
-	| "timeout"
-	| "write_failed"
-	| "internal_error";
+export type Reason = typeof Reason.Type;
 
 /** @since @next */
 export const schemaVersion = 1;
@@ -55,10 +59,8 @@ export const policies: ReadonlyArray<History.RoutePolicy> = [
  */
 export class CliFailure extends Schema.TaggedError<CliFailure, { readonly brand: unique symbol }>()(
 	`${PackageConfig.name}/CliFailure`,
-	{ reason: Schema.Unknown, message: Schema.String, exitCode: Schema.Literals([1, 2]) },
+	{ reason: Reason, message: Schema.String, exitCode: Schema.Literals([1, 2]) },
 ) {
-	declare readonly reason: Reason;
-
 	override get [Runtime.errorExitCode]() {
 		return this.exitCode;
 	}

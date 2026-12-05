@@ -5,7 +5,6 @@ import type { Project as CompilerProject } from "typescript-7.1/async";
 
 import type { Action } from "deltafold";
 import { Handler } from "deltafold";
-import * as PackageConfig from "./configs/package.ts";
 import type { Edits, FileEdit } from "./edits.ts";
 import { applyEdits, makeEdits, splitByteOrderMark } from "./edits.ts";
 import type { AdapterCause, Failure, GuardedError, WriteFailed } from "./errors.ts";
@@ -292,13 +291,9 @@ export const prepare = <C, R>(
 		if (writes.length === 0) return Handler.skip("No matched file would change");
 
 		return Handler.prepared<Pending>({ writes });
-	}).pipe(
-		Effect.withSpan(`${PackageConfig.name}/prepare`, {
-			attributes: { "deltafold.action": action.id },
-		}),
-	);
+	}).pipe(Effect.withSpan("TypeScript.prepare"));
 
-export const apply = Effect.fn(`${PackageConfig.name}/apply`)(function* (
+export const apply = Effect.fn("TypeScript.apply")(function* (
 	actionId: string,
 	pending: Pending,
 ): Effect.fn.Return<void, WriteFailed, Workspace> {

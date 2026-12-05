@@ -9,9 +9,11 @@ import { emitDocument, renderDocument } from "../output/document.ts";
 import * as Encode from "../output/encode.ts";
 import { examples, programOf, withOutput } from "../program.ts";
 
+const command = "changelog";
+
 export const changelog = (definition: Definition, releases: () => ReadonlyArray<Release<any>>) =>
 	Command.make(
-		"changelog",
+		command,
 		{
 			release: Flag.String("release").pipe(
 				Flag.withMetavar("VERSION"),
@@ -24,7 +26,7 @@ export const changelog = (definition: Definition, releases: () => ReadonlyArray<
 		(input, commandPath?: ReadonlyArray<string>) =>
 			withOutput(
 				programOf(definition, commandPath),
-				"changelog",
+				command,
 			)(
 				Effect.gen(function* () {
 					const pkg = definition.package;

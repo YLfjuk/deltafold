@@ -1,7 +1,6 @@
 import { Array as Arr, Effect, FileSystem, Order } from "effect";
 import type { PlatformError } from "effect";
 
-import * as PackageConfig from "../../configs/package.ts";
 import { ApplyFailed, ChangedDuringApply, StalePlan } from "../../foundation/error.ts";
 import type { Applied, Edit, Prepared } from "./files.ts";
 import { globAll } from "./glob.ts";
@@ -130,4 +129,4 @@ export const apply = (
 			written: done.flatMap((edit) => (edit.after !== null ? edit.path : [])),
 			removed: done.flatMap((edit) => (edit.after === null ? edit.path : [])),
 		};
-	}).pipe(Effect.withSpan(`${PackageConfig.name}/ReleaseFiles.apply`));
+	}).pipe(Effect.withSpan("ReleaseFiles.apply"));

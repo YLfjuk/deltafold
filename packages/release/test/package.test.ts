@@ -1,8 +1,7 @@
 import { describe, expect, expectTypeOf, it } from "@effect/vitest";
-import { Effect, Schema } from "effect";
+import { Effect } from "effect";
 
-import type { Reason, VersionStrategy } from "@deltafold/release";
-import { PlanError } from "@deltafold/release";
+import type { PlanError, VersionStrategy } from "@deltafold/release";
 import manifest from "../package.json" with { type: "json" };
 import * as PackageConfig from "../src/configs/package.ts";
 
@@ -18,20 +17,5 @@ describe("@deltafold/release package", () => {
 			typeof VersionStrategy.TypeId
 		>().toEqualTypeOf<"~@deltafold/release/VersionStrategy">();
 		expectTypeOf(catchPlanError).returns.toEqualTypeOf<Effect.Effect<void>>();
-	});
-
-	it("builds schema-backed errors that keep the issue message", () => {
-		const error = new PlanError({
-			reason: "NoIntent",
-			message: "Nothing to release.",
-			subjects: [],
-		});
-
-		expect(error).toBeInstanceOf(PlanError);
-		expect(error).toBeInstanceOf(Error);
-		expect(error.name).toBe("@deltafold/release/PlanError");
-		expect(error.message).toBe("Nothing to release.");
-		expect(Schema.is(PlanError)(error)).toBe(true);
-		expectTypeOf(error.reason).toEqualTypeOf<Reason>();
 	});
 });

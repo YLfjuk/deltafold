@@ -2,7 +2,6 @@ import { Effect, FileSystem, Struct } from "effect";
 import type { PlatformError } from "effect";
 
 import { Package } from "deltafold";
-import * as PackageConfig from "../../configs/package.ts";
 import { issue, PrepareError } from "../../foundation/error.ts";
 import type { Issue } from "../../foundation/error.ts";
 import { readManifest } from "../../foundation/npm/index.ts";
@@ -186,4 +185,4 @@ export const resolve = <
 		} as unknown as Resolved<M, V, I, D, Rs, Ps>["input"];
 
 		return { input, snapshot: { reads, globs } };
-	}).pipe(Effect.withSpan(`${PackageConfig.name}/ReleaseFiles.resolve`));
+	}).pipe(Effect.withSpan("ReleaseFiles.resolve"));

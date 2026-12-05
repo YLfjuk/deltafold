@@ -134,13 +134,16 @@ export class WriteFailed extends Schema.TaggedError<
 	}
 }
 
+/** @since @next */
+export const ReadReason = Schema.Literals(["pattern", "link", "unreadable", "changed"]);
+
 /**
  * `"pattern"` covers absolute patterns, `..` segments, and matches outside the root.
  * `"changed"` means the file changed while the compiler loaded it.
  *
  * @since @next
  */
-export type ReadReason = "pattern" | "link" | "unreadable" | "changed";
+export type ReadReason = typeof ReadReason.Type;
 
 /**
  * No transform ran.
@@ -153,19 +156,20 @@ export class ReadFailed extends Schema.TaggedError<ReadFailed, { readonly brand:
 		actionId: Schema.String,
 		root: Schema.String,
 		path: Schema.String,
-		reason: Schema.Unknown,
+		reason: ReadReason,
 		cause: Schema.optionalKey(Schema.Unknown),
 	},
 ) {
-	declare readonly reason: ReadReason;
-
 	override get message() {
 		return `Reading ${this.path} for action "${this.actionId}" failed (${this.reason})`;
 	}
 }
 
 /** @since @next */
-export type CompilerStage = "snapshot" | "request";
+export const CompilerStage = Schema.Literals(["snapshot", "request"]);
+
+/** @since @next */
+export type CompilerStage = typeof CompilerStage.Type;
 
 /**
  * Nothing restarts the compiler after it fails.
@@ -178,11 +182,9 @@ export class CompilerFailed extends Schema.TaggedError<
 >()(`${PackageConfig.name}/CompilerFailed`, {
 	actionId: Schema.String,
 	root: Schema.String,
-	stage: Schema.Unknown,
+	stage: CompilerStage,
 	cause: Schema.Unknown,
 }) {
-	declare readonly stage: CompilerStage;
-
 	override get message() {
 		return `The TypeScript compiler failed during ${this.stage} for action "${this.actionId}"`;
 	}
