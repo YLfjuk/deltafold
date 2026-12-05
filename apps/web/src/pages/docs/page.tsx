@@ -1,3 +1,4 @@
+import { HotkeysProvider } from "@tanstack/react-hotkeys";
 import { Link } from "@tanstack/react-router";
 import type * as PageTree from "fumadocs-core/page-tree";
 import { Banner } from "fumadocs-ui/components/banner";
@@ -25,7 +26,7 @@ export function Docs(props: Props) {
 	const tabs = useMemo(() => docsTabs(pageTree), [pageTree]);
 
 	return (
-		<>
+		<HotkeysProvider scope={"docs"}>
 			{release && (
 				<Banner>
 					<p>
@@ -54,6 +55,6 @@ export function Docs(props: Props) {
 					<Content slugs={slugs} markdownUrl={markdownUrl} />
 				</Suspense>
 			</DocsLayout>
-		</>
+		</HotkeysProvider>
 	);
 }

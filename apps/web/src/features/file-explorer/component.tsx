@@ -2,11 +2,13 @@ import type { ContextMenuItem, ContextMenuOpenContext } from "@pierre/trees";
 import { FileTree, useFileTree } from "@pierre/trees/react";
 import { FilePlus, Pencil, RotateCcw, Trash2 } from "lucide-react";
 
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useImperativeHandle, useRef, useState } from "react";
+import type { Ref } from "react";
 
 import { Button } from "@/design/button";
 import { workspaceChanges } from "@/features/workspace";
 import type { Files } from "@/features/workspace";
+import type { DisplayedHotkey } from "@/lib/hotkeys";
 import { FileMenu, FileMenuItem } from "./file-menu";
 import { FilterInput } from "./filter-input";
 import { NewFileForm } from "./new-file-form";
@@ -16,6 +18,11 @@ import { filterPaths, workspaceTreePaths } from "./paths";
 
 /** Resolves to an error message when the workspace rejects the change. */
 type Action = Promise<string | undefined>;
+
+export type FileExplorerHandle = {
+	focusFilter: () => void;
+	openNewFileForm: () => void;
+};
 
 type Props = {
 	/** The starting files. Deleted ones stay in the tree so they can be restored. */
@@ -28,6 +35,8 @@ type Props = {
 	onRename: (sourcePath: string, destinationPath: string, isFolder: boolean) => Action;
 	onDelete: (path: string) => Action;
 	onRestore: (path: string) => Action;
+	newFileHotkey?: DisplayedHotkey;
+	ref?: Ref<FileExplorerHandle>;
 };
 
 type NewFileRequest = {
@@ -37,8 +46,18 @@ type NewFileRequest = {
 };
 
 export function FileExplorer(props: Props) {
-	const { baseline, files, selectedPath, onSelect, onCreate, onRename, onDelete, onRestore } =
-		props;
+	const {
+		baseline,
+		files,
+		selectedPath,
+		newFileHotkey,
+		onSelect,
+		onCreate,
+		onRename,
+		onDelete,
+		onRestore,
+		ref,
+	} = props;
 
 	const [filterQuery, setFilterQuery] = useState("");
 	const [newFile, setNewFile] = useState<NewFileRequest>();
@@ -141,6 +160,11 @@ export function FileExplorer(props: Props) {
 		setNewFile((current) => ({ id: (current?.id ?? 0) + 1, prefix }));
 	}
 
+	useImperativeHandle(ref, () => ({
+		focusFilter: () => filterInputRef.current?.focus(),
+		openNewFileForm: () => openNewFileForm(),
+	}));
+
 	function handleCreated(path: string) {
 		setNewFile(undefined);
 
@@ -230,9 +254,10 @@ export function FileExplorer(props: Props) {
 					Files
 				</span>
 				<Button
+					aria-keyshortcuts={newFileHotkey?.ariaKeyShortcuts}
 					aria-label={"New file"}
 					size={"icon-sm"}
-					title={"New file"}
+					title={newFileHotkey?.label ?? "New file"}
 					type={"button"}
 					variant={"ghost"}
 					onClick={() => openNewFileForm()}

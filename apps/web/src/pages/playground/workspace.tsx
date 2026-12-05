@@ -1,3 +1,4 @@
+import { useHotkey } from "@tanstack/react-hotkeys";
 import { Effect } from "effect";
 import type { ManagedRuntime, Scope } from "effect";
 import {
@@ -12,13 +13,15 @@ import {
 } from "lucide-react";
 
 import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 
 import { Button } from "@/design/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/design/tabs";
 import { FileExplorer, workspaceTreePaths } from "@/features/file-explorer";
-import type { CreateResult } from "@/features/file-explorer";
+import type { CreateResult, FileExplorerHandle } from "@/features/file-explorer";
 import { FileView } from "@/features/file-view";
 import { Terminal } from "@/features/terminal";
+import type { TerminalHandle } from "@/features/terminal";
 import {
 	errorMessage,
 	normalizeWorkspacePath,
@@ -29,6 +32,7 @@ import {
 	writeFile,
 } from "@/features/workspace";
 import type { Files, WorkspaceError, WorkspaceRuntime } from "@/features/workspace";
+import { useDisplayedHotkey } from "@/lib/hotkeys";
 import { greeting, prompt } from "./greeting";
 import { defaultPath, starterFiles } from "./starter";
 
@@ -56,6 +60,60 @@ export function Workspace(props: Props) {
 	const deletingPathsRef = useRef(new Set<string>());
 	// The open editor's unsaved contents, so a rename can save them first.
 	const draftRef = useRef<{ readonly path: string; readonly contents: string }>(undefined);
+	const explorerRef = useRef<FileExplorerHandle>(null);
+	const terminalRef = useRef<TerminalHandle>(null);
+
+	const oldContents = starterFiles.get(selectedPath);
+	const newContents = files.get(selectedPath);
+	const isChanged = oldContents !== newContents;
+	const canEdit = newContents !== undefined;
+	// An unchanged file has no diff to show.
+	const showsChanges = isShowingChanges && isChanged;
+
+	useHotkey(
+		"/",
+		() => {
+			// A hidden pane can't take focus, so show it first.
+			flushSync(() => setPane("files"));
+			explorerRef.current?.focusFilter();
+		},
+		{ meta: { name: "Filter files" } },
+	);
+	const newFileHotkey = useDisplayedHotkey(
+		"N",
+		() => {
+			setPane("files");
+			explorerRef.current?.openNewFileForm();
+		},
+		{ meta: { name: "New file" } },
+	);
+	const editHotkey = useDisplayedHotkey(
+		"E",
+		() => {
+			setPane("editor");
+			setIsEditing(true);
+		},
+		{ enabled: canEdit && !isEditing, meta: { name: "Edit file" } },
+	);
+	// Leaving edit mode saves the file. "always" blocks the browser's save dialog on this
+	// page even when the hotkey is disabled.
+	const stopEditingHotkey = useDisplayedHotkey("Mod+S", () => setIsEditing(false), {
+		enabled: isEditing,
+		meta: { name: "Stop editing", description: "Saves the file." },
+		preventDefault: "always",
+	});
+	const changesHotkey = useDisplayedHotkey("C", () => setIsShowingChanges(!showsChanges), {
+		enabled: isChanged,
+		meta: { name: "Show changes", description: "Switches between the file and its diff." },
+	});
+	useHotkey(
+		"T",
+		() => {
+			flushSync(() => setPane("terminal"));
+			terminalRef.current?.focus();
+		},
+		{ meta: { name: "Focus terminal", description: "Press Escape, then Tab to leave it." } },
+	);
 
 	useEffect(() => {
 		filesRef.current = files;
@@ -231,11 +289,7 @@ export function Workspace(props: Props) {
 		if (value === "files" || value === "editor" || value === "terminal") setPane(value);
 	}
 
-	const oldContents = starterFiles.get(selectedPath);
-	const newContents = files.get(selectedPath);
-	const isChanged = oldContents !== newContents;
-	// An unchanged file has no diff to show.
-	const showsChanges = isShowingChanges && isChanged;
+	const changesLabel = showsChanges ? "Show file" : "Show changes";
 
 	return (
 		<Tabs className={"h-workbench gap-0"} value={pane} onValueChange={handlePaneChange}>
@@ -264,8 +318,10 @@ export function Workspace(props: Props) {
 					value={"files"}
 				>
 					<FileExplorer
+						ref={explorerRef}
 						baseline={starterFiles}
 						files={files}
+						newFileHotkey={newFileHotkey}
 						selectedPath={selectedPath}
 						onCreate={handleCreate}
 						onDelete={handleDelete}
@@ -289,11 +345,12 @@ export function Workspace(props: Props) {
 						<span className={"truncate font-mono text-sm"}>{selectedPath}</span>
 						<div className={"flex gap-1"}>
 							<Button
-								aria-label={showsChanges ? "Show file" : "Show changes"}
+								aria-keyshortcuts={changesHotkey.ariaKeyShortcuts}
+								aria-label={changesLabel}
 								aria-pressed={showsChanges}
 								disabled={!isChanged}
 								size={"icon-sm"}
-								title={showsChanges ? "Show file" : "Show changes"}
+								title={`${changesLabel} (${changesHotkey.keys})`}
 								type={"button"}
 								variant={"ghost"}
 								onClick={() => setIsShowingChanges(!showsChanges)}
@@ -305,11 +362,16 @@ export function Workspace(props: Props) {
 								)}
 							</Button>
 							<Button
+								aria-keyshortcuts={
+									isEditing
+										? stopEditingHotkey.ariaKeyShortcuts
+										: editHotkey.ariaKeyShortcuts
+								}
 								aria-label={isEditing ? "Stop editing" : "Edit file"}
 								aria-pressed={isEditing}
-								disabled={newContents === undefined}
+								disabled={!canEdit}
 								size={"icon-sm"}
-								title={isEditing ? "Stop editing" : "Edit file"}
+								title={isEditing ? stopEditingHotkey.label : editHotkey.label}
 								type={"button"}
 								variant={"ghost"}
 								onClick={() => setIsEditing(!isEditing)}
@@ -353,6 +415,7 @@ export function Workspace(props: Props) {
 					value={"terminal"}
 				>
 					<Terminal
+						ref={terminalRef}
 						greeting={greeting}
 						prompt={prompt}
 						runtime={runtime}

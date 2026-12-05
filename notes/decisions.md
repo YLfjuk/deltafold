@@ -102,6 +102,12 @@ stop-on-failure.
   `satisfies` against the router's generated route types, because route objects
   have no path until the router builds its tree. Route files read their own path
   from `Route.to`.
+- **Hotkeys.** TanStack Hotkeys registers the app-defined global, docs, and
+  playground bindings, and Fumadocs' own theme and search keys are off. The root
+  layout's provider sets `requireReset` for all hotkeys and suspends single-key
+  hotkeys when the cheatsheet's switch turns them off, as WCAG 2.1.4 asks. The cheatsheet lists named hotkeys by scope:
+  global first, then the active scopes. The playground terminal keeps every key
+  it receives, so it gives up focus on load; Escape, then Tab, leaves it.
 - **Homepage examples.** The showcase code lives in type-checked files under
   `apps/web/src/pages/home/__fixtures__/`, and the panels show marked regions
   of them. A test imports the same files and checks the printed results. The server
