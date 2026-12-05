@@ -13,7 +13,6 @@ export type CoercedEnvSchema = {
   /**
    * **VITE_SITE_URL**  
    * Public origin used in canonical links, feeds, and social metadata.  
-   * .env.vercel sets it on Vercel deployments and .env.portless elsewhere.  
    */
   VITE_SITE_URL: string;
   
