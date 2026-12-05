@@ -5,17 +5,17 @@
       "source": "YLfjuk/skills",
       "sourceType": "github",
       "skillPath": "skills/architecture/abstraction-boundaries/SKILL.md",
-      "computedHash": "b9e1c15fa7d6705ff0a5b03e939b0943e0da006ccdf7464674c49af17b668ed5",
+      "computedHash": "7ebc0acedf1d97e646d87f0ffc6e6b0edd6b87d2f0f5e7d89ac930c872180a00",
       "installMode": "copy",
-      "commit": "790849b8f337fd217bbbcc8a89cfe082ea5fe7c9"
+      "commit": "5c335f6af00b6d11b08062fa369c421a39ecb019"
     },
     "codebase-structure": {
       "source": "YLfjuk/skills",
       "sourceType": "github",
       "skillPath": "skills/architecture/codebase-structure/SKILL.md",
-      "computedHash": "a5f4f40ec140b15929e7c0bc5d9355ca0f346cdc722410670984e414326a3186",
+      "computedHash": "720ec692bd31047a6ff5b98d8f3a007716a0494594df01773a4acb4589791561",
       "installMode": "copy",
-      "commit": "77e0a3a155ee447ff92836bfd0e13f8eb4ab1c65"
+      "commit": "5c335f6af00b6d11b08062fa369c421a39ecb019"
     },
     "deslop": {
       "source": "skills.sh",
@@ -28,17 +28,17 @@
       "source": "YLfjuk/skills",
       "sourceType": "github",
       "skillPath": "skills/writing/documentation/SKILL.md",
-      "computedHash": "58bc904dca4392ae84537b666daf3c3634b6f4c33662f046d1209e2bbf6c5696",
+      "computedHash": "ecf1f286c2bbf81bab8f0f14e2b551c9d2ee74c810d7fa96d0d693ed71e68289",
       "installMode": "copy",
-      "commit": "07e1e1086bc944e841d3c0f62015ec75386c405e"
+      "commit": "5c335f6af00b6d11b08062fa369c421a39ecb019"
     },
     "orwell-clear-writing": {
       "source": "YLfjuk/skills",
       "sourceType": "github",
       "skillPath": "skills/writing/orwell-clear-writing/SKILL.md",
-      "computedHash": "d976271fca067dbc933fa7eb72c2e4efbdde85de9a6d6098969a58305fbffb4a",
+      "computedHash": "105eba8b6008abed0080059fb98c4bfa0b293d4804486970bbd364dd9c3f71fc",
       "installMode": "copy",
-      "commit": "790849b8f337fd217bbbcc8a89cfe082ea5fe7c9"
+      "commit": "5c335f6af00b6d11b08062fa369c421a39ecb019"
     },
     "ponytail": {
       "source": "skills.sh",
@@ -59,9 +59,9 @@
       "source": "YLfjuk/skills",
       "sourceType": "github",
       "skillPath": "skills/taste/typescript-conventions/SKILL.md",
-      "computedHash": "01f99895c3332d5c5b0b450c23863e1dee47e5069f27b47bcf1b65845c2cb04b",
+      "computedHash": "07ed6c65ec6913fccefad955d94b37c62854ed4cc26d73d494fba078314e0d18",
       "installMode": "copy",
-      "commit": "790849b8f337fd217bbbcc8a89cfe082ea5fe7c9"
+      "commit": "5c335f6af00b6d11b08062fa369c421a39ecb019"
     },
     "unslop": {
       "source": "skills.sh",
