@@ -7,8 +7,7 @@ import {
 	makeTerminalSession,
 	maxLineLength,
 } from "@/features/terminal/session";
-import { justBashRuntime } from "@/features/workspace/just-bash";
-import { WorkspaceRuntime } from "@/features/workspace/runtime";
+import { justBashRuntime, WorkspaceRuntime } from "@/features/workspace";
 
 const workspace = new Map([["config.json", '{ "timeout": 30 }\n']]);
 

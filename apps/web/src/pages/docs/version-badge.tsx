@@ -1,7 +1,7 @@
 import { cn } from "cn";
 
 const variants = {
-	latest: "bg-primary/10 text-primary ring-primary/30",
+	latest: "text-primary ring-primary/30",
 	deprecated: "bg-destructive/10 text-destructive ring-destructive/25",
 } as const;
 

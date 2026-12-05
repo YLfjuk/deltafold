@@ -21,8 +21,8 @@ type Options = {
 	/** `article` for docs pages and posts. */
 	type?: "website" | "article";
 	/** Placed before the generated tags, so `charSet` can come first. */
-	meta?: ComponentProps<"meta">[];
-	links?: ComponentProps<"link">[];
+	meta?: ReadonlyArray<ComponentProps<"meta">>;
+	links?: ReadonlyArray<ComponentProps<"link">>;
 };
 
 export function seo(options: Options) {
