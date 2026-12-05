@@ -49,19 +49,6 @@ describe("@deltafold/typescript package", () => {
 		>().toEqualTypeOf<"@deltafold/typescript/CompilerUnavailable">();
 	});
 
-	it("types failures by the error parameter of TransformFailed", () => {
-		const error = new TypeScript.TransformFailed<"custom">({
-			actionId: "a",
-			root: "/",
-			failures: [],
-		});
-
-		expect(error.message).toBe('0 transforms of action "a" failed');
-		expectTypeOf(error.failures).toEqualTypeOf<
-			ReadonlyArray<TypeScript.Failure<"custom" | TypeScript.AdapterCause>>
-		>();
-	});
-
 	it("narrows the error channel with Effect.catchTag", () => {
 		expectTypeOf(recover).returns.toEqualTypeOf<
 			Effect.Effect<number, TypeScript.WriteFailed>

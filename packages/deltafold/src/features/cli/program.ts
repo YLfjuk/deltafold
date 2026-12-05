@@ -13,7 +13,6 @@ export const programOf = (definition: Definition, commandPath: ReadonlyArray<str
 		? [definition.name]
 		: commandPath.slice(0, -1);
 
-/** Also keeps Effect logs off stdout, and traces the command in a span named after it. */
 export const withOutput =
 	(program: ReadonlyArray<string>, command: string) =>
 	<A, E, R>(effect: Effect.Effect<A, E, R | Output>) =>
