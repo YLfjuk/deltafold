@@ -1,6 +1,6 @@
 {
 	"title": "next",
-	"description": "Unreleased changes on main",
+	"description": "Unreleased changes",
 	"root": "version",
 	"pages": ["..."]
 }
