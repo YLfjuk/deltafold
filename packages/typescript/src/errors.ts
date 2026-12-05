@@ -17,7 +17,6 @@ export class EditRejected extends Schema.TaggedError<
 >()(`${PackageConfig.name}/EditRejected`, {
 	path: Schema.String,
 	reason: Schema.String,
-	// oxlint-disable-next-line effecttsgo/schema-number -- rejected offsets include NaN and Infinity
 	ranges: Schema.Array(Schema.Struct({ pos: Schema.Number, end: Schema.Number })),
 }) {
 	override get message() {
