@@ -182,7 +182,10 @@
 	--color-diff-deleted-foreground: var(--diff-deleted-foreground);
 }
 
-/* Soft indigo and orange light behind the hero, following the hinge's two arms. */
+@utility text-box-trim-cap {
+	text-box: trim-both cap alphabetic;
+}
+
 @utility bg-hero-glow {
 	background-image:
 		radial-gradient(
@@ -233,12 +236,10 @@
 	}
 }
 
-/* The playground fills the viewport below the navigation bar. */
 @utility h-workbench {
 	height: calc(100dvh - var(--fd-nav-height, 3.5rem));
 }
 
-/* Playground panes on wide screens: files on the left, the editor above the terminal. */
 @utility grid-workbench {
 	grid-template-columns: 16rem minmax(0, 1fr);
 	grid-template-rows: minmax(0, 1.1fr) minmax(18rem, 0.9fr);
@@ -310,7 +311,6 @@
 	}
 }
 
-/* Highlighted homepage code, from Shiki's CSS variables theme. */
 [data-slot="code-panel"] {
 	--shiki-foreground: var(--code-foreground);
 	--shiki-background: transparent;
@@ -336,7 +336,7 @@
 	}
 }
 
-/* File tree in the playground. The variables cross into the tree's shadow root. */
+/* The variables cross into the file tree's shadow root. */
 [data-slot="file-tree"] {
 	--trees-bg-override: var(--card);
 	--trees-fg-override: var(--muted-foreground);
@@ -361,7 +361,7 @@
 	--trees-status-deleted-override: var(--status-deleted);
 }
 
-/* Playground terminal: a dark shell in both themes with a palette from the hinge colors. */
+/* The terminal stays dark in both themes. */
 [data-slot="terminal"] .wterm {
 	--term-bg: var(--terminal);
 	--term-fg: var(--terminal-foreground);
