@@ -1,10 +1,8 @@
 {
 	"$schema": "https://unpkg.com/knip@6/schema-jsonc.json",
-	// Tag an export `@knipignore` when it is used in a way Knip cannot see.
 	"tags": ["-knipignore"],
 	"ignore": ["**/__fixtures__/**"],
 	"ignoreDependencies": [
-		// The Effect language service plugin in tsconfig.effect.json comes from @effect/tsgo.
 		"@effect/language-service",
 		// `vp pack` runs publint and attw from each package's own dependencies.
 		"@arethetypeswrong/core",
@@ -12,15 +10,9 @@
 	],
 	"workspaces": {
 		"apps/web": {
-			// components.json points the shadcn CLI here. Components that `shadcn add`
-			// generates import `cn` from this file.
-			"entry": ["src/ui/lib/utils.ts"],
-			"ignoreIssues": {
-				// Vendored shadcn output exports its variants and primitives whether or
-				// not this app imports them; trimming them would be reverted by the next
-				// `shadcn add`.
-				"src/ui/components/**": ["exports"],
-			},
+			// The shadcn CLI owns src/ui: `shadcn add` writes components that export every
+			// variant and part, and imports `cn` from src/ui/lib/utils.ts.
+			"ignore": ["src/ui/**"],
 			// Knip loads configs from the repository root, where the Varlock plugin in
 			// vite.config.ts finds neither its binary nor .env.schema. Knip still reads the
 			// file for its imports.
