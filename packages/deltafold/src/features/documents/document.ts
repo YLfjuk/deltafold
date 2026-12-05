@@ -1,4 +1,4 @@
-import { Data, Predicate } from "effect";
+import { Data, Predicate, Schema } from "effect";
 import type { Pipeable } from "effect";
 
 import * as PackageConfig from "../../configs/package.ts";
@@ -247,10 +247,13 @@ export const append =
 		new SectionValue({ ...section, children: [...section.children, ...blocks] });
 
 /** @since 0.0.1 */
-export class DocumentError extends Data.TaggedError(`${PackageConfig.name}/DocumentError`)<{
-	readonly reason: "duplicate-section" | "heading-level" | "reserved-id";
-	readonly message: string;
-}> {}
+export class DocumentError extends Schema.TaggedError<
+	DocumentError,
+	{ readonly brand: unique symbol }
+>()(`${PackageConfig.name}/DocumentError`, {
+	reason: Schema.Literals(["duplicate-section", "heading-level", "reserved-id"]),
+	message: Schema.String,
+}) {}
 
 /**
  * Release-scoped plugins run once per included release.

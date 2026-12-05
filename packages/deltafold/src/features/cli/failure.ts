@@ -1,4 +1,4 @@
-import { Data, Effect, Runtime } from "effect";
+import { Effect, Runtime, Schema } from "effect";
 
 import * as PackageConfig from "../../configs/package.ts";
 import type { History } from "../planning/index.ts";
@@ -53,11 +53,12 @@ export const policies: ReadonlyArray<History.RoutePolicy> = [
  *
  * @since @next
  */
-export class CliFailure extends Data.TaggedError(`${PackageConfig.name}/CliFailure`)<{
-	readonly reason: Reason;
-	readonly message: string;
-	readonly exitCode: 1 | 2;
-}> {
+export class CliFailure extends Schema.TaggedError<CliFailure, { readonly brand: unique symbol }>()(
+	`${PackageConfig.name}/CliFailure`,
+	{ reason: Schema.Unknown, message: Schema.String, exitCode: Schema.Literals([1, 2]) },
+) {
+	declare readonly reason: Reason;
+
 	override get [Runtime.errorExitCode]() {
 		return this.exitCode;
 	}

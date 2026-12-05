@@ -22,7 +22,10 @@ export const plan = (definition: Definition) =>
 			explain: Flags.explain,
 		},
 		(input, commandPath?: ReadonlyArray<string>) =>
-			withOutput(programOf(definition, commandPath))(
+			withOutput(
+				programOf(definition, commandPath),
+				"plan",
+			)(
 				Effect.gen(function* () {
 					const output = yield* Output;
 					const args = [

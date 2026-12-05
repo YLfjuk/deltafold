@@ -12,7 +12,10 @@ import { examples, programOf, withOutput } from "../program.ts";
 
 export const destinations = (definition: Definition, kind: "upgrade" | "downgrade") =>
 	Command.make(`${kind}s`, { from: Flags.from }, (input, commandPath?: ReadonlyArray<string>) =>
-		withOutput(programOf(definition, commandPath))(
+		withOutput(
+			programOf(definition, commandPath),
+			`${kind}s`,
+		)(
 			Effect.gen(function* () {
 				const output = yield* Output;
 				const { history, name } = definition.package;

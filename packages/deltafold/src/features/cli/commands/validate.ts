@@ -11,7 +11,10 @@ import { examples, programOf, withOutput } from "../program.ts";
 
 export const validate = (definition: Definition) =>
 	Command.make("validate", {}, (_input, commandPath?: ReadonlyArray<string>) =>
-		withOutput(programOf(definition, commandPath))(
+		withOutput(
+			programOf(definition, commandPath),
+			"validate",
+		)(
 			Effect.gen(function* () {
 				const output = yield* Output;
 				const { history, name } = definition.package;

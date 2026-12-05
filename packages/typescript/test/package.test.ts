@@ -1,5 +1,5 @@
 import { describe, expect, expectTypeOf, it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 
 import { TypeScript } from "@deltafold/typescript";
 import manifest from "../package.json" with { type: "json" };
@@ -47,6 +47,36 @@ describe("@deltafold/typescript package", () => {
 		expectTypeOf<
 			CompilerUnavailable["_tag"]
 		>().toEqualTypeOf<"@deltafold/typescript/CompilerUnavailable">();
+	});
+
+	it("builds schema-backed errors with tagged names and messages", () => {
+		const error = new TypeScript.ReadFailed({
+			actionId: "a",
+			root: "/",
+			path: "a.ts",
+			reason: "link",
+		});
+
+		expect(error).toBeInstanceOf(TypeScript.ReadFailed);
+		expect(error).toBeInstanceOf(Error);
+		expect(error.name).toBe("@deltafold/typescript/ReadFailed");
+		expect(error.message).toBe('Reading a.ts for action "a" failed (link)');
+		expect(Schema.is(TypeScript.ReadFailed)(error)).toBe(true);
+		expect(Schema.is(TypeScript.ReadFailed)(new CompilerUnavailable({ cause: 1 }))).toBe(false);
+		expectTypeOf(error.reason).toEqualTypeOf<TypeScript.ReadReason>();
+	});
+
+	it("types failures by the error parameter of TransformFailed", () => {
+		const error = new TypeScript.TransformFailed<"custom">({
+			actionId: "a",
+			root: "/",
+			failures: [],
+		});
+
+		expect(error.message).toBe('0 transforms of action "a" failed');
+		expectTypeOf(error.failures).toEqualTypeOf<
+			ReadonlyArray<TypeScript.Failure<"custom" | TypeScript.AdapterCause>>
+		>();
 	});
 
 	it("narrows the error channel with Effect.catchTag", () => {

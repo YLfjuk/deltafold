@@ -1,4 +1,4 @@
-import { Array as Arr, Data, Effect, FileSystem, Order, Path, Schema } from "effect";
+import { Array as Arr, Effect, FileSystem, Order, Path, Schema } from "effect";
 
 import { sourceConditions } from "./configs/conditions.ts";
 import * as PackageConfig from "./configs/package.ts";
@@ -22,18 +22,22 @@ export type Package = {
 	readonly entries: ReadonlyArray<Entry>;
 };
 
-export class ManifestError extends Data.TaggedError(`${PackageConfig.name}/ManifestError`)<{
-	readonly path: string;
-	readonly message: string;
-	readonly cause?: unknown;
-}> {}
+export class ManifestError extends Schema.TaggedError<
+	ManifestError,
+	{ readonly brand: unique symbol }
+>()(`${PackageConfig.name}/ManifestError`, {
+	path: Schema.String,
+	message: Schema.String,
+	cause: Schema.optionalKey(Schema.Unknown),
+}) {}
 
-export class DuplicatePackageId extends Data.TaggedError(
-	`${PackageConfig.name}/DuplicatePackageId`,
-)<{
-	readonly id: string;
-	readonly dirs: ReadonlyArray<string>;
-}> {}
+export class DuplicatePackageId extends Schema.TaggedError<
+	DuplicatePackageId,
+	{ readonly brand: unique symbol }
+>()(`${PackageConfig.name}/DuplicatePackageId`, {
+	id: Schema.String,
+	dirs: Schema.Array(Schema.String),
+}) {}
 
 const ManifestSchema = Schema.Struct({
 	name: Schema.String,

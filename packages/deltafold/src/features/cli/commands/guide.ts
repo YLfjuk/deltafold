@@ -20,7 +20,10 @@ export const guide = (definition: Definition) =>
 			output: Flags.output,
 		},
 		(input, commandPath?: ReadonlyArray<string>) =>
-			withOutput(programOf(definition, commandPath))(
+			withOutput(
+				programOf(definition, commandPath),
+				"guide",
+			)(
 				Effect.gen(function* () {
 					const args = [
 						...selectionArgs("guide", input),

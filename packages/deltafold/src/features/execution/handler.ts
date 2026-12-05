@@ -1,4 +1,4 @@
-import { Data, Effect, Predicate, Scope } from "effect";
+import { Effect, Predicate, Schema, Scope } from "effect";
 
 import * as PackageConfig from "../../configs/package.ts";
 import type * as Action from "../../foundation/action.ts";
@@ -26,12 +26,10 @@ export type Performer = "automated" | "manual";
  *
  * @since 0.2.0
  */
-export class VerificationFailed extends Data.TaggedError(
-	`${PackageConfig.name}/VerificationFailed`,
-)<{
-	readonly actionId: string;
-	readonly kind: string;
-}> {
+export class VerificationFailed extends Schema.TaggedError<
+	VerificationFailed,
+	{ readonly brand: unique symbol }
+>()(`${PackageConfig.name}/VerificationFailed`, { actionId: Schema.String, kind: Schema.String }) {
 	override get message() {
 		return `Manual work for action "${this.actionId}" was confirmed, but its verification check did not pass`;
 	}
@@ -44,14 +42,17 @@ export class VerificationFailed extends Data.TaggedError(
  *
  * @since 0.0.1
  */
-export class UnexpectedHandlerError extends Data.TaggedError(
-	`${PackageConfig.name}/UnexpectedHandlerError`,
-)<{
-	readonly actionId: string;
-	readonly kind: string;
-	readonly phase: Phase;
-	readonly cause: unknown;
-}> {
+export class UnexpectedHandlerError extends Schema.TaggedError<
+	UnexpectedHandlerError,
+	{ readonly brand: unique symbol }
+>()(`${PackageConfig.name}/UnexpectedHandlerError`, {
+	actionId: Schema.String,
+	kind: Schema.String,
+	phase: Schema.Unknown,
+	cause: Schema.Unknown,
+}) {
+	declare readonly phase: Phase;
+
 	override get message() {
 		return `Handler for action "${this.actionId}" failed unexpectedly in its ${this.phase} phase`;
 	}

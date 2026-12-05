@@ -1,4 +1,4 @@
-import { Context, Data } from "effect";
+import { Context, Schema } from "effect";
 import type { Effect } from "effect";
 
 import { packageConfig } from "@/configs/package";
@@ -12,10 +12,13 @@ export type Terminal = {
 	readonly readLine: Effect.Effect<string>;
 };
 
-export class WorkspaceError extends Data.TaggedError(`${packageConfig.name}/WorkspaceError`)<{
-	readonly message: string;
-	readonly cause?: unknown;
-}> {}
+export class WorkspaceError extends Schema.TaggedError<
+	WorkspaceError,
+	{ readonly brand: unique symbol }
+>()(`${packageConfig.name}/WorkspaceError`, {
+	message: Schema.String,
+	cause: Schema.optionalKey(Schema.Unknown),
+}) {}
 
 /** Interrupting `run` cancels the command, which is how the terminal implements Ctrl+C. */
 export type WorkspaceRuntime = {

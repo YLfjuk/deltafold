@@ -1,4 +1,4 @@
-import { Data, Effect, Predicate } from "effect";
+import { Effect, Predicate, Schema } from "effect";
 
 import * as PackageConfig from "../../configs/package.ts";
 import type * as Action from "../../foundation/action.ts";
@@ -30,14 +30,15 @@ export type Request<A extends Action.Any = Action.Any> = {
  *
  * @since 0.2.0
  */
-export class UnexpectedInteractionError extends Data.TaggedError(
-	`${PackageConfig.name}/UnexpectedInteractionError`,
-)<{
-	readonly occurrenceId: string;
-	readonly reason: "rejected" | "invalid-answer";
+export class UnexpectedInteractionError extends Schema.TaggedError<
+	UnexpectedInteractionError,
+	{ readonly brand: unique symbol }
+>()(`${PackageConfig.name}/UnexpectedInteractionError`, {
+	occurrenceId: Schema.String,
+	reason: Schema.Literals(["rejected", "invalid-answer"]),
 	/** The rejection. Always `undefined` for an invalid answer. */
-	readonly cause: unknown;
-}> {
+	cause: Schema.Unknown,
+}) {
 	override get message() {
 		return this.reason === "rejected"
 			? `The interaction failed unexpectedly while confirming "${this.occurrenceId}"`

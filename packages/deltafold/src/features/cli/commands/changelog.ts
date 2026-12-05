@@ -22,7 +22,10 @@ export const changelog = (definition: Definition, releases: () => ReadonlyArray<
 			output: Flags.output,
 		},
 		(input, commandPath?: ReadonlyArray<string>) =>
-			withOutput(programOf(definition, commandPath))(
+			withOutput(
+				programOf(definition, commandPath),
+				"changelog",
+			)(
 				Effect.gen(function* () {
 					const pkg = definition.package;
 					const kind = Option.isSome(input.release) ? "release" : "history";

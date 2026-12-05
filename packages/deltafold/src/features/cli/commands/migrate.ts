@@ -76,7 +76,10 @@ export const migrate = (
 			),
 		},
 		(input, commandPath?: ReadonlyArray<string>) =>
-			withOutput(programOf(definition, commandPath))(
+			withOutput(
+				programOf(definition, commandPath),
+				"migrate",
+			)(
 				Effect.gen(function* () {
 					const output = yield* Output;
 					const args = [

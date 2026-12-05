@@ -1,4 +1,4 @@
-import { Data } from "effect";
+import { Schema } from "effect";
 
 import * as PackageConfig from "../../configs/package.ts";
 import type { RequestDirection } from "../../foundation/plan.ts";
@@ -28,9 +28,12 @@ export type Blocker = {
 };
 
 /** @since 0.0.1 */
-export class InvalidHistory extends Data.TaggedError(`${PackageConfig.name}/InvalidHistory`)<{
-	readonly issues: ReadonlyArray<Issue>;
-}> {
+export class InvalidHistory extends Schema.TaggedError<
+	InvalidHistory,
+	{ readonly brand: unique symbol }
+>()(`${PackageConfig.name}/InvalidHistory`, { issues: Schema.Array(Schema.Unknown) }) {
+	declare readonly issues: ReadonlyArray<Issue>;
+
 	override get message() {
 		return `The history has ${this.issues.length} declaration issue(s): ${this.issues
 			.map((issue) => issue.message)
@@ -39,10 +42,13 @@ export class InvalidHistory extends Data.TaggedError(`${PackageConfig.name}/Inva
 }
 
 /** @since 0.0.1 */
-export class UnknownVersion extends Data.TaggedError(`${PackageConfig.name}/UnknownVersion`)<{
-	readonly version: string;
-	readonly known: ReadonlyArray<string>;
-}> {
+export class UnknownVersion extends Schema.TaggedError<
+	UnknownVersion,
+	{ readonly brand: unique symbol }
+>()(`${PackageConfig.name}/UnknownVersion`, {
+	version: Schema.String,
+	known: Schema.Array(Schema.String),
+}) {
 	override get message() {
 		return `Version "${this.version}" is not registered in the history.`;
 	}
@@ -54,16 +60,22 @@ export class UnknownVersion extends Data.TaggedError(`${PackageConfig.name}/Unkn
  *
  * @since 0.0.1
  */
-export class UnsupportedRoute extends Data.TaggedError(`${PackageConfig.name}/UnsupportedRoute`)<{
-	readonly from: string;
-	readonly to: string;
-	readonly direction: RequestDirection;
+export class UnsupportedRoute extends Schema.TaggedError<
+	UnsupportedRoute,
+	{ readonly brand: unique symbol }
+>()(`${PackageConfig.name}/UnsupportedRoute`, {
+	from: Schema.String,
+	to: Schema.String,
+	direction: Schema.Unknown,
 	/** Versions that are reachable from `from` in the requested direction. */
-	readonly reachable: ReadonlyArray<string>;
+	reachable: Schema.Array(Schema.String),
 	/** Reachable versions closest to `to` along release ancestry. Ties are all listed. */
-	readonly closest: ReadonlyArray<string>;
-	readonly blockers: ReadonlyArray<Blocker>;
-}> {
+	closest: Schema.Array(Schema.String),
+	blockers: Schema.Array(Schema.Unknown),
+}) {
+	declare readonly direction: RequestDirection;
+	declare readonly blockers: ReadonlyArray<Blocker>;
+
 	override get message() {
 		const closest =
 			this.closest.length === 0 ? "" : ` Closest reachable: ${this.closest.join(", ")}.`;
@@ -73,12 +85,17 @@ export class UnsupportedRoute extends Data.TaggedError(`${PackageConfig.name}/Un
 }
 
 /** @since 0.0.1 */
-export class AmbiguousRoute extends Data.TaggedError(`${PackageConfig.name}/AmbiguousRoute`)<{
-	readonly from: string;
-	readonly to: string;
-	readonly candidates: ReadonlyArray<RouteSummary>;
-	readonly policy: string | undefined;
-}> {
+export class AmbiguousRoute extends Schema.TaggedError<
+	AmbiguousRoute,
+	{ readonly brand: unique symbol }
+>()(`${PackageConfig.name}/AmbiguousRoute`, {
+	from: Schema.String,
+	to: Schema.String,
+	candidates: Schema.Array(Schema.Unknown),
+	policy: Schema.UndefinedOr(Schema.String),
+}) {
+	declare readonly candidates: ReadonlyArray<RouteSummary>;
+
 	override get message() {
 		const ids = this.candidates.map((candidate) => `"${candidate.id}"`).join(", ");
 		const reason =
@@ -89,10 +106,15 @@ export class AmbiguousRoute extends Data.TaggedError(`${PackageConfig.name}/Ambi
 }
 
 /** @since 0.0.1 */
-export class UnknownRoute extends Data.TaggedError(`${PackageConfig.name}/UnknownRoute`)<{
-	readonly route: string;
-	readonly candidates: ReadonlyArray<RouteSummary>;
-}> {
+export class UnknownRoute extends Schema.TaggedError<
+	UnknownRoute,
+	{ readonly brand: unique symbol }
+>()(`${PackageConfig.name}/UnknownRoute`, {
+	route: Schema.String,
+	candidates: Schema.Array(Schema.Unknown),
+}) {
+	declare readonly candidates: ReadonlyArray<RouteSummary>;
+
 	override get message() {
 		return `No candidate route has the identifier "${this.route}". Candidates: ${this.candidates
 			.map((candidate) => `"${candidate.id}"`)
@@ -101,11 +123,14 @@ export class UnknownRoute extends Data.TaggedError(`${PackageConfig.name}/Unknow
 }
 
 /** @since 0.0.1 */
-export class RewriteCycle extends Data.TaggedError(`${PackageConfig.name}/RewriteCycle`)<{
-	readonly route: string;
-	readonly rules: ReadonlyArray<string>;
-	readonly actions: string;
-}> {
+export class RewriteCycle extends Schema.TaggedError<
+	RewriteCycle,
+	{ readonly brand: unique symbol }
+>()(`${PackageConfig.name}/RewriteCycle`, {
+	route: Schema.String,
+	rules: Schema.Array(Schema.String),
+	actions: Schema.String,
+}) {
 	override get message() {
 		return `Rules ${this.rules.map((rule) => `"${rule}"`).join(", ")} rewrite a sequence back into itself on route "${this.route}".`;
 	}
@@ -116,15 +141,15 @@ export class RewriteCycle extends Data.TaggedError(`${PackageConfig.name}/Rewrit
  *
  * @since 0.0.1
  */
-export class ConflictingRewrites extends Data.TaggedError(
-	`${PackageConfig.name}/ConflictingRewrites`,
-)<{
-	readonly route: string;
-	readonly outcomes: ReadonlyArray<{
-		readonly actions: string;
-		readonly rules: ReadonlyArray<string>;
-	}>;
-}> {
+export class ConflictingRewrites extends Schema.TaggedError<
+	ConflictingRewrites,
+	{ readonly brand: unique symbol }
+>()(`${PackageConfig.name}/ConflictingRewrites`, {
+	route: Schema.String,
+	outcomes: Schema.Array(
+		Schema.Struct({ actions: Schema.String, rules: Schema.Array(Schema.String) }),
+	),
+}) {
 	override get message() {
 		return `Rules produce ${this.outcomes.length} different results on route "${this.route}", depending on the order they apply in.`;
 	}
@@ -136,13 +161,14 @@ export class ConflictingRewrites extends Data.TaggedError(
  *
  * @since 0.0.1
  */
-export class RewriteLimitExceeded extends Data.TaggedError(
-	`${PackageConfig.name}/RewriteLimitExceeded`,
-)<{
-	readonly route: string;
-	readonly limit: "states" | "depth";
-	readonly value: number;
-}> {
+export class RewriteLimitExceeded extends Schema.TaggedError<
+	RewriteLimitExceeded,
+	{ readonly brand: unique symbol }
+>()(`${PackageConfig.name}/RewriteLimitExceeded`, {
+	route: Schema.String,
+	limit: Schema.Literals(["states", "depth"]),
+	value: Schema.Finite,
+}) {
 	override get message() {
 		return this.limit === "states"
 			? `Optimizing route "${this.route}" explored more than ${this.value} states.`
@@ -151,11 +177,14 @@ export class RewriteLimitExceeded extends Data.TaggedError(
 }
 
 /** @since 0.0.1 */
-export class TooManyRoutes extends Data.TaggedError(`${PackageConfig.name}/TooManyRoutes`)<{
-	readonly from: string;
-	readonly to: string;
-	readonly limit: number;
-}> {
+export class TooManyRoutes extends Schema.TaggedError<
+	TooManyRoutes,
+	{ readonly brand: unique symbol }
+>()(`${PackageConfig.name}/TooManyRoutes`, {
+	from: Schema.String,
+	to: Schema.String,
+	limit: Schema.Finite,
+}) {
 	override get message() {
 		return `More than ${this.limit} routes connect "${this.from}" and "${this.to}".`;
 	}
