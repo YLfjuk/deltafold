@@ -76,10 +76,8 @@ unstable Effect APIs. To adopt an unstable module, add it to
 Effect language service keeps its own `diagnostics` off, because lint reports
 the same rules.
 
-The repository's own rules live in
-[tools/oxlint-plugin](tools/oxlint-plugin/src/index.ts). They keep package names
-and error and service tags in sync with each `package.json`, and require a
-reason on every lint suppression.
+The repository's own lint rules live in
+[tools/oxlint-plugin](tools/oxlint-plugin/src/index.ts).
 
 `pnpm install` runs `effect-tsgo patch`, which adds the Effect rules to the
 installed Oxlint, so editor extensions that start `vp lint --lsp` report them

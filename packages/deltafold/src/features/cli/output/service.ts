@@ -78,7 +78,7 @@ export class Output extends Context.Service<
 			level?: LogLevel.LogLevel,
 		) => Effect.Effect<void>;
 	}
->()("deltafold/Output") {}
+>()("deltafold/cli/Output") {}
 
 const isPresent = (value: Option.Option<string>) => Option.isSome(value) && value.value.length > 0;
 

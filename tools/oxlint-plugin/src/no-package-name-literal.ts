@@ -2,7 +2,7 @@ import { defineRule } from "@oxlint/plugins";
 import type { ESTree } from "@oxlint/plugins";
 
 import { isPackageConfig, packageName } from "./manifest.ts";
-import { tagKeyOf } from "./tag-key.ts";
+import { collectEffectModules, tagKeyOf } from "./tag-key.ts";
 
 const escape = (text: string) => text.replaceAll(/[.*+?^${}()|[\]\\/]/g, String.raw`\$&`);
 
@@ -39,8 +39,9 @@ export const noPackageNameLiteral = defineRule({
 		const pattern = new RegExp(String.raw`(?<![\w@/.-])${escape(name)}(?![\w-])`);
 		// `tag-name` owns these literals.
 		const keys = new Set<ESTree.Node>();
+		const effect = new Map<string, string>();
 		const collect = (node: ESTree.Node) => {
-			const declaration = tagKeyOf(node);
+			const declaration = tagKeyOf(node, effect);
 
 			if (declaration !== undefined) keys.add(declaration.key);
 		};
@@ -50,6 +51,7 @@ export const noPackageNameLiteral = defineRule({
 		};
 
 		return {
+			ImportDeclaration: (node) => collectEffectModules(node, effect),
 			ClassDeclaration: collect,
 			ClassExpression: collect,
 			VariableDeclarator: collect,

@@ -10,7 +10,7 @@ tester.run("no-package-name-literal", noPackageNameLiteral, {
 		{ filename, code: 'const other = "@fixture/widgets-extra/run";' },
 		{
 			filename,
-			code: 'class ReadFailed extends Schema.TaggedError<ReadFailed>()("@fixture/widgets/ReadFailed", {}) {}',
+			code: 'import { Schema } from "effect";\nclass ReadFailed extends Schema.TaggedError<ReadFailed>()("@fixture/widgets/ReadFailed", {}) {}',
 		},
 		{ filename, code: 'type Tag = "@fixture/widgets/ReadFailed";' },
 		{
