@@ -112,10 +112,7 @@ const select = (found: ReadonlyArray<Package>, selectors: ReadonlyArray<string>)
 	});
 
 /** Renders the pages of one package without writing them. */
-export const pages = Effect.fn(`${PackageConfig.name}/pages`)(function* (
-	pkg: Package,
-	options: RenderOptions = {},
-) {
+export const pages = Effect.fn("pages")(function* (pkg: Package, options: RenderOptions = {}) {
 	const typedoc = yield* TypeDoc;
 	const conversion = yield* typedoc.convert(pkg);
 	for (const warning of conversion.warnings) {
@@ -243,7 +240,7 @@ const sync = (
 	});
 
 /** Generates packages into `<out>/<id>/`. */
-export const generateWorkspace = Effect.fn(`${PackageConfig.name}/generateWorkspace`)(function* (
+export const generateWorkspace = Effect.fn("generateWorkspace")(function* (
 	options: WorkspaceOptions,
 ) {
 	yield* requireOutput(options.out);
@@ -270,9 +267,7 @@ export const generateWorkspace = Effect.fn(`${PackageConfig.name}/generateWorksp
 });
 
 /** Generates one package straight into `out`. */
-export const generatePackage = Effect.fn(`${PackageConfig.name}/generatePackage`)(function* (
-	options: PackageOptions,
-) {
+export const generatePackage = Effect.fn("generatePackage")(function* (options: PackageOptions) {
 	yield* requireOutput(options.out);
 	const found = yield* discover(options.root, options.directories);
 	const selected = yield* select(found, [options.package]);
