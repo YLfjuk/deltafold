@@ -16,43 +16,10 @@ pull request process. This file adds what agents need on top of it.
 - Requirements and decisions live in notes/, and reference images in
   notes/assets/.
 
-## Project map
-
-| Path                  | Contents                                                                        |
-| --------------------- | ------------------------------------------------------------------------------- |
-| `packages/deltafold`  | `deltafold`: version histories, migration resolution and execution, changelogs. |
-| `packages/release`    | `@deltafold/release`: release planning for packages modeled with deltafold.     |
-| `packages/typescript` | `@deltafold/typescript` (private): handlers that edit TS, JS, and JSON files.   |
-| `packages/cli`        | `@deltafold/cli` (private): the `deltafold` command line.                       |
-| `tools/api-reference` | Generates API reference pages for the website from package entry points.        |
-| `apps/web`            | The website: docs, landing page, blog, changelog, and playground.               |
-| `notes/`              | Requirements, decisions, and design notes.                                      |
-| `.agents/skills/`     | Project agent skills. Load the matching skill before writing code or prose.     |
-
 ## Commands
 
-| Command                   | Use                                                    |
-| ------------------------- | ------------------------------------------------------ |
-| `pnpm run check`          | Everything CI runs. Run it before pushing.             |
-| `pnpm run check:affected` | Faster check while iterating. See below.               |
-| `pnpm run format`         | Rewrites files to fix formatting.                      |
-| `pnpm run format:check`   | Format check only.                                     |
-| `pnpm run lint`           | Oxlint with the Effect rules, through `effect-tsgo`.   |
-| `pnpm run typecheck`      | `tsc` in every package.                                |
-| `pnpm run build`          | Builds every package.                                  |
-| `pnpm run test`           | Runs every package's tests.                            |
-| `pnpm run changeset`      | Adds a changeset for a consumer-facing package change. |
-
-`pnpm run check:affected` runs format and lint on the whole workspace, then
-typecheck, build, and test only for packages changed since the merge base with
-`origin/main` (or `main`) and their dependents. It counts committed, staged,
-unstaged, and untracked changes. It falls back to the full check when a shared
-root file changes (such as `package.json`, `pnpm-lock.yaml`, `turbo.json`,
-`vite.config.ts`, a root `tsconfig*.json`, or `@types/`), or when Git cannot
-find a merge base. Set `TURBO_SCM_BASE` to compare against another ref. Run the
-full `pnpm run check` before pushing.
-
-Website development: `pnpm exec turbo run dev --filter @deltafold/web`.
+Run `pnpm run check:affected` while iterating and `pnpm run check` before
+pushing. The root package.json scripts list the individual checks.
 
 ## Conventions
 

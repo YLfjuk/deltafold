@@ -1,13 +1,5 @@
-import { antipattern, correctness, recommended } from "@effect/tsgo/oxlint-presets";
+import { recommended } from "@effect/tsgo/oxlint-presets";
 import { defineConfig } from "vite-plus";
-
-// Effect correctness and anti-pattern rules that `recommended` enables fail lint. Its other rules
-// stay warnings. Unstable Effect modules are allowed per module in tsconfig.effect.json.
-const effectErrors = Object.fromEntries(
-	[...Object.keys(correctness.rules ?? {}), ...Object.keys(antipattern.rules ?? {})].flatMap(
-		(rule) => (recommended.rules?.[rule] === undefined ? [] : [[rule, "error"] as const]),
-	),
-);
 
 export default defineConfig({
 	fmt: {
@@ -79,7 +71,38 @@ export default defineConfig({
 			suspicious: "error",
 		},
 		rules: {
-			...effectErrors,
+			// Effect correctness and anti-pattern rules that `recommended` only warns about.
+			"effecttsgo/catch-unfailable-effect": "error",
+			"effecttsgo/duplicate-package": "error",
+			"effecttsgo/effect-fn-iife": "error",
+			"effecttsgo/effect-gen-uses-adapter": "error",
+			"effecttsgo/effect-in-failure": "error",
+			"effecttsgo/effect-in-void-success": "error",
+			"effecttsgo/error-payload-shadows-name": "error",
+			"effecttsgo/experimental-api-usage": "error",
+			"effecttsgo/generic-effect-services": "error",
+			"effecttsgo/global-error-in-effect-catch": "error",
+			"effecttsgo/global-error-in-effect-failure": "error",
+			"effecttsgo/layer-merge-all-with-dependencies": "error",
+			"effecttsgo/lazy-effect": "error",
+			"effecttsgo/lazy-promise-in-effect-sync": "error",
+			"effecttsgo/leaking-requirements": "error",
+			"effecttsgo/multiple-effect-provide": "error",
+			"effecttsgo/obsolete-match-import": "error",
+			"effecttsgo/obsolete-schema-import": "error",
+			"effecttsgo/outdated-api": "error",
+			"effecttsgo/prefer-unsafe-constructor": "error",
+			"effecttsgo/promise-in-effect-success": "error",
+			"effecttsgo/return-effect-in-gen": "error",
+			"effecttsgo/run-effect-inside-effect": "error",
+			"effecttsgo/schema-class-missing-brand": "error",
+			"effecttsgo/schema-class-object-literal": "error",
+			"effecttsgo/schema-sync-in-effect": "error",
+			"effecttsgo/scope-in-layer-effect": "error",
+			"effecttsgo/try-catch-in-effect-gen": "error",
+			"effecttsgo/unknown-in-effect-catch": "error",
+			// Allow unstable modules in tsconfig.effect.json.
+			"effecttsgo/unstable-api-usage": "error",
 			// Effect data types use `_tag` as their discriminant.
 			"no-underscore-dangle": ["error", { allow: ["_tag"] }],
 			"typescript/consistent-type-imports": ["error", { fixStyle: "separate-type-imports" }],

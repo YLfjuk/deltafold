@@ -10,7 +10,6 @@ permissions:
 
 concurrency:
     group: ci-${{ github.ref }}
-    # Newer pushes cancel stale pull request runs. Every push to main finishes its run.
     cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -20,7 +19,7 @@ jobs:
     check:
         name: Check (${{ matrix.os }})
         runs-on: ${{ matrix.os }}
-        timeout-minutes: 20
+        timeout-minutes: 10
         strategy:
             fail-fast: false
             matrix:
@@ -47,7 +46,7 @@ jobs:
     node:
         name: Node ${{ matrix.node }}
         runs-on: ubuntu-latest
-        timeout-minutes: 15
+        timeout-minutes: 5
         strategy:
             fail-fast: false
             matrix:
