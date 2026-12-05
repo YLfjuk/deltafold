@@ -9,12 +9,19 @@
 			"passThroughEnv": ["PORTLESS*", "VITE_*", "VERCEL_ENV", "NODE_EXTRA_CA_CERTS"]
 		},
 		"gen:env": {
-			"inputs": [".env.schema"],
+			"inputs": [".env.schema", ".env.portless", ".env.vercel"],
 			"outputs": ["@types/env.gen.d.ts"]
 		},
 		"build": {
 			"inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/*/CHANGELOG.md", ".env*"],
-			"env": ["PORTLESS_URL", "VERCEL_ENV", "VITE_DEPLOY_ENV", "VITE_SITE_URL"],
+			"env": [
+				"PORTLESS_URL",
+				"VERCEL_ENV",
+				"VERCEL_PROJECT_PRODUCTION_URL",
+				"VERCEL_BRANCH_URL",
+				"VITE_DEPLOY_ENV",
+				"VITE_SITE_URL"
+			],
 			"outputs": ["$TURBO_EXTENDS$", ".output/**", ".nitro/**", ".vercel/output/**"]
 		}
 	}

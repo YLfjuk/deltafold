@@ -30,8 +30,10 @@ to choose a different prefix.
 
 Varlock validates the website configuration in
 [`apps/web/.env.schema`](apps/web/.env.schema). The dev server picks up
-`PORTLESS_URL` automatically. Set `VITE_SITE_URL` on deployments to control the
-origin used in canonical links and feeds. Keep local overrides in
+`PORTLESS_URL` automatically. Vercel preview and production deployments load
+`apps/web/.env.vercel` instead, which derives the origin used in canonical links
+and feeds from the production domain or the branch URL. Set `VITE_SITE_URL` to
+override it. Keep local overrides in
 `apps/web/.env.local`. Turbo caches the TypeScript declarations that Varlock
 generates before dev starts. To regenerate them after editing the schema with
 the server running, use `pnpm exec turbo run gen:env --filter @deltafold/web`.

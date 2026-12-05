@@ -6,6 +6,8 @@ Thumbs.db
 .env.*
 !.env.example
 !.env.schema
+!apps/web/.env.portless
+!apps/web/.env.vercel
 
 # Workspace tooling
 .turbo/
