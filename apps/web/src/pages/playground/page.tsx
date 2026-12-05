@@ -1,3 +1,4 @@
+import { HotkeysProvider } from "@tanstack/react-hotkeys";
 import { Exit, ManagedRuntime, Scope } from "effect";
 
 import { useEffect, useState } from "react";
@@ -45,12 +46,14 @@ export function Playground() {
 	if (session === undefined) return null;
 
 	return (
-		<Workspace
-			key={session.id}
-			initialPath={initialPath}
-			runtime={session.runtime}
-			scope={session.scope}
-			onReset={handleReset}
-		/>
+		<HotkeysProvider scope={"playground"}>
+			<Workspace
+				key={session.id}
+				initialPath={initialPath}
+				runtime={session.runtime}
+				scope={session.scope}
+				onReset={handleReset}
+			/>
+		</HotkeysProvider>
 	);
 }

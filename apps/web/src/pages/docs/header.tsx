@@ -1,3 +1,4 @@
+import { useHotkey } from "@tanstack/react-hotkeys";
 import { useSidebar } from "fumadocs-ui/components/sidebar/base";
 import { buttonVariants } from "fumadocs-ui/components/ui/button";
 import { useNotebookLayout } from "fumadocs-ui/layouts/notebook";
@@ -6,8 +7,21 @@ import { PanelLeft } from "lucide-react";
 
 export function DocsHeader() {
 	const { slots, navItems, isNavTransparent, props } = useNotebookLayout();
-	const { open: isSidebarOpen, collapsed: isSidebarCollapsed } = useSidebar();
+	const {
+		open: isSidebarOpen,
+		collapsed: isSidebarCollapsed,
+		setCollapsed: setSidebarCollapsed,
+		mode: sidebarMode,
+	} = useSidebar();
 	const isCollapsible = props.sidebar.collapsible ?? true;
+
+	// Stops Mod+B before it reaches Fumadocs' own listener on window.
+	useHotkey("Mod+B", () => setSidebarCollapsed((isCollapsed) => !isCollapsed), {
+		enabled: isCollapsible && sidebarMode === "full",
+		ignoreInputs: true,
+		meta: { name: "Toggle sidebar" },
+	});
+
 	const mainLinks = navItems.flatMap((item) =>
 		item.type === undefined || item.type === "main" || item.type === "button" ? item : [],
 	);

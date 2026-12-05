@@ -1,4 +1,5 @@
 import { TanStackDevtools } from "@tanstack/react-devtools";
+import { hotkeysDevtoolsPlugin } from "@tanstack/react-hotkeys-devtools";
 import { TanStackRouterDevtoolsPanel } from "@tanstack/react-router-devtools";
 
 export function Devtools() {
@@ -7,7 +8,10 @@ export function Devtools() {
 	return (
 		<TanStackDevtools
 			config={{ hideUntilHover: true }}
-			plugins={[{ name: "TanStack Router", render: <TanStackRouterDevtoolsPanel /> }]}
+			plugins={[
+				{ name: "TanStack Router", render: <TanStackRouterDevtoolsPanel /> },
+				hotkeysDevtoolsPlugin(),
+			]}
 		/>
 	);
 }
