@@ -10,6 +10,7 @@
 		"lint": "effect-tsgo vp lint",
 		"format": "vp fmt",
 		"format:check": "vp fmt --check",
+		"knip": "knip",
 		"check": "pnpm run format:check && pnpm run lint && pnpm run typecheck && pnpm run build && pnpm run test",
 		"check:affected": "pnpm run format:check && pnpm run lint && turbo run typecheck build test --affected",
 		"changeset": "changeset",
@@ -21,6 +22,7 @@
 		"@changesets/cli": "catalog:",
 		"@effect/tsgo": "catalog:",
 		"@shadcn/lint": "catalog:",
+		"knip": "catalog:",
 		"turbo": "catalog:",
 		"typescript": "catalog:",
 		"vite-plus": "catalog:"
