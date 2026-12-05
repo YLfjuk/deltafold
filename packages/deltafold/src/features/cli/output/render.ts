@@ -1,9 +1,8 @@
 import { Cause } from "effect";
 
 import type { Any as AnyPlan } from "../../../foundation/plan.ts";
-import type { Outcome, Report } from "../../execution/executor.ts";
-import type * as Observer from "../../execution/observer.ts";
-import type { Destination, Issue } from "../../planning/history.ts";
+import type { Executor, Observer } from "../../execution/index.ts";
+import type { History } from "../../planning/index.ts";
 import { failureMark } from "../failure.ts";
 import {
 	counts,
@@ -22,7 +21,7 @@ const successMark = (style: Style) => (style.rich ? style.green("✓ ") : "");
 
 export const issues = (
 	pkg: string,
-	value: ReadonlyArray<Issue>,
+	value: ReadonlyArray<History.Issue>,
 	versions: number,
 	migrations: number,
 	style: Style,
@@ -84,7 +83,7 @@ export const plan = (pkg: string, value: AnyPlan, explain: boolean, style: Style
 export const destinations = (
 	from: string,
 	kind: "upgrade" | "downgrade",
-	value: ReadonlyArray<Destination>,
+	value: ReadonlyArray<History.Destination>,
 	style: Style,
 ) => {
 	if (value.length === 0) return [`No ${kind}s from ${from}`];
@@ -115,7 +114,7 @@ const needsConfirmation = (performer: "automated" | "manual") =>
 	performer === "manual" ? " (needs a person to confirm)" : "";
 
 /** Detail shared by report outcomes and observer outcome summaries. */
-const commonDetail = (value: Outcome | Observer.OutcomeSummary) => {
+const commonDetail = (value: Executor.Outcome | Observer.OutcomeSummary) => {
 	switch (value._tag) {
 		case "Completed":
 			return value.performer === "manual"
@@ -137,7 +136,12 @@ const commonDetail = (value: Outcome | Observer.OutcomeSummary) => {
 	}
 };
 
-const actionLine = (tag: Outcome["_tag"], occurrence: string, detail: string, style: Style) => {
+const actionLine = (
+	tag: Executor.Outcome["_tag"],
+	occurrence: string,
+	detail: string,
+	style: Style,
+) => {
 	const status = statusByTag[tag];
 	const label = statusLabels[status].padEnd(labelWidth);
 	const colored =
@@ -152,7 +156,7 @@ const actionLine = (tag: Outcome["_tag"], occurrence: string, detail: string, st
 	return `  ${colored}  ${occurrence}${detail}`;
 };
 
-const reportDetail = (value: Outcome) => {
+const reportDetail = (value: Executor.Outcome) => {
 	if (value._tag === "Failed") return ` (${value.phase}): ${outcomeError(value).message}`;
 	if (value._tag === "PreparationFailed") return `: ${outcomeError(value).message}`;
 
@@ -195,7 +199,7 @@ export const progress = (event: Observer.Event, style: Style): ReadonlyArray<str
 	}
 };
 
-const headline = (value: Report, style: Style) => {
+const headline = (value: Executor.Report, style: Style) => {
 	const route = `from ${value.from} to ${value.to}`;
 	switch (value.status) {
 		case "completed":
@@ -213,7 +217,7 @@ const headline = (value: Report, style: Style) => {
 	return style.red(`${failureMark(style.rich)}Migration ${route} did not start`);
 };
 
-export const report = (value: Report, style: Style) => {
+export const report = (value: Executor.Report, style: Style) => {
 	const lines = [headline(value, style)];
 	for (const entry of value.occurrences) {
 		lines.push(
@@ -247,7 +251,7 @@ export const report = (value: Report, style: Style) => {
 	return lines;
 };
 
-export const observation = (value: Report, style: Style) =>
+export const observation = (value: Executor.Report, style: Style) =>
 	value.observation.map((entry) =>
 		style.yellow(
 			`Warning: observer ${entry.observer} ${entry.reason === "failed" ? "failed" : "was abandoned"} on ${entry.event} (event ${entry.seq}): ${encodeError(Cause.squash(entry.cause)).message}`,

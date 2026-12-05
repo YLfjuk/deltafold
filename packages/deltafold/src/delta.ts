@@ -1,6 +1,6 @@
 import * as PackageConfig from "./configs/package.ts";
 import * as Package from "./features/package.ts";
-import * as History from "./features/planning/history.ts";
+import { History } from "./features/planning/index.ts";
 import * as Version from "./foundation/version.ts";
 
 // `0.0.0` stands in until deltafold versions its own releases. Each release then adds its

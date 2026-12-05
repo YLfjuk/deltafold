@@ -10,9 +10,8 @@ import {
 	InteractionUnavailable,
 	runPromise,
 } from "../../execution/executor.ts";
-import type { Report } from "../../execution/executor.ts";
-import type * as Handler from "../../execution/handler.ts";
-import * as Observer from "../../execution/observer.ts";
+import { Observer } from "../../execution/index.ts";
+import type { Executor, Handler } from "../../execution/index.ts";
 import * as Flags from "../arguments/flags.ts";
 import { resolve, selectionArgs } from "../arguments/selection.ts";
 import type { Definition } from "../definition.ts";
@@ -39,7 +38,7 @@ const limitArgs = (input: {
 ];
 
 type Settled =
-	| { readonly _tag: "Report"; readonly report: Report }
+	| { readonly _tag: "Report"; readonly report: Executor.Report }
 	| { readonly _tag: "Rejected"; readonly error: unknown };
 
 const coverageLines = (error: HandlerCoverageError) =>
@@ -178,7 +177,7 @@ export const migrate = (
 							(error: unknown): Settled => ({ _tag: "Rejected", error }),
 						);
 
-					const printReport = (report: Report) =>
+					const printReport = (report: Executor.Report) =>
 						Effect.gen(function* () {
 							yield* output.result(
 								output.json

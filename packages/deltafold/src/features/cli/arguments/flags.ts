@@ -1,7 +1,7 @@
 import { Flag } from "effect/cli";
 
-import { formats } from "../../documents/renderers/formats.ts";
 import { policies } from "../failure.ts";
+import { formats } from "../output/formats.ts";
 import * as Duration from "./duration.ts";
 
 export const from = Flag.String("from").pipe(

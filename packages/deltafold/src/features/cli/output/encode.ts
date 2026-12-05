@@ -3,13 +3,13 @@ import { Cause } from "effect";
 import * as PackageConfig from "../../../configs/package.ts";
 import type { Any as AnyChange } from "../../../foundation/change.ts";
 import type { Any as AnyPlan, Explanation, Occurrence, Step } from "../../../foundation/plan.ts";
-import type { OccurrenceReport, Outcome, Report } from "../../execution/executor.ts";
-import type { Destination, Issue } from "../../planning/history.ts";
+import type { Executor } from "../../execution/index.ts";
+import type { History } from "../../planning/index.ts";
 
 // JSON projections for `schemaVersion` 1. Absent values are `null`, never omitted. Action
 // payloads are not included: they are package-defined values without a runtime schema.
 
-export const issue = (value: Issue) => ({
+export const issue = (value: History.Issue) => ({
 	tag: value._tag,
 	subject: value.subject,
 	message: value.message,
@@ -147,7 +147,7 @@ export const plan = (value: AnyPlan) => {
 	};
 };
 
-export const destination = (value: Destination) => ({
+export const destination = (value: History.Destination) => ({
 	version: value.version.id,
 	routes: value.routes,
 });
@@ -214,13 +214,13 @@ export const statusByTag = {
 	WouldSkip: "would-skip",
 	Undetermined: "undetermined",
 	PreparationFailed: "preparation-failed",
-} as const satisfies Record<Outcome["_tag"], string>;
+} as const satisfies Record<Executor.Outcome["_tag"], string>;
 
-export type OutcomeStatus = (typeof statusByTag)[Outcome["_tag"]];
+export type OutcomeStatus = (typeof statusByTag)[Executor.Outcome["_tag"]];
 
 const statuses = Object.values(statusByTag);
 
-export const outcome = (value: Outcome) => {
+export const outcome = (value: Executor.Outcome) => {
 	switch (value._tag) {
 		case "Completed":
 			return value.performer === "manual"
@@ -265,7 +265,7 @@ export const outcome = (value: Outcome) => {
 };
 
 /** Includes zeros, in a stable order. */
-export const counts = (entries: ReadonlyArray<OccurrenceReport>) => {
+export const counts = (entries: ReadonlyArray<Executor.OccurrenceReport>) => {
 	const result = new Map<OutcomeStatus, number>(statuses.map((status) => [status, 0]));
 	for (const entry of entries) {
 		const status = outcome(entry.outcome).status;
@@ -276,13 +276,13 @@ export const counts = (entries: ReadonlyArray<OccurrenceReport>) => {
 };
 
 /** Interrupted occurrences that may still be changing external state. */
-export const unsettled = (value: Report) =>
+export const unsettled = (value: Executor.Report) =>
 	value.occurrences.flatMap((entry) =>
 		entry.outcome._tag === "Interrupted" && !entry.outcome.settled ? entry.occurrence.id : [],
 	);
 
 /** Reduces observer failures to plain fields. */
-export const report = (value: Report, resolved: AnyPlan) => {
+export const report = (value: Executor.Report, resolved: AnyPlan) => {
 	const steps = stepIds(resolved);
 
 	return {
