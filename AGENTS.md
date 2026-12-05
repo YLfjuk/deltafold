@@ -47,9 +47,10 @@ These settle choices that the skills in `.agents/skills/` leave open.
 
 ## Effect
 
-The packages use Effect v4. Read the installed sources and types under
-`node_modules/effect/` (and `node_modules/@effect/*`) instead of relying on
-memory of Effect v3 or earlier v4 betas.
+The packages use Effect v4. Read the installed sources and types in the
+package's own `node_modules/effect/` (for example
+`packages/deltafold/node_modules/effect/`) instead of relying on memory of
+Effect v3 or earlier v4 betas.
 
 Lint fails on Effect correctness and anti-pattern rules, including use of
 unstable APIs. To adopt an unstable module, add it to `allowedUnstableApis` in

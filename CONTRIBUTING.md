@@ -57,9 +57,10 @@ and lint on the whole workspace, then typechecks, builds, and tests only the
 packages that changed, including uncommitted and untracked changes, and the
 packages that depend on them. Turbo compares against your local `main`
 branch, so keep it current, or set `TURBO_SCM_BASE=origin/main` to compare
-against the remote. A change to a file listed in `globalDependencies` in
-[turbo.json](turbo.json), or to `turbo.json` itself, selects every package. CI
-always runs the full check, so run `pnpm run check` before you push.
+against the remote. If Turbo cannot find that ref, use `pnpm run check`. A
+change to a file listed in `globalDependencies` in [turbo.json](turbo.json), or
+to `turbo.json` itself, selects every package. CI always runs the full check,
+so run `pnpm run check` before you push.
 
 ### Lint and editor setup
 
@@ -71,7 +72,8 @@ the same rules.
 
 `pnpm install` runs `effect-tsgo patch`, which adds the Effect rules to the
 installed Oxlint, so editor extensions that start `vp lint --lsp` report them
-too. For TypeScript language service setup, see the
+too. If an existing install has no Effect diagnostics, run `pnpm run prepare`
+and restart the editor. For TypeScript language service setup, see the
 [Effect language service documentation](https://github.com/Effect-TS/tsgo#readme).
 
 CI runs the same scripts on Ubuntu and Windows, and builds and tests on the

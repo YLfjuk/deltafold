@@ -8,14 +8,19 @@
 		"pnpm-workspace.yaml"
 	],
 	"tasks": {
+		"transit": {
+			"dependsOn": ["^transit"]
+		},
 		"build": {
 			"dependsOn": ["^build"],
 			"outputs": ["dist/**"]
 		},
 		"typecheck": {
+			"dependsOn": ["transit"],
 			"outputs": []
 		},
 		"test": {
+			"dependsOn": ["transit"],
 			"outputs": []
 		}
 	}
