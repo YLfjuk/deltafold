@@ -1,9 +1,11 @@
+import { RuleTester } from "oxlint/plugins-dev";
+
 import { noPackageNameLiteral } from "../src/no-package-name-literal.ts";
-import { tester, widgets } from "./__fixtures__/tester.ts";
+import { widgets } from "./__fixtures__/widgets.ts";
 
 const filename = widgets("src/spans.ts");
 
-tester.run("no-package-name-literal", noPackageNameLiteral, {
+new RuleTester().run("no-package-name-literal", noPackageNameLiteral, {
 	valid: [
 		{ filename, code: "const span = `${PackageConfig.name}/run`;" },
 		{ filename, code: 'import { x } from "@fixture/widgets/internal";' },

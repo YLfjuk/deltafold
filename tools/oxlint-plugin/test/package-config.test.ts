@@ -1,9 +1,11 @@
+import { RuleTester } from "oxlint/plugins-dev";
+
 import { packageConfig } from "../src/package-config.ts";
-import { tester, widgets } from "./__fixtures__/tester.ts";
+import { widgets } from "./__fixtures__/widgets.ts";
 
 const filename = widgets("src/configs/package.ts");
 
-tester.run("package-config", packageConfig, {
+new RuleTester().run("package-config", packageConfig, {
 	valid: [
 		{ filename, code: 'export const name = "@fixture/widgets";' },
 		{ filename, code: 'export const packageConfig = { name: "@fixture/widgets" } as const;' },

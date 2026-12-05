@@ -1,7 +1,8 @@
-import { suppressionReason } from "../src/suppression-reason.ts";
-import { tester } from "./__fixtures__/tester.ts";
+import { RuleTester } from "oxlint/plugins-dev";
 
-tester.run("suppression-reason", suppressionReason, {
+import { suppressionReason } from "../src/suppression-reason.ts";
+
+new RuleTester().run("suppression-reason", suppressionReason, {
 	valid: [
 		"// oxlint-disable-next-line no-debugger -- the debugger is the point\ndebugger;",
 		"/* eslint-disable no-console -- a CLI prints to the console */",

@@ -1,10 +1,12 @@
+import { RuleTester } from "oxlint/plugins-dev";
+
 import { tagName } from "../src/tag-name.ts";
-import { tester, widgets } from "./__fixtures__/tester.ts";
+import { widgets } from "./__fixtures__/widgets.ts";
 
 const filename = widgets("src/errors.ts");
 const effect = 'import { Context, Data, Schema } from "effect";\n';
 
-tester.run("tag-name", tagName, {
+new RuleTester().run("tag-name", tagName, {
 	valid: [
 		{
 			filename,
