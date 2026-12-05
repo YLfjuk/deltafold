@@ -50,7 +50,8 @@ export default defineConfig(({ mode }) => ({
 		mode === "test"
 			? []
 			: [
-					varlockVitePlugin(),
+					// The server runs without `varlock run`, so it reads the env resolved at build time.
+					varlockVitePlugin({ ssrInjectMode: "resolved-env" }),
 					devtools(),
 					fumadocsMdx(),
 					tailwindcss(),
