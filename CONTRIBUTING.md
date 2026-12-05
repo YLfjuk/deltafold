@@ -63,6 +63,10 @@ change to a file listed in `globalDependencies` in [turbo.json](turbo.json), or
 to `turbo.json` itself, selects every package. CI always runs the full check,
 so run `pnpm run check` before you push.
 
+`pnpm run knip` lists unused files, exports, and dependencies. Neither `check`
+nor CI runs it, so its findings are leads to review, not failures.
+[knip.config.ts](knip.config.ts) explains each exception.
+
 ### Lint and editor setup
 
 Lint fails on Effect correctness and anti-pattern rules, including use of

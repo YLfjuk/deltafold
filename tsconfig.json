@@ -1,4 +1,4 @@
 {
 	"extends": "./tsconfig.base.json",
-	"files": ["vite.config.ts"]
+	"files": ["knip.config.ts", "vite.config.ts"]
 }
