@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import { Command } from "effect/cli";
 
-import * as History from "../../planning/history.ts";
+import { History } from "../../planning/index.ts";
 import type { Definition } from "../definition.ts";
 import { CliFailure, schemaVersion } from "../failure.ts";
 import * as Encode from "../output/encode.ts";

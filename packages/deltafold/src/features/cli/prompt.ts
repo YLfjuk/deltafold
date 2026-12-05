@@ -2,8 +2,8 @@ import { Effect, Option, Result, Semaphore, Terminal } from "effect";
 import { Primitive } from "effect/cli";
 
 import type { Occurrence } from "../../foundation/plan.ts";
-import * as Interaction from "../execution/interaction.ts";
-import type * as Observer from "../execution/observer.ts";
+import { Interaction } from "../execution/index.ts";
+import type { Observer } from "../execution/index.ts";
 import type { Output } from "./output/service.ts";
 
 const stopPhrases = {

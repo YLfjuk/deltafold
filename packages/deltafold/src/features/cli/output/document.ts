@@ -1,13 +1,13 @@
 import { Effect, FileSystem, Option, Result } from "effect";
 
-import type { Document } from "../../documents/document.ts";
-import { renderers } from "../../documents/renderers/formats.ts";
-import type { Format } from "../../documents/renderers/formats.ts";
+import type { Document } from "../../documents/index.ts";
 import type { Definition } from "../definition.ts";
 import { fail, schemaVersion } from "../failure.ts";
+import { renderers } from "./formats.ts";
+import type { Format } from "./formats.ts";
 import { Output, stringify } from "./service.ts";
 
-export const renderDocument = (document: Document, format: Format) =>
+export const renderDocument = (document: Document.Document, format: Format) =>
 	Effect.promise(renderers[format]).pipe(Effect.map((module) => module.render(document)));
 
 export type DocumentKind = "guide" | "history" | "release";

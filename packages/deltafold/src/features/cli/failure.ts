@@ -1,8 +1,7 @@
 import { Data, Effect, Runtime } from "effect";
 
 import * as PackageConfig from "../../configs/package.ts";
-import type { ResolveError, RouteSummary } from "../planning/resolve-error.ts";
-import type { RoutePolicy } from "../planning/resolve.ts";
+import type { History } from "../planning/index.ts";
 import { Output, stringify } from "./output/service.ts";
 
 /**
@@ -41,7 +40,7 @@ export type Reason =
 export const schemaVersion = 1;
 
 /** In documentation order. */
-export const policies: ReadonlyArray<RoutePolicy> = [
+export const policies: ReadonlyArray<History.RoutePolicy> = [
 	"fewest-actions",
 	"fewest-migrations",
 	"lowest-cost",
@@ -156,7 +155,7 @@ export const fail = (problem: Problem) =>
 		});
 	});
 
-const summary = (candidate: RouteSummary) => ({
+const summary = (candidate: History.RouteSummary) => ({
 	id: candidate.id,
 	migrations: candidate.migrations,
 	shortcuts: candidate.shortcuts,
@@ -165,7 +164,7 @@ const summary = (candidate: RouteSummary) => ({
 	failure: candidate.failure ?? null,
 });
 
-const candidateLines = (candidates: ReadonlyArray<RouteSummary>) =>
+const candidateLines = (candidates: ReadonlyArray<History.RouteSummary>) =>
 	capped(
 		candidates.map((candidate) => {
 			const actions =
@@ -182,7 +181,7 @@ const candidateLines = (candidates: ReadonlyArray<RouteSummary>) =>
 	);
 
 const routeChoices = (
-	candidates: ReadonlyArray<RouteSummary>,
+	candidates: ReadonlyArray<History.RouteSummary>,
 	replay: (extra: ReadonlyArray<string>) => ReadonlyArray<string>,
 ): ReadonlyArray<Next> =>
 	candidates
@@ -196,7 +195,7 @@ const routeChoices = (
 
 /** `replay` rebuilds the failed command with extra arguments, keeping the user's options. */
 export const resolveProblem = (
-	error: ResolveError,
+	error: History.ResolveError,
 	replay: (extra: ReadonlyArray<string>) => ReadonlyArray<string>,
 ): Problem => {
 	switch (error._tag) {

@@ -1,7 +1,6 @@
 import { Effect, Option, Result } from "effect";
 
-import * as History from "../../planning/history.ts";
-import type { RoutePolicy } from "../../planning/resolve.ts";
+import { History } from "../../planning/index.ts";
 import type { Definition } from "../definition.ts";
 import { fail, resolveProblem } from "../failure.ts";
 
@@ -9,7 +8,7 @@ export type Selection = {
 	readonly from: string;
 	readonly to: string;
 	readonly route: Option.Option<string>;
-	readonly policy: Option.Option<RoutePolicy>;
+	readonly policy: Option.Option<History.RoutePolicy>;
 };
 
 /** `args` is the command's own argument list, reused in suggested commands. */

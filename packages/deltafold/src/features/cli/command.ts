@@ -1,13 +1,18 @@
-import type { Command, GlobalFlag } from "effect/cli";
+import { Command } from "effect/cli";
+import type { GlobalFlag } from "effect/cli";
 
 import type * as Action from "../../foundation/action.ts";
 import type { Release } from "../../foundation/version.ts";
-import { make as makeChangelog } from "../documents/changelog.ts";
-import type { Changelog } from "../documents/changelog.ts";
-import type * as Handler from "../execution/handler.ts";
-import type * as Observer from "../execution/observer.ts";
+import { Changelog } from "../documents/index.ts";
+import type { Handler, Observer } from "../execution/index.ts";
 import type { Package } from "../package.ts";
-import { commands } from "./commands/index.ts";
+import { changelog } from "./commands/changelog.ts";
+import { destinations } from "./commands/destinations.ts";
+import { guide } from "./commands/guide.ts";
+import { migrate } from "./commands/migrate.ts";
+import { plan } from "./commands/plan.ts";
+import { validate } from "./commands/validate.ts";
+import type { Definition } from "./definition.ts";
 import { CliFailure, schemaVersion } from "./failure.ts";
 import type { Reason } from "./failure.ts";
 
@@ -51,7 +56,7 @@ export type Options<
 	/** Run before the CLI's progress observer. Their services join the command's requirements. */
 	readonly observers?: Observers<O>;
 	/** Used by `guide` and `changelog`. */
-	readonly changelog?: Changelog<M>;
+	readonly changelog?: Changelog.Changelog<M>;
 	/** One entry per released version. Enables the `changelog` command. */
 	readonly releases?: ReadonlyArray<Release<M>> | (() => ReadonlyArray<Release<M>>);
 };
@@ -63,6 +68,23 @@ const loader = <T>(
 	value === undefined
 		? undefined
 		: async () => (typeof value === "function" ? await value() : value);
+
+const root = (definition: Definition) => {
+	const { handlers, releases } = definition;
+
+	return Command.make(definition.name).pipe(
+		Command.withDescription(definition.description),
+		Command.withSubcommands([
+			validate(definition),
+			plan(definition),
+			destinations(definition, "upgrade"),
+			destinations(definition, "downgrade"),
+			...(handlers === undefined ? [] : [migrate(definition, handlers)]),
+			guide(definition),
+			...(releases === undefined ? [] : [changelog(definition, releases)]),
+		]),
+	);
+};
 
 /**
  * Has `validate`, `plan`, `upgrades`, `downgrades`, and `guide`, plus `migrate` with
@@ -110,12 +132,12 @@ export const make = <
 > => {
 	const { handlers, observers, releases } = options;
 	const command: Command.Command<string, any, any, CliFailure, Settings | Command.Environment> =
-		commands({
+		root({
 			name: options.name ?? pkg.name,
 			description:
 				options.description ?? `Plan and run migrations between versions of ${pkg.name}`,
 			package: pkg,
-			changelog: options.changelog ?? makeChangelog(),
+			changelog: options.changelog ?? Changelog.make(),
 			releases:
 				releases === undefined
 					? undefined
