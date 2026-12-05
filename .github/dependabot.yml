@@ -24,8 +24,9 @@ updates:
           # The vite and vitest overrides in pnpm-workspace.yaml must match the
           # vite-plus version, so update vite-plus by hand together with them.
           - dependency-name: vite-plus
+          # The Node.js declarations match the oldest release in engines.node, so
+          # raise them by hand when that range changes.
           - dependency-name: "@types/node"
-            versions: [">=23.0.0"]
       groups:
           effect:
               patterns: ["effect", "@effect/*"]

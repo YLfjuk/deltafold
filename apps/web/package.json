@@ -49,7 +49,7 @@
 		"@tanstack/react-hotkeys-devtools": "0.14.25",
 		"@tanstack/react-router-devtools": "1.167.4",
 		"@types/mdx": "2.0.14",
-		"@types/node": "22.18.0",
+		"@types/node": "catalog:",
 		"@types/react": "19.3.3",
 		"@types/react-dom": "19.3.0",
 		"@varlock/vite-integration": "1.5.6",
