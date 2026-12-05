@@ -36,9 +36,6 @@ export default defineConfig(({ mode }) => ({
 	resolve: {
 		tsconfigPaths: true,
 		conditions: [...customConditions, ...defaultClientConditions],
-		alias: {
-			tslib: "tslib/tslib.es6.js",
-		},
 	},
 	ssr: {
 		resolve: {
