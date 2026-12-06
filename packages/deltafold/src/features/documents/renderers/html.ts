@@ -1,3 +1,9 @@
+/**
+ * Renders documents from `deltafold/changelog` as HTML.
+ *
+ * @packageDocumentation
+ */
+
 import { toHtml } from "hast-util-to-html";
 import { toHast } from "mdast-util-to-hast";
 

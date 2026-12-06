@@ -1,0 +1,5 @@
+{
+	"title": "@deltafold/cli",
+	"root": true,
+	"pages": ["...", "changelog"]
+}

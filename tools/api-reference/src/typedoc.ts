@@ -1,7 +1,6 @@
 import { Context, Effect, Layer, Schema } from "effect";
 import type {
 	Context as ConverterContext,
-	ContainerReflection,
 	DeclarationReflection,
 	ProjectReflection,
 	Reflection,
@@ -9,10 +8,12 @@ import type {
 import type { Comment } from "typedoc";
 import {
 	Application,
+	ContainerReflection,
 	Converter,
 	Logger,
 	LogLevel,
 	OptionDefaults,
+	ReferenceReflection,
 	ReflectionKind,
 	TSConfigReader,
 } from "typedoc";
@@ -84,6 +85,53 @@ const declarationFor = (reflection: Reflection, symbol: ts.Symbol) => {
 		declarations.find((declaration) => isTypeDeclaration(declaration) === isType) ??
 		declarations[0]
 	);
+};
+
+const isTypeOnlyExport = (symbol: ts.Symbol | undefined) => {
+	const declaration = symbol?.declarations?.[0];
+
+	return (
+		declaration !== undefined &&
+		ts.isExportSpecifier(declaration) &&
+		(declaration.isTypeOnly || declaration.parent.parent.isTypeOnly)
+	);
+};
+
+/** Whether a type, such as `typeof Reason.Type`, is read off a value. */
+const readsValue = (node: ts.TypeNode): boolean =>
+	ts.isTypeQueryNode(node) ||
+	(ts.isIndexedAccessTypeNode(node) && readsValue(node.objectType)) ||
+	(ts.isParenthesizedTypeNode(node) && readsValue(node.type));
+
+const printer = ts.createPrinter({ newLine: ts.NewLineKind.LineFeed });
+
+/**
+ * A type alias read off a value, as the type it resolves to. Unions longer than a line
+ * put one member on each line.
+ */
+const resolvedAlias = (checker: ts.TypeChecker, declaration: ts.TypeAliasDeclaration) => {
+	if (declaration.typeParameters !== undefined || !readsValue(declaration.type)) {
+		return undefined;
+	}
+
+	const node = checker.typeToTypeNode(
+		checker.getTypeAtLocation(declaration.name),
+		declaration,
+		ts.NodeBuilderFlags.NoTruncation |
+			ts.NodeBuilderFlags.InTypeAlias |
+			ts.NodeBuilderFlags.MultilineObjectLiterals,
+	);
+
+	if (node === undefined) return undefined;
+
+	const source = declaration.getSourceFile();
+	const print = (type: ts.TypeNode) => printer.printNode(ts.EmitHint.Unspecified, type, source);
+	const name = declaration.name.text;
+	const line = `type ${name} = ${print(node)};`;
+
+	if (!ts.isUnionTypeNode(node) || line.length <= 100) return line;
+
+	return `type ${name} =\n${node.types.map((type) => `    | ${print(type)}`).join("\n")};`;
 };
 
 /**
@@ -339,6 +387,63 @@ const sourcesOf = (pkg: Package, root: string, tsconfig: string) => {
 	return { sources, programs };
 };
 
+/** The type alias or interface that shares a name with `reflection` in its parent. */
+const typeBeside = (reflection: Reflection) => {
+	const parent = reflection.parent;
+
+	return parent instanceof ContainerReflection
+		? parent.children?.find(
+				(child) =>
+					child !== reflection &&
+					child.name === reflection.name &&
+					child.kindOf([ReflectionKind.TypeAlias, ReflectionKind.Interface]),
+			)
+		: undefined;
+};
+
+/**
+ * Points each reference to `from` at `to`, in the same place among its parent's exports,
+ * so that another entry point keeps an export when `from` is removed. A reference in
+ * `values` exports the value too, so it stays, followed by the new reference. Returns
+ * whether any reference stayed.
+ */
+const retarget = (
+	project: ProjectReflection,
+	from: Reflection,
+	to: Reflection,
+	values: ReadonlySet<Reflection>,
+) => {
+	let kept = false;
+
+	for (const reference of Object.values(project.reflections)) {
+		if (!(reference instanceof ReferenceReflection)) continue;
+
+		const parent = reference.parent;
+
+		if (
+			reference.tryGetTargetReflection() !== from ||
+			!(parent instanceof ContainerReflection)
+		) {
+			continue;
+		}
+
+		const replacement = new ReferenceReflection(reference.name, to, parent);
+		project.registerReflection(replacement, undefined, undefined);
+		const keep = values.has(reference);
+		kept ||= keep;
+
+		for (const list of [parent.children, parent.childrenIncludingDocuments]) {
+			const index = list?.indexOf(reference) ?? -1;
+
+			if (list !== undefined && index !== -1) {
+				list.splice(index, 1, ...(keep ? [reference, replacement] : [replacement]));
+			}
+		}
+	}
+
+	return kept;
+};
+
 const convert = (pkg: Package) =>
 	Effect.tryPromise({
 		try: async () => {
@@ -372,16 +477,69 @@ const convert = (pkg: Package) =>
 			];
 
 			const declarations = new Map<Reflection, ts.Declaration>();
+			const resolvedAliases = new Map<Reflection, string>();
 			const modules = new Map<ts.SourceFile, ContainerReflection>();
+			// TypeDoc converts a value exported with `export type` as a type alias. When the
+			// name also has a type, that alias repeats it, so it is removed after conversion.
+			const hiddenValues: Array<{
+				readonly reflection: DeclarationReflection;
+				readonly value: ts.Declaration | undefined;
+			}> = [];
+			const typeAliases = new Set<string>();
+			// References whose entry point exports the value, not only the type.
+			const valueReferences = new Set<Reflection>();
 			app.converter.on(Converter.EVENT_CREATE_DECLARATION, (context, reflection) => {
 				const symbol = context.getSymbolFromReflection(reflection);
 
 				if (symbol === undefined) return;
 
 				const resolved = resolveAlias(context.checker, symbol);
+
+				if (reflection.isReference()) {
+					const parent =
+						reflection.parent && context.getSymbolFromReflection(reflection.parent);
+					const exported = parent?.exports?.get(
+						ts.escapeLeadingUnderscores(reflection.name),
+					);
+
+					if (!isTypeOnlyExport(exported)) valueReferences.add(reflection);
+				}
+
+				if (reflection.kindOf(ReflectionKind.TypeAlias) && reflection.parent) {
+					const parent = context.getSymbolFromReflection(reflection.parent);
+					const exported = parent?.exports?.get(
+						ts.escapeLeadingUnderscores(reflection.name),
+					);
+					const key = `${reflection.parent.id}:${reflection.name}`;
+					const first = !typeAliases.has(key);
+					typeAliases.add(key);
+
+					// TypeDoc converts values before types, so the value's alias comes first.
+					if (
+						first &&
+						isTypeOnlyExport(exported) &&
+						resolved.flags & ts.SymbolFlags.Value &&
+						resolved.flags & (ts.SymbolFlags.TypeAlias | ts.SymbolFlags.Interface)
+					) {
+						hiddenValues.push({
+							reflection,
+							value: resolved.declarations?.find(
+								(declaration) => !isTypeDeclaration(declaration),
+							),
+						});
+						return;
+					}
+				}
+
 				const declaration = declarationFor(reflection, resolved);
 
 				if (declaration === undefined) return;
+
+				if (ts.isTypeAliasDeclaration(declaration)) {
+					const text = resolvedAlias(context.checker, declaration);
+
+					if (text !== undefined) resolvedAliases.set(reflection, text);
+				}
 
 				if (reflection.kindOf(ReflectionKind.Module)) {
 					modules.set(declaration.getSourceFile(), reflection);
@@ -421,6 +579,22 @@ const convert = (pkg: Package) =>
 				throw new ConversionError({ package: pkg.name, messages: logger.errors });
 			}
 
+			for (const { reflection, value } of hiddenValues) {
+				const type = typeBeside(reflection);
+				const kept =
+					type !== undefined && retarget(project, reflection, type, valueReferences);
+				const parent = reflection.parent;
+
+				if (kept && value !== undefined && parent instanceof ContainerReflection) {
+					// Another entry point exports the value, so it leaves only this module's exports.
+					reflection.kind = ReflectionKind.Variable;
+					declarations.set(reflection, value);
+					parent.removeChild(reflection);
+				} else {
+					project.removeReflection(reflection);
+				}
+			}
+
 			const declared = new Set(
 				[...declarations.values()].map((declaration) => declaration.getSourceFile()),
 			);
@@ -453,6 +627,10 @@ const convert = (pkg: Package) =>
 					return { entry, reflection, comment: reflection.comment };
 				}),
 				declarationOf: (reflection) => {
+					const resolved = resolvedAliases.get(reflection);
+
+					if (resolved !== undefined) return resolved;
+
 					const declaration = declarations.get(reflection);
 					const name = declaration && ts.getNameOfDeclaration(declaration);
 

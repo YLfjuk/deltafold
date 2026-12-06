@@ -348,6 +348,15 @@ importers:
         specifier: 1.4.0
         version: 1.4.0
     devDependencies:
+      '@deltafold/api-reference':
+        specifier: workspace:*
+        version: link:../../tools/api-reference
+      '@deltafold/cli':
+        specifier: workspace:*
+        version: link:../../packages/cli
+      '@deltafold/typescript':
+        specifier: workspace:*
+        version: link:../../packages/typescript
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.2.0(effect@4.2.0)(vitest@5.1.1)

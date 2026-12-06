@@ -17,20 +17,23 @@ const {
 
 /**
  * Paths the server renders on request. The prerenderer fetches every path with a trailing
- * slash, which file routes such as `/llms.txt` and `/blog/rss.xml` do not match. Markdown
- * copies under `/llms.mdx` would also need one output path as both a file and a folder.
+ * slash, which file routes such as `/llms.txt`, `/blog/rss.xml`, and the `.md` copies of
+ * docs pages do not match. Markdown copies under `/llms.mdx` would also need one output path
+ * as both a file and a folder. `/upgrade` renders the versions in its query string.
  */
 function isServerRendered(path: string): boolean {
-	return path.startsWith("/llms") || path.endsWith(".xml");
+	return path.startsWith("/llms") || path === "/upgrade" || /\.(md|txt|xml)$/.test(path);
 }
 
 /**
  * The `next` docs of each package. Only the version picker, which renders in the browser,
  * links to them, so the crawler needs them as starting points.
  */
-const nextDocs = readdirSync(new URL("content/docs/packages/", import.meta.url)).map((pkg) => ({
-	path: `/docs/packages/${pkg}/versions/next`,
-}));
+const nextDocs = readdirSync(new URL("content/docs/packages/", import.meta.url), {
+	withFileTypes: true,
+}).flatMap((entry) =>
+	entry.isDirectory() ? [{ path: `/docs/packages/${entry.name}/versions/next` }] : [],
+);
 
 export default defineConfig(({ mode }) => ({
 	resolve: {

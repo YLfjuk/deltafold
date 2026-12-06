@@ -7,33 +7,40 @@ import { DocsLayout } from "fumadocs-ui/layouts/notebook";
 import { Suspense, useMemo } from "react";
 
 import { baseOptions } from "@/layouts/base";
-import type { Release } from "@/lib/docs";
+import type { VersionNotice } from "@/lib/docs";
 import { Content } from "./content";
 import { DocsHeader } from "./header";
 import { docsTabs } from "./tabs";
 
 type Props = {
 	slugs: string[];
-	/** Set on `next` pages once the package has a published version. */
-	release: Release | undefined;
+	/** Set on pages of every package version except the newest release. */
+	notice: VersionNotice | undefined;
 	pageTree: PageTree.Root;
 	markdownUrl: string;
 };
 
 export function Docs(props: Props) {
-	const { slugs, release, pageTree, markdownUrl } = props;
+	const { slugs, notice, pageTree, markdownUrl } = props;
 	const base = baseOptions();
 	const tabs = useMemo(() => docsTabs(pageTree), [pageTree]);
 
 	return (
 		<HotkeysProvider scope={"docs"}>
-			{release && (
+			{notice && (
 				<Banner>
 					<p>
-						You are reading docs for unreleased changes.{" "}
-						<Link className={"font-medium underline"} to={release.url}>
-							Read the {release.version} docs
-						</Link>
+						{notice.version === "next"
+							? "You are reading docs for unreleased changes."
+							: `You are reading the ${notice.version} docs.`}
+						{notice.latest && (
+							<>
+								{" "}
+								<Link className={"font-medium underline"} to={notice.latest.url}>
+									Read the {notice.latest.version} docs
+								</Link>
+							</>
+						)}
 					</p>
 				</Banner>
 			)}

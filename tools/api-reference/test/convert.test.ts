@@ -77,7 +77,15 @@ describe("pages", () => {
 			},
 			"changelog.mdx": {
 				title: "@acme/widgets/changelog",
-				description: "API reference for @acme/widgets/changelog.",
+				description: "Text formatting for widget changelogs.",
+			},
+			"colors.mdx": {
+				title: "@acme/widgets/colors",
+				description: "API reference for @acme/widgets/colors.",
+			},
+			"values.mdx": {
+				title: "@acme/widgets/values",
+				description: "API reference for @acme/widgets/values.",
 			},
 		});
 		expect(page("index.mdx")).toContain(
@@ -97,7 +105,10 @@ describe("pages", () => {
 			"### Widget.Widget",
 			"### Widget.make",
 			"## WidgetError",
+			"## Color",
 			"## format",
+			"## Color",
+			"## Color",
 		]);
 	});
 
@@ -112,6 +123,32 @@ describe("pages", () => {
 	it("shows a type and a value that share a name once each", () => {
 		expect(count(page("index.mdx"), "type Widget<A = never> = {")).toBe(1);
 		expect(count(page("index.mdx"), "const Widget: {")).toBe(1);
+	});
+
+	it("shows a type exported with `export type` once, resolved from its value", () => {
+		expect(page("index.mdx")).toContain(
+			'## Color\n\n```ts\ntype Color = "red" | "green";\n```\n\nA color name.\n\n**Since** `1.3.0`\n',
+		);
+		expect(page("index.mdx")).not.toContain("The color names");
+	});
+
+	it("keeps that type in another entry point that exports it", () => {
+		expect(page("colors.mdx")).toContain(
+			'import type { Color } from "@acme/widgets/colors";\n```\n\n## Color\n\n```ts\ntype Color = "red" | "green";\n```\n\nA color name.',
+		);
+	});
+
+	it("keeps the value in another entry point that exports it as a value", () => {
+		const values = page("values.mdx");
+
+		expect(values).toContain('import { Color } from "@acme/widgets/values";');
+		expect(values).toContain("const Color: {");
+		expect(values).toContain("The color names, as a value beside the type.");
+		expect(values).toContain('type Color = "red" | "green";');
+	});
+
+	it("shows a module comment once, as the page description", () => {
+		expect(count(page("changelog.mdx"), "Text formatting for widget changelogs.")).toBe(1);
 	});
 
 	it("shows declarations inside a TypeScript namespace", () => {
