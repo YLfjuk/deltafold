@@ -163,9 +163,7 @@ export function UpgradeCalculator(props: Props) {
 					</div>
 					{entry.example && (
 						<p id={`${id}-example`} className={"text-sm text-muted-foreground"}>
-							@acme/widgets is a made-up package. Its history declares three versions
-							and a shortcut from 1.0.0 to 2.0.0, so the route policy changes the
-							guide.
+							Made up, with a shortcut from 1.0.0 to 2.0.0.
 						</p>
 					)}
 				</section>
