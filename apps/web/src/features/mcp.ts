@@ -1,4 +1,4 @@
-import { Effect, Layer, Result, Schema } from "effect";
+import { Context, Effect, Layer, Option, Result, Schema } from "effect";
 import { McpProtocol, McpServer, Tool, Toolkit } from "effect/ai";
 import { HttpRouter, HttpServer } from "effect/http";
 
@@ -15,6 +15,41 @@ import { absoluteUrl } from "@/lib/seo";
 import manifest from "../../package.json" with { type: "json" };
 
 export const mcpRoute = "/api/mcp" satisfies RoutePath;
+
+type DocsPage = {
+	readonly url: string;
+	readonly title: string;
+	readonly description: string | undefined;
+	readonly markdown: string;
+};
+
+type DocsSearchResult = {
+	readonly url: string;
+	readonly type: "page" | "heading" | "text";
+	readonly content: string;
+};
+
+type DocsResource = {
+	/** Relative to the site root. */
+	readonly path: string;
+	readonly name: string;
+	readonly description: string;
+	readonly text: Effect.Effect<string>;
+};
+
+/** The docs content that the search, page, and resource handlers read. */
+export class DocsCatalog extends Context.Service<
+	DocsCatalog,
+	{
+		readonly search: (query: string) => Effect.Effect<ReadonlyArray<DocsSearchResult>>;
+		/** `path` is a docs page path such as `/docs/getting-started`. */
+		readonly page: (path: string) => Effect.Effect<Option.Option<DocsPage>>;
+		readonly resources: ReadonlyArray<DocsResource>;
+	}
+>()("@deltafold/web/DocsCatalog") {}
+
+/** The most search results one call returns. */
+const searchLimit = 10;
 
 const GuideFailure = Schema.Struct({
 	code: Schema.Literals(["unknown-package", "unresolvable"]),
@@ -77,37 +112,139 @@ const GetMigrationGuide = Tool.make("get_migration_guide", {
 	.annotate(Tool.Destructive, false)
 	.annotate(Tool.OpenWorld, false);
 
-const tools = Toolkit.make(ListPackages, GetMigrationGuide);
+const SearchDocs = Tool.make("search_docs", {
+	description: `Search the ${siteConfig.name} docs. Returns up to ${searchLimit} matching pages, headings, and passages with their URLs.`,
+	parameters: Schema.Struct({
+		query: Schema.NonEmptyString.annotate({ description: "The words to search for." }),
+	}),
+	success: Schema.Struct({
+		results: Schema.Array(
+			Schema.Struct({
+				url: Schema.String,
+				type: Schema.Literals(["page", "heading", "text"]),
+				content: Schema.String,
+			}),
+		),
+	}),
+})
+	.annotate(Tool.Title, "Search docs")
+	.annotate(Tool.Readonly, true)
+	.annotate(Tool.Idempotent, true)
+	.annotate(Tool.Destructive, false)
+	.annotate(Tool.OpenWorld, false);
 
-const handlers = tools.toLayer({
-	list_packages: () =>
-		Effect.succeed({
-			packages: guidePackages.map((entry) => ({
-				id: entry.id,
-				name: entry.package.name,
-				example: entry.example,
-				versions: versionsOf(entry),
-			})),
+const GetPage = Tool.make("get_page", {
+	description: `Return a ${siteConfig.name} docs page as Markdown.`,
+	parameters: Schema.Struct({
+		path: Schema.String.annotate({
+			description:
+				"The page's path, such as /docs/getting-started, or its URL. A search_docs result URL works.",
 		}),
-	get_migration_guide: ({ package: id, ...request }) => {
-		const entry = findGuidePackage(id);
+	}),
+	success: Schema.Struct({
+		url: Schema.String,
+		title: Schema.String,
+		description: Schema.optionalKey(Schema.String),
+		markdown: Schema.String,
+	}),
+	failure: Schema.Struct({ code: Schema.Literal("not-found"), message: Schema.String }),
+})
+	.annotate(Tool.Title, "Get docs page")
+	.annotate(Tool.Readonly, true)
+	.annotate(Tool.Idempotent, true)
+	.annotate(Tool.Destructive, false)
+	.annotate(Tool.OpenWorld, false);
 
-		if (entry === undefined) {
-			return Effect.fail({
-				code: "unknown-package" as const,
-				message: `Unknown package "${id}". Known packages: ${guidePackages.map((known) => known.id).join(", ")}.`,
-			});
-		}
+const tools = Toolkit.make(ListPackages, GetMigrationGuide, SearchDocs, GetPage);
 
-		return Result.match(upgradeGuide(entry, request), {
-			onFailure: (error) =>
-				Effect.fail({ code: "unresolvable" as const, message: error.message }),
-			onSuccess: ({ html: _html, ...guide }) => Effect.succeed(guide),
+/**
+ * The path of a docs page from a path or URL that may carry a heading, a `.md` suffix, or the
+ * `/llms.mdx` prefix of a Markdown copy.
+ */
+function docsPagePath(input: string): string {
+	const { pathname } = new URL(input, absoluteUrl("/"));
+
+	return pathname
+		.replace(/^\/llms\.mdx(?=\/)/, "")
+		.replace(/\.md$/, "")
+		.replace(/\/$/, "");
+}
+
+const handlers = tools.toLayer(
+	Effect.gen(function* () {
+		const catalog = yield* DocsCatalog;
+
+		return tools.of({
+			list_packages: () =>
+				Effect.succeed({
+					packages: guidePackages.map((entry) => ({
+						id: entry.id,
+						name: entry.package.name,
+						example: entry.example,
+						versions: versionsOf(entry),
+					})),
+				}),
+			get_migration_guide: ({ package: id, ...request }) => {
+				const entry = findGuidePackage(id);
+
+				if (entry === undefined) {
+					return Effect.fail({
+						code: "unknown-package" as const,
+						message: `Unknown package "${id}". Known packages: ${guidePackages.map((known) => known.id).join(", ")}.`,
+					});
+				}
+
+				return Result.match(upgradeGuide(entry, request), {
+					onFailure: (error) =>
+						Effect.fail({ code: "unresolvable" as const, message: error.message }),
+					onSuccess: ({ html: _html, ...guide }) => Effect.succeed(guide),
+				});
+			},
+			search_docs: ({ query }) =>
+				catalog
+					.search(query)
+					.pipe(Effect.map((results) => ({ results: results.slice(0, searchLimit) }))),
+			get_page: ({ path }) =>
+				catalog.page(docsPagePath(path)).pipe(
+					Effect.flatMap(
+						Option.match({
+							onNone: () =>
+								Effect.fail({
+									code: "not-found" as const,
+									message: `No docs page at "${path}". search_docs finds pages, and /llms.txt lists them all.`,
+								}),
+							onSome: ({ description, ...page }) =>
+								Effect.succeed(
+									description === undefined ? page : { ...page, description },
+								),
+						}),
+					),
+				),
 		});
-	},
-});
+	}),
+);
 
-const server = McpServer.toolkit(tools).pipe(
+/** Each docs version's `llms.txt` and each package's changelog, read on request. */
+const resources = Layer.unwrap(
+	Effect.gen(function* () {
+		const catalog = yield* DocsCatalog;
+
+		return Layer.mergeAll(
+			Layer.empty,
+			...catalog.resources.map(({ path, name, description, text }) =>
+				McpServer.resource({
+					uri: absoluteUrl(path),
+					name,
+					description,
+					mimeType: "text/markdown",
+					content: text,
+				}),
+			),
+		);
+	}),
+);
+
+const server = Layer.mergeAll(McpServer.toolkit(tools), resources).pipe(
 	Layer.provide(handlers),
 	Layer.provide(
 		// Each request runs its own server, so no state ties a client to one server instance.
@@ -123,5 +260,10 @@ const server = McpServer.toolkit(tools).pipe(
 	Layer.provide(HttpServer.layerServices),
 );
 
-/** Built once per server instance and shared by every request. */
-export const mcp = HttpRouter.toWebHandler(server, { disableLogger: true });
+/**
+ * The MCP endpoint over the given docs. Build it once per server instance, so every request
+ * shares it.
+ */
+export function makeMcp(catalog: Layer.Layer<DocsCatalog>) {
+	return HttpRouter.toWebHandler(server.pipe(Layer.provide(catalog)), { disableLogger: true });
+}

@@ -1,9 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { createFromSource } from "fumadocs-core/search/server";
 
-import { source } from "@/lib/docs";
-
-const server = createFromSource(source, { language: "english" });
+import { docsSearch } from "@/lib/docs";
 
 /** The search options the docs search sends. Others, such as `mode`, never reach the index. */
 const supportedParams = ["query", "tag"];
@@ -21,7 +18,7 @@ export const Route = createFileRoute("/api/search")({
 					if (value !== null) supported.searchParams.set(name, value);
 				}
 
-				return server.GET(new Request(supported, request));
+				return docsSearch.GET(new Request(supported, request));
 			},
 		},
 	},
