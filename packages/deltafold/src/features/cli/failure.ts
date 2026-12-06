@@ -206,7 +206,7 @@ export const resolveProblem = (
 	replay: (extra: ReadonlyArray<string>) => ReadonlyArray<string>,
 ): Problem => {
 	switch (error._tag) {
-		case `${PackageConfig.name}/InvalidHistory`:
+		case `${PackageConfig.name}/InvalidHistory`: {
 			return {
 				reason: "invalid_history",
 				message: error.message.split(":")[0] ?? error.message,
@@ -224,7 +224,8 @@ export const resolveProblem = (
 				},
 				next: [{ purpose: "validate", label: "List every issue", args: ["validate"] }],
 			};
-		case `${PackageConfig.name}/UnknownVersion`:
+		}
+		case `${PackageConfig.name}/UnknownVersion`: {
 			return {
 				reason: "unknown_version",
 				message: error.message,
@@ -236,7 +237,8 @@ export const resolveProblem = (
 						: [`Known versions: ${capped(error.known, 10).join(", ")}`],
 				data: { version: error.version, known: error.known },
 			};
-		case `${PackageConfig.name}/UnknownRoute`:
+		}
+		case `${PackageConfig.name}/UnknownRoute`: {
 			return {
 				reason: "unknown_route",
 				message: error.message.split(" Candidates:")[0] ?? error.message,
@@ -249,7 +251,8 @@ export const resolveProblem = (
 				data: { route: error.route, candidates: error.candidates.map(summary) },
 				next: routeChoices(error.candidates, replay),
 			};
-		case `${PackageConfig.name}/AmbiguousRoute`:
+		}
+		case `${PackageConfig.name}/AmbiguousRoute`: {
 			return {
 				reason: "ambiguous_route",
 				message: `${error.candidates.length} routes connect ${error.from} and ${error.to}${
@@ -267,7 +270,8 @@ export const resolveProblem = (
 				},
 				next: routeChoices(error.candidates, replay),
 			};
-		case `${PackageConfig.name}/UnsupportedRoute`:
+		}
+		case `${PackageConfig.name}/UnsupportedRoute`: {
 			return {
 				reason: "unsupported_route",
 				message: `No declared ${error.direction} route from ${error.from} to ${error.to}`,
@@ -304,7 +308,8 @@ export const resolveProblem = (
 					},
 				],
 			};
-		case `${PackageConfig.name}/TooManyRoutes`:
+		}
+		case `${PackageConfig.name}/TooManyRoutes`: {
 			return {
 				reason: "too_many_routes",
 				message: error.message,
@@ -312,7 +317,8 @@ export const resolveProblem = (
 				exitCode: 1,
 				data: { from: error.from, to: error.to, limit: error.limit },
 			};
-		case `${PackageConfig.name}/RewriteCycle`:
+		}
+		case `${PackageConfig.name}/RewriteCycle`: {
 			return {
 				reason: "rewrite_cycle",
 				message: error.message,
@@ -320,7 +326,8 @@ export const resolveProblem = (
 				exitCode: 1,
 				data: { route: error.route, rules: error.rules, actions: error.actions },
 			};
-		case `${PackageConfig.name}/ConflictingRewrites`:
+		}
+		case `${PackageConfig.name}/ConflictingRewrites`: {
 			return {
 				reason: "conflicting_rewrites",
 				message: error.message,
@@ -328,6 +335,7 @@ export const resolveProblem = (
 				exitCode: 1,
 				data: { route: error.route, outcomes: error.outcomes },
 			};
+		}
 	}
 
 	return {

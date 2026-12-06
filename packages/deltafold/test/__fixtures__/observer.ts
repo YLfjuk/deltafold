@@ -19,12 +19,15 @@ export const tags = (events: ReadonlyArray<Observer.Event>) =>
 	events.map((event) => {
 		switch (event._tag) {
 			case "StepStarted":
-			case "StepSettled":
+			case "StepSettled": {
 				return `${event._tag}:${event.step.id}`;
-			case "ActionPhaseStarted":
+			}
+			case "ActionPhaseStarted": {
 				return `${event._tag}:${event.action.action}:${event.phase}`;
-			case "ActionSettled":
+			}
+			case "ActionSettled": {
 				return `${event._tag}:${event.action.action}:${event.outcome._tag}`;
+			}
 		}
 
 		return event._tag;

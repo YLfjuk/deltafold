@@ -123,23 +123,29 @@ const needsConfirmation = (performer: "automated" | "manual") =>
 /** Detail shared by report outcomes and observer outcome summaries. */
 const commonDetail = (value: Executor.Outcome | Observer.OutcomeSummary) => {
 	switch (value._tag) {
-		case "Completed":
+		case "Completed": {
 			return value.performer === "manual"
 				? value.confirmation === "verified"
 					? " (confirmed by a person, verified)"
 					: " (confirmed by a person)"
 				: "";
-		case "WouldExecute":
+		}
+		case "WouldExecute": {
 			return needsConfirmation(value.performer);
-		case "Undetermined":
+		}
+		case "Undetermined": {
 			return `: ${value.reason}${needsConfirmation(value.performer)}`;
+		}
 		case "Skipped":
-		case "WouldSkip":
+		case "WouldSkip": {
 			return `: ${value.reason}`;
-		case "Interrupted":
+		}
+		case "Interrupted": {
 			return ` (${value.phase}, ${value.reason})${value.settled ? "" : ": may still be running"}`;
-		default:
+		}
+		default: {
 			return "";
+		}
 	}
 };
 
@@ -205,24 +211,31 @@ export const progress = (event: Observer.Event, style: Style): ReadonlyArray<str
 				) + count,
 			];
 		}
-		default:
+		default: {
 			return [];
+		}
 	}
 };
 
 const headline = (value: Executor.Report, style: Style) => {
 	const route = `from ${value.from} to ${value.to}`;
+
 	switch (value.status) {
-		case "completed":
+		case "completed": {
 			return `${successMark(style)}Migrated ${route}`;
-		case "would-complete":
+		}
+		case "would-complete": {
 			return `${successMark(style)}Dry run ${route}: every check passed`;
-		case "would-fail":
+		}
+		case "would-fail": {
 			return style.red(`${failureMark(style.rich)}Dry run ${route}: a prepare phase failed`);
-		case "failed":
+		}
+		case "failed": {
 			return style.red(`${failureMark(style.rich)}Migration ${route} failed`);
-		case "interrupted":
+		}
+		case "interrupted": {
 			return style.yellow(`Migration ${route} was interrupted`);
+		}
 	}
 
 	return style.red(`${failureMark(style.rich)}Migration ${route} did not start`);

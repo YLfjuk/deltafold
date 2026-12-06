@@ -112,6 +112,7 @@ export function FileExplorer(props: Props) {
 
 		const shown = new Set(visible);
 		isSyncingRef.current = true;
+
 		try {
 			model.resetPaths(visible);
 			model.setGitStatus(

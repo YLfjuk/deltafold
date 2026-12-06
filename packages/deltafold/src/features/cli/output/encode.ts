@@ -235,7 +235,7 @@ const statuses = Object.values(statusByTag);
 
 const outcome = (value: Executor.Outcome) => {
 	switch (value._tag) {
-		case "Completed":
+		case "Completed": {
 			return value.performer === "manual"
 				? {
 						status: statusByTag.Completed,
@@ -243,35 +243,44 @@ const outcome = (value: Executor.Outcome) => {
 						confirmation: value.confirmation,
 					}
 				: { status: statusByTag.Completed, performer: value.performer };
-		case "Declined":
+		}
+		case "Declined": {
 			return { status: statusByTag.Declined };
-		case "Skipped":
+		}
+		case "Skipped": {
 			return { status: statusByTag.Skipped, reason: value.reason };
-		case "Failed":
+		}
+		case "Failed": {
 			return { status: statusByTag.Failed, phase: value.phase, error: outcomeError(value) };
-		case "Interrupted":
+		}
+		case "Interrupted": {
 			return {
 				status: statusByTag.Interrupted,
 				phase: value.phase,
 				reason: value.reason,
 				settled: value.settled,
 			};
-		case "Unattempted":
+		}
+		case "Unattempted": {
 			return { status: statusByTag.Unattempted };
-		case "WouldExecute":
+		}
+		case "WouldExecute": {
 			return {
 				status: statusByTag.WouldExecute,
 				evaluated: value.evaluated,
 				performer: value.performer,
 			};
-		case "WouldSkip":
+		}
+		case "WouldSkip": {
 			return { status: statusByTag.WouldSkip, reason: value.reason };
-		case "Undetermined":
+		}
+		case "Undetermined": {
 			return {
 				status: statusByTag.Undetermined,
 				reason: value.reason,
 				performer: value.performer,
 			};
+		}
 	}
 
 	return { status: statusByTag.PreparationFailed, error: outcomeError(value) };

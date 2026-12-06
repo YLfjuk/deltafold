@@ -636,6 +636,7 @@ layer(NodeFileSystem.layer)("TypeScript.File", (it) => {
 			);
 
 			const random = vi.spyOn(Math, "random");
+
 			try {
 				random.mockReturnValue(0.5);
 				const exhausted = yield* outcomeOf(root, rename);
@@ -655,6 +656,7 @@ layer(NodeFileSystem.layer)("TypeScript.File", (it) => {
 			} finally {
 				random.mockRestore();
 			}
+
 			expect(yield* readFiles(root, Object.keys(jsonFiles))).toEqual({
 				...jsonFiles,
 				"config.jsonc": '{\n\t// c\n\t"requestTimeout": 1,\n}\n',

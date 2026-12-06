@@ -95,27 +95,33 @@ export const nameForm = (name: Node): NameForm => {
 	};
 
 	switch (parent.kind) {
-		case SyntaxKind.PropertyAccessExpression:
+		case SyntaxKind.PropertyAccessExpression: {
 			return sameNode(fields.name, name) ? "access" : "other";
-		case SyntaxKind.ElementAccessExpression:
+		}
+		case SyntaxKind.ElementAccessExpression: {
 			return name.kind === SyntaxKind.StringLiteral &&
 				sameNode(fields.argumentExpression, name)
 				? "element-access"
 				: "other";
-		case SyntaxKind.ShorthandPropertyAssignment:
+		}
+		case SyntaxKind.ShorthandPropertyAssignment: {
 			return sameNode(fields.name, name) ? "shorthand-property" : "other";
-		case SyntaxKind.BindingElement:
+		}
+		case SyntaxKind.BindingElement: {
 			if (sameNode(fields.propertyName, name)) return "property";
 
 			return fields.propertyName === undefined && sameNode(fields.name, name)
 				? "shorthand-binding"
 				: "other";
-		case SyntaxKind.PropertyAssignment:
+		}
+		case SyntaxKind.PropertyAssignment: {
 			return sameNode(fields.name, name) ? "property" : "other";
-		default:
+		}
+		default: {
 			if (memberKinds.has(parent.kind) && sameNode(fields.name, name)) return "declaration";
 
 			return name.kind === SyntaxKind.StringLiteral ? "string" : "other";
+		}
 	}
 };
 

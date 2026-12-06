@@ -101,13 +101,17 @@ export const stepKey = (steps: ReadonlyArray<Action.Step>): string =>
 	steps
 		.map((step) => {
 			switch (step._tag) {
-				case "Action":
+				case "Action": {
 					return JSON.stringify(step.id);
-				case "Instruction":
+				}
+				case "Instruction": {
 					return JSON.stringify(step.action.id);
-				case "Sequence":
+				}
+				case "Sequence": {
 					return stepKey(step.children);
+				}
 			}
+
 			const branches = step.branches.map((branch) => stepKey([branch]));
 
 			if (branches.length === 1) return branches[0];
@@ -130,12 +134,15 @@ export const itemsOf = (
 ): ReadonlyArray<Item> =>
 	steps.flatMap((declared): ReadonlyArray<Item> => {
 		switch (declared._tag) {
-			case "Action":
+			case "Action": {
 				return [{ _tag: "Occ", occurrence: make(declared, undefined), step }];
-			case "Instruction":
+			}
+			case "Instruction": {
 				return [{ _tag: "Occ", occurrence: make(declared.action, declared), step }];
-			case "Sequence":
+			}
+			case "Sequence": {
 				return itemsOf(declared.children, make, step);
+			}
 		}
 
 		return parallelOf(

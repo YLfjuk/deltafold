@@ -496,6 +496,7 @@ const validateInput = (strategy: LooseStrategy, value: unknown, where: string): 
 	}
 
 	let result: unknown;
+
 	try {
 		result = schema["~standard"].validate(value);
 	} catch (error) {
@@ -533,6 +534,7 @@ const run = (
 	context: VersionStrategy.Context<object, unknown, unknown>,
 ): VersionStrategy.Calculation<unknown, unknown> => {
 	let result: unknown;
+
 	try {
 		result = strategy(context);
 	} catch (error) {

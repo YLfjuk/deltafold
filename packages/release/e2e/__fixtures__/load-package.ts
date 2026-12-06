@@ -44,6 +44,7 @@ export const loadPackage = (files: ReadonlyMap<string, string>, member: "widgets
 				: { format: "module", source: stripTypeScriptTypes(source), shortCircuit: true };
 		},
 	});
+
 	try {
 		const exports: unknown = require(entryPath);
 		const pkg: unknown =

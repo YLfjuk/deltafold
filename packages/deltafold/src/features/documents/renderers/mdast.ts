@@ -20,18 +20,22 @@ const isDepth = (level: number): level is Mdast.Heading["depth"] =>
 
 const lowerInline = (value: Inline): Mdast.PhrasingContent => {
 	switch (value._tag) {
-		case "Text":
+		case "Text": {
 			return { type: "text", value: value.value };
-		case "Code":
+		}
+		case "Code": {
 			return { type: "inlineCode", value: value.value };
-		case "Link":
+		}
+		case "Link": {
 			return {
 				type: "link",
 				url: safeUrl(value.url),
 				children: value.children.map(lowerInline),
 			};
-		case "Strong":
+		}
+		case "Strong": {
 			return { type: "strong", children: value.children.map(lowerInline) };
+		}
 	}
 
 	return { type: "emphasis", children: value.children.map(lowerInline) };
@@ -46,11 +50,13 @@ const lowerBlocks = (
 ): Array<Mdast.BlockContent> =>
 	blocks.flatMap((block): Array<Mdast.BlockContent> => {
 		switch (block._tag) {
-			case "Paragraph":
+			case "Paragraph": {
 				return [{ type: "paragraph", children: block.children.map(lowerInline) }];
-			case "CodeBlock":
+			}
+			case "CodeBlock": {
 				return [{ type: "code", value: block.value, lang: block.lang ?? null }];
-			case "List":
+			}
+			case "List": {
 				return [
 					{
 						type: "list",
@@ -63,6 +69,7 @@ const lowerBlocks = (
 						})),
 					},
 				];
+			}
 		}
 
 		if (scope.ids.has(block.id)) {

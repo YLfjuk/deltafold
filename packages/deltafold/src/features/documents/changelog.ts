@@ -156,9 +156,10 @@ const guideBlocks = (
 
 				break;
 			}
-			case "ActionRef":
+			case "ActionRef": {
 				current.push(Document.Text(item.action.description));
 				break;
+			}
 			case "Occurrence": {
 				const { action, instruction } = item.occurrence;
 
@@ -171,10 +172,11 @@ const guideBlocks = (
 				blocks.push(...occurrenceBlocks(action, instruction?.content));
 				break;
 			}
-			case "Group":
+			case "Group": {
 				flush();
 				blocks.push(Document.List(item.children.map((child) => guideBlocks(child))));
 				break;
+			}
 		}
 	}
 

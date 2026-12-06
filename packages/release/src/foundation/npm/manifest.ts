@@ -22,6 +22,7 @@ export type Manifest = {
 /** Returns `undefined` when `text` is not a valid JSON object. */
 export const readManifest = (text: string): Manifest | undefined => {
 	let parsed: unknown;
+
 	try {
 		parsed = JSON.parse(text);
 	} catch {

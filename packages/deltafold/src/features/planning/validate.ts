@@ -52,12 +52,15 @@ const issueOrder = Order.combine(
 export const actionsOfSteps = (steps: ReadonlyArray<Action.Step>): ReadonlyArray<Action.Any> =>
 	steps.flatMap((step): ReadonlyArray<Action.Any> => {
 		switch (step._tag) {
-			case "Action":
+			case "Action": {
 				return [step];
-			case "Instruction":
+			}
+			case "Instruction": {
 				return [step.action];
-			case "Sequence":
+			}
+			case "Sequence": {
 				return actionsOfSteps(step.children);
+			}
 		}
 
 		return actionsOfSteps(step.branches);

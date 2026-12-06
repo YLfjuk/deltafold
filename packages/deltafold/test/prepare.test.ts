@@ -711,6 +711,7 @@ describe("Interrupted Promises that outlive the report", () => {
 		const action = touch("edit");
 		let settle: (() => void) | undefined;
 		const logged = vi.spyOn(console, "log").mockImplementation(() => {});
+
 		try {
 			const error = await rejection(
 				Executor.runPromise(planOf(action), {

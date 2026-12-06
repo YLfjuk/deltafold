@@ -76,6 +76,7 @@ export const diagnostics = (files: ReadonlyMap<string, string>) => {
 					: undefined,
 		},
 	});
+
 	try {
 		using snapshot = api.updateSnapshot({ openProjects: [configPath] });
 		const project = snapshot.getProject(configPath);

@@ -30,10 +30,12 @@ const sourcesOf = (occurrence: Occurrence, stepIdOf: StepIdOf): ReadonlyArray<st
 
 const occurrencesOfNode = (node: Plan.Node): ReadonlyArray<Occurrence> => {
 	switch (node._tag) {
-		case "Occurrence":
+		case "Occurrence": {
 			return [node];
-		case "Sequence":
+		}
+		case "Sequence": {
 			return node.children.flatMap(occurrencesOfNode);
+		}
 	}
 
 	return node.branches.flatMap(occurrencesOfNode);
@@ -122,35 +124,44 @@ const errorTagOf = (error: unknown): string | undefined => {
 /** Copies only the fields observers may see. */
 const summaryOf = (outcome: Outcome): Observer.OutcomeSummary => {
 	switch (outcome._tag) {
-		case "Completed":
+		case "Completed": {
 			return outcome.performer === "manual"
 				? { _tag: "Completed", performer: "manual", confirmation: outcome.confirmation }
 				: { _tag: "Completed", performer: "automated" };
-		case "Skipped":
+		}
+		case "Skipped": {
 			return { _tag: "Skipped", reason: outcome.reason };
-		case "Declined":
+		}
+		case "Declined": {
 			return { _tag: "Declined" };
-		case "Failed":
+		}
+		case "Failed": {
 			return { _tag: "Failed", phase: outcome.phase, errorTag: errorTagOf(outcome.error) };
-		case "Interrupted":
+		}
+		case "Interrupted": {
 			return {
 				_tag: "Interrupted",
 				phase: outcome.phase,
 				reason: outcome.reason,
 				settled: outcome.settled,
 			};
-		case "Unattempted":
+		}
+		case "Unattempted": {
 			return { _tag: "Unattempted" };
-		case "WouldExecute":
+		}
+		case "WouldExecute": {
 			return {
 				_tag: "WouldExecute",
 				evaluated: outcome.evaluated,
 				performer: outcome.performer,
 			};
-		case "WouldSkip":
+		}
+		case "WouldSkip": {
 			return { _tag: "WouldSkip", reason: outcome.reason };
-		case "Undetermined":
+		}
+		case "Undetermined": {
 			return { _tag: "Undetermined", reason: outcome.reason, performer: outcome.performer };
+		}
 	}
 
 	return { _tag: "PreparationFailed", errorTag: errorTagOf(outcome.error) };

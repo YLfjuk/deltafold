@@ -174,17 +174,20 @@ const isOutcome = (value: unknown) => {
 	if (!Predicate.hasProperty(value, "_tag") || !Predicate.isString(value._tag)) return false;
 
 	switch (value._tag) {
-		case "Failed":
+		case "Failed": {
 			return Predicate.hasProperty(value, "phase") && Schema.is(Phase)(value.phase);
-		case "Interrupted":
+		}
+		case "Interrupted": {
 			return (
 				Predicate.hasProperty(value, "phase") &&
 				Schema.is(Phase)(value.phase) &&
 				Predicate.hasProperty(value, "settled") &&
 				Predicate.isBoolean(value.settled)
 			);
-		default:
+		}
+		default: {
 			return true;
+		}
 	}
 };
 
@@ -557,12 +560,15 @@ const failureOf = <E>(cause: Cause.Cause<E>) => ({
 const exitOf = <E>(outcome: Outcome<E> | undefined): Exit.Exit<void, E> => {
 	switch (outcome?._tag) {
 		case "Failed":
-		case "PreparationFailed":
+		case "PreparationFailed": {
 			return Exit.failCause(outcome.cause);
-		case "Interrupted":
+		}
+		case "Interrupted": {
 			return Exit.interrupt();
-		default:
+		}
+		default: {
 			return Exit.void;
+		}
 	}
 };
 
@@ -1022,10 +1028,12 @@ const execute = <A extends Action.Any, E, R>(
 
 				const runNode = (node: Node): Effect.Effect<void, never, R> => {
 					switch (node._tag) {
-						case "Occurrence":
+						case "Occurrence": {
 							return runOccurrence(node);
-						case "Sequence":
+						}
+						case "Sequence": {
 							return Effect.forEach(node.children, runNode, { discard: true });
+						}
 					}
 
 					// Sibling failures stop admission through `halt`; they never interrupt branches.

@@ -306,8 +306,9 @@ const buildPlan = (
 
 	if (rewritten._tag === "Failure") {
 		const failure = rewritten.failure;
+
 		switch (failure._tag) {
-			case "RewriteCycle":
+			case "RewriteCycle": {
 				return Result.fail(
 					new RewriteCycle({
 						route: route.id,
@@ -315,10 +316,12 @@ const buildPlan = (
 						actions: failure.actions,
 					}),
 				);
-			case "ConflictingRewrites":
+			}
+			case "ConflictingRewrites": {
 				return Result.fail(
 					new ConflictingRewrites({ route: route.id, outcomes: failure.outcomes }),
 				);
+			}
 		}
 
 		return Result.fail(
@@ -448,18 +451,21 @@ const applyPolicy = (
 	candidates: ReadonlyArray<Candidate>,
 ): ReadonlyArray<Candidate> => {
 	switch (policy) {
-		case "fewest-actions":
+		case "fewest-actions": {
 			return minimal(candidates, (candidate) =>
 				Result.isSuccess(candidate.plan)
 					? candidate.plan.success.occurrences.length
 					: undefined,
 			);
-		case "fewest-migrations":
+		}
+		case "fewest-migrations": {
 			return minimal(candidates, (candidate) =>
 				candidate.edges.reduce((total, edge) => total + edge.members.length, 0),
 			);
-		case "lowest-cost":
+		}
+		case "lowest-cost": {
 			return minimal(candidates, (candidate) => candidate.cost);
+		}
 	}
 
 	// prefer-shortcuts: drop a route when another candidate is the same canonical route
