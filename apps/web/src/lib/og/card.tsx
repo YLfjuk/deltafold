@@ -30,6 +30,9 @@ export type OgCardData = {
 	readonly visual?: OgVisual;
 };
 
+/** Static route OG card metadata declared via `staticData.og`; `footerPath` comes from the route. */
+export type OgRouteCard = Omit<OgCardData, "footerPath">;
+
 type Props = {
 	readonly card: OgCardData;
 };

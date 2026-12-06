@@ -2,7 +2,7 @@ import { ImageResponse } from "takumi-js/response";
 
 import type { OgCardData } from "./card";
 import { OgCard } from "./card";
-import { OG_CACHE_CONTROL } from "./resolve";
+import { OG_CACHE_CONTROL } from "./paths";
 
 import cardCss from "./card.css?raw";
 
