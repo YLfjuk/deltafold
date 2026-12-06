@@ -110,12 +110,22 @@ export default defineConfig({
 			"import/consistent-type-specifier-style": ["error", "prefer-top-level"],
 			"import/no-default-export": "error",
 			"deltafold/suppression-reason": "error",
-			// A blank line sets off each `if` and loop, except at the start or end of a block.
+			// A blank line sets off each of these statements, except at the start or end of a block.
 			"@stylistic/padding-line-between-statements": [
 				"error",
-				{ blankLine: "always", prev: "*", next: ["if", "for", "while", "do"] },
-				{ blankLine: "always", prev: ["if", "for", "while", "do"], next: "*" },
+				{
+					blankLine: "always",
+					prev: "*",
+					next: ["if", "for", "while", "do", "switch", "try", "function"],
+				},
+				{
+					blankLine: "always",
+					prev: ["if", "for", "while", "do", "switch", "try", "function"],
+					next: "*",
+				},
 			],
+			// Empty cases that fall through stay bare.
+			"unicorn/switch-case-braces": "error",
 			// @effect/vitest adds Effect-aware test blocks.
 			"vitest/no-standalone-expect": [
 				"error",
