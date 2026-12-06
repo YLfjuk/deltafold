@@ -143,7 +143,9 @@ export const terminal = (options: Terminal = {}) => {
 				// echoes the line to stderr as a terminal does.
 				readLine: Effect.suspend(() => {
 					const next = typed.shift();
+
 					if (next === undefined) return Effect.fail(new Terminal.QuitError({}));
+
 					const { line, after } =
 						typeof next === "string" ? { line: next, after: Effect.void } : next;
 
@@ -203,6 +205,7 @@ export const capture = <E>(
 /** Parses the single JSON document a stream holds. */
 export const json = (text: string): any => {
 	const lines = text.split("\n").filter((line) => line !== "");
+
 	if (lines.length !== 1) throw new Error(`Expected one JSON line, got ${lines.length}: ${text}`);
 
 	return JSON.parse(lines[0] ?? "");

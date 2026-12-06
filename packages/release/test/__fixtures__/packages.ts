@@ -11,6 +11,7 @@ export const ProjectChange: Change.Definition<ProjectMetadata> = ReleaseChange.d
 
 export const packageWith = (name: string, ids: ReadonlyArray<string>): Package.Package => {
 	const versions: Array<Version.Version> = [];
+
 	for (const id of ids)
 		versions.push(Version.make(id, { previous: versions.at(-1), changes: [] }));
 

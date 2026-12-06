@@ -49,6 +49,7 @@ export const plan = (definition: Definition) =>
 									output.out,
 								),
 					);
+
 					if (definition.handlers !== undefined && !Plan.isEmpty(resolved)) {
 						const next = invocation(output.program, false, [
 							...selectionArgs("migrate", input),

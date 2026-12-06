@@ -5,7 +5,7 @@ import type { LayoutTab } from "fumadocs-ui/layouts/shared";
 
 import { docsRoute } from "./urls";
 
-export type Release = {
+type Release = {
 	readonly version: string;
 	readonly url: string;
 };

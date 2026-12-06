@@ -116,6 +116,7 @@ const knows = (pkg: Package, version: Version) =>
 
 const releaseOrder = (versions: ReadonlyArray<Version>): ReadonlyArray<Version> => {
 	const parsed = versions.map((version) => SemVer.parse(version.id));
+
 	if (!parsed.every(Result.isSuccess)) return Arr.reverse(versions);
 
 	return Arr.sort(
@@ -136,39 +137,49 @@ const guideBlocks = (
 	let current: Array<Document.Inline> = [];
 	const flush = () => {
 		const trimmed = trimInlines(current);
+
 		if (trimmed.length > 0) blocks.push(Document.Paragraph(trimmed));
+
 		current = [];
 	};
+
 	for (const item of items) {
 		switch (item._tag) {
 			case "Text": {
 				const [first = "", ...rest] = item.text.split(/\n\s*\n/);
 				current.push(Document.Text(first.replace(/\s*\n\s*/g, " ")));
+
 				for (const part of rest) {
 					flush();
 					current.push(Document.Text(part.replace(/\s*\n\s*/g, " ")));
 				}
+
 				break;
 			}
-			case "ActionRef":
+			case "ActionRef": {
 				current.push(Document.Text(item.action.description));
 				break;
+			}
 			case "Occurrence": {
 				const { action, instruction } = item.occurrence;
+
 				if (instruction === undefined && trimInlines(current).length > 0) {
 					current.push(Document.Text(action.description));
 					break;
 				}
+
 				flush();
 				blocks.push(...occurrenceBlocks(action, instruction?.content));
 				break;
 			}
-			case "Group":
+			case "Group": {
 				flush();
 				blocks.push(Document.List(item.children.map((child) => guideBlocks(child))));
 				break;
+			}
 		}
 	}
+
 	flush();
 
 	return blocks;
@@ -180,7 +191,9 @@ const trimInlines = (values: ReadonlyArray<Document.Inline>): ReadonlyArray<Docu
 	const result = values.filter((value) => !isBlankText(value));
 	const first = result[0];
 	const last = result.at(-1);
+
 	if (first?._tag === "Text") result[0] = Document.Text(first.value.trimStart());
+
 	if (last?._tag === "Text") result[result.length - 1] = Document.Text(last.value.trimEnd());
 
 	return result.filter((value) => !isBlankText(value));
@@ -224,18 +237,23 @@ export const make = <M = unknown>(options: Options<M> = {}): Changelog<M> => {
 	): ReadonlyArray<Document.Section> => {
 		const grouped = new Map<string, Array<Change.Any>>();
 		const unmatched: Array<Change.Any> = [];
+
 		for (const change of changes) {
 			const match = sections.find((definition) => definition.select(selectable(change)));
+
 			if (match === undefined) {
 				unmatched.push(change);
 				continue;
 			}
+
 			const list = grouped.get(match.id) ?? [];
 			list.push(change);
 			grouped.set(match.id, list);
 		}
+
 		const result = sections.flatMap((definition) => {
 			const matched = grouped.get(definition.id);
+
 			if (matched === undefined) return [];
 
 			return Document.Section(definition.id, {
@@ -243,6 +261,7 @@ export const make = <M = unknown>(options: Options<M> = {}): Changelog<M> => {
 				children: [changeList(matched)],
 			});
 		});
+
 		if (other !== false && unmatched.length > 0) {
 			result.push(
 				Document.generatedSection(`${PackageConfig.name}/other`, {
@@ -278,6 +297,7 @@ export const make = <M = unknown>(options: Options<M> = {}): Changelog<M> => {
 		const unrelated = releases.flatMap((release) =>
 			knows(pkg, release.version) ? [] : release.version.id,
 		);
+
 		if (unrelated.length > 0) {
 			throw new ReleaseMetadataError({
 				reason: "unrelated",
@@ -324,10 +344,13 @@ export const make = <M = unknown>(options: Options<M> = {}): Changelog<M> => {
 			requireKnown(pkg, releases);
 			const byVersion = new Map<string, Release<M>>();
 			const duplicates = new Set<string>();
+
 			for (const release of releases) {
 				if (byVersion.has(release.version.id)) duplicates.add(release.version.id);
+
 				byVersion.set(release.version.id, release);
 			}
+
 			if (duplicates.size > 0) {
 				throw new ReleaseMetadataError({
 					reason: "duplicate",
@@ -335,10 +358,12 @@ export const make = <M = unknown>(options: Options<M> = {}): Changelog<M> => {
 					message: `Release metadata is supplied more than once for ${[...duplicates].map((id) => `"${id}"`).join(", ")}.`,
 				});
 			}
+
 			const included = historyOptions.versions ?? pkg.history.versions;
 			const missing = included.flatMap((version) =>
 				byVersion.has(version.id) ? [] : version.id,
 			);
+
 			if (missing.length > 0) {
 				throw new ReleaseMetadataError({
 					reason: "missing",
@@ -398,6 +423,7 @@ export const make = <M = unknown>(options: Options<M> = {}): Changelog<M> => {
 				stepSections.length === 0
 					? [Document.Paragraph("No migration work is needed.")]
 					: stepSections;
+
 			if (guideOptions.explain === true && plan.explanations.length > 0) {
 				children.push(
 					Document.generatedSection(`${PackageConfig.name}/explanations`, {
@@ -410,6 +436,7 @@ export const make = <M = unknown>(options: Options<M> = {}): Changelog<M> => {
 											? `Migration "${explanation.migration.id}" needs no work.`
 											: `Rules removed every action of migration "${explanation.migration.id}".`;
 									}
+
 									const removed = explanation.removed.map(
 										(occurrence) => occurrence.action.description,
 									);

@@ -192,6 +192,7 @@ export const migrate = (
 									: Render.report(report, output.out),
 							);
 							const warnings = Render.observation(report, output.err);
+
 							if (warnings.length > 0) yield* output.diagnostic(warnings, "Warn");
 						});
 
@@ -208,6 +209,7 @@ export const migrate = (
 											"Warn",
 										);
 										const final = yield* Fiber.join(fiber);
+
 										// A run that failed before the interruption still carries its report.
 										if (final._tag === "Report")
 											yield* printReport(final.report);
@@ -216,6 +218,7 @@ export const migrate = (
 											final.error instanceof ExecutionFailed
 										)
 											yield* printReport(final.error.report);
+
 										yield* output.diagnostic("Canceled.", "Warn");
 									}),
 								),
@@ -236,6 +239,7 @@ export const migrate = (
 					}
 
 					const { error } = settled;
+
 					if (error instanceof InteractionUnavailable) {
 						return yield* fail({
 							reason: "interaction_required",
@@ -270,6 +274,7 @@ export const migrate = (
 							],
 						});
 					}
+
 					if (error instanceof HandlerCoverageError) {
 						return yield* fail({
 							reason: "handler_coverage",
@@ -293,8 +298,10 @@ export const migrate = (
 							},
 						});
 					}
+
 					if (error instanceof ExecutionFailed) {
 						yield* printReport(error.report);
+
 						// The end of input at a queued prompt cancels the run even when an earlier
 						// decline or failure is the run's recorded stop.
 						if (cancelledAtPrompt) {
@@ -312,8 +319,10 @@ export const migrate = (
 							exitCode: 1,
 						});
 					}
+
 					if (error instanceof ExecutionInterrupted) {
 						yield* printReport(error.report);
+
 						if (error.reason === "cancelled" || cancelledAtPrompt) {
 							// The end of input at a prompt cancelled the run, even when an earlier timeout
 							// is the run's recorded stop.

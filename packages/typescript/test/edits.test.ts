@@ -54,6 +54,7 @@ describe("applyEdits", () => {
 
 		if (!(result instanceof EditRejected))
 			throw new Error(`Expected a rejection, got ${result}`);
+
 		expect(result.ranges).toEqual([
 			{ pos: 0, end: 7 },
 			{ pos: 6, end: 9 },
@@ -117,12 +118,14 @@ describe("checkJson", () => {
 
 	it("allows a trailing comma only after a property or element", () => {
 		const original = '{"a":1,}';
+
 		for (const edited of ['{"b":1,}', "[1,]", '{"b":1, /* c */ }', "[[],]"]) {
 			expect({ edited, reason: checkJson(original, edited) }).toEqual({
 				edited,
 				reason: undefined,
 			});
 		}
+
 		for (const edited of ["{,}", "[,]", "[1,,]", '{"b":1,,}', "[ , ]"]) {
 			expect({ edited, reason: checkJson(original, edited) }).toEqual({
 				edited,

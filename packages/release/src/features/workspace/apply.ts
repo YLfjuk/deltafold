@@ -29,11 +29,14 @@ export const apply = (
 				return (yield* fs.exists(fsPath)) ? yield* fs.readFileString(fsPath) : null;
 			});
 		const stale: Array<string> = [];
+
 		for (const [path, before] of prepared.reads) {
 			if ((yield* contents(path)) !== before) stale.push(path);
 		}
+
 		for (const glob of prepared.globs) {
 			const matched = yield* globAll(fs, location, glob.pattern, glob.exclude);
+
 			for (const path of matched) {
 				if (
 					!glob.matched.includes(path) &&
@@ -43,20 +46,24 @@ export const apply = (
 					stale.push(path);
 			}
 		}
+
 		if (stale.length > 0) return yield* new StalePlan({ paths: Arr.sort(stale, Order.String) });
 
 		const done: Array<Edit> = [];
 		const write = (edit: Edit) =>
 			Effect.gen(function* () {
 				const fsPath = location.toFs(edit.path);
+
 				if (edit.after === null) {
 					yield* fs.remove(fsPath);
 					return;
 				}
+
 				// A new file may be the first in its directory, such as a fresh versions directory.
 				if (edit.before === null) {
 					yield* fs.makeDirectory(location.toFs(dirname(edit.path)), { recursive: true });
 				}
+
 				yield* fs.writeFileString(fsPath, edit.after);
 			});
 
@@ -71,16 +78,21 @@ export const apply = (
 				const restored: Array<string> = [];
 				const unrestored: Array<{ path: string; cause: unknown }> = [];
 				const attempts = [...(failed === undefined ? [] : [failed]), ...Arr.reverse(done)];
+
 				for (const edit of attempts) {
 					const now = yield* Effect.result(contents(edit.path));
+
 					if (now._tag === "Failure") {
 						unrestored.push({ path: edit.path, cause: now.failure });
 						continue;
 					}
+
 					if (now.success === edit.before) {
 						if (edit !== failed) restored.push(edit.path);
+
 						continue;
 					}
+
 					if (now.success !== edit.after) {
 						unrestored.push({
 							path: edit.path,
@@ -88,11 +100,13 @@ export const apply = (
 						});
 						continue;
 					}
+
 					const restore = yield* Effect.result(
 						edit.before === null
 							? fs.remove(location.toFs(edit.path))
 							: fs.writeFileString(location.toFs(edit.path), edit.before),
 					);
+
 					if (restore._tag === "Success") restored.push(edit.path);
 					else unrestored.push({ path: edit.path, cause: restore.failure });
 				}
@@ -104,6 +118,7 @@ export const apply = (
 			// Check the file again right before writing it, so an external change made while
 			// earlier edits were written is never overwritten.
 			const now = yield* Effect.result(contents(edit.path));
+
 			if (now._tag === "Failure" || now.success !== edit.before) {
 				const recovered = yield* recover(undefined);
 				return yield* new ApplyFailed({
@@ -115,11 +130,14 @@ export const apply = (
 					...recovered,
 				});
 			}
+
 			const result = yield* Effect.result(write(edit));
+
 			if (result._tag === "Success") {
 				done.push(edit);
 				continue;
 			}
+
 			const recovered = yield* recover(edit);
 
 			return yield* new ApplyFailed({ path: edit.path, cause: result.failure, ...recovered });

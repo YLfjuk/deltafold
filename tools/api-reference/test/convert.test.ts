@@ -35,6 +35,7 @@ const count = (text: string, part: string) => text.split(part).length - 1;
 
 const page = (path: string) => {
 	const contents = files.get(path);
+
 	if (contents === undefined) throw new Error(`No page at ${path}`);
 
 	return contents;
@@ -44,13 +45,16 @@ const mdxPages = () => [...files].filter(([path]) => path.endsWith(".mdx"));
 
 const frontmatterOf = (contents: string) => {
 	const match = /^---\n((?:.*\n)*?)---\n/.exec(contents);
+
 	if (match === null) throw new Error("No frontmatter");
+
 	const fields = Object.fromEntries(
 		(match[1] ?? "")
 			.trimEnd()
 			.split("\n")
 			.map((line) => {
 				const field = /^(\w+): (".*")$/.exec(line);
+
 				if (field === null) throw new Error(`Unexpected frontmatter line: ${line}`);
 
 				return [field[1], JSON.parse(field[2] ?? "")];
@@ -161,6 +165,7 @@ describe("pages", () => {
 			"index.mdx",
 			"also.mdx",
 		]);
+
 		for (const file of rendered.slice(1)) {
 			expect(file.contents).toContain("const greet: (name: string) => string;");
 		}
@@ -205,6 +210,7 @@ describe("pages", () => {
 
 	it("writes MDX that compiles", async () => {
 		const failures: Array<string> = [];
+
 		for (const [path, contents] of mdxPages()) {
 			await compile(frontmatterOf(contents).body).catch((error: unknown) =>
 				failures.push(`${path}: ${String(error)}`),

@@ -115,6 +115,7 @@ const operations = (unit: Unit): Operations => {
 	return {
 		sourceFile: async (path) => {
 			const source = unit.sources.get(path);
+
 			if (source === undefined || !allowed.has(path)) {
 				throw new EditRejected({
 					path,
@@ -127,13 +128,19 @@ const operations = (unit: Unit): Operations => {
 		},
 		references: async (symbol) => {
 			const [declaration] = symbol.declarations;
+
 			if (declaration === undefined) return [];
+
 			const node = await declaration.resolve(unit.project);
+
 			if (node === undefined) return [];
+
 			// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Declarations with names expose them as `name`.
 			const name = (node as Node & { readonly name?: Node }).name ?? node;
 			const sourceFile = await unit.project.program.getSourceFile(declaration.path);
+
 			if (sourceFile === undefined) return [];
+
 			const entries = await unit.project.languageService.getReferencedSymbolsForNode(
 				name,
 				skipTrivia(sourceFile.text, name.pos),
@@ -141,14 +148,21 @@ const operations = (unit: Unit): Operations => {
 
 			const seen = new Set<string>();
 			const references: Array<Reference> = [];
+
 			for (const entry of entries) {
 				for (const handle of entry.references) {
 					const path = unit.pathOf(String(handle.path));
+
 					if (path === undefined || !allowed.has(path)) continue;
+
 					const resolved = await handle.resolve(unit.project);
+
 					if (resolved === undefined) continue;
+
 					const key = `${path}:${resolved.pos}:${resolved.end}`;
+
 					if (seen.has(key)) continue;
+
 					seen.add(key);
 					references.push({ path, node: resolved, form: nameForm(resolved) });
 				}
@@ -170,6 +184,7 @@ const checkPaths = <C>(
 ): UnitResult<C | EditRejected> => {
 	const allowed = new Set(unit.files);
 	const outside = edits.filter((edit) => !allowed.has(edit.path));
+
 	if (outside.length === 0) return { failures: [], edits };
 
 	return {

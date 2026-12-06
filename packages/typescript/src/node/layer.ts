@@ -34,13 +34,17 @@ const compiler = (
 		const allocate = (path: string, taken: Set<string>) =>
 			Effect.gen(function* () {
 				const slash = path.lastIndexOf("/");
+
 				for (let attempt = 0; attempt < 16; attempt++) {
 					const token = Math.random().toString(36).slice(2, 10);
 					const candidate = `${path.slice(0, slash)}/.${path.slice(slash + 1)}.${token}${jsoncSuffix}`;
+
 					if (taken.has(candidate.toLowerCase())) continue;
+
 					// A name whose existence cannot be checked counts as taken.
 					if (yield* fs.exists(candidate).pipe(Effect.orElseSucceed(() => true)))
 						continue;
+
 					taken.add(candidate.toLowerCase());
 
 					return candidate;
@@ -56,10 +60,12 @@ const compiler = (
 				Effect.gen(function* () {
 					const taken = new Set(files.map((file) => file.path.toLowerCase()));
 					const aliases = new Map<string, string>();
+
 					for (const file of files) {
 						if (/\.jsonc$/i.test(file.path))
 							aliases.set(file.path, yield* allocate(file.path, taken));
 					}
+
 					const compilerPath = (path: string) => aliases.get(path) ?? path;
 					const layered = Object.fromEntries(
 						files.flatMap((file) => {

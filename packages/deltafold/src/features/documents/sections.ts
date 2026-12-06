@@ -28,6 +28,7 @@ export const insertAll = (
 
 export const blocksOf = (output: PluginOutput): ReadonlyArray<Block> => {
 	if (output === null) return [];
+
 	if (isBlock(output)) return [output];
 
 	return output;

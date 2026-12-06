@@ -279,9 +279,11 @@ function failureOf(error: History.ResolveError, selection: Selection): string {
 				? `${routes}. Pick a route, or a route policy that prefers one of them.`
 				: `${routes}, and the ${selection.policy} policy rates them the same. Pick a route, or another route policy.`;
 		}
-		case "deltafold/UnknownRoute":
+		case "deltafold/UnknownRoute": {
 			return `No route between these versions has the identifier "${error.route}". Pick one of the listed routes.`;
-		default:
+		}
+		default: {
 			return error.message;
+		}
 	}
 }

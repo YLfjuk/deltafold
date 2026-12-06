@@ -28,6 +28,7 @@ export const destinations = (definition: Definition, kind: "upgrade" | "downgrad
 						kind === "upgrade"
 							? History.upgrades(history, { from: input.from })
 							: History.downgrades(history, { from: input.from });
+
 					if (Result.isFailure(found)) {
 						return yield* fail(
 							resolveProblem(found.failure, (extra) => [
@@ -38,6 +39,7 @@ export const destinations = (definition: Definition, kind: "upgrade" | "downgrad
 							]),
 						);
 					}
+
 					return yield* output.result(
 						output.json
 							? stringify({

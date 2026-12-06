@@ -17,6 +17,7 @@ const renderParts = (parts: ReadonlyArray<CommentDisplayPart>) =>
 	parts
 		.map((part) => {
 			if (part.kind === "code") return part.text;
+
 			if (part.kind === "inline-tag") return inlineCode(part.text);
 
 			return escapeText(part.text);
@@ -34,8 +35,11 @@ const plainText = (parts: ReadonlyArray<CommentDisplayPart>) =>
 /** `@since @next` reaches TypeDoc as an empty `@since` followed by an `@next` tag. */
 const sinceOf = (comment: Comment) => {
 	const tag = comment.getTag("@since");
+
 	if (tag === undefined) return undefined;
+
 	const version = Comment.combineDisplayParts(tag.content).trim();
+
 	if (version !== "") return version;
 
 	return comment.getTag("@next") === undefined ? undefined : "@next";
@@ -45,11 +49,15 @@ const titleOf = (tag: string) => `${tag.charAt(1).toUpperCase()}${tag.slice(2)}`
 
 const renderTags = (comment: Comment) => {
 	const blocks: Array<string> = [];
+
 	for (const tag of comment.blockTags) {
 		if (tag.tag === "@since" || tag.tag === "@next") continue;
+
 		blocks.push(`**${titleOf(tag.tag)}**`, renderParts(tag.content));
 	}
+
 	const since = sinceOf(comment);
+
 	if (since !== undefined) blocks.push(`**Since** ${inlineCode(since)}`);
 
 	return blocks;
@@ -93,8 +101,10 @@ const renderExports = (
 	const exports = exportsOf(container);
 	// A type and a value can share a name; they share a section.
 	const rendered = new Set<string>();
+
 	for (const { name, reflection } of exports) {
 		const qualified = `${prefix}${name}`;
+
 		if (isNamespace(reflection)) {
 			blocks.push(
 				heading(depth, qualified),
@@ -103,13 +113,19 @@ const renderExports = (
 			);
 			continue;
 		}
+
 		if (rendered.has(name)) continue;
+
 		rendered.add(name);
 		blocks.push(heading(depth, qualified));
+
 		for (const member of exports) {
 			if (member.name !== name || isNamespace(member.reflection)) continue;
+
 			const declaration = conversion.declarationOf(member.reflection);
+
 			if (declaration !== undefined) blocks.push(codeBlock(declaration));
+
 			blocks.push(...renderComment(commentOf(member.reflection)));
 		}
 	}
@@ -121,7 +137,9 @@ const typeKinds = [ReflectionKind.TypeAlias, ReflectionKind.Interface];
 
 const importList = (keyword: string, names: ReadonlyArray<string>, specifier: string) => {
 	if (names.length === 0) return [];
+
 	const line = `${keyword} { ${names.join(", ")} } from "${specifier}";`;
+
 	if (line.length <= 100) return [line];
 
 	return [
@@ -149,7 +167,9 @@ const renderImport = (module: Module) => {
 
 const descriptionOf = (pkg: Package, module: Module) => {
 	const summary = module.comment === undefined ? "" : plainText(module.comment.summary);
+
 	if (summary !== "") return summary;
+
 	if (module.entry.subpath === "." && pkg.description !== undefined) return pkg.description;
 
 	return `API reference for ${module.entry.specifier}.`;
@@ -161,6 +181,7 @@ const descriptionOf = (pkg: Package, module: Module) => {
  */
 const segmentsOf = (entry: Entry, entries: ReadonlyArray<Entry>) => {
 	if (entry.subpath === ".") return ["index"];
+
 	const segments = entry.subpath.slice(2).split("/");
 	const nests = entries.some((other) => other.subpath.startsWith(`${entry.subpath}/`));
 

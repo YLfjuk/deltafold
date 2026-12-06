@@ -203,7 +203,9 @@ describe("scenario 3: one migration per transition and alternative routes", () =
 		const error = failure(History.resolve(history, { from: "1.0.0", to: "3.0.0" }));
 
 		expect(error._tag).toBe("deltafold/AmbiguousRoute");
+
 		if (error._tag !== "deltafold/AmbiguousRoute") return;
+
 		expect(
 			error.candidates.map((candidate) => [candidate.id, candidate.actions, candidate.cost]),
 		).toEqual([
@@ -402,6 +404,7 @@ describe("scenario 5: chained replacements", () => {
 			match: [bToC, cToD],
 			replacement: [rename("b", "d")],
 		});
+
 		for (const rules of [
 			[left, right],
 			[right, left],
@@ -755,8 +758,10 @@ const diamonds = (layers: number) => {
 	let start = Version.make("0.0.0", { changes: [] });
 	const versions: Array<Version.Version> = [start];
 	const migrations: Array<Migration.Any> = [];
+
 	for (let layer = 0; layer < layers; layer++) {
 		const end = Version.make(`${layer + 1}.0.0`, { previous: start, changes: [] });
+
 		for (const minor of [1, 2]) {
 			const via = Version.make(`${layer}.${minor}.0`, {
 				previous: start,
@@ -768,6 +773,7 @@ const diamonds = (layers: number) => {
 				Migration.noop(`${via.id}-to-${end.id}`, { from: via, to: end }),
 			);
 		}
+
 		versions.push(end);
 		start = end;
 	}
@@ -855,7 +861,9 @@ describe("search limits", () => {
 		const layered = diamonds(7);
 		const [first] = layered.versions;
 		const last = layered.versions.at(-1);
+
 		if (first === undefined || last === undefined) throw new Error("diamonds has versions");
+
 		const history = History.make({
 			versions: layered.versions,
 			migrations: [
@@ -916,6 +924,7 @@ describe("prose ownership in resolved guides", () => {
 		const plan = success(History.resolve(history, { from: "1.0.0", to: "3.0.0" }));
 		const guide = plan.steps[0]?.guide.flatMap((item) => {
 			if (item._tag === "Text") return [item.text.trim()];
+
 			if (item._tag !== "Occurrence") return [];
 
 			return (

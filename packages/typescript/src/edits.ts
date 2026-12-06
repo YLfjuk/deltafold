@@ -57,8 +57,10 @@ export type NameForm =
 
 const sourceFileOf = (node: Node): SourceFile => {
 	let current: Node | undefined = node;
+
 	while (current !== undefined && current.kind !== SyntaxKind.SourceFile)
 		current = current.parent;
+
 	if (current === undefined) {
 		throw new TypeError("The node is not attached to a source file");
 	}
@@ -82,7 +84,9 @@ const memberKinds = new Set<SyntaxKind>([
 
 export const nameForm = (name: Node): NameForm => {
 	const parent = name.parent;
+
 	if (parent === undefined) return "other";
+
 	// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Optional properties of specific node kinds are read by kind below.
 	const fields = parent as Node & {
 		readonly name?: Node;
@@ -91,27 +95,33 @@ export const nameForm = (name: Node): NameForm => {
 	};
 
 	switch (parent.kind) {
-		case SyntaxKind.PropertyAccessExpression:
+		case SyntaxKind.PropertyAccessExpression: {
 			return sameNode(fields.name, name) ? "access" : "other";
-		case SyntaxKind.ElementAccessExpression:
+		}
+		case SyntaxKind.ElementAccessExpression: {
 			return name.kind === SyntaxKind.StringLiteral &&
 				sameNode(fields.argumentExpression, name)
 				? "element-access"
 				: "other";
-		case SyntaxKind.ShorthandPropertyAssignment:
+		}
+		case SyntaxKind.ShorthandPropertyAssignment: {
 			return sameNode(fields.name, name) ? "shorthand-property" : "other";
-		case SyntaxKind.BindingElement:
+		}
+		case SyntaxKind.BindingElement: {
 			if (sameNode(fields.propertyName, name)) return "property";
 
 			return fields.propertyName === undefined && sameNode(fields.name, name)
 				? "shorthand-binding"
 				: "other";
-		case SyntaxKind.PropertyAssignment:
+		}
+		case SyntaxKind.PropertyAssignment: {
 			return sameNode(fields.name, name) ? "property" : "other";
-		default:
+		}
+		default: {
 			if (memberKinds.has(parent.kind) && sameNode(fields.name, name)) return "declaration";
 
 			return name.kind === SyntaxKind.StringLiteral ? "string" : "other";
+		}
 	}
 };
 
@@ -151,6 +161,7 @@ export const makeEdits = (pathOf: (sourceFile: SourceFile) => string): Edits => 
 			const { path, start, text } = locate(name);
 			const form = nameForm(name);
 			const isString = name.kind === SyntaxKind.StringLiteral;
+
 			if (form === "other" || (!isString && name.kind !== SyntaxKind.Identifier)) {
 				throw new EditRejected({
 					path,
@@ -158,7 +169,9 @@ export const makeEdits = (pathOf: (sourceFile: SourceFile) => string): Edits => 
 					ranges: [{ pos: start, end: name.end }],
 				});
 			}
+
 			if (isString) return { path, pos: start + 1, end: name.end - 1, newText: newName };
+
 			if (form === "shorthand-property" || form === "shorthand-binding") {
 				return {
 					path,
@@ -199,6 +212,7 @@ export const applyEdits = (
 	edits: ReadonlyArray<TextEdit>,
 ): string | EditRejected => {
 	const unique: Array<TextEdit> = [];
+
 	for (const edit of edits) {
 		const valid =
 			Number.isInteger(edit.pos) &&
@@ -207,6 +221,7 @@ export const applyEdits = (
 			edit.pos <= edit.end &&
 			edit.end <= text.length &&
 			typeof edit.newText === "string";
+
 		if (!valid) {
 			return new EditRejected({
 				path,
@@ -214,7 +229,9 @@ export const applyEdits = (
 				ranges: [{ pos: edit.pos, end: edit.end }],
 			});
 		}
+
 		if (!isInsertion(edit) && unique.some((kept) => sameEdit(kept, edit))) continue;
+
 		unique.push(edit);
 	}
 
@@ -224,6 +241,7 @@ export const applyEdits = (
 	let output = "";
 	let cursor = 0;
 	let previous: TextEdit | undefined;
+
 	for (const edit of sorted) {
 		if (previous !== undefined && edit.pos < previous.end) {
 			return new EditRejected({
@@ -235,8 +253,10 @@ export const applyEdits = (
 				],
 			});
 		}
+
 		output += text.slice(cursor, edit.pos) + edit.newText;
 		cursor = edit.end;
+
 		if (!isInsertion(edit) || previous === undefined || previous.end < edit.end)
 			previous = edit;
 	}

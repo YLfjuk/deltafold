@@ -26,12 +26,14 @@ export const resolve = (
 				exitCode: 2,
 			});
 		}
+
 		const resolved = History.resolve(definition.package.history, {
 			from: selection.from,
 			to: selection.to,
 			...(Option.isSome(selection.route) ? { route: selection.route.value } : {}),
 			...(Option.isSome(selection.policy) ? { policy: selection.policy.value } : {}),
 		});
+
 		if (Result.isSuccess(resolved)) return resolved.success;
 
 		return yield* fail(resolveProblem(resolved.failure, (extra) => [...args, ...extra]));

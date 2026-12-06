@@ -300,7 +300,9 @@ export const sync = (callback: (event: Event) => void): Observer => ({
 		Effect.sync((): Exit.Exit<void, unknown> => {
 			try {
 				const result: unknown = callback(event);
+
 				if (!Predicate.isPromiseLike(result)) return Exit.void;
+
 				// Keep a rejection from going unhandled; the misuse is reported instead.
 				Promise.resolve(result).catch(() => undefined);
 

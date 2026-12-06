@@ -51,7 +51,7 @@ export type Example = {
 };
 
 /** The lines between `// #region <name>` and `// #endregion <name>`, indented with spaces. */
-export function region(source: string, name: string): string {
+function region(source: string, name: string): string {
 	const lines = source.replaceAll("\r\n", "\n").split("\n");
 	const start = lines.indexOf(`// #region ${name}`);
 	const end = lines.indexOf(`// #endregion ${name}`);

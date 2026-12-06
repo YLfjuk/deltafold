@@ -40,6 +40,7 @@ export const scheme: VersionScheme.VersionScheme<Version> = VersionScheme.make({
 	name: "semver",
 	decode: (id) => {
 		const parsed = SemVer.parse(id);
+
 		if (Result.isFailure(parsed) || SemVer.format(parsed.success) !== id) {
 			return Result.fail(`"${id}" is not a canonical SemVer version.`);
 		}
@@ -124,6 +125,7 @@ export const encodeLine = (line: Line): EncodedLine => ({
  */
 export const lineOf = (version: Version, ancestry: ReadonlyArray<Version>): Line | undefined => {
 	const [tag, counter, ...rest] = version.prerelease;
+
 	if (typeof tag !== "string" || typeof counter !== "number" || rest.length > 0) return undefined;
 
 	return {
@@ -215,6 +217,7 @@ const sharedLine = (participants: ReadonlyArray<Participant<object>>, purpose: s
 		(participant) =>
 			ownLine(participant) === undefined && SemVer.isPrerelease(participant.previous),
 	);
+
 	if (unshaped.length > 0) {
 		failWith(
 			"PrereleaseContext",
@@ -222,8 +225,10 @@ const sharedLine = (participants: ReadonlyArray<Participant<object>>, purpose: s
 			subjects(unshaped),
 		);
 	}
+
 	const lines = participants.flatMap((participant) => ownLine(participant) ?? []);
 	const [first] = lines;
+
 	if (first === undefined || lines.some((line) => !sameLine(line, first))) {
 		return failWith(
 			"PrereleaseContext",
@@ -231,6 +236,7 @@ const sharedLine = (participants: ReadonlyArray<Participant<object>>, purpose: s
 			subjects(participants),
 		);
 	}
+
 	const baselines = lines.flatMap((line) => line.baseline ?? []);
 
 	return {
@@ -248,6 +254,7 @@ const sharedLine = (participants: ReadonlyArray<Participant<object>>, purpose: s
 const startingLine = (participants: ReadonlyArray<Participant<object>>): Line | undefined => {
 	const lines = participants.flatMap((participant) => ownLine(participant) ?? []);
 	const [first] = lines;
+
 	if (first !== undefined && lines.some((line) => !sameLine(line, first))) {
 		failWith(
 			"PrereleaseContext",
@@ -263,6 +270,7 @@ const startingLine = (participants: ReadonlyArray<Participant<object>>): Line | 
 
 const raise = (line: Line, bumps: ReadonlyArray<Bump>): Version => {
 	const intent = strongest(bumps);
+
 	if (intent === undefined || line.baseline === undefined) return line.target;
 
 	return SemVer.max(line.target, bumpStable(line.baseline, intent));
@@ -293,6 +301,7 @@ export const make = <M extends object>(
 
 	const calculate = (participants: ReadonlyArray<Participant<M>>, input: Input): Version => {
 		const built = participants.filter((participant) => SemVer.hasBuild(participant.previous));
+
 		if (built.length > 0) {
 			failWith(
 				"InvalidVersion",
@@ -300,11 +309,15 @@ export const make = <M extends object>(
 				built.map(label),
 			);
 		}
+
 		const versions = participants.map((participant) => participant.previous);
+
 		if (!Arr.isReadonlyArrayNonEmpty(versions)) {
 			return failWith("MissingMember", "A calculation needs at least one participant.");
 		}
+
 		const policy = options.baseline ?? "highest";
+
 		if (policy === "require-matching" && versions.some((v) => !SemVer.equals(v, versions[0]))) {
 			failWith(
 				"BaselineMismatch",
@@ -312,6 +325,7 @@ export const make = <M extends object>(
 				participants.map(label),
 			);
 		}
+
 		const baseline = calculable(
 			typeof policy === "object"
 				? decode(policy.version)
@@ -322,6 +336,7 @@ export const make = <M extends object>(
 		const bumps: Array<Bump> = participants.flatMap((participant) =>
 			participant.changes.map((change) => {
 				const bump: unknown = options.bump(change);
+
 				if (!isBump(bump)) {
 					return failWith(
 						"InvalidBump",
@@ -329,9 +344,11 @@ export const make = <M extends object>(
 						[change.id],
 					);
 				}
+
 				return bump;
 			}),
 		);
+
 		// A release required only by dependency updates is patch intent.
 		if (participants.some((participant) => participant.dependencies.length > 0))
 			bumps.push(Bump.Patch);
@@ -339,11 +356,14 @@ export const make = <M extends object>(
 		const target =
 			input.target === undefined ? undefined : calculable(decode(input.target), "The target");
 		const pre = input.pre;
+
 		if (pre === undefined) {
 			if (target !== undefined) return target;
+
 			if (SemVer.isPrerelease(baseline)) {
 				return raise(sharedLine(participants, "Promoting a prerelease to stable"), bumps);
 			}
+
 			const intent = strongest(bumps);
 			return intent === undefined ? baseline : bumpStable(baseline, intent);
 		}
@@ -359,6 +379,7 @@ export const make = <M extends object>(
 				[pre.tag],
 			);
 		}
+
 		if (target !== undefined && SemVer.isPrerelease(target)) {
 			failWith(
 				"PrereleaseTarget",
@@ -366,9 +387,11 @@ export const make = <M extends object>(
 				[SemVer.format(target)],
 			);
 		}
+
 		const prior = pre.continue
 			? sharedLine(participants, "Continuing a prerelease line")
 			: startingLine(participants);
+
 		if (!pre.continue && SemVer.isPrerelease(baseline) && prior === undefined) {
 			failWith(
 				"PrereleaseContext",
@@ -376,22 +399,26 @@ export const make = <M extends object>(
 				subjects(participants),
 			);
 		}
+
 		const stableBase =
 			prior !== undefined && (pre.continue || SemVer.isPrerelease(baseline))
 				? prior.baseline
 				: baseline;
 
 		let next: Version;
+
 		if (target !== undefined) next = target;
 		else if (pre.continue && prior !== undefined) next = raise(prior, bumps);
 		else {
 			const intent = strongest(bumps);
+
 			if (intent === undefined) {
 				return failWith(
 					"NoIntent",
 					"Starting a prerelease line needs at least one change.",
 				);
 			}
+
 			if (stableBase === undefined) {
 				return failWith(
 					"PrereleaseContext",
@@ -399,8 +426,10 @@ export const make = <M extends object>(
 					subjects(participants),
 				);
 			}
+
 			next = bumpStable(stableBase, intent);
 		}
+
 		const counter =
 			pre.continue &&
 			prior !== undefined &&
@@ -435,10 +464,12 @@ export const make = <M extends object>(
 
 			const versionFor = (participant: Participant<M>): Version => {
 				if (own.includes(participant)) return calculate([participant], settings);
+
 				// Drifting packages on a shared line keep their own counters.
 				if (!drift || settings.pre === undefined || sharedLineOfResult === undefined) {
 					return shared;
 				}
+
 				const line = ownLine(participant);
 				const counter =
 					settings.pre.continue &&
@@ -515,16 +546,21 @@ export const prereleaseChanges = (
 					pkg.name,
 					id,
 				]);
+
 			if (!SemVer.isPrerelease(decode(start.id))) {
 				failWith("NotPrerelease", `${pkg.name}@${id} is not a prerelease.`, [pkg.name, id]);
 			}
+
 			const line: Array<DeltafoldVersion.Version> = [];
 			let current: DeltafoldVersion.Version | undefined = start;
+
 			while (current !== undefined && SemVer.isPrerelease(decode(current.id))) {
 				line.unshift(current);
 				current = current.previous;
 			}
+
 			const found = new Map<string, { change: Change.Any; versions: Array<string> }>();
+
 			for (const version of line) {
 				for (const change of version.changes) {
 					const entry = found.get(change.id) ?? { change, versions: [] };
@@ -532,6 +568,7 @@ export const prereleaseChanges = (
 					found.set(change.id, entry);
 				}
 			}
+
 			const presentOnLine = (ids: ReadonlyArray<string>) =>
 				ids.filter((other) => found.has(other));
 
@@ -552,6 +589,7 @@ export const prereleaseChanges = (
 		},
 		catch: (error) => {
 			if (error instanceof PlanError) return error;
+
 			throw error;
 		},
 	});

@@ -6,4 +6,4 @@ export { docsLlms, source } from "./source";
 export { docsRoute, getPageImageUrl } from "./urls";
 export { latestSnapshot } from "./released";
 export { latestVersionUrls, packageTab, versionNotice } from "./versions";
-export type { Release, VersionNotice } from "./versions";
+export type { VersionNotice } from "./versions";

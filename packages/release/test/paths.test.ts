@@ -47,6 +47,7 @@ describe("locations", () => {
 		const result = configured(manifest, versions).plan({
 			packages: [{ package: widgets, previous: "1.5.2", changes: [retries] }],
 		});
+
 		if (Result.isFailure(result)) throw new Error(result.failure.message);
 
 		return result.success;
@@ -179,7 +180,9 @@ describe("drive-relative paths", () => {
 			change: ProjectChange,
 			version: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),
 		}).plan({ packages: [{ package: widgets, previous: "1.5.2", changes: [retries] }] });
+
 		if (Result.isFailure(result)) throw new Error(result.failure.message);
+
 		return result.success;
 	};
 

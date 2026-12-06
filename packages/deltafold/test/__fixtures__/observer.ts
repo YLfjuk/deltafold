@@ -19,12 +19,15 @@ export const tags = (events: ReadonlyArray<Observer.Event>) =>
 	events.map((event) => {
 		switch (event._tag) {
 			case "StepStarted":
-			case "StepSettled":
+			case "StepSettled": {
 				return `${event._tag}:${event.step.id}`;
-			case "ActionPhaseStarted":
+			}
+			case "ActionPhaseStarted": {
 				return `${event._tag}:${event.action.action}:${event.phase}`;
-			case "ActionSettled":
+			}
+			case "ActionSettled": {
 				return `${event._tag}:${event.action.action}:${event.outcome._tag}`;
+			}
 		}
 
 		return event._tag;
@@ -43,7 +46,9 @@ export const checkInvariants = (
 
 	for (const [index, event] of events.entries()) {
 		const previous = events[index - 1];
+
 		if (previous === undefined) continue;
+
 		expect(event.progress.actions.finished).toBeGreaterThanOrEqual(
 			previous.progress.actions.finished,
 		);
@@ -54,22 +59,30 @@ export const checkInvariants = (
 
 	const started = new Set<string>();
 	const settled: Array<string> = [];
+
 	for (const event of events) {
 		if (event._tag === "ActionPhaseStarted") started.add(event.action.occurrence);
+
 		if (event._tag === "ActionSettled") settled.push(event.action.occurrence);
 	}
+
 	expect(new Set(settled).size).toBe(settled.length);
 	const finished = events.at(-1);
+
 	// After fiber interruption, occurrences that were running never settle.
 	if (finished?._tag === "RunFinished" && !finished.report) return;
+
 	for (const occurrence of started) expect(settled).toContain(occurrence);
 
 	if (report === undefined || finished?._tag !== "RunFinished") return;
+
 	expect(finished.status).toBe(report.status);
 	expect(finished.report).toBe(true);
 	const counts: Record<string, number> = {};
+
 	for (const entry of report.occurrences)
 		counts[entry.outcome._tag] = (counts[entry.outcome._tag] ?? 0) + 1;
+
 	for (const [tag, count] of Object.entries(finished.counts)) {
 		if (tag !== "unsettled") expect([tag, count]).toEqual([tag, counts[tag] ?? 0]);
 	}

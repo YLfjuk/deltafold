@@ -41,6 +41,7 @@ const v5 = Version.make("5.0.0", { previous: v4, changes: [] });
 
 const planOf = <A extends Action.Any>(history: History.History<A>, to: string) => {
 	const result = History.resolve(history, { from: "1.0.0", to });
+
 	if (Result.isFailure(result)) throw result.failure;
 
 	return result.success;
@@ -369,6 +370,7 @@ describe("Delivery", () => {
 				}),
 				Observer.promise(async (event) => {
 					received += 1;
+
 					if (event._tag === "ActionSettled") throw new Error("rejected");
 				}),
 				Observer.effect((event) =>
@@ -456,7 +458,9 @@ describe("Outcomes in events", () => {
 		}).catch((cause: unknown) => cause);
 
 		expect(error).toBeInstanceOf(Executor.ExecutionFailed);
+
 		if (!(error instanceof Executor.ExecutionFailed)) return;
+
 		checkInvariants(events, error.report);
 		expect(tags(events)).toEqual([
 			"RunStarted",
@@ -539,6 +543,7 @@ describe("Cancellation", () => {
 			(_event, { signal }) =>
 				new Promise<void>((resolve) => {
 					signal.addEventListener("abort", () => (aborted += 1));
+
 					// Delivery has no limit before cancellation.
 					if (!controller.signal.aborted) resolve();
 				}),
@@ -546,6 +551,7 @@ describe("Cancellation", () => {
 		let started = 0;
 		const start = () => {
 			started += 1;
+
 			if (started === 2) controller.abort();
 		};
 		const error: unknown = await Executor.runPromise(planOf(history, "2.0.0"), {
@@ -570,7 +576,9 @@ describe("Cancellation", () => {
 		}).catch((cause: unknown) => cause);
 
 		expect(error).toBeInstanceOf(Executor.ExecutionInterrupted);
+
 		if (!(error instanceof Executor.ExecutionInterrupted)) return;
+
 		checkInvariants(events, error.report);
 		const settled = events.flatMap((event) =>
 			event._tag === "ActionSettled" ? [[event.action.action, event.outcome]] : [],
@@ -671,7 +679,9 @@ describe("Delivery boundaries", () => {
 			}).catch((cause: unknown) => cause);
 
 			expect(error).toBeInstanceOf(Executor.ExecutionInterrupted);
+
 			if (!(error instanceof Executor.ExecutionInterrupted)) return;
+
 			expect(calls).toEqual(expected);
 			checkInvariants(events, error.report);
 			expect(error.report.occurrences.map((entry) => entry.outcome._tag)).toEqual([
@@ -696,6 +706,7 @@ describe("Delivery boundaries", () => {
 			return "confirmed" as const;
 		});
 		const outcomes: Array<string> = [];
+
 		for (const phase of ["confirmation", "verification"]) {
 			const controller = new AbortController();
 			const error: unknown = await Executor.runPromise(plan, {
@@ -704,6 +715,7 @@ describe("Delivery boundaries", () => {
 				interaction,
 				observers: [abortingAt(controller, phase)],
 			}).catch((cause: unknown) => cause);
+
 			if (error instanceof Executor.ExecutionInterrupted) {
 				outcomes.push(...error.report.occurrences.map((entry) => entry.outcome._tag));
 			}
@@ -737,7 +749,9 @@ describe("Delivery boundaries", () => {
 
 		expect(released).toBe(false);
 		expect(error).toBeInstanceOf(Executor.ExecutionInterrupted);
+
 		if (!(error instanceof Executor.ExecutionInterrupted)) return;
+
 		checkInvariants(events, error.report);
 		expect(error.report.observation[0]).toMatchObject({
 			observer: 0,
@@ -765,7 +779,9 @@ describe("Delivery boundaries", () => {
 
 		expect(unobserved).toBeInstanceOf(Executor.ExecutionFailed);
 		expect(observed).toBeInstanceOf(Executor.ExecutionFailed);
+
 		if (!(observed instanceof Executor.ExecutionFailed)) return;
+
 		checkInvariants(events, observed.report);
 		const settled = events.find((event) => event._tag === "ActionSettled");
 		expect(settled?._tag === "ActionSettled" && settled.outcome).toEqual({
@@ -804,6 +820,7 @@ describe("Delivery boundaries", () => {
 		const controller = new AbortController();
 		const late = Observer.promise(async (event) => {
 			if (event._tag !== "RunStarted") return;
+
 			controller.abort();
 			await Effect.runPromise(Deferred.await(release));
 			lifecycle.push("callback settled");
@@ -901,7 +918,9 @@ describe("Manual handlers", () => {
 		}).catch((cause: unknown) => cause);
 
 		expect(error).toBeInstanceOf(Executor.ExecutionFailed);
+
 		if (!(error instanceof Executor.ExecutionFailed)) return;
+
 		checkInvariants(events, error.report);
 		const declined = events.find(
 			(event) => event._tag === "ActionSettled" && event.action.action === "rotate",
@@ -982,7 +1001,9 @@ describe("Manual handlers", () => {
 		}).catch((cause: unknown) => cause);
 
 		expect(error).toBeInstanceOf(Executor.ExecutionInterrupted);
+
 		if (!(error instanceof Executor.ExecutionInterrupted)) return;
+
 		checkInvariants(events, error.report);
 		const interrupted = events.find(
 			(event) => event._tag === "ActionSettled" && event.action.action === "rotate",
@@ -1051,7 +1072,9 @@ describe("Prepare phases", () => {
 		}).catch((cause: unknown) => cause);
 
 		expect(error).toBeInstanceOf(Executor.ExecutionFailed);
+
 		if (!(error instanceof Executor.ExecutionFailed)) return;
+
 		checkInvariants(events, error.report);
 		expect(tags(events)).toEqual([
 			"RunStarted",
@@ -1086,7 +1109,9 @@ describe("Prepare phases", () => {
 		}).catch((cause: unknown) => cause);
 
 		expect(error).toBeInstanceOf(Executor.ExecutionInterrupted);
+
 		if (!(error instanceof Executor.ExecutionInterrupted)) return;
+
 		expect(error.reason).toBe("handler");
 		checkInvariants(events, error.report);
 		const settled = events.find((event) => event._tag === "ActionSettled");

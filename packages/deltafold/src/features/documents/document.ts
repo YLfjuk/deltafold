@@ -93,6 +93,7 @@ export const isBlock = (value: unknown): value is Block =>
 
 const inlines = (value: InlineInput): ReadonlyArray<Inline> => {
 	if (typeof value === "string") return [Text(value)];
+
 	if (isInline(value)) return [value];
 
 	return value.map((item) => (typeof item === "string" ? Text(item) : item));
@@ -143,6 +144,7 @@ export const List = (
 	ordered: options.ordered ?? false,
 	items: items.map((item): ReadonlyArray<Block> => {
 		if (typeof item === "string" || isInline(item)) return [Paragraph(item)];
+
 		if (isBlock(item)) return [item];
 
 		return item;
@@ -311,8 +313,7 @@ export type PluginOptions<M> =
  */
 export type Plugin<M> = { readonly _tag: "Plugin"; readonly id: string } & PluginOptions<M>;
 
-/** @since 0.0.1 */
-export const makePlugin = <M>(id: string, options: PluginOptions<M>): Plugin<M> => ({
+const makePlugin = <M>(id: string, options: PluginOptions<M>): Plugin<M> => ({
 	_tag: "Plugin",
 	id,
 	...options,

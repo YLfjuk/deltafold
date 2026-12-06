@@ -66,6 +66,7 @@ const validateStep = (step: Action.Step, context: string): void => {
 
 		return;
 	}
+
 	if (isParallel(step)) {
 		for (const branch of step.branches) checkStep(branch, context);
 	}
@@ -77,6 +78,7 @@ const checkStep = (value: unknown, context: string): void => {
 			`${context}: a group can only contain actions, instructions, and groups.`,
 		);
 	}
+
 	validateStep(value, context);
 };
 
@@ -92,32 +94,39 @@ const content = (
 		if (text === "") return;
 
 		const last = result.at(-1);
+
 		if (last?._tag === "Text") {
 			result[result.length - 1] = { _tag: "Text", text: last.text + text };
 
 			return;
 		}
+
 		result.push({ _tag: "Text", text });
 	};
 
 	for (const [index, literal] of literals.entries()) {
 		pushText(literal);
+
 		if (index >= values.length) continue;
 
 		const value = values[index];
+
 		if (isScalar(value)) {
 			pushText(String(value));
 			continue;
 		}
+
 		if (isRef(value)) {
 			result.push(value);
 			continue;
 		}
+
 		if (isStep(value)) {
 			validateStep(value, context);
 			result.push(value);
 			continue;
 		}
+
 		throw new TypeError(`${context}: cannot interpolate ${describeValue(value)}.`);
 	}
 

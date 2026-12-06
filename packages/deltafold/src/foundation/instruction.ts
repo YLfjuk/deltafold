@@ -33,7 +33,7 @@ export const isInstruction = (value: unknown): value is Instruction =>
 	Predicate.isTagged(value, "Instruction");
 
 /** Throws `TypeError` on values other than scalars and `Action.Ref` mentions. */
-export const prose = (
+const prose = (
 	strings: ReadonlyArray<string>,
 	values: ReadonlyArray<unknown>,
 	context: string,
@@ -45,32 +45,39 @@ export const prose = (
 		if (text === "") return;
 
 		const last = content.at(-1);
+
 		if (last?._tag === "Text") {
 			content[content.length - 1] = { _tag: "Text", text: last.text + text };
 
 			return;
 		}
+
 		content.push({ _tag: "Text", text });
 	};
 
 	for (const [index, literal] of literals.entries()) {
 		pushText(literal);
+
 		if (index >= values.length) continue;
 
 		const value = values[index];
+
 		if (isScalar(value)) {
 			pushText(String(value));
 			continue;
 		}
+
 		if (isRef(value)) {
 			content.push(value);
 			continue;
 		}
+
 		if (isAction(value)) {
 			throw new TypeError(
 				`${context}: action "${value.id}" cannot be interpolated here because it would declare another occurrence. Use Action.ref(action) to mention it.`,
 			);
 		}
+
 		throw new TypeError(`${context}: cannot interpolate ${describeValue(value)}.`);
 	}
 

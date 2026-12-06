@@ -81,6 +81,7 @@ const contributorsPlugin = Document.Plugin.make<ReleaseMetadata>("contributors",
 	at: Document.Body.post,
 	resolve: ({ version, metadata }) => {
 		calls.push(`contributors:${version.id}`);
+
 		if (!metadata.contributors?.length) return null;
 
 		return Document.Section("contributors", {
@@ -148,6 +149,7 @@ const planFor = (rules: ReadonlyArray<Rule.Any>) => {
 		History.make({ versions: [v0, v100, v200], migrations: [initial, configure], rules }),
 		{ from: "0.0.0", to: "2.0.0" },
 	);
+
 	if (Result.isFailure(resolved)) throw resolved.failure;
 
 	return resolved.success;
@@ -361,6 +363,7 @@ describe("scenario 13: resolved guides", () => {
 
 	it("renders an empty plan as a valid guide", () => {
 		const resolved = History.resolve(history, { from: "1.0.0", to: "1.0.1" });
+
 		if (Result.isFailure(resolved)) throw resolved.failure;
 
 		expect(Markdown.render(changelog.upgrade(resolved.success))).toBe(
@@ -554,6 +557,7 @@ describe("scenario 14: document structure and escaping", () => {
 			],
 		});
 		const resolved = History.resolve(crossing, { from: "leaf", to: "sibling" });
+
 		if (Result.isFailure(resolved)) throw resolved.failure;
 
 		expect(resolved.success.steps.map((step) => [step.migration.id, step.direction])).toEqual([

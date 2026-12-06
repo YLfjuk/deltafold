@@ -35,6 +35,7 @@ export const trackPromise = <T, E, R>(
 			Effect.onInterrupt(() =>
 				Effect.gen(function* () {
 					const started = pending;
+
 					if (started === undefined) return;
 
 					const settles = started.then(
@@ -45,6 +46,7 @@ export const trackPromise = <T, E, R>(
 					const settled = yield* Effect.promise(() => settles).pipe(
 						Effect.timeoutOption(settlement.grace),
 					);
+
 					if (Option.isNone(settled)) settlement.unsettled(settles);
 				}),
 			),

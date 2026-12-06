@@ -83,6 +83,7 @@ const contexts = new WeakMap<
 
 const prepare = (history: Any) => {
 	const cached = contexts.get(history);
+
 	if (cached !== undefined) return cached;
 
 	const prepared = { issues: validateDeclarations(history), context: makeContext(history) };

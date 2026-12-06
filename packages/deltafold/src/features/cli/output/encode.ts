@@ -35,9 +35,11 @@ type Json =
 /** Names a value that JSON cannot hold, such as `[Date]`, `[Map]`, or `[BigInt]`. */
 const marker = (value: unknown) => {
 	if (typeof value === "function") return "[Function]";
+
 	if (typeof value !== "object" || value === null) {
 		return `[${typeof value === "bigint" ? "BigInt" : typeof value === "symbol" ? "Symbol" : String(value)}]`;
 	}
+
 	const name: unknown = attempt(() => Object.getPrototypeOf(value)?.constructor?.name, undefined);
 
 	return `[${typeof name === "string" && name !== "" ? name : "Object"}]`;
@@ -50,13 +52,21 @@ const marker = (value: unknown) => {
 const plain = (value: unknown, seen: ReadonlySet<object> = new Set()): Json =>
 	attempt((): Json => {
 		if (value === undefined || value === null) return null;
+
 		if (typeof value === "boolean" || typeof value === "string") return value;
+
 		if (typeof value === "number") return Number.isFinite(value) ? value : marker(value);
+
 		if (typeof value !== "object") return marker(value);
+
 		if (seen.has(value)) return "[Circular]";
+
 		const inner = new Set([...seen, value]);
+
 		if (Array.isArray(value)) return value.map((item: unknown) => plain(item, inner));
+
 		const prototype: unknown = Object.getPrototypeOf(value);
+
 		if (prototype !== Object.prototype && prototype !== null) return marker(value);
 
 		return Object.fromEntries(
@@ -75,7 +85,7 @@ const change = (value: AnyChange) => ({
 	backportOf: value.backportOf?.id ?? null,
 });
 
-export const occurrence = (value: Occurrence, step: string | null) => ({
+const occurrence = (value: Occurrence, step: string | null) => ({
 	id: value.id,
 	step,
 	action: value.action.id,
@@ -155,6 +165,7 @@ export const destination = (value: History.Destination) => ({
 const stringField = (value: unknown, key: string) =>
 	attempt(() => {
 		if (typeof value !== "object" || value === null || !(key in value)) return undefined;
+
 		const field: unknown = Reflect.get(value, key);
 
 		return typeof field === "string" ? field : undefined;
@@ -188,9 +199,11 @@ const reduce = (value: unknown, withCause: boolean): EncodedError => {
 	const message =
 		stringField(value, "message") ?? attempt(() => String(value), "Unprintable value");
 	const base = { tag, message, code: stringField(value, "code") ?? null };
+
 	if (!withCause || !wrappers.has(tag) || typeof value !== "object" || value === null) {
 		return base;
 	}
+
 	const cause: unknown = attempt(() => Reflect.get(value, "cause"), undefined);
 
 	// One level only, so a cause that refers back to its wrapper cannot recurse.
@@ -220,9 +233,9 @@ export type OutcomeStatus = (typeof statusByTag)[Executor.Outcome["_tag"]];
 
 const statuses = Object.values(statusByTag);
 
-export const outcome = (value: Executor.Outcome) => {
+const outcome = (value: Executor.Outcome) => {
 	switch (value._tag) {
-		case "Completed":
+		case "Completed": {
 			return value.performer === "manual"
 				? {
 						status: statusByTag.Completed,
@@ -230,35 +243,44 @@ export const outcome = (value: Executor.Outcome) => {
 						confirmation: value.confirmation,
 					}
 				: { status: statusByTag.Completed, performer: value.performer };
-		case "Declined":
+		}
+		case "Declined": {
 			return { status: statusByTag.Declined };
-		case "Skipped":
+		}
+		case "Skipped": {
 			return { status: statusByTag.Skipped, reason: value.reason };
-		case "Failed":
+		}
+		case "Failed": {
 			return { status: statusByTag.Failed, phase: value.phase, error: outcomeError(value) };
-		case "Interrupted":
+		}
+		case "Interrupted": {
 			return {
 				status: statusByTag.Interrupted,
 				phase: value.phase,
 				reason: value.reason,
 				settled: value.settled,
 			};
-		case "Unattempted":
+		}
+		case "Unattempted": {
 			return { status: statusByTag.Unattempted };
-		case "WouldExecute":
+		}
+		case "WouldExecute": {
 			return {
 				status: statusByTag.WouldExecute,
 				evaluated: value.evaluated,
 				performer: value.performer,
 			};
-		case "WouldSkip":
+		}
+		case "WouldSkip": {
 			return { status: statusByTag.WouldSkip, reason: value.reason };
-		case "Undetermined":
+		}
+		case "Undetermined": {
 			return {
 				status: statusByTag.Undetermined,
 				reason: value.reason,
 				performer: value.performer,
 			};
+		}
 	}
 
 	return { status: statusByTag.PreparationFailed, error: outcomeError(value) };
@@ -267,6 +289,7 @@ export const outcome = (value: Executor.Outcome) => {
 /** Includes zeros, in a stable order. */
 export const counts = (entries: ReadonlyArray<Executor.OccurrenceReport>) => {
 	const result = new Map<OutcomeStatus, number>(statuses.map((status) => [status, 0]));
+
 	for (const entry of entries) {
 		const status = outcome(entry.outcome).status;
 		result.set(status, (result.get(status) ?? 0) + 1);

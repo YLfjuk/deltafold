@@ -53,5 +53,6 @@ export function dropMarkdownTitles(markdown: string): string {
 
 		if (fence !== undefined || !line.startsWith("# ")) kept.push(line);
 	}
+
 	return kept.join("\n");
 }
