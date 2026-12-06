@@ -5,6 +5,7 @@ import { ogImageUrl } from "@/lib/og";
 import { seo } from "@/lib/seo";
 import { Changelog, loadTimeline } from "@/pages/changelog";
 
+const title = "Changelog";
 const description = `Every release of every ${siteConfig.name} package, newest first.`;
 
 export const Route = createFileRoute("/_site/changelog")({
@@ -13,10 +14,10 @@ export const Route = createFileRoute("/_site/changelog")({
 	staleTime: Infinity,
 	staticData: {
 		og: {
-			title: "Changelog",
+			title,
 			description,
 			badges: [
-				{ label: "Changelog", tone: "amber" },
+				{ label: title, tone: "amber" },
 				{ label: "All packages", tone: "indigo" },
 			],
 			footerLabel: "Release timeline",
@@ -24,12 +25,12 @@ export const Route = createFileRoute("/_site/changelog")({
 			visual: "changelog",
 		},
 	},
-	head: (): ReturnType<typeof seo> =>
+	head: ({ match }) =>
 		seo({
-			title: `Changelog | ${siteConfig.name}`,
+			title: `${title} | ${siteConfig.name}`,
 			description,
-			path: Route.to,
-			image: { path: ogImageUrl(Route.to), alt: `Changelog | ${siteConfig.name}` },
+			path: match.fullPath,
+			image: { path: ogImageUrl(match.fullPath), alt: `${title} | ${siteConfig.name}` },
 		}),
 	component: Page,
 });

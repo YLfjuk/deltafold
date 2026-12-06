@@ -1,12 +1,5 @@
 import type { OgCardData, OgRouteCard } from "./card";
 
-declare module "@tanstack/react-router" {
-	interface StaticDataRouteOption {
-		/** Open Graph card metadata for a static page route, served at `/og/<path>/image.webp`. */
-		og?: OgRouteCard;
-	}
-}
-
 const OG_IMAGE_FILENAME = "image.webp";
 export const OG_CACHE_CONTROL = "public, max-age=3600, s-maxage=86400";
 
