@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 
 import { siteConfig } from "@/configs/site";
+import { siteOgImage } from "@/lib/og";
 import { seo, websiteJsonLd } from "@/lib/seo";
 import { highlightExamples, Home } from "@/pages/home";
 
@@ -13,7 +14,11 @@ export const Route = createFileRoute("/_site/")({
 			title: siteConfig.name,
 			description: siteConfig.description,
 			path: Route.to,
-			jsonLd: websiteJsonLd(),
+			image: {
+				path: siteOgImage.home,
+				alt: `${siteConfig.name}: Version history you can run.`,
+			},
+			jsonLd: websiteJsonLd({ image: siteOgImage.home }),
 		}),
 	component: Page,
 });

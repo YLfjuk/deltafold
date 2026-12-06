@@ -90,12 +90,19 @@ export function seo(options: Options) {
 	};
 }
 
-export function websiteJsonLd(): JsonLd {
+type WebsiteOptions = {
+	image?: string;
+};
+
+export function websiteJsonLd(options: WebsiteOptions = {}): JsonLd {
+	const { image } = options;
+
 	return {
 		"@type": "WebSite",
 		name: siteConfig.name,
 		description: siteConfig.description,
 		url: absoluteUrl("/"),
+		...(image ? { image: absoluteUrl(image) } : {}),
 	};
 }
 

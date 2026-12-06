@@ -1,8 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { HomeLayout } from "fumadocs-ui/layouts/home";
 
-import { siteConfig } from "@/configs/site";
+import { pageMeta, siteConfig } from "@/configs/site";
 import { baseOptions } from "@/layouts/base";
+import { siteOgImage } from "@/lib/og";
 import { seo } from "@/lib/seo";
 import { Playground } from "@/pages/playground";
 
@@ -11,10 +12,13 @@ export const Route = createFileRoute("/playground")({
 	ssr: false,
 	head: (): ReturnType<typeof seo> =>
 		seo({
-			title: `Playground | ${siteConfig.name}`,
-			description:
-				"Run a scripted upgrade in a browser terminal and review the changes it makes.",
+			title: `${pageMeta.playground.title} | ${siteConfig.name}`,
+			description: pageMeta.playground.description,
 			path: Route.to,
+			image: {
+				path: siteOgImage.playground,
+				alt: `${pageMeta.playground.title} | ${siteConfig.name}`,
+			},
 		}),
 	component: PlaygroundRoute,
 });
