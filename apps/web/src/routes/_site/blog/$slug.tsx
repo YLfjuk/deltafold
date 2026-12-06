@@ -2,8 +2,9 @@ import { createFileRoute, notFound } from "@tanstack/react-router";
 
 import { siteConfig } from "@/configs/site";
 import { blog } from "@/lib/blog";
+import { ogImageUrl } from "@/lib/og";
 import { blogPostingJsonLd, seo } from "@/lib/seo";
-import { BlogPost } from "@/pages/blog-post";
+import { BlogPost } from "@/pages/blog";
 import { NotFound } from "@/pages/not-found";
 
 export const Route = createFileRoute("/_site/blog/$slug")({
@@ -17,22 +18,27 @@ export const Route = createFileRoute("/_site/blog/$slug")({
 		const { title, description, date, author } = post.data;
 		return { url: post.url, title, description, date, author };
 	},
-	head: ({ loaderData }) =>
-		loaderData
-			? seo({
-					title: `${loaderData.title} | ${siteConfig.name}`,
-					description: loaderData.description,
-					path: loaderData.url,
-					type: "article",
-					jsonLd: blogPostingJsonLd({
-						title: loaderData.title,
-						description: loaderData.description,
-						path: loaderData.url,
-						date: loaderData.date,
-						author: loaderData.author,
-					}),
-				})
-			: {},
+	head: ({ loaderData }) => {
+		if (!loaderData) return {};
+
+		const imagePath = ogImageUrl(loaderData.url);
+
+		return seo({
+			title: `${loaderData.title} | ${siteConfig.name}`,
+			description: loaderData.description,
+			path: loaderData.url,
+			image: { path: imagePath, alt: loaderData.title },
+			type: "article",
+			jsonLd: blogPostingJsonLd({
+				title: loaderData.title,
+				description: loaderData.description,
+				path: loaderData.url,
+				image: imagePath,
+				date: loaderData.date,
+				author: loaderData.author,
+			}),
+		});
+	},
 	component: Page,
 	// Renders inside the site layout, unlike the router's default.
 	notFoundComponent: NotFound,
