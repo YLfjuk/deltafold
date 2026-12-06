@@ -1,3 +1,10 @@
+/**
+ * deltafold's own version history. `deltafold self` plans migrations between deltafold
+ * versions with it.
+ *
+ * @packageDocumentation
+ */
+
 import * as PackageConfig from "./configs/package.ts";
 import * as Package from "./features/package.ts";
 import { History } from "./features/planning/index.ts";

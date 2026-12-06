@@ -73,7 +73,7 @@ describe("pages", () => {
 			},
 			"changelog.mdx": {
 				title: "@acme/widgets/changelog",
-				description: "API reference for @acme/widgets/changelog.",
+				description: "Text formatting for widget changelogs.",
 			},
 		});
 		expect(page("index.mdx")).toContain(
@@ -116,6 +116,10 @@ describe("pages", () => {
 			'## Color\n\n```ts\ntype Color = "red" | "green";\n```\n\nA color name.\n\n**Since** `1.3.0`\n',
 		);
 		expect(page("index.mdx")).not.toContain("The color names");
+	});
+
+	it("shows a module comment once, as the page description", () => {
+		expect(count(page("changelog.mdx"), "Text formatting for widget changelogs.")).toBe(1);
 	});
 
 	it("shows declarations inside a TypeScript namespace", () => {

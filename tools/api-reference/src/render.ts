@@ -43,9 +43,8 @@ const sinceOf = (comment: Comment) => {
 
 const titleOf = (tag: string) => `${tag.charAt(1).toUpperCase()}${tag.slice(2)}`;
 
-const renderComment = (comment: Comment | undefined) => {
-	if (comment === undefined) return [];
-	const blocks = [renderParts(comment.summary)];
+const renderTags = (comment: Comment) => {
+	const blocks: Array<string> = [];
 	for (const tag of comment.blockTags) {
 		if (tag.tag === "@since" || tag.tag === "@next") continue;
 		blocks.push(`**${titleOf(tag.tag)}**`, renderParts(tag.content));
@@ -55,6 +54,9 @@ const renderComment = (comment: Comment | undefined) => {
 
 	return blocks;
 };
+
+const renderComment = (comment: Comment | undefined) =>
+	comment === undefined ? [] : [renderParts(comment.summary), ...renderTags(comment)];
 
 const commentOf = (reflection: DeclarationReflection) =>
 	reflection.comment ?? reflection.signatures?.find((signature) => signature.comment)?.comment;
@@ -169,7 +171,8 @@ const renderModule = (pkg: Package, module: Module, conversion: Conversion) =>
 	document([
 		frontmatter({ title: module.entry.specifier, description: descriptionOf(pkg, module) }),
 		renderImport(module),
-		...(module.comment === undefined ? [] : renderComment(module.comment)),
+		// The summary is the page's description, so only the tags follow the import.
+		...(module.comment === undefined ? [] : renderTags(module.comment)),
 		...renderExports(module.reflection, "", 2, conversion),
 	]);
 

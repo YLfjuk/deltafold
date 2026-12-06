@@ -1,3 +1,9 @@
+/**
+ * Renders documents from `deltafold/changelog` as Markdown.
+ *
+ * @packageDocumentation
+ */
+
 import { toMarkdown } from "mdast-util-to-markdown";
 
 import type { Document } from "../document.ts";
