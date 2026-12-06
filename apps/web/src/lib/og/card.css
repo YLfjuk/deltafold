@@ -183,6 +183,8 @@
 	flex-wrap: wrap;
 	align-items: baseline;
 	margin: 0;
+	max-width: 980px;
+	overflow-wrap: anywhere;
 	font-size: 62px;
 	font-weight: 700;
 	line-height: 1.08;

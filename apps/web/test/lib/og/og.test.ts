@@ -1,109 +1,34 @@
-import { createRootRoute, createRoute, createRouter } from "@tanstack/react-router";
-import { describe, expect, it } from "vite-plus/test";
+import { createRouter } from "@tanstack/react-router";
+import { describe, expect, it, vi } from "vite-plus/test";
+
+// Tests run without the Varlock and Fumadocs MDX Vite plugins.
+vi.mock("varlock/env", () => ({
+	ENV: { VITE_DEPLOY_ENV: "production", VITE_SITE_URL: "https://deltafold.localhost" },
+}));
+vi.mock("fumadocs-mdx/macro", () => ({
+	defineCollections: () => ({ toFumadocsSource: () => ({ files: [] }) }),
+	defineDocs: () => ({ toFumadocsSource: () => ({ files: [] }) }),
+}));
 
 import type { BlogPostOgSummary } from "@/lib/blog/og";
 import { blogPostOgCard } from "@/lib/blog/og";
 import type { DocsOgPage } from "@/lib/docs/og";
 import { docsOgCard } from "@/lib/docs/og";
-import type { OgRouteCard } from "@/lib/og";
+import { getPageImageUrl } from "@/lib/docs/urls";
+import { OG_IMAGE_CONTENT_TYPE, OG_IMAGE_HEIGHT, OG_IMAGE_WIDTH, ogImageUrl } from "@/lib/og";
 import {
 	indexRouteOg,
 	OG_CACHE_CONTROL,
-	ogImageUrl,
-	ogNotFound,
 	parseOgImageSplat,
 	renderOgCard,
 	resolveRouteOg,
-} from "@/lib/og";
+	serveDocsOg,
+	serveSiteOg,
+} from "@/lib/og/server";
 
-const staticCardFixtures = {
-	home: {
-		title: "Version history",
-		titleAccent: "you can run.",
-		description: "Plan migrations along the upgrade paths your package history declares.",
-		badges: [{ label: "Overview", tone: "amber" }],
-		footerLabel: "deltafold",
-		footerTone: "output",
-		visual: "home",
-	},
-	blog: {
-		title: "Blog",
-		description: "Releases, design notes, and how deltafold works.",
-		badges: [{ label: "Editorial", tone: "orange" }],
-		eyebrow: { primary: "Journal", secondary: "Releases & design notes" },
-		footerLabel: "deltafold blog",
-		footerTone: "upper",
-	},
-	changelog: {
-		title: "Changelog",
-		description: "Every release of every deltafold package, newest first.",
-		badges: [
-			{ label: "Changelog", tone: "amber" },
-			{ label: "All packages", tone: "indigo" },
-		],
-		footerLabel: "Release timeline",
-		footerTone: "output",
-		visual: "changelog",
-	},
-	upgrade: {
-		title: "Upgrade calculator",
-		description:
-			"Pick two versions of a package and read the upgrade guide its history resolves.",
-		badges: [{ label: "Upgrade guide", tone: "indigo" }],
-		footerLabel: "Version planner",
-		footerTone: "lower",
-		visual: "upgrade",
-	},
-	playground: {
-		title: "Playground",
-		description:
-			"Run a scripted upgrade in a browser terminal and review the changes it makes.",
-		badges: [{ label: "Playground", tone: "orange" }],
-		footerLabel: "Browser workbench",
-		footerTone: "upper",
-		visual: "playground",
-	},
-} as const satisfies Record<string, OgRouteCard>;
+import cardCss from "@/lib/og/card.css?raw";
 
-function buildTestRoutesByPath() {
-	const root = createRootRoute({});
-	const site = createRoute({ getParentRoute: () => root, id: "/_site" });
-	const tree = root.addChildren([
-		site.addChildren([
-			createRoute({
-				getParentRoute: () => site,
-				path: "/",
-				staticData: { og: staticCardFixtures.home },
-			}),
-			createRoute({
-				getParentRoute: () => site,
-				path: "/blog/",
-				staticData: { og: staticCardFixtures.blog },
-			}),
-			createRoute({
-				getParentRoute: () => site,
-				path: "/blog/$slug",
-			}),
-			createRoute({
-				getParentRoute: () => site,
-				path: "/changelog",
-				staticData: { og: staticCardFixtures.changelog },
-			}),
-			createRoute({
-				getParentRoute: () => site,
-				path: "/upgrade",
-				staticData: { og: staticCardFixtures.upgrade },
-			}),
-		]),
-		createRoute({
-			getParentRoute: () => root,
-			path: "/playground",
-			staticData: { og: staticCardFixtures.playground },
-		}),
-	]);
-
-	return indexRouteOg(createRouter({ routeTree: tree }).routesByPath);
-}
+const { routeTree } = await import("@/routeTree.gen");
 
 const samplePost: BlogPostOgSummary = {
 	url: "/blog/introducing-deltafold",
@@ -193,9 +118,38 @@ const docsPages: ReadonlyArray<readonly [string, DocsOgPage, ReadonlyArray<objec
 	],
 ];
 
-async function expectValidWebpResponse(response: Response) {
+const docsByKey = new Map(docsPages.map(([, page]) => [page.slugs.join("/"), page]));
+
+/** Reads pixel dimensions from a WebP RIFF container (VP8, VP8L, or VP8X chunk). */
+function readWebpDimensions(bytes: Uint8Array): { width: number; height: number } {
+	const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+	const chunk = new TextDecoder().decode(bytes.subarray(12, 16));
+
+	if (chunk === "VP8X") {
+		const width =
+			1 + (view.getUint8(24) | (view.getUint8(25) << 8) | (view.getUint8(26) << 16));
+		const height =
+			1 + (view.getUint8(27) | (view.getUint8(28) << 8) | (view.getUint8(29) << 16));
+		return { width, height };
+	}
+
+	if (chunk === "VP8 ") {
+		const width = view.getUint16(26, true) & 0x3fff;
+		const height = view.getUint16(28, true) & 0x3fff;
+		return { width, height };
+	}
+
+	if (chunk === "VP8L") {
+		const bits = view.getUint32(21, true);
+		return { width: (bits & 0x3fff) + 1, height: ((bits >> 14) & 0x3fff) + 1 };
+	}
+
+	throw new Error(`Unsupported WebP chunk: ${chunk}`);
+}
+
+async function expectValidWebpResponse(response: Response): Promise<Uint8Array> {
 	expect(response.status).toBe(200);
-	expect(response.headers.get("Content-Type")).toBe("image/webp");
+	expect(response.headers.get("Content-Type")).toBe(OG_IMAGE_CONTENT_TYPE);
 	expect(response.headers.get("Cache-Control")).toBe(OG_CACHE_CONTROL);
 
 	const bytes = new Uint8Array(await response.arrayBuffer());
@@ -204,9 +158,31 @@ async function expectValidWebpResponse(response: Response) {
 	expect(bytes.byteLength).toBeGreaterThan(1000);
 	expect(header.slice(0, 4)).toBe("RIFF");
 	expect(header.slice(8, 12)).toBe("WEBP");
+	expect(readWebpDimensions(bytes)).toEqual({
+		width: OG_IMAGE_WIDTH,
+		height: OG_IMAGE_HEIGHT,
+	});
+
+	return bytes;
 }
 
-describe("OG URL and splat helpers", () => {
+function callDocsOg(urlPath: string, splat: string | undefined) {
+	return serveDocsOg({
+		request: new Request(`https://deltafold.localhost${urlPath}`),
+		splat,
+		resolveDocsPage: (slugs) => {
+			const page = docsByKey.get(slugs.join("/"));
+			return page === undefined ? undefined : docsOgCard(page);
+		},
+	});
+}
+
+describe("OG card stylesheet and URL helpers", () => {
+	it("loads card.css with real rules under Vitest", () => {
+		expect(cardCss.length).toBeGreaterThan(100);
+		expect(cardCss).toContain('[data-og="root"]');
+	});
+
 	it.each([
 		["/", "/og/image.webp"],
 		["/blog", "/og/blog/image.webp"],
@@ -217,6 +193,13 @@ describe("OG URL and splat helpers", () => {
 		["/playground", "/og/playground/image.webp"],
 	])("maps %s to canonical OG URL %s", (path, expected) => {
 		expect(ogImageUrl(path)).toBe(expected);
+	});
+
+	it("shares the canonical URL builder with docs getPageImageUrl", () => {
+		expect(getPageImageUrl({ url: "/docs" }).url).toBe("/og/docs/image.webp");
+		expect(getPageImageUrl({ url: "/docs/packages/deltafold/versions/0.2.2" }).url).toBe(
+			"/og/docs/packages/deltafold/versions/0.2.2/image.webp",
+		);
 	});
 
 	it.each([
@@ -230,17 +213,14 @@ describe("OG URL and splat helpers", () => {
 		"blog/image.png",
 		"blog/introducing-deltafold/wrong.webp",
 		"packages/deltafold//changelog/image.webp",
-	])("rejects non-canonical splat %s with 404", (splat) => {
-		const segments = parseOgImageSplat(splat);
-		const response = segments === undefined ? ogNotFound() : new Response(undefined);
-
-		expect(segments).toBeUndefined();
-		expect(response.status).toBe(404);
+	])("rejects non-canonical splat %s", (splat) => {
+		expect(parseOgImageSplat(splat)).toBeUndefined();
 	});
 });
 
-describe("static route OG resolution", () => {
-	const routesByPath = buildTestRoutesByPath();
+describe("real route tree OG integration", () => {
+	const router = createRouter({ routeTree });
+	const staticCards = indexRouteOg(router.routesByPath);
 
 	it.each([
 		["home", "/"],
@@ -248,57 +228,160 @@ describe("static route OG resolution", () => {
 		["changelog", "/changelog"],
 		["upgrade", "/upgrade"],
 		["playground", "/playground"],
-	])("resolves staticData.og and renders WebP for %s", async (_name, path) => {
-		const splat = ogImageUrl(path).replace(/^\/og\//, "");
-		const segments = parseOgImageSplat(splat);
+	])("wires staticData.og and head() og:image consistently for %s", async (_name, path) => {
+		const canonicalPath = ogImageUrl(path);
+		const splat = canonicalPath.replace(/^\/og\//, "");
+		const routeEntry = Object.entries(router.routesByPath).find(
+			([routePath]) => routePath === path || routePath === `${path}/`,
+		);
+		const route = routeEntry?.[1];
 
-		expect(segments).toBeDefined();
+		expect(route).toBeDefined();
 
-		if (segments === undefined) return;
+		const headFn =
+			route !== undefined &&
+			typeof route === "object" &&
+			"options" in route &&
+			typeof route.options === "object" &&
+			route.options !== null &&
+			"head" in route.options &&
+			typeof route.options.head === "function"
+				? route.options.head
+				: undefined;
 
-		const card = resolveRouteOg(routesByPath, segments);
+		expect(headFn).toBeDefined();
 
-		expect(card).toBeDefined();
-		expect(card?.footerPath).toBe(path);
+		const headResult:
+			| { meta?: ReadonlyArray<Record<string, unknown> | undefined> }
+			| undefined = await headFn?.({
+			match: { fullPath: path },
+			matches: [],
+			params: {},
+			loaderData: undefined,
+		});
+		const ogImageMeta = headResult?.meta?.find(
+			(tag) => tag !== undefined && tag.property === "og:image",
+		);
 
-		if (card === undefined) return;
+		expect(ogImageMeta?.content).toBe(`https://deltafold.localhost${canonicalPath}`);
 
-		await expectValidWebpResponse(renderOgCard(card));
+		const response = serveSiteOg({
+			request: new Request(`https://deltafold.localhost${canonicalPath}`),
+			splat,
+			staticCards,
+			blogRoute: "/blog",
+			resolveBlogPost: () => undefined,
+		});
+
+		await expectValidWebpResponse(response);
 	});
 
-	it.each([["unknown"], ["changelog", "extra"], ["blog", "$slug"], ["blog", "missing"]])(
-		"returns undefined for unmatched route segments %j",
-		(...segments) => {
-			expect(resolveRouteOg(routesByPath, segments)).toBeUndefined();
-		},
-	);
+	it("renders distinct WebP images for different cards", async () => {
+		const homeCard = resolveRouteOg(staticCards, []);
+		const playgroundCard = resolveRouteOg(staticCards, ["playground"]);
+		const postCard = blogPostOgCard(samplePost);
+
+		expect(homeCard).toBeDefined();
+		expect(playgroundCard).toBeDefined();
+
+		if (homeCard === undefined || playgroundCard === undefined) return;
+
+		const [homeBytes, playgroundBytes, postBytes] = await Promise.all([
+			expectValidWebpResponse(renderOgCard(homeCard)),
+			expectValidWebpResponse(renderOgCard(playgroundCard)),
+			expectValidWebpResponse(renderOgCard(postCard)),
+		]);
+
+		expect(Buffer.compare(homeBytes, playgroundBytes)).not.toBe(0);
+		expect(Buffer.compare(homeBytes, postBytes)).not.toBe(0);
+		expect(Buffer.compare(playgroundBytes, postBytes)).not.toBe(0);
+	});
 });
 
-describe("blog post OG cards", () => {
-	it("includes formatted date and author context and renders valid WebP", async () => {
-		const card = blogPostOgCard(samplePost);
+describe("serveSiteOg handler guards", () => {
+	const staticCards = indexRouteOg(createRouter({ routeTree }).routesByPath);
 
+	function callSiteOg(urlPath: string, splat: string | undefined) {
+		return serveSiteOg({
+			request: new Request(`https://deltafold.localhost${urlPath}`),
+			splat,
+			staticCards,
+			blogRoute: "/blog",
+			resolveBlogPost: (slug) =>
+				slug === "introducing-deltafold" ? blogPostOgCard(samplePost) : undefined,
+		});
+	}
+
+	it("renders a valid 1200x630 WebP for an existing blog post", async () => {
+		const card = blogPostOgCard(samplePost);
 		expect(card.eyebrow).toEqual({
 			primary: "November 28, 2026",
 			secondary: "By YLfjuk",
 		});
-		expect(card.footerPath).toBe(samplePost.url);
-		expect(card.title).toBe(samplePost.title);
 
-		await expectValidWebpResponse(renderOgCard(card));
+		const response = callSiteOg(
+			"/og/blog/introducing-deltafold/image.webp",
+			"blog/introducing-deltafold/image.webp",
+		);
+		await expectValidWebpResponse(response);
+	});
+
+	it.each([
+		["missing blog post", "/og/blog/missing/image.webp", "blog/missing/image.webp"],
+		["extra blog segment", "/og/blog/a/b/image.webp", "blog/a/b/image.webp"],
+		["unknown static route", "/og/unknown/image.webp", "unknown/image.webp"],
+		["literal param segment", "/og/blog/$slug/image.webp", "blog/$slug/image.webp"],
+		["query string on static route", "/og/blog/image.webp?x=1", "blog/image.webp"],
+		[
+			"query string on blog post",
+			"/og/blog/introducing-deltafold/image.webp?v=2",
+			"blog/introducing-deltafold/image.webp",
+		],
+		["trailing slash on static route", "/og/blog/image.webp/", "blog/image.webp"],
+		["trailing slash on home route", "/og/image.webp/", "image.webp"],
+		["percent-encoded segment", "/og/%62log/image.webp", "blog/image.webp"],
+		["percent-encoded slash", "/og/blog%2Fimage.webp", "blog/image.webp"],
+	])("returns 404 without Cache-Control for %s", (_label, urlPath, splat) => {
+		const response = callSiteOg(urlPath, splat);
+
+		expect(response.status).toBe(404);
+		expect(response.headers.get("Cache-Control")).toBeNull();
 	});
 });
 
-describe("docs OG cards", () => {
+describe("serveDocsOg handler and docs OG cards", () => {
 	it.each(docsPages)(
-		"renders a valid WebP card with hierarchy badges for %s",
+		"renders a valid 1200x630 WebP with hierarchy badges for %s",
 		async (_name, page, badges) => {
 			const card = docsOgCard(page);
+			const canonicalPath = getPageImageUrl(page).url;
+			const splat = canonicalPath.replace(/^\/og\/docs\//, "");
 
 			expect(card.badges).toEqual(badges);
 			expect(card.footerPath).toBe(page.url);
 
-			await expectValidWebpResponse(renderOgCard(card));
+			await expectValidWebpResponse(callDocsOg(canonicalPath, splat));
 		},
 	);
+
+	it.each([
+		["missing docs page", "/og/docs/missing/image.webp", "missing/image.webp"],
+		[
+			"non-canonical filename",
+			"/og/docs/packages/deltafold/versions/0.2.2/other.webp",
+			"packages/deltafold/versions/0.2.2/other.webp",
+		],
+		["query string", "/og/docs/image.webp?v=2", "image.webp"],
+		["trailing slash", "/og/docs/image.webp/", "image.webp"],
+		[
+			"percent-encoded slash",
+			"/og/docs/concepts%2Fhistory/image.webp",
+			"concepts/history/image.webp",
+		],
+	])("returns 404 without Cache-Control for %s", (_label, urlPath, splat) => {
+		const response = callDocsOg(urlPath, splat);
+
+		expect(response.status).toBe(404);
+		expect(response.headers.get("Cache-Control")).toBeNull();
+	});
 });

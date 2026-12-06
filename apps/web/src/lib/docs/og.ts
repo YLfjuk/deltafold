@@ -9,14 +9,11 @@ export type DocsOgPage = {
 	readonly description?: string;
 };
 
-const defaultPackageNames: Readonly<Record<string, string>> = Object.fromEntries(
+const packageNameByFolder: Readonly<Record<string, string>> = Object.fromEntries(
 	docsPackages.map((pkg) => [pkg.folder, pkg.name]),
 );
 
-export function docsOgCard(
-	page: DocsOgPage,
-	packageNameByFolder: Readonly<Record<string, string>> = defaultPackageNames,
-): OgCardData {
+export function docsOgCard(page: DocsOgPage): OgCardData {
 	const description = page.description ?? siteConfig.description;
 	const [first, folder, third, version, fifth] = page.slugs;
 

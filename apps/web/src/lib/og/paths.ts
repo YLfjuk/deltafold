@@ -1,9 +1,12 @@
 import type { OgCardData, OgRouteCard } from "./card";
 
-const OG_IMAGE_FILENAME = "image.webp";
+export const OG_IMAGE_WIDTH = 1200;
+export const OG_IMAGE_HEIGHT = 630;
+export const OG_IMAGE_FORMAT = "webp";
+export const OG_IMAGE_CONTENT_TYPE = "image/webp";
+const OG_IMAGE_FILENAME = `image.${OG_IMAGE_FORMAT}`;
 export const OG_CACHE_CONTROL = "public, max-age=3600, s-maxage=86400";
 
-/** Canonical `/og/.../image.webp` path for any route path such as `/` or `/blog/post`. */
 export function ogImageUrl(path: string): string {
 	const normalized = path.replace(/^\/+|\/+$/g, "");
 
@@ -13,8 +16,7 @@ export function ogImageUrl(path: string): string {
 }
 
 /**
- * Parses an `/og/*` splat strictly so empty segments (`//` or leading/trailing `/`) and
- * non-canonical filenames return `undefined` instead of triggering extra renders.
+ * Splits a decoded splat strictly, rejecting empty segments and non-canonical filenames.
  * Returns the route segments before `image.webp` (empty array for `/og/image.webp`).
  */
 export function parseOgImageSplat(splat: string | undefined): ReadonlyArray<string> | undefined {
@@ -41,10 +43,7 @@ function isRouteWithStaticOg(value: unknown): value is RouteWithStaticOg {
 	return typeof value === "object" && value !== null && "options" in value;
 }
 
-/**
- * Indexes static routes that declare `staticData.og` by their normalized path.
- * Parameterized route keys (`$slug`, `$`) are skipped.
- */
+/** Skips parameterized route keys (`$slug`, `$`) and normalizes trailing slashes to match `ogImageUrl`. */
 export function indexRouteOg(routesByPath: object): ReadonlyMap<string, OgCardData> {
 	const cards = new Map<string, OgCardData>();
 
@@ -62,7 +61,6 @@ export function indexRouteOg(routesByPath: object): ReadonlyMap<string, OgCardDa
 	return cards;
 }
 
-/** Looks up a static route's OG card by its parsed `/og/*` path segments. */
 export function resolveRouteOg(
 	cardsByPath: ReadonlyMap<string, OgCardData>,
 	segments: ReadonlyArray<string>,
@@ -70,4 +68,14 @@ export function resolveRouteOg(
 	const targetPath = segments.length === 0 ? "/" : `/${segments.join("/")}`;
 
 	return cardsByPath.get(targetPath);
+}
+
+/**
+ * Compares the raw request URL (not TanStack's decoded splat) against the canonical image path,
+ * so query strings, trailing slashes, and percent-encoded variants cannot create extra CDN cache keys.
+ */
+export function isCanonicalOgRequest(request: Request, canonicalPath: string): boolean {
+	const url = new URL(request.url);
+
+	return url.search.length === 0 && url.pathname === canonicalPath;
 }

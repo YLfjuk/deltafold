@@ -15,6 +15,15 @@ export type OgBadge = {
 
 type OgVisual = "none" | "home" | "upgrade" | "playground" | "changelog";
 
+type FacetTone = "upper" | "lower" | "output";
+
+const dotToneByBadgeTone: Readonly<Partial<Record<OgBadgeTone, FacetTone>>> = {
+	package: "upper",
+	next: "upper",
+	released: "output",
+	api: "lower",
+};
+
 export type OgCardData = {
 	readonly title: string;
 	readonly titleAccent?: string;
@@ -26,7 +35,7 @@ export type OgCardData = {
 	};
 	readonly footerPath: string;
 	readonly footerLabel: string;
-	readonly footerTone: "upper" | "lower" | "output";
+	readonly footerTone: FacetTone;
 	readonly visual?: OgVisual;
 };
 
@@ -52,7 +61,11 @@ function clampText(text: string, maxLength: number): string {
 
 	if (normalized.length <= maxLength) return normalized;
 
-	return `${normalized.slice(0, maxLength - 1).trimEnd()}…`;
+	const slice = normalized.slice(0, maxLength - 1);
+	const lastSpace = slice.lastIndexOf(" ");
+	const boundary = lastSpace > 0 ? slice.slice(0, lastSpace) : slice;
+
+	return `${boundary.trimEnd()}…`;
 }
 
 export function OgCard(props: Props) {
@@ -77,27 +90,22 @@ export function OgCard(props: Props) {
 				<div data-og={"header"}>
 					<img alt={""} height={42} src={logoDataUri} width={168} />
 					<div data-og={"badges"}>
-						{card.badges.map((badge) => (
-							<div
-								key={`${badge.tone}-${badge.label}`}
-								data-og={"badge"}
-								data-tone={badge.tone}
-							>
-								{badge.tone === "package" ? (
-									<div data-og={"dot"} data-tone={"upper"} />
-								) : null}
-								{badge.tone === "next" ? (
-									<div data-og={"dot"} data-tone={"upper"} />
-								) : null}
-								{badge.tone === "released" ? (
-									<div data-og={"dot"} data-tone={"output"} />
-								) : null}
-								{badge.tone === "api" ? (
-									<div data-og={"dot"} data-tone={"lower"} />
-								) : null}
-								<span>{badge.label}</span>
-							</div>
-						))}
+						{card.badges.map((badge) => {
+							const dotTone = dotToneByBadgeTone[badge.tone];
+
+							return (
+								<div
+									key={`${badge.tone}-${badge.label}`}
+									data-og={"badge"}
+									data-tone={badge.tone}
+								>
+									{dotTone !== undefined ? (
+										<div data-og={"dot"} data-tone={dotTone} />
+									) : null}
+									<span>{badge.label}</span>
+								</div>
+							);
+						})}
 					</div>
 				</div>
 

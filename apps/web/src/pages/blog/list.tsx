@@ -27,7 +27,7 @@ export function Blog() {
 						<div className={"max-w-2xl"}>
 							<p
 								className={
-									"inline-flex items-center gap-2 font-mono text-xs font-medium tracking-wider text-fold-upper uppercase"
+									"inline-flex items-center gap-2 font-mono text-xs font-medium tracking-wider text-primary uppercase dark:text-fold-upper"
 								}
 							>
 								<span
@@ -45,7 +45,7 @@ export function Blog() {
 						</div>
 						<div className={"flex shrink-0 items-center gap-4"}>
 							<span
-								className={"font-mono text-xs text-subtle-foreground tabular-nums"}
+								className={"font-mono text-xs text-muted-foreground tabular-nums"}
 							>
 								{posts.length} {posts.length === 1 ? "post" : "posts"}
 							</span>
@@ -89,7 +89,7 @@ export function Blog() {
 								Earlier posts
 							</h2>
 							<span
-								className={"font-mono text-xs text-subtle-foreground tabular-nums"}
+								className={"font-mono text-xs text-muted-foreground tabular-nums"}
 							>
 								{archive.length}
 							</span>
@@ -187,7 +187,9 @@ function FeaturedPostCard(props: PostCardProps) {
 							Latest
 						</span>
 						<time
-							className={"font-mono text-xs font-medium text-fold-upper tabular-nums"}
+							className={
+								"font-mono text-xs font-medium text-primary tabular-nums dark:text-fold-upper"
+							}
 							dateTime={post.data.date}
 						>
 							{formatDate(post.data.date)}
@@ -240,7 +242,9 @@ function FeaturedPostCard(props: PostCardProps) {
 						</span>
 					</div>
 					<div className={"relative flex flex-col gap-1"}>
-						<span className={"font-mono text-xs text-fold-upper"}>/blog/{slug}</span>
+						<span className={"font-mono text-xs text-primary dark:text-fold-upper"}>
+							/blog/{slug}
+						</span>
 						<span className={"truncate text-sm font-semibold text-foreground"}>
 							{post.data.title}
 						</span>
@@ -265,7 +269,9 @@ function ArchivePostCard(props: PostCardProps) {
 			<div className={"flex flex-wrap items-center gap-x-2.5 gap-y-1"}>
 				<span aria-hidden className={"h-3 w-1 shrink-0 rounded-xs bg-fold-lower"} />
 				<time
-					className={"font-mono text-xs font-medium text-fold-upper tabular-nums"}
+					className={
+						"font-mono text-xs font-medium text-primary tabular-nums dark:text-fold-upper"
+					}
 					dateTime={post.data.date}
 				>
 					{formatDate(post.data.date)}

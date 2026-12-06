@@ -1,7 +1,7 @@
 import { Link, notFound } from "@tanstack/react-router";
 import { cn } from "cn";
 import { DocsBody } from "fumadocs-ui/layouts/docs/page";
-import { ArrowLeft, ArrowRight, BookOpen, Rss } from "lucide-react";
+import { ArrowLeft, ArrowRight, BookOpen, ChevronDown, Rss } from "lucide-react";
 
 import { use } from "react";
 
@@ -63,7 +63,7 @@ export function BlogPost(props: Props) {
 							/>
 							<time
 								className={
-									"font-mono text-xs font-medium text-fold-upper tabular-nums"
+									"font-mono text-xs font-medium text-primary tabular-nums dark:text-fold-upper"
 								}
 								dateTime={post.data.date}
 							>
@@ -99,6 +99,44 @@ export function BlogPost(props: Props) {
 			<div className={"mx-auto w-full max-w-5xl flex-1 px-4 py-12 sm:px-6 lg:py-16"}>
 				<div className={"grid gap-12 xl:grid-cols-12"}>
 					<div className={"min-w-0 max-w-3xl xl:col-span-9"}>
+						{toc.length > 0 ? (
+							<details className={"group mb-8 rounded-xl border bg-card xl:hidden"}>
+								<summary
+									className={
+										"flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 font-mono text-xs font-semibold tracking-wider text-muted-foreground uppercase"
+									}
+								>
+									<span className={"inline-flex items-center gap-2"}>
+										<span
+											aria-hidden
+											className={"h-3 w-1 shrink-0 rounded-xs bg-fold-lower"}
+										/>
+										On this page
+									</span>
+									<ChevronDown
+										aria-hidden
+										className={
+											"size-4 transition-transform group-open:rotate-180"
+										}
+									/>
+								</summary>
+								<ol className={"flex flex-col gap-2 border-t px-4 py-3 text-sm"}>
+									{toc.map((item) => (
+										<li key={item.url} className={cn(item.depth > 2 && "ps-3")}>
+											<a
+												className={
+													"block text-muted-foreground transition-colors hover:text-foreground"
+												}
+												href={item.url}
+											>
+												{item.title}
+											</a>
+										</li>
+									))}
+								</ol>
+							</details>
+						) : null}
+
 						<DocsBody>
 							<MDX components={getMDXComponents()} />
 						</DocsBody>
@@ -209,7 +247,7 @@ export function BlogPost(props: Props) {
 							aria-label={"On this page"}
 							className={"hidden xl:col-span-3 xl:block"}
 						>
-							<div className={"sticky top-24"}>
+							<div className={"sticky top-24 max-h-toc overflow-y-auto pe-2"}>
 								<p
 									className={
 										"flex items-center gap-2 font-mono text-xs font-semibold tracking-wider text-muted-foreground uppercase"

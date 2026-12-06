@@ -94,7 +94,11 @@ stop-on-failure.
 - **One palette.** `apps/web/src/styles/app.css` defines the shadcn/ui semantic
   tokens for light and dark themes, and `fumadocs-ui/css/shadcn.css` maps the
   Fumadocs tokens onto them. Code and terminal panels stay dark in both themes.
-  `@shadcn/lint` reads the theme through `apps/web/components.json`.
+  `@shadcn/lint` reads the theme through `apps/web/components.json`. The one
+  exception is the server-rendered Open Graph cards in
+  `apps/web/src/lib/og/card.css` and `apps/web/src/lib/og/assets.ts`: Takumi
+  renders outside Tailwind and does not read `app.css`, so those files mirror
+  the dark-theme Lap Hinge tokens directly.
 - **shadcn output.** `apps/web/src/ui/` holds what the shadcn CLI generates,
   kept close to stock so it can be regenerated; `ui/lib/utils.ts` re-exports `cn`
   for registry items that import the `utils` alias. The site's own components
@@ -103,8 +107,21 @@ stop-on-failure.
   rules stock output breaks for `ui/` only.
 - **Route paths.** Paths in `apps/web/src/lib/` are literals checked with
   `satisfies` against the router's generated route types, because route objects
-  have no path until the router builds its tree. Route files read their own path
-  from `Route.to`.
+  have no path until the router builds its tree. Route `head()` functions read
+  their path from `match.fullPath` (or a shared route literal such as
+  `blogRoute` when the index route carries a trailing slash) rather than
+  `Route.to`, so `head()` does not reference `Route` inside its own initializer
+  and TypeScript infers its return type.
+- **Open Graph cards.** Static page routes opt in by declaring `staticData.og`
+  (typed via `apps/web/src/lib/router/static-data.d.ts`) and passing
+  `image: { path: ogImageUrl(...), alt }` to `seo(...)` in `head()`.
+  `apps/web/src/routes/og/$.ts` indexes `staticData.og` from the router tree
+  and serves dynamic blog post cards, while `apps/web/src/routes/og/docs/$.ts`
+  serves docs cards. Client-safe URL helpers and size/format constants live at
+  `@/lib/og`, keeping Takumi and SVG data URIs behind `@/lib/og/server`. Both OG
+  handlers compare the raw request pathname and empty query string against the
+  canonical `ogImageUrl(...)` path so alternate URLs return 404 instead of
+  creating duplicate CDN cache keys.
 - **Hotkeys.** TanStack Hotkeys registers the app-defined global, docs, and
   playground bindings, and Fumadocs' own theme and search keys are off. The root
   layout's provider sets `requireReset` for all hotkeys and suspends single-key

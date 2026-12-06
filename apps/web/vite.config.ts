@@ -72,5 +72,8 @@ export default defineConfig(({ mode }) => ({
 				],
 	test: {
 		include: ["test/**/*.test.ts"],
+		css: {
+			include: [/card\.css/],
+		},
 	},
 }));

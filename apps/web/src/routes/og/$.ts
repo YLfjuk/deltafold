@@ -2,13 +2,7 @@ import { createFileRoute, createRouter } from "@tanstack/react-router";
 
 import { blog, blogPostOgCard, blogRoute } from "@/lib/blog";
 import type { OgCardData } from "@/lib/og";
-import {
-	indexRouteOg,
-	ogNotFound,
-	parseOgImageSplat,
-	renderOgCard,
-	resolveRouteOg,
-} from "@/lib/og";
+import { indexRouteOg, serveSiteOg } from "@/lib/og/server";
 import { routeTree } from "@/routeTree.gen";
 
 let staticCardsByPath: ReadonlyMap<string, OgCardData> | undefined;
@@ -21,35 +15,26 @@ function getStaticCards(): ReadonlyMap<string, OgCardData> {
 export const Route = createFileRoute("/og/$")({
 	server: {
 		handlers: {
-			GET: ({ params }) => {
-				const segments = parseOgImageSplat(params._splat);
+			GET: ({ request, params }) =>
+				serveSiteOg({
+					request,
+					splat: params._splat,
+					staticCards: getStaticCards(),
+					blogRoute,
+					resolveBlogPost: (slug) => {
+						const post = blog.getPage([slug]);
 
-				if (segments === undefined) return ogNotFound();
+						if (post === undefined || post.slugs.join("/") !== slug) return undefined;
 
-				const staticCard = resolveRouteOg(getStaticCards(), segments);
-
-				if (staticCard !== undefined) return renderOgCard(staticCard);
-
-				const [prefix, slug] = segments;
-
-				if (segments.length === 2 && `/${prefix}` === blogRoute && slug !== undefined) {
-					const post = blog.getPage([slug]);
-
-					if (post !== undefined && post.slugs.join("/") === slug) {
-						return renderOgCard(
-							blogPostOgCard({
-								url: post.url,
-								title: post.data.title,
-								description: post.data.description,
-								date: post.data.date,
-								author: post.data.author,
-							}),
-						);
-					}
-				}
-
-				return ogNotFound();
-			},
+						return blogPostOgCard({
+							url: post.url,
+							title: post.data.title,
+							description: post.data.description,
+							date: post.data.date,
+							author: post.data.author,
+						});
+					},
+				}),
 		},
 	},
 });
