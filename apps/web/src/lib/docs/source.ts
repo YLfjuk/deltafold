@@ -7,7 +7,7 @@ import { api } from "./sources/api";
 import { docs } from "./sources/docs";
 import { snapshots } from "./sources/snapshots";
 import { docsRoute } from "./urls";
-import { latestRelease } from "./versions";
+import { isNextPage, latestRelease } from "./versions";
 
 const docsSource = docs.toFumadocsSource();
 
@@ -38,14 +38,17 @@ export const docsLlms = llms(source, {
 	},
 });
 
-/** The warning that HTML `next` pages show in a banner, with a link to the released page. */
+/** The warning that HTML `next` pages show in a banner, with a link to the released page once one exists. */
 function unreleasedNotice(url: string): string | undefined {
+	if (!isNextPage(url)) return undefined;
+
 	const release = latestRelease(
 		source.getPages().map((page) => page.url),
 		url,
 	);
+	const notice = "> These docs describe unreleased changes.";
 
-	if (release === undefined) return undefined;
-
-	return `> These docs describe unreleased changes. Read the ${release.version} docs at /llms.mdx${release.url}.`;
+	return release === undefined
+		? notice
+		: `${notice} Read the ${release.version} docs at /llms.mdx${release.url}.`;
 }

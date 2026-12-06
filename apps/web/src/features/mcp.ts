@@ -10,10 +10,11 @@ import {
 	upgradeGuide,
 	versionsOf,
 } from "@/features/upgrade-guide";
+import type { RoutePath } from "@/lib/router";
 import { absoluteUrl } from "@/lib/seo";
 import manifest from "../../package.json" with { type: "json" };
 
-export const mcpRoute = "/api/mcp";
+export const mcpRoute = "/api/mcp" satisfies RoutePath;
 
 const GuideFailure = Schema.Struct({
 	code: Schema.Literals(["unknown-package", "unresolvable"]),

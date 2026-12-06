@@ -21,6 +21,10 @@ const releaseOrder = Order.combine(
 	Order.mapInput(SemVer.Order, (release: ParsedVersion) => release.semVer),
 );
 
+export function isNextPage(url: string): boolean {
+	return nextPage.test(url);
+}
+
 /**
  * The newest published version of the package whose `next` docs contain `url`, linking to
  * the same page in that version when it exists. Published versions are the version folders

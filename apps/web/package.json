@@ -9,6 +9,7 @@
 		"preview": "vp preview",
 		"gen:env": "varlock codegen",
 		"api": "api-reference workspace --out .generated/api",
+		"api:clean": "node -e \"require('node:fs').rmSync('.generated/api', { recursive: true, force: true })\"",
 		"docs:snapshot": "node scripts/snapshot-docs.ts",
 		"typecheck": "tsc --noEmit",
 		"test": "vp test run"

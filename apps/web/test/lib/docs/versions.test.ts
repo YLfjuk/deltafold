@@ -1,7 +1,7 @@
 import type * as PageTree from "fumadocs-core/page-tree";
 import { describe, expect, it } from "vite-plus/test";
 
-import { latestRelease, latestVersionUrls } from "@/lib/docs/versions";
+import { isNextPage, latestRelease, latestVersionUrls } from "@/lib/docs/versions";
 
 const versions = "/docs/packages/deltafold/versions";
 
@@ -16,6 +16,16 @@ const urls = [
 	`${versions}/1.0.0-beta.1`,
 	"/docs/packages/release/versions/2.0.0",
 ];
+
+describe("isNextPage", () => {
+	it("matches a package's next docs and nothing else", () => {
+		expect(isNextPage(`${versions}/next`)).toBe(true);
+		expect(isNextPage(`${versions}/next/history`)).toBe(true);
+		expect(isNextPage(`${versions}/0.10.0`)).toBe(false);
+		expect(isNextPage(`${versions}/nextish`)).toBe(false);
+		expect(isNextPage("/docs")).toBe(false);
+	});
+});
 
 describe("latestRelease", () => {
 	it("links a next page to the same page in the newest stable version", () => {

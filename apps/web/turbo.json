@@ -12,14 +12,17 @@
 			"inputs": [".env*.schema"],
 			"outputs": ["@types/env.gen.d.ts"]
 		},
+		"api:clean": {
+			"cache": false
+		},
 		"api": {
-			"dependsOn": ["transit"],
+			"dependsOn": ["transit", "api:clean"],
 			"inputs": [
 				"$TURBO_ROOT$/packages/*/package.json",
 				"$TURBO_ROOT$/packages/*/tsconfig*.json",
 				"$TURBO_ROOT$/packages/*/src/**"
 			],
-			"cache": false
+			"outputs": [".generated/api/**"]
 		},
 		"build": {
 			"dependsOn": ["$TURBO_EXTENDS$", "api"],

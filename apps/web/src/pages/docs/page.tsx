@@ -14,6 +14,8 @@ import { docsTabs } from "./tabs";
 
 type Props = {
 	slugs: string[];
+	/** Whether the page is in a package's `next` docs. */
+	unreleased: boolean;
 	/** Set on `next` pages once the package has a published version. */
 	release: Release | undefined;
 	pageTree: PageTree.Root;
@@ -21,19 +23,24 @@ type Props = {
 };
 
 export function Docs(props: Props) {
-	const { slugs, release, pageTree, markdownUrl } = props;
+	const { slugs, unreleased, release, pageTree, markdownUrl } = props;
 	const base = baseOptions();
 	const tabs = useMemo(() => docsTabs(pageTree), [pageTree]);
 
 	return (
 		<HotkeysProvider scope={"docs"}>
-			{release && (
+			{unreleased && (
 				<Banner>
 					<p>
-						You are reading docs for unreleased changes.{" "}
-						<Link className={"font-medium underline"} to={release.url}>
-							Read the {release.version} docs
-						</Link>
+						You are reading docs for unreleased changes.
+						{release && (
+							<>
+								{" "}
+								<Link className={"font-medium underline"} to={release.url}>
+									Read the {release.version} docs
+								</Link>
+							</>
+						)}
 					</p>
 				</Banner>
 			)}

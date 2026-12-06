@@ -1,5 +1,6 @@
 import { Result } from "effect";
 
+import { useId } from "react";
 import type { ReactNode } from "react";
 
 import type { History } from "deltafold";
@@ -23,6 +24,11 @@ export function UpgradeCalculator(props: Props) {
 		Result.isFailure(result) && result.failure._tag === "deltafold/UnknownRoute"
 			? result.failure.candidates.map((candidate) => candidate.id)
 			: routeChoices(entry, selection.from, selection.to);
+	const routeError =
+		Result.isFailure(result) &&
+		(result.failure._tag === "deltafold/AmbiguousRoute" ||
+			result.failure._tag === "deltafold/UnknownRoute");
+	const id = useId();
 	// A route belongs to one pair of versions, so other changes drop it.
 	const base = {
 		package: entry.id,
@@ -31,13 +37,17 @@ export function UpgradeCalculator(props: Props) {
 		...(selection.policy === undefined ? {} : { policy: selection.policy }),
 	};
 
-	function handlePackage(id: string) {
-		const next = findGuidePackage(id);
+	function handlePackage(packageId: string) {
+		const next = findGuidePackage(packageId);
 
 		if (next === undefined) return;
 
 		const nextVersions = versionsOf(next);
-		onChange({ package: id, from: nextVersions[0] ?? "", to: nextVersions.at(-1) ?? "" });
+		onChange({
+			package: packageId,
+			from: nextVersions[0] ?? "",
+			to: nextVersions.at(-1) ?? "",
+		});
 	}
 
 	return (
@@ -49,120 +59,142 @@ export function UpgradeCalculator(props: Props) {
 					))}
 				</ul>
 			)}
-			<div className={"grid gap-3 sm:grid-cols-4"}>
-				<Field label={"Package"}>
-					<select
-						className={"rounded-md border bg-background px-2 py-1.5 font-mono text-sm"}
-						value={entry.id}
-						onChange={(event) => handlePackage(event.target.value)}
-					>
-						{guidePackages.map((option) => (
-							<option key={option.id} value={option.id}>
-								{option.example
-									? `${option.package.name} (example)`
-									: option.package.name}
-							</option>
-						))}
-					</select>
-				</Field>
-				<Field label={"From"}>
-					<VersionSelect
-						value={selection.from}
-						versions={versions}
-						onChange={(from) => onChange({ ...base, from })}
-					/>
-				</Field>
-				<Field label={"To"}>
-					<VersionSelect
-						value={selection.to}
-						versions={versions}
-						onChange={(to) => onChange({ ...base, to })}
-					/>
-				</Field>
-				<Field label={"Route policy"}>
-					<select
-						className={"rounded-md border bg-background px-2 py-1.5 font-mono text-sm"}
-						value={selection.policy ?? ""}
-						onChange={(event) =>
-							onChange({
-								package: entry.id,
-								from: selection.from,
-								to: selection.to,
-								...policyOf(event.target.value),
-							})
-						}
-					>
-						<option value={""}>none</option>
-						{routePolicies.map((policy) => (
-							<option key={policy} value={policy}>
-								{policy}
-							</option>
-						))}
-					</select>
-				</Field>
-				{(routes.length > 1 || selection.route !== undefined) && (
-					<div className={"sm:col-span-4"}>
-						<Field label={"Route"}>
-							<select
-								className={
-									"rounded-md border bg-background px-2 py-1.5 font-mono text-sm"
-								}
-								value={
-									selection.route !== undefined &&
-									routes.includes(selection.route)
-										? selection.route
-										: ""
-								}
-								onChange={(event) =>
-									onChange(
-										event.target.value === ""
-											? base
-											: { ...base, route: event.target.value },
-									)
-								}
-							>
-								<option value={""}>picked by the route policy</option>
-								{routes.map((route) => (
-									<option key={route} value={route}>
-										{route}
-									</option>
-								))}
-							</select>
-						</Field>
-					</div>
-				)}
-			</div>
-			{entry.example && (
-				<p className={"text-sm text-muted-foreground"}>
-					@acme/widgets is a made-up package. Its history declares three versions and a
-					shortcut from 1.0.0 to 2.0.0, so the route policy changes the guide.
-				</p>
-			)}
 			<p role={"status"} className={"sr-only"}>
 				{Result.isSuccess(result)
 					? summaryOf(result.success)
 					: failureOf(result.failure, selection)}
 			</p>
-			{Result.isSuccess(result) ? (
-				<div className={"flex flex-col gap-3 rounded-lg border bg-card p-4"}>
-					<p className={"font-mono text-xs text-muted-foreground"}>
-						route {result.success.route}
-					</p>
-					{result.success.actions.length === 0 && (
-						<p className={"text-sm text-muted-foreground"}>
-							No actions run between these versions.
+			{/* The options stay in view beside a long guide, while the page itself scrolls. */}
+			<div className={"grid gap-6 lg:grid-cols-4 lg:gap-10"}>
+				<section
+					aria-labelledby={`${id}-options`}
+					className={"flex flex-col gap-4 lg:sticky lg:top-20 lg:self-start"}
+				>
+					<h2 id={`${id}-options`} className={"sr-only"}>
+						Options
+					</h2>
+					<div className={"grid gap-3 sm:grid-cols-2 lg:grid-cols-1"}>
+						<Field label={"Package"}>
+							<select
+								aria-describedby={entry.example ? `${id}-example` : undefined}
+								className={
+									"rounded-md border bg-background px-2 py-1.5 font-mono text-sm"
+								}
+								value={entry.id}
+								onChange={(event) => handlePackage(event.target.value)}
+							>
+								{guidePackages.map((option) => (
+									<option key={option.id} value={option.id}>
+										{option.example
+											? `${option.package.name} (example)`
+											: option.package.name}
+									</option>
+								))}
+							</select>
+						</Field>
+						<Field label={"From"}>
+							<VersionSelect
+								value={selection.from}
+								versions={versions}
+								onChange={(from) => onChange({ ...base, from })}
+							/>
+						</Field>
+						<Field label={"To"}>
+							<VersionSelect
+								value={selection.to}
+								versions={versions}
+								onChange={(to) => onChange({ ...base, to })}
+							/>
+						</Field>
+						<Field label={"Route policy"}>
+							<select
+								className={
+									"rounded-md border bg-background px-2 py-1.5 font-mono text-sm"
+								}
+								value={selection.policy ?? ""}
+								onChange={(event) =>
+									onChange({
+										package: entry.id,
+										from: selection.from,
+										to: selection.to,
+										...policyOf(event.target.value),
+									})
+								}
+							>
+								<option value={""}>none</option>
+								{routePolicies.map((policy) => (
+									<option key={policy} value={policy}>
+										{policy}
+									</option>
+								))}
+							</select>
+						</Field>
+						{(routes.length > 1 || selection.route !== undefined) && (
+							<Field label={"Route"}>
+								<select
+									aria-describedby={routeError ? `${id}-error` : undefined}
+									aria-invalid={routeError}
+									className={
+										"rounded-md border bg-background px-2 py-1.5 font-mono text-sm"
+									}
+									value={
+										selection.route !== undefined &&
+										routes.includes(selection.route)
+											? selection.route
+											: ""
+									}
+									onChange={(event) =>
+										onChange(
+											event.target.value === ""
+												? base
+												: { ...base, route: event.target.value },
+										)
+									}
+								>
+									<option value={""}>picked by the route policy</option>
+									{routes.map((route) => (
+										<option key={route} value={route}>
+											{route}
+										</option>
+									))}
+								</select>
+							</Field>
+						)}
+					</div>
+					{entry.example && (
+						<p id={`${id}-example`} className={"text-sm text-muted-foreground"}>
+							@acme/widgets is a made-up package. Its history declares three versions
+							and a shortcut from 1.0.0 to 2.0.0, so the route policy changes the
+							guide.
 						</p>
 					)}
-					<div
-						className={"prose prose-sm"}
-						dangerouslySetInnerHTML={{ __html: result.success.html }}
-					/>
-				</div>
-			) : (
-				<p className={"rounded-lg border bg-card p-4 text-sm"}>
-					{failureOf(result.failure, selection)}
-				</p>
-			)}
+				</section>
+				<section aria-labelledby={`${id}-guide`} className={"min-w-0 lg:col-span-3"}>
+					<h2 id={`${id}-guide`} className={"sr-only"}>
+						Guide
+					</h2>
+					{Result.isSuccess(result) ? (
+						<div className={"flex flex-col gap-3 rounded-lg border bg-card p-4"}>
+							<p className={"font-mono text-xs text-muted-foreground"}>
+								route {result.success.route}
+							</p>
+							{result.success.actions.length === 0 && (
+								<p className={"text-sm text-muted-foreground"}>
+									No actions run between these versions.
+								</p>
+							)}
+							<div
+								className={"prose prose-sm max-w-none"}
+								dangerouslySetInnerHTML={{ __html: result.success.html }}
+							/>
+						</div>
+					) : (
+						<p id={`${id}-error`} className={"rounded-lg border bg-card p-4 text-sm"}>
+							{failureOf(result.failure, selection)}
+						</p>
+					)}
+				</section>
+			</div>
 		</div>
 	);
 }
