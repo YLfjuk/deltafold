@@ -373,9 +373,18 @@ const typeBeside = (reflection: Reflection) => {
 
 /**
  * Points each reference to `from` at `to`, in the same place among its parent's exports,
- * so that another entry point keeps an export when `from` is removed.
+ * so that another entry point keeps an export when `from` is removed. A reference in
+ * `values` exports the value too, so it stays, followed by the new reference. Returns
+ * whether any reference stayed.
  */
-const retarget = (project: ProjectReflection, from: Reflection, to: Reflection) => {
+const retarget = (
+	project: ProjectReflection,
+	from: Reflection,
+	to: Reflection,
+	values: ReadonlySet<Reflection>,
+) => {
+	let kept = false;
+
 	for (const reference of Object.values(project.reflections)) {
 		if (!(reference instanceof ReferenceReflection)) continue;
 
@@ -390,13 +399,19 @@ const retarget = (project: ProjectReflection, from: Reflection, to: Reflection) 
 
 		const replacement = new ReferenceReflection(reference.name, to, parent);
 		project.registerReflection(replacement, undefined, undefined);
+		const keep = values.has(reference);
+		kept ||= keep;
 
 		for (const list of [parent.children, parent.childrenIncludingDocuments]) {
 			const index = list?.indexOf(reference) ?? -1;
 
-			if (list !== undefined && index !== -1) list[index] = replacement;
+			if (list !== undefined && index !== -1) {
+				list.splice(index, 1, ...(keep ? [reference, replacement] : [replacement]));
+			}
 		}
 	}
+
+	return kept;
 };
 
 const convert = (pkg: Package) =>
@@ -436,12 +451,25 @@ const convert = (pkg: Package) =>
 			const modules = new Map<ts.SourceFile, ContainerReflection>();
 			// TypeDoc converts a value exported with `export type` as a type alias. When the
 			// name also has a type, that alias repeats it, so it is removed after conversion.
-			const hiddenValues: Array<Reflection> = [];
+			const hiddenValues: Array<{
+				readonly reflection: DeclarationReflection;
+				readonly value: ts.Declaration | undefined;
+			}> = [];
 			const typeAliases = new Set<string>();
+			// References whose entry point exports the value, not only the type.
+			const valueReferences = new Set<Reflection>();
 			app.converter.on(Converter.EVENT_CREATE_DECLARATION, (context, reflection) => {
 				const symbol = context.getSymbolFromReflection(reflection);
 				if (symbol === undefined) return;
 				const resolved = resolveAlias(context.checker, symbol);
+				if (reflection.isReference()) {
+					const parent =
+						reflection.parent && context.getSymbolFromReflection(reflection.parent);
+					const exported = parent?.exports?.get(
+						ts.escapeLeadingUnderscores(reflection.name),
+					);
+					if (!isTypeOnlyExport(exported)) valueReferences.add(reflection);
+				}
 				if (reflection.kindOf(ReflectionKind.TypeAlias) && reflection.parent) {
 					const parent = context.getSymbolFromReflection(reflection.parent);
 					const exported = parent?.exports?.get(
@@ -457,7 +485,12 @@ const convert = (pkg: Package) =>
 						resolved.flags & ts.SymbolFlags.Value &&
 						resolved.flags & (ts.SymbolFlags.TypeAlias | ts.SymbolFlags.Interface)
 					) {
-						hiddenValues.push(reflection);
+						hiddenValues.push({
+							reflection,
+							value: resolved.declarations?.find(
+								(declaration) => !isTypeDeclaration(declaration),
+							),
+						});
 						return;
 					}
 				}
@@ -500,12 +533,20 @@ const convert = (pkg: Package) =>
 			if (logger.hasErrors()) {
 				throw new ConversionError({ package: pkg.name, messages: logger.errors });
 			}
-			for (const reflection of hiddenValues) {
-				const survivor = typeBeside(reflection);
+			for (const { reflection, value } of hiddenValues) {
+				const type = typeBeside(reflection);
+				const kept =
+					type !== undefined && retarget(project, reflection, type, valueReferences);
+				const parent = reflection.parent;
 
-				if (survivor !== undefined) retarget(project, reflection, survivor);
-
-				project.removeReflection(reflection);
+				if (kept && value !== undefined && parent instanceof ContainerReflection) {
+					// Another entry point exports the value, so it leaves only this module's exports.
+					reflection.kind = ReflectionKind.Variable;
+					declarations.set(reflection, value);
+					parent.removeChild(reflection);
+				} else {
+					project.removeReflection(reflection);
+				}
 			}
 
 			const declared = new Set(

@@ -1,3 +1,4 @@
+import { releaseChangelogUrl } from "@/lib/docs/changelog-url";
 import type { PackageRelease } from "./parse";
 import { parseChangelog } from "./parse";
 
@@ -50,5 +51,5 @@ export function collectReleases(
 
 export function packageChangelogUrl(release: PackageRelease): string {
 	const folder = release.name.replace(/^@deltafold\//, "");
-	return `/docs/packages/${folder}/changelog#${release.version.replaceAll(".", "")}`;
+	return releaseChangelogUrl(folder, release.version);
 }

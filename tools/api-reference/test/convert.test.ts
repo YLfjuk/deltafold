@@ -79,6 +79,10 @@ describe("pages", () => {
 				title: "@acme/widgets/colors",
 				description: "API reference for @acme/widgets/colors.",
 			},
+			"values.mdx": {
+				title: "@acme/widgets/values",
+				description: "API reference for @acme/widgets/values.",
+			},
 		});
 		expect(page("index.mdx")).toContain(
 			'import { Gadget, Shapes, Widget, WidgetError } from "@acme/widgets";',
@@ -99,6 +103,7 @@ describe("pages", () => {
 			"## WidgetError",
 			"## Color",
 			"## format",
+			"## Color",
 			"## Color",
 		]);
 	});
@@ -127,6 +132,15 @@ describe("pages", () => {
 		expect(page("colors.mdx")).toContain(
 			'import type { Color } from "@acme/widgets/colors";\n```\n\n## Color\n\n```ts\ntype Color = "red" | "green";\n```\n\nA color name.',
 		);
+	});
+
+	it("keeps the value in another entry point that exports it as a value", () => {
+		const values = page("values.mdx");
+
+		expect(values).toContain('import { Color } from "@acme/widgets/values";');
+		expect(values).toContain("const Color: {");
+		expect(values).toContain("The color names, as a value beside the type.");
+		expect(values).toContain('type Color = "red" | "green";');
 	});
 
 	it("shows a module comment once, as the page description", () => {

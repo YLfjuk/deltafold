@@ -74,4 +74,10 @@ describe("packageChangelogUrl", () => {
 			"/docs/packages/deltafold/changelog#022",
 		);
 	});
+
+	it("slugs prerelease and build metadata as the heading does", () => {
+		expect(
+			packageChangelogUrl({ name: "deltafold", version: "1.2.3-RC.1+build.5", content: "" }),
+		).toBe("/docs/packages/deltafold/changelog#123-rc1build5");
+	});
 });

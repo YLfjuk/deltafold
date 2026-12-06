@@ -15,14 +15,27 @@ const folders = Object.keys(import.meta.glob("../../../content/docs/packages/*/m
 	(path) => path.split("/").at(-2) ?? "",
 );
 
-/** Replaces `...` with the folders that `pages` does not list, alphabetically, as the sidebar does. */
-export function expandRest(
+/**
+ * The folders in `all` in the order a `meta.json` `pages` list gives the sidebar. `...`
+ * stands for the folders it does not list, alphabetically, and `z...a` for them in reverse.
+ * `!name` leaves a folder out. Other entries, such as links, name no folder and are skipped.
+ */
+export function sidebarOrder(
 	pages: ReadonlyArray<string>,
 	all: ReadonlyArray<string>,
 ): ReadonlyArray<string> {
-	const rest = all.filter((folder) => !pages.includes(folder)).toSorted();
+	const excluded = new Set(pages.flatMap((page) => (page.startsWith("!") ? page.slice(1) : [])));
+	const rest = all
+		.filter((folder) => !pages.includes(folder) && !excluded.has(folder))
+		.toSorted();
 
-	return pages.flatMap((page) => (page === "..." ? rest : [page]));
+	return pages.flatMap((page) => {
+		if (page === "...") return rest;
+
+		if (page === "z...a") return rest.toReversed();
+
+		return all.includes(page) ? [page] : [];
+	});
 }
 
 export type DocsPackage = {
@@ -33,7 +46,7 @@ export type DocsPackage = {
 };
 
 /** The packages in the docs, in sidebar order, named and described by their manifests. */
-export const docsPackages: ReadonlyArray<DocsPackage> = expandRest(meta.pages, folders).map(
+export const docsPackages: ReadonlyArray<DocsPackage> = sidebarOrder(meta.pages, folders).map(
 	(folder) => {
 		const path = `${manifests}/${folder}/package.json`;
 		const name = names[path];

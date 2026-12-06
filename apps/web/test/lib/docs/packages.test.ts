@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { docsPackages, expandRest } from "@/lib/docs/packages";
+import { docsPackages, sidebarOrder } from "@/lib/docs/packages";
 import cli from "../../../../../packages/cli/package.json" with { type: "json" };
+import web from "../../../package.json" with { type: "json" };
 
 describe("docsPackages", () => {
 	it("lists the docs packages in sidebar order with their manifest names", () => {
@@ -13,17 +14,34 @@ describe("docsPackages", () => {
 		]);
 	});
 
+	// Turbo then reruns the web checks when a documented package's manifest changes.
+	it("depends on every documented package", () => {
+		const dependencies = { ...web.dependencies, ...web.devDependencies };
+
+		expect(docsPackages.filter((pkg) => !(pkg.name in dependencies))).toEqual([]);
+	});
+
 	it("takes each description from the package manifest", () => {
 		expect(docsPackages.find((pkg) => pkg.folder === "cli")?.description).toBe(cli.description);
 	});
 });
 
-describe("expandRest", () => {
+describe("sidebarOrder", () => {
 	it("puts unlisted folders where `...` is, alphabetically", () => {
-		expect(expandRest(["b", "..."], ["d", "b", "c"])).toEqual(["b", "c", "d"]);
+		expect(sidebarOrder(["b", "..."], ["d", "b", "c"])).toEqual(["b", "c", "d"]);
+	});
+
+	it("puts them in reverse where `z...a` is", () => {
+		expect(sidebarOrder(["z...a"], ["b", "c"])).toEqual(["c", "b"]);
 	});
 
 	it("keeps the listed order when there is no `...`", () => {
-		expect(expandRest(["b", "a"], ["a", "b", "c"])).toEqual(["b", "a"]);
+		expect(sidebarOrder(["b", "a"], ["a", "b", "c"])).toEqual(["b", "a"]);
+	});
+
+	it("leaves out `!name` folders and skips entries that name no folder", () => {
+		expect(sidebarOrder(["[Home](/)", "---Packages---", "...", "!c"], ["a", "b", "c"])).toEqual(
+			["a", "b"],
+		);
 	});
 });

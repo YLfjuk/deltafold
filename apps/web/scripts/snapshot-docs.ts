@@ -17,6 +17,8 @@ import { styleText } from "node:util";
 
 import { Result, SemVer } from "effect";
 
+import { releaseChangelogUrl } from "../src/lib/docs/changelog-url.ts";
+
 function fail(message: string): never {
 	console.error(styleText("red", message));
 	process.exit(1);
@@ -63,8 +65,7 @@ const staging = mkdtempSync(join(dirname(out), `.${version}-`));
 try {
 	cpSync(next, staging, { recursive: true });
 
-	// The changelog heading for 1.2.0 has the anchor #120.
-	const changelog = `/docs/packages/${pkg}/changelog#${version.replaceAll(".", "")}`;
+	const changelog = releaseChangelogUrl(pkg, version);
 	const meta = { title: version, root: "version", pages: ["...", `[Changelog](${changelog})`] };
 	writeFileSync(join(staging, "meta.json"), `${JSON.stringify(meta)}\n`);
 
