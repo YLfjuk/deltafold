@@ -68,7 +68,7 @@ export function UpgradeCalculator(props: Props) {
 			<div className={"grid gap-6 lg:grid-cols-4 lg:gap-10"}>
 				<section
 					aria-labelledby={`${id}-options`}
-					className={"flex flex-col gap-4 lg:sticky lg:top-20 lg:self-start"}
+					className={"lg:sticky lg:top-20 lg:self-start"}
 				>
 					<h2 id={`${id}-options`} className={"sr-only"}>
 						Options
@@ -78,7 +78,7 @@ export function UpgradeCalculator(props: Props) {
 							<select
 								aria-describedby={entry.example ? `${id}-example` : undefined}
 								className={
-									"rounded-md border bg-background px-2 py-1.5 font-mono text-sm"
+									"w-full min-w-0 rounded-md border bg-background px-2 py-1.5 font-mono text-sm"
 								}
 								value={entry.id}
 								onChange={(event) => handlePackage(event.target.value)}
@@ -92,24 +92,26 @@ export function UpgradeCalculator(props: Props) {
 								))}
 							</select>
 						</Field>
-						<Field label={"From"}>
-							<VersionSelect
-								value={selection.from}
-								versions={versions}
-								onChange={(from) => onChange({ ...base, from })}
-							/>
-						</Field>
-						<Field label={"To"}>
-							<VersionSelect
-								value={selection.to}
-								versions={versions}
-								onChange={(to) => onChange({ ...base, to })}
-							/>
-						</Field>
+						<div className={"grid grid-cols-2 gap-2"}>
+							<Field label={"From"}>
+								<VersionSelect
+									value={selection.from}
+									versions={versions}
+									onChange={(from) => onChange({ ...base, from })}
+								/>
+							</Field>
+							<Field label={"To"}>
+								<VersionSelect
+									value={selection.to}
+									versions={versions}
+									onChange={(to) => onChange({ ...base, to })}
+								/>
+							</Field>
+						</div>
 						<Field label={"Route policy"}>
 							<select
 								className={
-									"rounded-md border bg-background px-2 py-1.5 font-mono text-sm"
+									"w-full min-w-0 rounded-md border bg-background px-2 py-1.5 font-mono text-sm"
 								}
 								value={selection.policy ?? ""}
 								onChange={(event) =>
@@ -135,7 +137,7 @@ export function UpgradeCalculator(props: Props) {
 									aria-describedby={routeError ? `${id}-error` : undefined}
 									aria-invalid={routeError}
 									className={
-										"rounded-md border bg-background px-2 py-1.5 font-mono text-sm"
+										"w-full min-w-0 rounded-md border bg-background px-2 py-1.5 font-mono text-sm"
 									}
 									value={
 										selection.route !== undefined &&
@@ -151,7 +153,7 @@ export function UpgradeCalculator(props: Props) {
 										)
 									}
 								>
-									<option value={""}>picked by the route policy</option>
+									<option value={""}>use route policy</option>
 									{routes.map((route) => (
 										<option key={route} value={route}>
 											{route}
@@ -161,16 +163,20 @@ export function UpgradeCalculator(props: Props) {
 							</Field>
 						)}
 					</div>
-					{entry.example && (
-						<p id={`${id}-example`} className={"text-sm text-muted-foreground"}>
-							Made up, with a shortcut from 1.0.0 to 2.0.0.
-						</p>
-					)}
 				</section>
-				<section aria-labelledby={`${id}-guide`} className={"min-w-0 lg:col-span-3"}>
+				<section
+					aria-labelledby={`${id}-guide`}
+					className={"flex min-w-0 flex-col gap-3 lg:col-span-3"}
+				>
 					<h2 id={`${id}-guide`} className={"sr-only"}>
 						Guide
 					</h2>
+					{entry.example && (
+						<p id={`${id}-example`} className={"text-sm text-muted-foreground"}>
+							@acme/widgets is a made-up package. Its history has a shortcut from
+							1.0.0 to 2.0.0, so the route policy changes the guide.
+						</p>
+					)}
 					{Result.isSuccess(result) ? (
 						<div className={"flex flex-col gap-3 rounded-lg border bg-card p-4"}>
 							<p className={"font-mono text-xs text-muted-foreground"}>
@@ -206,7 +212,7 @@ function Field(props: FieldProps) {
 	const { label, children } = props;
 
 	return (
-		<label className={"flex flex-col gap-1.5 text-sm font-medium"}>
+		<label className={"flex min-w-0 flex-col gap-1 text-sm font-medium"}>
 			{label}
 			{children}
 		</label>
@@ -224,7 +230,9 @@ function VersionSelect(props: VersionSelectProps) {
 
 	return (
 		<select
-			className={"rounded-md border bg-background px-2 py-1.5 font-mono text-sm"}
+			className={
+				"w-full min-w-0 rounded-md border bg-background px-2 py-1.5 font-mono text-sm"
+			}
 			value={value}
 			onChange={(event) => onChange(event.target.value)}
 		>
