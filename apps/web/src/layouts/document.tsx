@@ -1,11 +1,11 @@
 import type { PropsWithChildren } from "react";
 
-type Props = PropsWithChildren<{
+type Props = {
 	title: string;
 	description: string;
-}>;
+};
 
-export function DocumentLayout(props: Props) {
+export function DocumentLayout(props: PropsWithChildren<Props>) {
 	const { title, description, children } = props;
 
 	return (
