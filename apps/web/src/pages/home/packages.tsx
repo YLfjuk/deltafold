@@ -1,44 +1,40 @@
 import { Link } from "@tanstack/react-router";
 
-import releaseManifest from "@deltafold/release/package.json" with { type: "json" };
-import deltafoldManifest from "deltafold/package.json" with { type: "json" };
 import { siteConfig } from "@/configs/site";
+import { latestSnapshot } from "@/lib/docs";
 import { Section } from "./section";
 
 type PackageCard = {
 	readonly name: string;
 	readonly description: string;
-	/** The published version with docs, or undefined before the first release. */
-	readonly version: string | undefined;
-	/** The folder under `/docs/packages/`. */
-	readonly docs: string | undefined;
-	readonly source: string;
+	/** The folder under `/docs/packages/` and `packages/`. */
+	readonly folder: string;
 };
 
 const packages: ReadonlyArray<PackageCard> = [
 	{
-		name: deltafoldManifest.name,
+		name: "deltafold",
 		description:
 			"Declares versions and changes, resolves upgrade plans, runs handlers, and renders changelogs and upgrade guides.",
-		version: deltafoldManifest.version,
-		docs: "deltafold",
-		source: "packages/deltafold",
+		folder: "deltafold",
 	},
 	{
-		name: releaseManifest.name,
+		name: "@deltafold/release",
 		description:
 			"Plans package bumps, keeps shared version groups aligned, updates dependent ranges, and writes version files.",
-		version: releaseManifest.version,
-		docs: "release",
-		source: "packages/release",
+		folder: "release",
 	},
 	{
 		name: "@deltafold/typescript",
 		description:
 			"Edits TypeScript, JavaScript, and JSON files during migrations with the TypeScript compiler API.",
-		version: undefined,
-		docs: undefined,
-		source: "packages/typescript",
+		folder: "typescript",
+	},
+	{
+		name: "@deltafold/cli",
+		description:
+			"The deltafold command line, built with the same toolkit that packages use for their own migrators.",
+		folder: "cli",
 	},
 ];
 
@@ -52,68 +48,61 @@ export function Packages() {
 				</span>
 			}
 		>
-			<ul className={"grid gap-3 sm:grid-cols-2 lg:grid-cols-3"}>
+			<ul className={"grid gap-3 sm:grid-cols-2"}>
 				{packages.map((pkg) => (
-					<li
-						key={pkg.name}
-						className={"flex flex-col gap-2 rounded-lg border bg-card p-4"}
-					>
-						<div className={"flex items-center justify-between gap-2"}>
-							<span className={"truncate font-mono text-sm font-bold"}>
-								{pkg.name}
-							</span>
-							<span
-								className={
-									"shrink-0 rounded-md border bg-secondary px-1.5 py-0.5 font-mono text-xs text-muted-foreground"
-								}
-							>
-								{pkg.version === undefined ? "unreleased" : `${pkg.version} · next`}
-							</span>
-						</div>
-						<p className={"text-sm text-muted-foreground"}>{pkg.description}</p>
-						<div
-							className={
-								"mt-auto flex items-center gap-2.5 pt-1 text-sm font-medium text-link"
-							}
-						>
-							{pkg.docs !== undefined && pkg.version !== undefined && (
-								<>
-									<Link
-										className={"hover:underline"}
-										to={"/docs/$"}
-										params={{
-											_splat: `packages/${pkg.docs}/versions/${pkg.version}`,
-										}}
-									>
-										Docs
-									</Link>
-									<span
-										aria-hidden
-										className={"h-3.5 w-px shrink-0 bg-border-strong"}
-									/>
-									<Link
-										className={"hover:underline"}
-										to={"/docs/$"}
-										params={{ _splat: `packages/${pkg.docs}/changelog` }}
-									>
-										Changelog
-									</Link>
-									<span
-										aria-hidden
-										className={"h-3.5 w-px shrink-0 bg-border-strong"}
-									/>
-								</>
-							)}
-							<a
-								className={"hover:underline"}
-								href={`${siteConfig.repositoryUrl}/tree/main/${pkg.source}`}
-							>
-								Source
-							</a>
-						</div>
-					</li>
+					<PackageItem key={pkg.name} {...pkg} />
 				))}
 			</ul>
 		</Section>
+	);
+}
+
+function PackageItem(props: PackageCard) {
+	const { name, description, folder } = props;
+	// The newest snapshot is the newest release with docs, so `next` stands in before the first one.
+	const version = latestSnapshot(folder);
+
+	return (
+		<li className={"flex flex-col gap-2 rounded-lg border bg-card p-4"}>
+			<div className={"flex items-center justify-between gap-2"}>
+				<span className={"truncate font-mono text-sm font-bold"}>{name}</span>
+				<span
+					className={
+						"shrink-0 rounded-md border bg-secondary px-1.5 py-0.5 font-mono text-xs text-muted-foreground"
+					}
+				>
+					{version === undefined ? "unreleased" : `${version} · next`}
+				</span>
+			</div>
+			<p className={"text-sm text-muted-foreground"}>{description}</p>
+			<div className={"mt-auto flex items-center gap-2.5 pt-1 text-sm font-medium text-link"}>
+				<Link
+					className={"hover:underline"}
+					to={"/docs/$"}
+					params={{ _splat: `packages/${folder}/versions/${version ?? "next"}` }}
+				>
+					Docs
+				</Link>
+				<span aria-hidden className={"h-3.5 w-px shrink-0 bg-border-strong"} />
+				{version !== undefined && (
+					<>
+						<Link
+							className={"hover:underline"}
+							to={"/docs/$"}
+							params={{ _splat: `packages/${folder}/changelog` }}
+						>
+							Changelog
+						</Link>
+						<span aria-hidden className={"h-3.5 w-px shrink-0 bg-border-strong"} />
+					</>
+				)}
+				<a
+					className={"hover:underline"}
+					href={`${siteConfig.repositoryUrl}/tree/main/packages/${folder}`}
+				>
+					Source
+				</a>
+			</div>
+		</li>
 	);
 }

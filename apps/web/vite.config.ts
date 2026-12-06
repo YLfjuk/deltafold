@@ -28,9 +28,11 @@ function isServerRendered(path: string): boolean {
  * The `next` docs of each package. Only the version picker, which renders in the browser,
  * links to them, so the crawler needs them as starting points.
  */
-const nextDocs = readdirSync(new URL("content/docs/packages/", import.meta.url)).map((pkg) => ({
-	path: `/docs/packages/${pkg}/versions/next`,
-}));
+const nextDocs = readdirSync(new URL("content/docs/packages/", import.meta.url), {
+	withFileTypes: true,
+}).flatMap((entry) =>
+	entry.isDirectory() ? [{ path: `/docs/packages/${entry.name}/versions/next` }] : [],
+);
 
 export default defineConfig(({ mode }) => ({
 	resolve: {

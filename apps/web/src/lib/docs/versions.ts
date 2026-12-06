@@ -94,6 +94,11 @@ function newestVersion(urls: Iterable<string>, versionsRoute: string): string | 
 		if (version !== undefined) versions.add(version);
 	}
 
+	return newestRelease(versions);
+}
+
+/** The newest SemVer version among `versions`, ranking stable versions above prereleases. */
+export function newestRelease(versions: Iterable<string>): string | undefined {
 	const releases = [...versions].flatMap((version) => {
 		const semVer = Result.getOrUndefined(SemVer.parse(version));
 		return semVer === undefined ? [] : [{ version, semVer }];

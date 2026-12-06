@@ -1,0 +1,16 @@
+---
+title: Inspect a history
+description: Validate a history and list the versions it can upgrade to.
+---
+
+Every command built with `deltafold/cli` has `validate`, `plan`, `upgrades`,
+`downgrades`, and `guide`. `--json` prints machine-readable output.
+
+```sh
+npx @deltafold/cli self validate
+npx @deltafold/cli self upgrades --from 0.0.0 --json
+```
+
+deltafold's own history has no migrations yet, so `deltafold self` has no
+`migrate` command. It arrives with the first release that declares migrations and
+handlers.

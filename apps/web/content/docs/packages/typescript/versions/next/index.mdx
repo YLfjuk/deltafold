@@ -1,0 +1,17 @@
+---
+title: Overview
+description: Handlers that edit TypeScript, JavaScript, and JSON files during migrations.
+---
+
+```npm
+npm install @deltafold/typescript deltafold effect
+```
+
+A transform receives a parsed file, or a whole compiler project, and returns text
+edits. The handler computes the edits in its prepare phase and writes them in its
+apply phase, so a dry run shows which actions would change files without writing
+any.
+
+`@deltafold/typescript` exports the handler constructors, edit types, errors, and
+the `TypeScript.Workspace` service. `@deltafold/typescript/node` provides that
+workspace with Node.js 22.19 or later.

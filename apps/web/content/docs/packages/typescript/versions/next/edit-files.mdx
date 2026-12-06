@@ -1,0 +1,36 @@
+---
+title: Edit files
+description: Write a transform for each matched file or for a whole project.
+---
+
+`TypeScript.File.promise` runs a transform once per file that matches the
+action's globs. `TypeScript.Project.promise` runs once per compiler project and
+can follow a symbol to its references across files.
+
+```ts
+import { TypeScript } from "@deltafold/typescript";
+
+// renameCreateClient is an action whose payload has `from`, `to`, and `include` globs.
+const renameImports = TypeScript.File.promise(
+	renameCreateClient,
+	async ({ sourceFile, edit, payload }) =>
+		findNamedImports(sourceFile, payload.from) // your lookup
+			.map((node) => edit.replace(node, payload.to)),
+	{ include: ({ include }) => include },
+);
+```
+
+Edits are offsets into the text the transform received. The handler refuses
+overlapping edits and writes nothing when any transform fails.
+
+Run the handlers with the Node.js workspace:
+
+```ts
+import { TypeScriptNode } from "@deltafold/typescript/node";
+import { Executor } from "deltafold";
+
+await Executor.runPromise(plan, {
+	handlers: [renameImports],
+	services: TypeScriptNode.layer({ root: process.cwd() }),
+});
+```
