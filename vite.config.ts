@@ -110,7 +110,6 @@ export default defineConfig({
 			"import/consistent-type-specifier-style": ["error", "prefer-top-level"],
 			"import/no-default-export": "error",
 			"deltafold/suppression-reason": "error",
-			// A blank line sets off each of these statements, except at the start or end of a block.
 			"@stylistic/padding-line-between-statements": [
 				"error",
 				{
