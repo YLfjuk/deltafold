@@ -6,6 +6,7 @@ import { ogImageUrl } from "@/lib/og";
 import { seo } from "@/lib/seo";
 import { Upgrade } from "@/pages/upgrade";
 
+const title = "Upgrade calculator";
 const description =
 	"Pick two versions of a package and read the upgrade guide its history resolves.";
 
@@ -14,7 +15,7 @@ export const Route = createFileRoute("/_site/upgrade")({
 	validateSearch: selectionInput,
 	staticData: {
 		og: {
-			title: "Upgrade calculator",
+			title,
 			description,
 			badges: [{ label: "Upgrade guide", tone: "indigo" }],
 			footerLabel: "Version planner",
@@ -22,15 +23,12 @@ export const Route = createFileRoute("/_site/upgrade")({
 			visual: "upgrade",
 		},
 	},
-	head: (): ReturnType<typeof seo> =>
+	head: ({ match }) =>
 		seo({
-			title: `Upgrade calculator | ${siteConfig.name}`,
+			title: `${title} | ${siteConfig.name}`,
 			description,
-			path: Route.to,
-			image: {
-				path: ogImageUrl(Route.to),
-				alt: `Upgrade calculator | ${siteConfig.name}`,
-			},
+			path: match.fullPath,
+			image: { path: ogImageUrl(match.fullPath), alt: `${title} | ${siteConfig.name}` },
 		}),
 	component: Page,
 });

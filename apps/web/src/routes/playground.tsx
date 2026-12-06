@@ -7,6 +7,7 @@ import { ogImageUrl } from "@/lib/og";
 import { seo } from "@/lib/seo";
 import { Playground } from "@/pages/playground";
 
+const title = "Playground";
 const description = "Run a scripted upgrade in a browser terminal and review the changes it makes.";
 
 export const Route = createFileRoute("/playground")({
@@ -14,20 +15,20 @@ export const Route = createFileRoute("/playground")({
 	ssr: false,
 	staticData: {
 		og: {
-			title: "Playground",
+			title,
 			description,
-			badges: [{ label: "Playground", tone: "orange" }],
+			badges: [{ label: title, tone: "orange" }],
 			footerLabel: "Browser workbench",
 			footerTone: "upper",
 			visual: "playground",
 		},
 	},
-	head: (): ReturnType<typeof seo> =>
+	head: ({ match }) =>
 		seo({
-			title: `Playground | ${siteConfig.name}`,
+			title: `${title} | ${siteConfig.name}`,
 			description,
-			path: Route.to,
-			image: { path: ogImageUrl(Route.to), alt: `Playground | ${siteConfig.name}` },
+			path: match.fullPath,
+			image: { path: ogImageUrl(match.fullPath), alt: `${title} | ${siteConfig.name}` },
 		}),
 	component: PlaygroundRoute,
 });

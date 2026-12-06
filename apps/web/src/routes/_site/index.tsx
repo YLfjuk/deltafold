@@ -20,13 +20,13 @@ export const Route = createFileRoute("/_site/")({
 			visual: "home",
 		},
 	},
-	head: (): ReturnType<typeof seo> => {
-		const imagePath = ogImageUrl(Route.to);
+	head: ({ match }) => {
+		const imagePath = ogImageUrl(match.fullPath);
 
 		return seo({
 			title: siteConfig.name,
 			description: siteConfig.description,
-			path: Route.to,
+			path: match.fullPath,
 			image: {
 				path: imagePath,
 				alt: `${siteConfig.name}: Version history you can run.`,
