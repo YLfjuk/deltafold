@@ -311,8 +311,7 @@ export type PluginOptions<M> =
  */
 export type Plugin<M> = { readonly _tag: "Plugin"; readonly id: string } & PluginOptions<M>;
 
-/** @since 0.0.1 */
-export const makePlugin = <M>(id: string, options: PluginOptions<M>): Plugin<M> => ({
+const makePlugin = <M>(id: string, options: PluginOptions<M>): Plugin<M> => ({
 	_tag: "Plugin",
 	id,
 	...options,

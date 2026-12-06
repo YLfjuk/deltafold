@@ -14,10 +14,10 @@ const prefixOf = (path: string): string => {
 const driveRelative = (path: string) => /^[A-Za-z]:(?![\\/])/.test(path);
 
 /** Whether a path is absolute on POSIX or Windows. */
-export const isAbsolute = (path: string): boolean => prefixOf(path) !== "";
+const isAbsolute = (path: string): boolean => prefixOf(path) !== "";
 
 /** Absolute paths keep their prefix and clamp `..` at it; relative paths keep leading `..` segments. */
-export const normalize = (path: string): string => {
+const normalize = (path: string): string => {
 	const prefix = prefixOf(path);
 	const body = path
 		.replace(/\\/g, "/")

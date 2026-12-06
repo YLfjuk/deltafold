@@ -55,7 +55,7 @@ export type RoutePolicy =
 	| "lowest-cost"
 	| "prefer-shortcuts";
 
-export const routeLimit = 100;
+const routeLimit = 100;
 
 type Member = { readonly migration: Migration.Any; readonly direction: Direction };
 
@@ -486,7 +486,7 @@ const ancestryPath = (context: Context, from: string, to: string): ReadonlyArray
 	];
 };
 
-export const reachable = (
+const reachable = (
 	context: Context,
 	from: string,
 	family: ReadonlySet<Edge["class"]>,
@@ -590,7 +590,7 @@ export const lookup = (context: Context, reference: Version | string) => {
 		: Result.succeed(version);
 };
 
-export const candidatesBetween = (
+const candidatesBetween = (
 	context: Context,
 	from: Version,
 	to: Version,

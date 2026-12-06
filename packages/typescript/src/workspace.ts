@@ -4,7 +4,6 @@ import {
 	Context,
 	Effect,
 	FileSystem,
-	Layer,
 	Order,
 	Path,
 	PathFilter,
@@ -94,7 +93,7 @@ export const Workspace = Context.Service<Workspace>("@deltafold/typescript/Works
 export const internals = (workspace: Workspace): Internals => workspace[InternalId];
 
 /** Matching never selects files with this suffix. */
-export const temporarySuffix = ".deltafold-tmp";
+const temporarySuffix = ".deltafold-tmp";
 
 const toPosix = (path: string) => path.replaceAll("\\", "/");
 
@@ -388,6 +387,3 @@ export const make = (options: {
 			[InternalId]: { caseSensitive, absolute, canonical, match, read, write, open },
 		} satisfies Workspace;
 	});
-
-export const layer = (options: { readonly root: string; readonly compiler: Compiler }) =>
-	Layer.effect(Workspace, make(options));

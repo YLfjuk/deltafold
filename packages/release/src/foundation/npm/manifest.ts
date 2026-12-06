@@ -1,7 +1,7 @@
 import { Predicate } from "effect";
 
 /** The dependency fields that become requirements. */
-export const fields = [
+const fields = [
 	"dependencies",
 	"peerDependencies",
 	"optionalDependencies",

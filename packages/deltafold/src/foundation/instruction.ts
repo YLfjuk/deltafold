@@ -33,7 +33,7 @@ export const isInstruction = (value: unknown): value is Instruction =>
 	Predicate.isTagged(value, "Instruction");
 
 /** Throws `TypeError` on values other than scalars and `Action.Ref` mentions. */
-export const prose = (
+const prose = (
 	strings: ReadonlyArray<string>,
 	values: ReadonlyArray<unknown>,
 	context: string,

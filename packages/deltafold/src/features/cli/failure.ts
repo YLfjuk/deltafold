@@ -72,7 +72,7 @@ export class CliFailure extends Schema.TaggedError<CliFailure, { readonly brand:
 }
 
 /** `args` excludes the command path. */
-export type Next = {
+type Next = {
 	readonly purpose: string;
 	readonly label: string;
 	readonly args: ReadonlyArray<string>;
@@ -97,7 +97,7 @@ const safe = /^[\w.,:@%+=/-]+$/;
  * for values without `"`, `$`, backticks, backslashes, or `!`; other values use POSIX
  * single quotes. The JSON `argv` field is the exact form.
  */
-export const quote = (arg: string) => {
+const quote = (arg: string) => {
 	if (safe.test(arg)) return arg;
 	if (!/["$`\\!]/.test(arg)) return `"${arg}"`;
 

@@ -28,7 +28,7 @@ type Stops = {
  * The occurrence's migration instruction, or the action description when it has none, as
  * the guide shows it. Paragraphs become lines.
  */
-export const instructionText = (occurrence: Occurrence): ReadonlyArray<string> => {
+const instructionText = (occurrence: Occurrence): ReadonlyArray<string> => {
 	const { instruction } = occurrence;
 	if (instruction === undefined) return [occurrence.action.description];
 	const text = instruction.content

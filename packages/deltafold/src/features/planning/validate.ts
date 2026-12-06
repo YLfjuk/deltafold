@@ -89,7 +89,7 @@ const sameAction = (self: Action.Any, that: Action.Any) =>
 	self === that || (self.kind === that.kind && Equal.equals(self.payload, that.payload));
 
 /** Collects every distinct migration: registered ones and those inside shortcuts. */
-export const allMigrations = (declarations: Declarations): ReadonlyArray<Migration.Any> => {
+const allMigrations = (declarations: Declarations): ReadonlyArray<Migration.Any> => {
 	const result: Array<Migration.Any> = [...declarations.migrations];
 	for (const shortcut of declarations.shortcuts) {
 		for (const migration of shortcut.migrations) {

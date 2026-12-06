@@ -75,7 +75,7 @@ const change = (value: AnyChange) => ({
 	backportOf: value.backportOf?.id ?? null,
 });
 
-export const occurrence = (value: Occurrence, step: string | null) => ({
+const occurrence = (value: Occurrence, step: string | null) => ({
 	id: value.id,
 	step,
 	action: value.action.id,
@@ -220,7 +220,7 @@ export type OutcomeStatus = (typeof statusByTag)[Executor.Outcome["_tag"]];
 
 const statuses = Object.values(statusByTag);
 
-export const outcome = (value: Executor.Outcome) => {
+const outcome = (value: Executor.Outcome) => {
 	switch (value._tag) {
 		case "Completed":
 			return value.performer === "manual"

@@ -21,7 +21,7 @@ export type Item =
 	/** A text-only migration: prose instructions that rules must not match around. */
 	| { readonly _tag: "Barrier"; readonly step: number };
 
-export type Application = {
+type Application = {
 	readonly rule: Rule.Any;
 	readonly removed: ReadonlyArray<Occurrence>;
 	readonly produced: ReadonlyArray<Occurrence>;
@@ -62,10 +62,10 @@ class RewriteFailure {
 }
 
 /** The largest number of distinct states explored while normalizing one sequence. */
-export const stateLimit = 10_000;
+const stateLimit = 10_000;
 
 /** The largest number of rule applications in one chain of rewrites. */
-export const depthLimit = 256;
+const depthLimit = 256;
 
 const occurrencesOf = (items: ReadonlyArray<Item>): ReadonlyArray<Occurrence> =>
 	items.flatMap((item) => {
@@ -84,7 +84,7 @@ const groupKey = (branches: ReadonlyArray<string>) =>
 	).join("|")}}`;
 
 /** Structural action key; ignores parallel branch order. */
-export const keyOf = (items: ReadonlyArray<Item>): string =>
+const keyOf = (items: ReadonlyArray<Item>): string =>
 	items
 		.map((item) => {
 			if (item._tag === "Occ") return JSON.stringify(item.occurrence.action.id);
