@@ -157,7 +157,9 @@ describe("metadata through versions, migrations, and plans", () => {
 	});
 	const history = History.make({ versions: [v1, v2], migrations: [migration] });
 	const resolved = History.resolve(history, { from: "1", to: "2" });
+
 	if (Result.isFailure(resolved)) throw resolved.failure;
+
 	const plan = resolved.success;
 
 	it("keeps each change's inferred metadata type", () => {
@@ -189,6 +191,7 @@ describe("metadata through versions, migrations, and plans", () => {
 		expectTypeOf<NonNullable<typeof first>["metadata"]["area"]>().toEqualTypeOf<
 			"cli" | undefined
 		>();
+
 		if (first !== undefined) {
 			// @ts-expect-error the metadata-free change has no `area`.
 			first.metadata.area satisfies "cli";

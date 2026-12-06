@@ -17,11 +17,14 @@ export const loadPackage = (files: ReadonlyMap<string, string>, member: "widgets
 	const hooks = registerHooks({
 		resolve(specifier, context, next) {
 			if (specifier === entryPath) return { url: entry.href, shortCircuit: true };
+
 			const parent = context.parentURL;
 			const inWorkspace = parent?.startsWith(root.href) ?? false;
+
 			if (inWorkspace && specifier.startsWith(".")) {
 				return { url: new URL(specifier, parent).href, shortCircuit: true };
 			}
+
 			return next(specifier, {
 				...context,
 				parentURL: inWorkspace ? import.meta.url : parent,
@@ -30,9 +33,12 @@ export const loadPackage = (files: ReadonlyMap<string, string>, member: "widgets
 		},
 		load(url, context, next) {
 			if (!url.startsWith(root.href)) return next(url, context);
+
 			const path = decodeURIComponent(url.slice(root.href.length));
 			const source = files.get(path);
+
 			if (source === undefined) throw new Error(`Missing fixture module: ${path}`);
+
 			return path.endsWith(".json")
 				? { format: "json", source, shortCircuit: true }
 				: { format: "module", source: stripTypeScriptTypes(source), shortCircuit: true };
@@ -42,7 +48,9 @@ export const loadPackage = (files: ReadonlyMap<string, string>, member: "widgets
 		const exports: unknown = require(entryPath);
 		const pkg: unknown =
 			typeof exports === "object" && exports !== null ? Reflect.get(exports, member) : null;
+
 		if (!isFixturePackage(pkg)) throw new Error(`No fixture package export: ${member}`);
+
 		return pkg;
 	} finally {
 		hooks.deregister();

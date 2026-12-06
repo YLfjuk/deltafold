@@ -13,6 +13,7 @@ const parses = (text: string) => {
 /** The index just past the closing quote of the string that starts at `start`. */
 const stringEnd = (text: string, start: number) => {
 	let end = start + 1;
+
 	while (end < text.length && text[end] !== '"') end += text[end] === "\\" ? 2 : 1;
 
 	return end + 1;
@@ -22,8 +23,10 @@ const stringEnd = (text: string, start: number) => {
 const stripComments = (text: string) => {
 	let output = "";
 	let index = 0;
+
 	while (index < text.length) {
 		const char = text.charAt(index);
+
 		if (char === '"') {
 			const end = stringEnd(text, index);
 			output += text.slice(index, end);
@@ -32,7 +35,9 @@ const stripComments = (text: string) => {
 			while (index < text.length && text[index] !== "\n") index++;
 		} else if (char === "/" && text[index + 1] === "*") {
 			const end = text.indexOf("*/", index + 2);
+
 			if (end === -1) return undefined;
+
 			// A comment separates tokens, so `1/* c */2` must not become `12`.
 			output += " ";
 			index = end + 2;
@@ -53,24 +58,31 @@ const stripComments = (text: string) => {
 const stripTrailingCommas = (text: string) => {
 	let output = "";
 	let index = 0;
+
 	while (index < text.length) {
 		const char = text.charAt(index);
+
 		if (char === '"') {
 			const end = stringEnd(text, index);
 			output += text.slice(index, end);
 			index = end;
 			continue;
 		}
+
 		if (char === ",") {
 			let next = index + 1;
+
 			while (next < text.length && /\s/.test(text.charAt(next))) next++;
+
 			const previous = output.trimEnd().at(-1);
 			const afterValue = previous !== undefined && !"{[,".includes(previous);
+
 			if (afterValue && (text[next] === "}" || text[next] === "]")) {
 				index++;
 				continue;
 			}
 		}
+
 		output += char;
 		index++;
 	}

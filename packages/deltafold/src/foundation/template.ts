@@ -19,6 +19,7 @@ export const isScalar = (value: unknown): value is Scalar =>
 
 export const describeValue = (value: unknown): string => {
 	if (value === null) return "null";
+
 	if (Array.isArray(value)) return "an array";
 
 	return typeof value === "object" ? "an object" : typeof value;

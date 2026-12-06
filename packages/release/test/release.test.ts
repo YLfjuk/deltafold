@@ -471,7 +471,9 @@ describe("prerelease lines", () => {
 				}),
 			);
 			const [planned] = plan.versions;
+
 			if (planned === undefined) throw new Error("expected a version");
+
 			pkg = advance(pkg, planned);
 			previous = planned.version.id;
 			line = planned.details?.line;
@@ -529,7 +531,9 @@ describe("prerelease lines", () => {
 					packages: [{ package: pkg, previous, changes: options.changes }],
 				}),
 			).versions[0];
+
 			if (planned === undefined) throw new Error("expected a version");
+
 			pkg = advance(pkg, planned);
 			previous = planned.version.id;
 			line = planned.details?.line;

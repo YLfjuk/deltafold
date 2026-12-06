@@ -23,6 +23,7 @@ export const packageConfig = defineRule({
 
 		const check = (key: ESTree.Node, value: ESTree.Node | null) => {
 			if (key.type !== "Identifier" || key.name !== "name" || value === null) return;
+
 			if (value.type === "Literal" && value.value === expected) return;
 
 			context.report({

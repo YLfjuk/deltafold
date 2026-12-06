@@ -27,10 +27,13 @@ export const readManifest = (text: string): Manifest | undefined => {
 	} catch {
 		return undefined;
 	}
+
 	if (!Predicate.isObject(parsed)) return undefined;
+
 	const record: { readonly [key: string]: unknown } = parsed;
 	const ranges = fields.flatMap((field) => {
 		const value = record[field];
+
 		if (!Predicate.isObject(value)) return [];
 
 		return Object.entries(value).flatMap(([dependency, range]) =>
@@ -65,21 +68,29 @@ export const locate = (text: string, path: ReadonlyArray<string>) => {
 	const stack: Array<Frame> = [];
 	const here = (): ReadonlyArray<string> => {
 		const top = stack.at(-1);
+
 		if (top === undefined) return [];
+
 		return top.key === undefined ? top.path : [...top.path, top.key];
 	};
+
 	for (let index = 0; index < text.length; index++) {
 		const char = text[index];
+
 		if (char === '"') {
 			let end = index + 1;
+
 			while (end < text.length && text[end] !== '"') end += text[end] === "\\" ? 2 : 1;
+
 			const value: unknown = JSON.parse(text.slice(index, end + 1));
 			const top = stack.at(-1);
+
 			if (typeof value === "string" && top?.object === true && top.expectKey) {
 				top.key = value;
 				top.expectKey = false;
 			} else if (typeof value === "string") {
 				const keys = here();
+
 				if (
 					keys.length === path.length &&
 					keys.every((key, position) => key === path[position])
@@ -87,6 +98,7 @@ export const locate = (text: string, path: ReadonlyArray<string>) => {
 					return { value, start: index + 1, end };
 				}
 			}
+
 			index = end;
 		} else if (char === "{" || char === "[") {
 			stack.push({
@@ -99,6 +111,7 @@ export const locate = (text: string, path: ReadonlyArray<string>) => {
 			stack.pop();
 		} else if (char === ",") {
 			const top = stack.at(-1);
+
 			if (top?.object === true) {
 				top.key = undefined;
 				top.expectKey = true;

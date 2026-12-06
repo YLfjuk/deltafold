@@ -348,6 +348,7 @@ const memberOf = (entry: unknown): Member => {
 			input: undefined,
 		};
 	}
+
 	// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- plan input elements are packages or selections, as the public types guarantee
 	const selection = entry as {
 		readonly package: AnyPackage;
@@ -368,6 +369,7 @@ const memberOf = (entry: unknown): Member => {
 
 const strategyOrLiteral = (value: unknown, where: string): LooseSetting | undefined => {
 	if (value === undefined || typeof value === "string") return value;
+
 	if (VersionStrategy.isVersionStrategy(value)) return value;
 
 	return fail(
@@ -393,8 +395,10 @@ const previousVersions = (
 	const resolved = new Map<string, { previous: Version.Version; from: PreviousFrom }>();
 	const ambiguous: Array<string> = [];
 	const empty: Array<string> = [];
+
 	for (const member of members) {
 		const name = member.package.name;
+
 		if (member.previous !== undefined) {
 			const id = typeof member.previous === "string" ? member.previous : member.previous.id;
 			resolved.set(name, {
@@ -403,13 +407,16 @@ const previousVersions = (
 			});
 			continue;
 		}
+
 		const found = heads(member.package);
 		const [only] = found;
+
 		if (only !== undefined && found.length === 1) {
 			resolved.set(name, { previous: only, from: "history-head" });
 		} else if (found.length === 0) empty.push(name);
 		else ambiguous.push(name, ...found.map((version) => version.id));
 	}
+
 	if (empty.length > 0) {
 		fail(
 			"NoPrevious",
@@ -417,10 +424,13 @@ const previousVersions = (
 			empty,
 		);
 	}
+
 	if (ambiguous.length > 0) {
 		const described = members.flatMap((member) => {
 			if (member.previous !== undefined) return [];
+
 			const memberHeads = heads(member.package);
+
 			if (memberHeads.length <= 1) return [];
 
 			return `${member.package.name} has several heads (${memberHeads
@@ -444,6 +454,7 @@ const decodeWith = (strategy: LooseStrategy, id: string, subject: string): unkno
 
 const ancestryOf = (strategy: LooseStrategy, version: Version.Version, name: string) => {
 	const ancestry: Array<unknown> = [];
+
 	for (let current: Version.Version | undefined = version; current; current = current.previous) {
 		ancestry.push(decodeWith(strategy, current.id, name));
 	}
@@ -465,6 +476,7 @@ const describeIssue = (entry: StandardSchemaV1.Issue) => {
  */
 const ignoreAsync = (result: unknown): boolean => {
 	if (!Predicate.isPromiseLike(result)) return false;
+
 	result.then(undefined, () => undefined);
 
 	return true;
@@ -472,14 +484,17 @@ const ignoreAsync = (result: unknown): boolean => {
 
 const validateInput = (strategy: LooseStrategy, value: unknown, where: string): unknown => {
 	const schema = strategy.input;
+
 	if (schema === undefined) {
 		if (value !== undefined) {
 			fail("InvalidInput", `${strategy.name} takes no input, but ${where} is set.`, [
 				strategy.name,
 			]);
 		}
+
 		return undefined;
 	}
+
 	let result: unknown;
 	try {
 		result = schema["~standard"].validate(value);
@@ -490,6 +505,7 @@ const validateInput = (strategy: LooseStrategy, value: unknown, where: string): 
 			[strategy.name],
 		);
 	}
+
 	if (ignoreAsync(result)) {
 		return fail(
 			"InvalidInput",
@@ -497,8 +513,10 @@ const validateInput = (strategy: LooseStrategy, value: unknown, where: string): 
 			[strategy.name],
 		);
 	}
+
 	// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- a synchronous Standard Schema result
 	const outcome = result as StandardSchemaV1.Result<unknown>;
+
 	if (outcome.issues !== undefined) {
 		return fail(
 			"InvalidInput",
@@ -519,18 +537,21 @@ const run = (
 		result = strategy(context);
 	} catch (error) {
 		if (isDiagnostic(error)) throw error;
+
 		if (error instanceof VersionStrategy.StrategyRefusal) {
 			return fail("StrategyRefused", `${strategy.name}: ${error.message}`, [
 				strategy.name,
 				...error.subjects,
 			]);
 		}
+
 		return fail(
 			"InvalidStrategyResult",
 			`${strategy.name} threw instead of refusing: ${error instanceof Error ? error.message : String(error)}`,
 			[strategy.name],
 		);
 	}
+
 	if (
 		ignoreAsync(result) ||
 		typeof result !== "object" ||
@@ -545,6 +566,7 @@ const run = (
 			[strategy.name],
 		);
 	}
+
 	return result;
 };
 
@@ -559,12 +581,17 @@ const buildPlan = (release: LooseRelease, input: LooseInput, owner: Release): Pl
 	const selections = input.packages.map(memberOf);
 	const selected = selections.map((selection) => selection.package.name);
 	const duplicates = selected.filter((name, index) => selected.indexOf(name) !== index);
+
 	if (duplicates.length > 0) fail("DuplicatePackage", "Select each package once.", duplicates);
+
 	const outside = selected.filter((name) => !members.includes(name));
+
 	if (outside.length > 0)
 		fail("OutsideGroup", `Group "${release.group}" does not contain these packages.`, outside);
+
 	// Every member is supplied, so an aligned unchanged package has a known previous version.
 	const missing = members.filter((name) => !selected.includes(name));
+
 	if (missing.length > 0) {
 		fail(
 			"MissingMember",
@@ -587,9 +614,11 @@ const buildPlan = (release: LooseRelease, input: LooseInput, owner: Release): Pl
 		const name = selection.package.name;
 		const registration = config.packages.find((candidate) => candidate.package.name === name);
 		const resolved = previousOf.get(name);
+
 		if (resolved === undefined) {
 			return fail("UnknownPrevious", `${name} has no previous version.`, [name]);
 		}
+
 		const chosen = strategyOrLiteral(selection.version, `${name}'s version`);
 		const registered = strategyOrLiteral(registration?.version, `${name}'s registered version`);
 		const ownStrategy =
@@ -631,6 +660,7 @@ const buildPlan = (release: LooseRelease, input: LooseInput, owner: Release): Pl
 			source: PlannedVersion["source"],
 		) => {
 			if (group.length === 0) return;
+
 			// A literal is the exact version; no strategy runs, so its input is not read.
 			const validated =
 				literal === undefined
@@ -647,6 +677,7 @@ const buildPlan = (release: LooseRelease, input: LooseInput, owner: Release): Pl
 					entry.selection.changes.length > 0 ||
 					dependenciesOf(entry.selection.package.name).length > 0,
 			);
+
 			if (!hasIntent && literal === undefined) {
 				for (const entry of group) {
 					unchanged.push({
@@ -656,12 +687,14 @@ const buildPlan = (release: LooseRelease, input: LooseInput, owner: Release): Pl
 						previousFrom: entry.previousFrom,
 					});
 				}
+
 				explanations.push(
 					`No changes for ${group.map((entry) => entry.selection.package.name).join(", ")}; nothing to calculate.`,
 				);
 
 				return;
 			}
+
 			const decoded = group.map((entry) => {
 				const ancestry = ancestryOf(strategy, entry.previous, entry.selection.package.name);
 				return { entry, previous: ancestry[0], ancestry };
@@ -681,6 +714,7 @@ const buildPlan = (release: LooseRelease, input: LooseInput, owner: Release): Pl
 						});
 			const names = new Set(group.map((entry) => entry.selection.package.name));
 			const stray = (calculation.versions ?? []).filter((item) => !names.has(item.package));
+
 			if (stray.length > 0) {
 				fail(
 					"InvalidStrategyResult",
@@ -688,6 +722,7 @@ const buildPlan = (release: LooseRelease, input: LooseInput, owner: Release): Pl
 					[strategy.name, ...stray.map((item) => item.package)],
 				);
 			}
+
 			for (const { entry, previous } of decoded) {
 				const { selection } = entry;
 				const name = selection.package.name;
@@ -699,6 +734,7 @@ const buildPlan = (release: LooseRelease, input: LooseInput, owner: Release): Pl
 				const placement = literal ?? strategy.scheme.encode(target);
 				const fromDependencies = dependenciesOf(name).length > 0;
 				const intent = selection.changes.length > 0 || fromDependencies;
+
 				if (strategy.scheme.order(target, previous) < 0) {
 					fail(
 						"Downgrade",
@@ -706,6 +742,7 @@ const buildPlan = (release: LooseRelease, input: LooseInput, owner: Release): Pl
 						[name],
 					);
 				}
+
 				if (
 					!intent &&
 					(calculation.unchanged === "drift" || placement === entry.previous.id)
@@ -718,6 +755,7 @@ const buildPlan = (release: LooseRelease, input: LooseInput, owner: Release): Pl
 					});
 					continue;
 				}
+
 				if (selection.package.history.versions.some((known) => known.id === placement)) {
 					fail(
 						"ExistingVersion",
@@ -725,6 +763,7 @@ const buildPlan = (release: LooseRelease, input: LooseInput, owner: Release): Pl
 						[name, placement],
 					);
 				}
+
 				const version = Version.make(placement, {
 					previous: entry.previous,
 					changes: [...selection.changes],
@@ -755,10 +794,12 @@ const buildPlan = (release: LooseRelease, input: LooseInput, owner: Release): Pl
 			input.input,
 			"shared",
 		);
+
 		for (const entry of entries) {
 			if (entry.override)
 				place([entry], entry.strategy, entry.literal, entry.ownInput, "override");
 		}
+
 		if (entries.some((entry) => entry.override)) {
 			explanations.push(
 				"Packages with their own version setting do not take part in the shared calculation.",
@@ -770,6 +811,7 @@ const buildPlan = (release: LooseRelease, input: LooseInput, owner: Release): Pl
 
 	let calculated = calculateVersions();
 	let proposals: ReadonlyArray<Proposal> = [];
+
 	for (let round = 0; ; round++) {
 		const released = versionsOf(calculated.versions);
 		const result: unknown =
@@ -780,14 +822,18 @@ const buildPlan = (release: LooseRelease, input: LooseInput, owner: Release): Pl
 				members,
 				versions: released,
 			}) ?? [];
+
 		if (ignoreAsync(result) || !Array.isArray(result)) {
 			fail("InvalidPolicyResult", "A dependents policy must synchronously return proposals.");
 		}
+
 		// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the array shape is checked above
 		proposals = result as ReadonlyArray<Proposal>;
 		let added = false;
+
 		for (const proposal of proposals) {
 			if (proposal.action !== "release" || released.has(proposal.dependent)) continue;
+
 			if (!members.includes(proposal.dependent)) {
 				fail(
 					"InvalidPolicyResult",
@@ -795,20 +841,25 @@ const buildPlan = (release: LooseRelease, input: LooseInput, owner: Release): Pl
 					[proposal.dependent],
 				);
 			}
+
 			const dependencies = required.get(proposal.dependent) ?? [];
+
 			if (!dependencies.includes(proposal.dependency)) {
 				dependencies.push(proposal.dependency);
 				required.set(proposal.dependent, dependencies);
 				added = true;
 			}
 		}
+
 		if (!added) break;
+
 		if (round > members.length) {
 			fail(
 				"InvalidPolicyResult",
 				"Dependent releases did not settle; the dependents policy keeps proposing new work.",
 			);
 		}
+
 		calculated = calculateVersions();
 	}
 
@@ -823,10 +874,13 @@ const buildPlan = (release: LooseRelease, input: LooseInput, owner: Release): Pl
 		]),
 	);
 	const updates: Array<DependencyUpdate> = [];
+
 	for (const proposal of sorted) {
 		if (proposal.action !== "edit") continue;
+
 		const range = form(proposal.range);
 		const version = released.get(proposal.dependency);
+
 		if (range._tag !== "Rewritable" || version === undefined) {
 			return fail(
 				"UnsupportedRange",
@@ -834,6 +888,7 @@ const buildPlan = (release: LooseRelease, input: LooseInput, owner: Release): Pl
 				[proposal.manifest, proposal.dependent, proposal.dependency, proposal.field],
 			);
 		}
+
 		updates.push({
 			dependent: proposal.dependent,
 			dependency: proposal.dependency,
@@ -906,9 +961,11 @@ const planOrError = (try_: () => Plan): Result.Result<Plan, PlanError> =>
 		try: try_,
 		catch: (error) => {
 			if (error instanceof PlanError) return error;
+
 			if (error instanceof VersionStrategy.StrategyRefusal) {
 				return new PlanError(issue("StrategyRefused", error.message, error.subjects));
 			}
+
 			return new PlanError(
 				issue(
 					"InvalidStrategyResult",
@@ -940,6 +997,7 @@ export const make = <M extends object, V, I, D, const Rs extends ReadonlyArray<R
 ): Release<M, V, I, D, Rs> => {
 	if (group.trim() === "")
 		throw new PlanError(issue("GroupId", "A release group needs a stable identifier."));
+
 	if ("pre" in config || "input" in config) {
 		throw new PlanError(
 			issue(
@@ -948,6 +1006,7 @@ export const make = <M extends object, V, I, D, const Rs extends ReadonlyArray<R
 			),
 		);
 	}
+
 	if (!VersionStrategy.isVersionStrategy(config.version)) {
 		throw new PlanError(
 			issue(
@@ -956,8 +1015,10 @@ export const make = <M extends object, V, I, D, const Rs extends ReadonlyArray<R
 			),
 		);
 	}
+
 	const names = config.packages.map((registration) => registration.package.name);
 	const duplicates = names.filter((name, index) => names.indexOf(name) !== index);
+
 	if (duplicates.length > 0)
 		throw new PlanError(issue("DuplicatePackage", "Register each package once.", duplicates));
 
@@ -997,6 +1058,7 @@ export const plan = <
 			try: () => make(group, config),
 			catch: (error) => {
 				if (error instanceof PlanError) return error;
+
 				throw error;
 			},
 		}),

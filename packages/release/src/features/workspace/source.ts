@@ -39,10 +39,13 @@ const leading = /^(?:\s+|\/\/[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)*/;
 const localsOf = (clause: string): ReadonlyArray<string> => {
 	const locals: Array<string> = [];
 	const named = /\{([\s\S]*)\}/.exec(clause);
+
 	if (named?.[1] !== undefined) {
 		for (const part of named[1].split(",")) {
 			const binding = part.trim().replace(/^type\s+/, "");
+
 			if (binding === "") continue;
+
 			locals.push(
 				binding
 					.split(/\s+as\s+/)
@@ -51,13 +54,17 @@ const localsOf = (clause: string): ReadonlyArray<string> => {
 			);
 		}
 	}
+
 	const rest = clause
 		.replace(/\{[\s\S]*\}/, "")
 		.replace(/,/g, " ")
 		.trim();
 	const namespace = /\*\s+as\s+([A-Za-z_$][\w$]*)/.exec(rest);
+
 	if (namespace?.[1] !== undefined) locals.push(namespace[1]);
+
 	const defaultName = /^([A-Za-z_$][\w$]*)/.exec(rest);
+
 	if (defaultName?.[1] !== undefined && defaultName[1] !== "type") locals.push(defaultName[1]);
 
 	return locals;
@@ -81,8 +88,10 @@ const statementEnd = (
 	// Each entry is the bracket depth at which a template's `${` was opened.
 	const templates: Array<number> = [];
 	let inTemplate = false;
+
 	for (let index = 0; index < text.length; index++) {
 		const char = text[index];
+
 		if (inTemplate) {
 			if (char === "\\") index++;
 			else if (char === "`") inTemplate = false;
@@ -92,20 +101,27 @@ const statementEnd = (
 				inTemplate = false;
 				index++;
 			}
+
 			continue;
 		}
+
 		if (char === "/" && text[index + 1] === "/") {
 			const newline = text.indexOf("\n", index);
 			index = newline === -1 ? text.length : newline - 1;
 		} else if (char === "/" && text[index + 1] === "*") {
 			const close = text.indexOf("*/", index + 2);
+
 			if (close === -1) return undefined;
+
 			index = close + 1;
 		} else if (char === '"' || char === "'") {
 			let close = index + 1;
+
 			while (close < text.length && text[close] !== char)
 				close += text[close] === "\\" ? 2 : 1;
+
 			if (close >= text.length) return undefined;
+
 			index = close;
 		} else if (char === "/") {
 			// A lone slash starts a regular expression or a division. Telling them apart needs
@@ -115,7 +131,9 @@ const statementEnd = (
 		else if (char === "(" || char === "[" || char === "{") depth++;
 		else if (char === ")" || char === "]" || char === "}") {
 			depth--;
+
 			if (depth < 0) return undefined;
+
 			if (char === "}" && templates.at(-1) === depth) {
 				templates.pop();
 				inTemplate = true;
@@ -124,6 +142,7 @@ const statementEnd = (
 		else if (char === "," && depth === 0) comma = true;
 		else if (char === "\n" && depth === 0 && index > 0) {
 			const next = text.slice(index + 1).replace(/^[ \t]*/, "");
+
 			if (statementStart.test(next)) return { end: index, comma };
 		}
 	}
@@ -147,10 +166,13 @@ const unsupported = (path: string, detail: string): Issue =>
 export const scan = (source: PendingSource): Declaration | Issue => {
 	const imports: Array<Import> = [];
 	let rest = source.text;
+
 	for (;;) {
 		rest = rest.slice(leading.exec(rest)?.[0].length ?? 0);
 		const match = importPattern.exec(rest);
+
 		if (match === null) break;
+
 		const specifier = match[4] ?? match[6] ?? "";
 		imports.push({
 			text: match[0].trim().replace(/;?$/, ";"),
@@ -159,6 +181,7 @@ export const scan = (source: PendingSource): Declaration | Issue => {
 		});
 		rest = rest.slice(match[0].length);
 	}
+
 	for (const [pattern, detail] of [
 		[/\bimport\s*\(/, "dynamic import() is not relocated."],
 		[/\bimport\.meta\b/, "import.meta depends on the module location."],
@@ -168,12 +191,16 @@ export const scan = (source: PendingSource): Declaration | Issue => {
 	] as const) {
 		if (pattern.test(rest)) return unsupported(source.path, detail);
 	}
+
 	const declarations = rest.match(/^\s*export\s+/gm) ?? [];
 	const head = /^export\s+const\s+([A-Za-z_$][\w$]*)\s*=/.exec(rest);
+
 	if (head?.[1] === undefined || declarations.length !== 1) {
 		return unsupported(source.path, "expected exactly one exported const declaration.");
 	}
+
 	const id = /\.make\(\s*(["'])([^"'\\]+)\1/.exec(rest);
+
 	if (id?.[2] === undefined) {
 		return unsupported(
 			source.path,
@@ -182,18 +209,21 @@ export const scan = (source: PendingSource): Declaration | Issue => {
 	}
 
 	const statement = statementEnd(rest);
+
 	if (statement === undefined || rest.slice(statement.end).replace(leading, "") !== "") {
 		return unsupported(
 			source.path,
 			"only the exported change declaration may follow the imports, and it cannot contain regular expressions or division; other statements would be copied into the version module.",
 		);
 	}
+
 	if (statement.comma) {
 		return unsupported(
 			source.path,
 			"the declaration statement binds more than one name; the other bindings would be copied into the version module.",
 		);
 	}
+
 	const end = statement.end;
 
 	return {
@@ -275,6 +305,7 @@ export const render = (
 	const bound = new Map<string, string>();
 	const bind = (local: string, origin: string) => {
 		const existing = bound.get(local);
+
 		if (existing !== undefined && existing !== origin) {
 			issues.push(
 				issue(
@@ -284,6 +315,7 @@ export const render = (
 				),
 			);
 		}
+
 		bound.set(local, origin);
 	};
 
@@ -295,11 +327,14 @@ export const render = (
 	bind("release", "the release metadata export");
 
 	const imports: Array<string> = [];
+
 	for (const declaration of input.declarations) {
 		for (const entry of declaration.imports) {
 			let text = entry.text;
+
 			if (entry.specifier.startsWith(".")) {
 				const target = join(dirname(declaration.path), entry.specifier);
+
 				if (resolutions(target).some((candidate) => input.consumed.includes(candidate))) {
 					issues.push(
 						issue(
@@ -310,15 +345,20 @@ export const render = (
 					);
 					continue;
 				}
+
 				text = text
 					.replace(`"${entry.specifier}"`, `"${relative(directory, target)}"`)
 					.replace(`'${entry.specifier}'`, `"${relative(directory, target)}"`);
 			}
+
 			for (const local of entry.locals) bind(local, text);
+
 			if (!imports.includes(text)) imports.push(text);
 		}
+
 		bind(declaration.name, declaration.path);
 	}
+
 	if (issues.length > 0) return { issues };
 
 	const names = input.declarations.map((declaration) => declaration.name);
@@ -334,6 +374,7 @@ export const render = (
 		`\tchanges: [${names.join(", ")}],`,
 		"});",
 	];
+
 	if (input.dependencies.length > 0) {
 		const records = input.dependencies.map(({ dependency, field, from, to, version }) => ({
 			dependency,

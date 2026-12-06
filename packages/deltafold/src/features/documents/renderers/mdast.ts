@@ -71,6 +71,7 @@ const lowerBlocks = (
 				message: `Section "${block.id}" appears more than once in ${scope.label}.`,
 			});
 		}
+
 		scope.ids.add(block.id);
 		const inner =
 			block.release === undefined
@@ -86,6 +87,7 @@ const lowerBlocks = (
 		}
 
 		const level = block.title.level ?? depth;
+
 		if (!isDepth(level)) {
 			throw new DocumentError({
 				reason: "heading-level",

@@ -38,7 +38,9 @@ const prepareFirst = (input?: Parameters<typeof release.plan>[0]["input"]) =>
 			input,
 		});
 		const result = release.plan(resolved.input);
+
 		if (Result.isFailure(result)) throw result.failure;
+
 		return yield* ReleaseFiles.prepare(result.success, {
 			pending: [pending],
 			snapshot: resolved.snapshot,
@@ -131,6 +133,7 @@ describe("fixture workspace consumer", () => {
 					"/** @since 2.0.0 */\nexport const requestTimeout = 30;\n",
 				);
 				expect(files.has(pendingTimeout)).toBe(false);
+
 				for (const [path, contents] of before) {
 					if (![...report.written, ...report.removed].includes(path))
 						expect(files.get(path)).toBe(contents);
@@ -198,7 +201,9 @@ describe("fixture workspace consumer", () => {
 				packages: [{ package: nextWidgets, changes: [headers] }, staleAdapter],
 			});
 			const refused = release.plan(stale.input);
+
 			if (Result.isSuccess(refused)) throw new Error("Expected stale manual history to fail");
+
 			expect(refused.failure).toMatchObject({
 				reason: "UnknownPrevious",
 				subjects: [adapter.name, "2.0.0"],
@@ -210,7 +215,9 @@ describe("fixture workspace consumer", () => {
 				packages: [{ package: nextWidgets, changes: [headers] }, nextAdapter],
 			});
 			const result = release.plan(resolved.input);
+
 			if (Result.isFailure(result)) throw result.failure;
+
 			expect(
 				result.success.versions.map((entry) => [
 					entry.package,
@@ -238,6 +245,7 @@ describe("fixture workspace consumer", () => {
 				],
 				removed: [pendingHeaders],
 			});
+
 			for (const name of ["widgets", "adapter"]) {
 				expect(files.get(`packages/${name}/.deltafold/versions/2.0.1.ts`)).toBe(
 					generatedFixtureText(`${name}-2.0.1.ts.txt`),
@@ -246,6 +254,7 @@ describe("fixture workspace consumer", () => {
 					before.get(`packages/${name}/package.json`)?.replace('"2.0.0"', '"2.0.1"'),
 				);
 			}
+
 			expect(files.has(pendingHeaders)).toBe(false);
 			expect(files.get(widgetsIndex)).toBe(
 				generatedFixtureText("widgets-index-second.ts.txt"),
@@ -254,10 +263,12 @@ describe("fixture workspace consumer", () => {
 			expect(
 				loadPackage(files, "widgets").history.versions.map((version) => version.id),
 			).toEqual(["1.2.0", "2.0.0", "2.0.1"]);
+
 			for (const [path, contents] of before) {
 				if (![...report.written, ...report.removed].includes(path))
 					expect(files.get(path)).toBe(contents);
 			}
+
 			files.set("consumer.ts", fixtureText("second-consumer.ts.txt"));
 			expect(diagnostics(files)).toEqual([]);
 		}).pipe(provide);
@@ -278,9 +289,11 @@ describe("fixture workspace consumer", () => {
 				[adapter.name, "2.0.0-beta.0", "1.2.0"],
 			]);
 			yield* ReleaseFiles.apply(first);
+
 			for (const path of [widgetManifest, adapterManifest]) {
 				expect(files.get(path)).toContain('"version": "2.0.0-beta.0"');
 			}
+
 			expect(files.has(adapterIndex)).toBe(false);
 
 			files.set(pendingHeaders, fixtureText(queuedHeaders));
@@ -293,7 +306,9 @@ describe("fixture workspace consumer", () => {
 				input: { pre: { tag: "beta", continue: true } },
 			});
 			const continued = release.plan(resolved.input);
+
 			if (Result.isFailure(continued)) throw continued.failure;
+
 			expect(
 				continued.success.versions.map((entry) => [
 					entry.package,
@@ -320,9 +335,11 @@ describe("fixture workspace consumer", () => {
 				["2.0.0-beta.0", "1.2.0"],
 				["2.0.0-beta.1", "2.0.0-beta.0"],
 			]);
+
 			for (const path of [widgetManifest, adapterManifest]) {
 				expect(files.get(path)).toContain('"version": "2.0.0-beta.1"');
 			}
+
 			expect(diagnostics(files)).toEqual([]);
 		}).pipe(provide);
 	});
@@ -354,6 +371,7 @@ describe("fixture workspace consumer", () => {
 				failWriteOnce: adapterManifest,
 				beforeWrite: (path, current) => {
 					if (path !== adapterManifest) return;
+
 					current.set(widgetManifest, '"external manifest edit"\n');
 					current.set("unrelated.txt", "External unrelated edit.\n");
 				},
@@ -375,10 +393,12 @@ describe("fixture workspace consumer", () => {
 				});
 				expect(files.get(widgetManifest)).toBe('"external manifest edit"\n');
 				expect(files.get("unrelated.txt")).toBe("External unrelated edit.\n");
+
 				for (const [path, contents] of before) {
 					if (![widgetManifest, "unrelated.txt"].includes(path))
 						expect(files.get(path)).toBe(contents);
 				}
+
 				expect(files.has(generatedWidgets)).toBe(false);
 				expect(files.has(generatedAdapter)).toBe(false);
 			}).pipe(provide);

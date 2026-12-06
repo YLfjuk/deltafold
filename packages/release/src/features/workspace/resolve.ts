@@ -95,7 +95,9 @@ export const resolve = <
 		const issues: Array<Issue> = [];
 		const fromBase = (path: string): string | undefined => {
 			const resolved = location.fromBase(path);
+
 			if (typeof resolved === "string") return resolved;
+
 			issues.push(resolved);
 			return undefined;
 		};
@@ -103,7 +105,9 @@ export const resolve = <
 		const load = (key: string) =>
 			Effect.gen(function* () {
 				const fsPath = location.toFs(key);
+
 				if (!(yield* fs.exists(fsPath))) return undefined;
+
 				const text = yield* fs.readFileString(fsPath);
 				reads.set(key, text);
 
@@ -115,6 +119,7 @@ export const resolve = <
 			readonly previous: string;
 		}> = [];
 		const manifests: Array<{ readonly path: string; readonly manifest: Manifest }> = [];
+
 		for (const member of options.packages as ReadonlyArray<unknown>) {
 			// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- entries are bare packages or selections, as the public types check
 			const selection = (
@@ -127,6 +132,7 @@ export const resolve = <
 			const path = configured === undefined ? undefined : fromBase(configured);
 			const loaded = path === undefined ? undefined : yield* load(path);
 			const manifest = loaded?.manifest;
+
 			if (
 				loaded === undefined ||
 				manifest === undefined ||
@@ -142,22 +148,29 @@ export const resolve = <
 				);
 				continue;
 			}
+
 			packages.push({ ...selection, previous: manifest.version });
 			manifests.push({ path: loaded.path, manifest });
 		}
 
 		const globs: Array<Snapshot["globs"][number]> = [];
+
 		if (options.manifests !== undefined) {
 			const patterns = options.manifests.flatMap((pattern) => fromBase(pattern) ?? []);
 			const matched = yield* globAll(fs, location, patterns, []);
 			globs.push({ pattern: patterns, matched });
+
 			for (const path of matched) {
 				if (manifests.some((entry) => entry.path === path)) continue;
+
 				const loaded = yield* load(path);
+
 				if (loaded?.manifest?.name === undefined) continue;
+
 				manifests.push({ path, manifest: loaded.manifest });
 			}
 		}
+
 		if (issues.length > 0) return yield* new PrepareError({ issues });
 
 		const requirements: Array<DependentsPolicy.Requirement> = manifests.flatMap(

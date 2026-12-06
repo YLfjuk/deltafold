@@ -55,6 +55,7 @@ export const dependencies = (
 		at: Document.Body.post,
 		resolve: ({ metadata }) => {
 			const records = metadata.dependencies ?? [];
+
 			if (records.length === 0) return null;
 
 			return Document.Section("updated-dependencies", {

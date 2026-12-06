@@ -38,6 +38,7 @@ const handlersFor = (calls: Calls, options: { readonly failAddRetries?: boolean 
 	}),
 	Handler.promise(addRetryLimit, async () => {
 		calls.push("add-retry-limit");
+
 		if (options.failAddRetries === true) {
 			throw Object.assign(new Error("EACCES: permission denied, open 'config'"), {
 				code: "EACCES",
@@ -90,6 +91,7 @@ describe("help and loading", () => {
 
 			expect(result.code).toBe(0);
 			expect(result.stderr).toBe("");
+
 			for (const command of [
 				"validate",
 				"plan",
@@ -101,6 +103,7 @@ describe("help and loading", () => {
 			]) {
 				expect(result.stdout).toContain(command);
 			}
+
 			expect(loads()).toBe(0);
 		}),
 	);
@@ -119,6 +122,7 @@ describe("help and loading", () => {
 	it.effect("never loads handlers to inspect, plan, or render", () =>
 		Effect.gen(function* () {
 			const { cli, loads } = migrator();
+
 			for (const argv of [
 				["validate"],
 				["plan", "--from", "1.0.0", "--to", "2.0.0"],
@@ -128,6 +132,7 @@ describe("help and loading", () => {
 			]) {
 				expect((yield* capture(start(cli, argv))).code).toBe(0);
 			}
+
 			expect(loads()).toBe(0);
 		}),
 	);
@@ -840,6 +845,7 @@ describe("migrate", () => {
 /** The reason of the CLI failure an exit ended with, if any. */
 const failureReason = (exit: Exit.Exit<unknown, unknown>) => {
 	if (Exit.isSuccess(exit)) return undefined;
+
 	const error = Cause.squash(exit.cause);
 
 	return error instanceof Command.CliFailure ? error.reason : undefined;
@@ -1237,6 +1243,7 @@ describe("observers", () => {
 					return [];
 				},
 			});
+
 			for (const argv of [
 				["--help"],
 				["plan", "--from", "1.0.0", "--to", "2.0.0"],
@@ -1244,6 +1251,7 @@ describe("observers", () => {
 			]) {
 				expect((yield* capture(start(command, argv))).code).toBe(0);
 			}
+
 			const loadsBeforeMigrate = loads;
 			const migrated = yield* capture(
 				start(command, ["migrate", "--from", "1.0.0", "--to", "2.0.0", "--json"]),

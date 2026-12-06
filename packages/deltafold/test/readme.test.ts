@@ -29,7 +29,9 @@ const renameKey = async (
 	_options: { signal: AbortSignal },
 ) => {
 	const config = files.get(file);
+
 	if (config === undefined || !(from in config)) throw new Error(`${file} has no "${from}" key`);
+
 	const { [from]: value, ...rest } = config;
 	files.set(file, { ...rest, [to]: value });
 };
@@ -98,6 +100,7 @@ const handlers = [
 
 const migrate = async (from: string, to: string) => {
 	const resolved = History.resolve(history, { from, to });
+
 	if (Result.isFailure(resolved)) throw new Error(resolved.failure.message);
 
 	try {
@@ -110,6 +113,7 @@ const migrate = async (from: string, to: string) => {
 				(entry) => `${entry.occurrence.id}: ${entry.outcome._tag}`,
 			);
 		}
+
 		throw error;
 	}
 };
@@ -140,7 +144,9 @@ describe("README examples", () => {
 	it("runs the Effect example", async () => {
 		files.set("app.json", { timeout: 5000 });
 		const resolved = History.resolve(history, { from: "1.0.0", to: "2.0.0" });
+
 		if (Result.isFailure(resolved)) throw resolved.failure;
+
 		const execution = Executor.effect(resolved.success, { handlers: [effectHandler] });
 		expectTypeOf<Effect.Services<typeof execution>>().toEqualTypeOf<
 			Context.Service.Identifier<typeof ConfigFiles>
@@ -156,7 +162,9 @@ describe("README examples", () => {
 
 	it("runs the manual handler example", async () => {
 		const resolved = History.resolve(history, { from: "1.0.0", to: "2.0.0" });
+
 		if (Result.isFailure(resolved)) throw resolved.failure;
+
 		const hasKey = (file: string, key: string) => key in (files.get(file) ?? {});
 		const asked: Array<string> = [];
 		// The person renames the key by hand before answering.
@@ -195,7 +203,9 @@ describe("README examples", () => {
 	it("observes a run", async () => {
 		files.set("app.json", { timeout: 5000 });
 		const resolved = History.resolve(history, { from: "1.0.0", to: "2.0.0" });
+
 		if (Result.isFailure(resolved)) throw resolved.failure;
+
 		const plan = resolved.success;
 		const lines: Array<string> = [];
 		// Stands in for the global console, which the package's ES2022 types leave out.
@@ -204,6 +214,7 @@ describe("README examples", () => {
 		const logging = Observer.effect((event) => Effect.logDebug(event._tag));
 		const progress = Observer.sync((event) => {
 			if (event._tag !== "ActionSettled") return;
+
 			const { finished, total } = event.progress.actions;
 			console.error(
 				`[${finished}/${total}] ${event.action.description}: ${event.outcome._tag}`,
@@ -233,6 +244,7 @@ describe("README examples", () => {
 			rules: [cancelRoundTrip],
 		});
 		const resolved = History.resolve(withRule, { from: "1.0.0", to: "3.0.0" });
+
 		if (Result.isFailure(resolved)) throw resolved.failure;
 
 		expect(resolved.success.occurrences).toEqual([]);
@@ -240,7 +252,9 @@ describe("README examples", () => {
 
 	it("renders the guide and the changelog", () => {
 		const resolved = History.resolve(history, { from: "1.0.0", to: "2.0.0" });
+
 		if (Result.isFailure(resolved)) throw resolved.failure;
+
 		const changelog = Changelog.make();
 
 		expect(Markdown.render(changelog.upgrade(resolved.success, { package: widgets }))).toBe(

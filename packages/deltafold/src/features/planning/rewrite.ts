@@ -70,6 +70,7 @@ const depthLimit = 256;
 const occurrencesOf = (items: ReadonlyArray<Item>): ReadonlyArray<Occurrence> =>
 	items.flatMap((item) => {
 		if (item._tag === "Occ") return item.occurrence;
+
 		if (item._tag === "Par") return item.branches.flatMap(occurrencesOf);
 
 		return [];
@@ -88,6 +89,7 @@ const keyOf = (items: ReadonlyArray<Item>): string =>
 	items
 		.map((item) => {
 			if (item._tag === "Occ") return JSON.stringify(item.occurrence.action.id);
+
 			if (item._tag === "Barrier") return "#";
 
 			return groupKey(item.branches.map(keyOf));
@@ -107,6 +109,7 @@ export const stepKey = (steps: ReadonlyArray<Action.Step>): string =>
 					return stepKey(step.children);
 			}
 			const branches = step.branches.map((branch) => stepKey([branch]));
+
 			if (branches.length === 1) return branches[0];
 
 			return groupKey(branches);
@@ -148,7 +151,9 @@ const parallelOf = (
 	step: number,
 ): ReadonlyArray<Item> => {
 	const nonEmpty = branches.filter((branch) => branch.length > 0);
+
 	if (nonEmpty.length === 0) return [];
+
 	if (nonEmpty.length === 1) return nonEmpty[0] ?? [];
 
 	return [{ _tag: "Par", branches: nonEmpty, concurrency, step }];
@@ -161,7 +166,9 @@ const matchesAt = (
 ): boolean =>
 	pattern.every((expected, offset) => {
 		const item = items[position + offset];
+
 		if (item === undefined) return false;
+
 		if (expected._tag === "Action") {
 			return item._tag === "Occ" && item.occurrence.action.id === expected.id;
 		}
@@ -178,8 +185,10 @@ const replace = (rule: Rule.Any, items: ReadonlyArray<Item>, position: number): 
 	const matched = items.slice(position, position + rule.match.length);
 	const removed = occurrencesOf(matched);
 	const first = removed[0];
+
 	// A non-empty match always covers at least one occurrence.
 	if (first === undefined) throw new Error(`Rule "${rule.id}" matched no occurrences`);
+
 	const step = matched[0]?.step ?? 0;
 	const produced: Array<Occurrence> = [];
 	const make: MakeOccurrence = (action, instruction) => {
@@ -214,6 +223,7 @@ const makeNormalizer = (rules: ReadonlyArray<Rule.Any>) => {
 	/** Branch-local and whole-group rewrites compete as transitions from the same state. */
 	const transitions = (items: ReadonlyArray<Item>): ReadonlyArray<Transition> => {
 		const found: Array<Transition> = [];
+
 		for (let position = 0; position < items.length; position++) {
 			for (const rule of ordered) {
 				if (rule.match.length > 0 && matchesAt(rule.match, items, position)) {
@@ -222,7 +232,9 @@ const makeNormalizer = (rules: ReadonlyArray<Rule.Any>) => {
 			}
 
 			const item = items[position];
+
 			if (item?._tag !== "Par") continue;
+
 			for (const [index, branch] of item.branches.entries()) {
 				for (const inner of transitions(branch)) {
 					const branches = item.branches.map((other, otherIndex) =>
@@ -255,6 +267,7 @@ const makeNormalizer = (rules: ReadonlyArray<Rule.Any>) => {
 		const visit = (items: ReadonlyArray<Item>, trace: ReadonlyArray<Application>): void => {
 			const key = keyOf(items);
 			const entered = onPath.get(key);
+
 			if (entered !== undefined) {
 				throw new RewriteFailure({
 					_tag: "RewriteCycle",
@@ -262,9 +275,11 @@ const makeNormalizer = (rules: ReadonlyArray<Rule.Any>) => {
 					actions: key,
 				});
 			}
+
 			if (seen.has(key)) return;
 
 			seen.add(key);
+
 			if (seen.size > stateLimit) {
 				throw new RewriteFailure({
 					_tag: "RewriteLimitExceeded",
@@ -272,6 +287,7 @@ const makeNormalizer = (rules: ReadonlyArray<Rule.Any>) => {
 					value: stateLimit,
 				});
 			}
+
 			if (trace.length > depthLimit) {
 				throw new RewriteFailure({
 					_tag: "RewriteLimitExceeded",
@@ -279,10 +295,13 @@ const makeNormalizer = (rules: ReadonlyArray<Rule.Any>) => {
 					value: depthLimit,
 				});
 			}
+
 			onPath.set(key, trace.length);
 
 			const available = transitions(items);
+
 			for (const { next, application } of available) visit(next, [...trace, application]);
+
 			if (available.length === 0) normals.set(key, { items, trace });
 
 			onPath.delete(key);

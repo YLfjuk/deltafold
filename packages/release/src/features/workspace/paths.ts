@@ -4,8 +4,11 @@ import type { Issue } from "../../foundation/error.ts";
 const prefixOf = (path: string): string => {
 	const slashed = path.replace(/\\/g, "/");
 	const drive = /^([A-Za-z]):\//.exec(slashed);
+
 	if (drive?.[1] !== undefined) return `${drive[1].toUpperCase()}:/`;
+
 	if (slashed.startsWith("//")) return "//";
+
 	if (slashed.startsWith("/")) return "/";
 
 	return "";
@@ -23,13 +26,17 @@ const normalize = (path: string): string => {
 		.replace(/\\/g, "/")
 		.slice(prefix === "" ? 0 : prefix === "/" ? 1 : prefix.length);
 	const parts: Array<string> = [];
+
 	for (const part of body.split("/")) {
 		if (part === "" || part === ".") continue;
+
 		if (part === "..") {
 			if (parts.length > 0 && parts.at(-1) !== "..") parts.pop();
 			else if (prefix === "") parts.push(part);
+
 			continue;
 		}
+
 		parts.push(part);
 	}
 
@@ -39,8 +46,10 @@ const normalize = (path: string): string => {
 /** An absolute part restarts the path. */
 export const join = (...parts: ReadonlyArray<string>): string => {
 	let path = "";
+
 	for (const part of parts) {
 		if (part === "") continue;
+
 		path = isAbsolute(part) || path === "" ? part : `${path}/${part}`;
 	}
 
@@ -69,12 +78,14 @@ export const relative = (fromDirectory: string, to: string): string => {
 		.filter((part) => part !== "");
 	const targetParts = target.slice(prefix.length).split("/");
 	let shared = 0;
+
 	while (
 		shared < fromParts.length &&
 		shared < targetParts.length - 1 &&
 		fromParts[shared] === targetParts[shared]
 	)
 		shared++;
+
 	const path = [...fromParts.slice(shared).map(() => ".."), ...targetParts.slice(shared)].join(
 		"/",
 	);
@@ -119,6 +130,7 @@ const segments = (path: string) => {
 const within = (directory: string, path: string): string | undefined => {
 	const outer = segments(directory);
 	const inner = segments(path);
+
 	if (inner.length < outer.length || outer.some((part, index) => inner[index] !== part)) {
 		return undefined;
 	}
@@ -145,11 +157,14 @@ export const paths = (location: Location = {}): Paths => {
 				[given],
 			);
 		}
+
 		if (isAbsolute(path)) {
 			if (!isAbsolute(root) || !sameDrive(root, path)) return outside(given);
+
 			const rel = within(root, path);
 			return rel === undefined ? outside(given) : rel;
 		}
+
 		const rel = normalize(path);
 		// Only an actual parent segment leaves the workspace; "..cache" is an ordinary name.
 		return rel === ".." || rel.startsWith("../") ? outside(given) : rel;

@@ -50,14 +50,18 @@ const describe =
 	(strings, ...values) => {
 		const literals = dedent(strings);
 		let description = "";
+
 		for (const [index, literal] of literals.entries()) {
 			description += literal;
+
 			if (index >= values.length) continue;
 
 			const value: unknown = values[index];
+
 			if (!isScalar(value)) {
 				throw new TypeError(`Change "${id}": cannot interpolate ${describeValue(value)}.`);
 			}
+
 			description += String(value);
 		}
 

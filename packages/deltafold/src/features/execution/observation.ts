@@ -58,8 +58,11 @@ const stepInfoOf = (
 			...new Set(occurrences.flatMap((occurrence) => sourcesOf(occurrence, stepIdOf))),
 		].filter((id) => id !== step.id),
 	};
+
 	if (occurrences.length > 0) return { ...base, kind: "execute" };
+
 	if (!step.omitted) return { ...base, kind: "prose" };
+
 	const omitted = plan.explanations.find(
 		(explanation) =>
 			explanation._tag === "OmittedStep" &&
@@ -107,6 +110,7 @@ const actionInfoOf = (
 const errorTagOf = (error: unknown): string | undefined => {
 	try {
 		if (!Predicate.hasProperty(error, "_tag")) return undefined;
+
 		const tag: unknown = error._tag;
 
 		return typeof tag === "string" ? tag : undefined;
@@ -215,7 +219,9 @@ export type EmitterOptions<R> = {
 export const makeEmitter = <R>(options: EmitterOptions<R>): Effect.Effect<Emitter<R>> =>
 	Effect.gen(function* () {
 		const { plan, observers, outcomes, stopped, grace, retain } = options;
+
 		if (observers.length === 0) return noop;
+
 		const stepIdOf = stepIdsOf(plan);
 
 		const lock = yield* Semaphore.make(1);
@@ -230,6 +236,7 @@ export const makeEmitter = <R>(options: EmitterOptions<R>): Effect.Effect<Emitte
 		const steps = plan.steps.map((step, index) => stepInfoOf(step, index, plan, stepIdOf));
 		const infoOf = new Map(plan.steps.map((step, index) => [step, steps[index]]));
 		const ownerOf = new Map<string, string>();
+
 		for (const info of steps) for (const id of info.occurrences) ownerOf.set(id, info.id);
 
 		const state: {
@@ -262,15 +269,19 @@ export const makeEmitter = <R>(options: EmitterOptions<R>): Effect.Effect<Emitte
 
 		const countsOf = (occurrences: ReadonlyArray<Occurrence>, inFlight: boolean) => {
 			const counts = emptyCounts();
+
 			for (const occurrence of occurrences) {
 				const outcome = outcomes.get(occurrence.id);
+
 				if (outcome === undefined && inFlight && state.running.has(occurrence.id)) {
 					counts.Interrupted += 1;
 					counts.unsettled += 1;
 					continue;
 				}
+
 				const tag = outcome?._tag ?? "Unattempted";
 				counts[tag] += 1;
+
 				if (outcome?._tag === "Interrupted" && !outcome.settled) counts.unsettled += 1;
 			}
 
@@ -313,6 +324,7 @@ export const makeEmitter = <R>(options: EmitterOptions<R>): Effect.Effect<Emitte
 							Effect.as(limit, Option.none<Exit.Exit<unknown, unknown>>()),
 						),
 					).pipe(Effect.onInterrupt(() => abandon(fiber)));
+
 					if (Option.isNone(result)) yield* abandon(fiber);
 
 					return result;
@@ -350,6 +362,7 @@ export const makeEmitter = <R>(options: EmitterOptions<R>): Effect.Effect<Emitte
 					state.delivering = { event, observer: index };
 					record(index, event, yield* deliver(observer, event, bounded));
 				}
+
 				state.delivering = undefined;
 			});
 
@@ -399,13 +412,18 @@ export const makeEmitter = <R>(options: EmitterOptions<R>): Effect.Effect<Emitte
 		 */
 		const interrupted = Effect.suspend(() => {
 			const cut = state.delivering;
+
 			if (cut !== undefined) {
 				record(cut.observer, cut.event, Option.none());
 				state.delivering = undefined;
 			}
+
 			if (!state.started) return Effect.void;
+
 			if (!state.finished) return finish("interrupted", false, true);
+
 			if (cut?.event._tag !== "RunFinished") return Effect.void;
+
 			const event: Observer.Event = {
 				...cut.event,
 				status: "interrupted",

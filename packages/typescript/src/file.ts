@@ -45,6 +45,7 @@ const checkFile = <C>(
 	edits: ReadonlyArray<TextEdit>,
 ): UnitResult<C | EditRejected> => {
 	const outside = edits.filter(hasPath).find((edit) => edit.path !== path);
+
 	if (outside !== undefined) {
 		return {
 			failures: [
@@ -83,12 +84,15 @@ const file = <A extends Action.Any, C, R>(
 				Effect.gen(function* () {
 					const failures: Array<Failure<C | AdapterCause>> = [];
 					const edits: Array<FileEdit> = [];
+
 					for (const [path, sourceFile] of unit.sources) {
 						const result = yield* run(unit, path, sourceFile);
+
 						if (Result.isFailure(result)) {
 							failures.push({ project: unit.info, path, cause: result.failure });
 							continue;
 						}
+
 						const checked = checkFile<C>(unit, path, result.success);
 						failures.push(...checked.failures);
 						edits.push(...checked.edits);

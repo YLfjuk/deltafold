@@ -99,6 +99,7 @@ const safe = /^[\w.,:@%+=/-]+$/;
  */
 const quote = (arg: string) => {
 	if (safe.test(arg)) return arg;
+
 	if (!/["$`\\!]/.test(arg)) return `"${arg}"`;
 
 	return `'${arg.replaceAll("'", `'\\''`)}'`;
@@ -129,6 +130,7 @@ export const fail = (problem: Problem) =>
 			label: entry.label,
 			...invocation(output.program, output.json && entry.text !== true, entry.args),
 		}));
+
 		if (output.json) {
 			yield* output.failure(
 				stringify({
@@ -146,8 +148,10 @@ export const fail = (problem: Problem) =>
 				err.red(`${failureMark(err.rich)}${problem.message}`),
 				...(problem.details ?? []).map((line) => `  ${line}`),
 			];
+
 			for (const entry of next)
 				lines.push("", `${entry.label}:`, `    ${err.bold(entry.command)}`);
+
 			yield* output.failure(lines);
 		}
 

@@ -145,6 +145,7 @@ export const make = (program: ReadonlyArray<string>) =>
 			diagnostic: (lines, level = "Info") =>
 				Effect.gen(function* () {
 					const minimum = yield* References.MinimumLogLevel;
+
 					if (!json && LogLevel.isGreaterThanOrEqualTo(level, minimum)) {
 						yield* write("stderr", lines);
 					}

@@ -484,6 +484,7 @@ const coverage = <E, R>(
 	handlers: ReadonlyArray<Internal<E, R>>,
 ): { readonly resolved: Resolved<E, R>; readonly issues: ReadonlyArray<CoverageIssue> } => {
 	const byAction = new Map<string, Array<Internal<E, R>>>();
+
 	for (const handler of handlers) {
 		const list = byAction.get(handler.action.id) ?? [];
 		list.push(handler);
@@ -492,6 +493,7 @@ const coverage = <E, R>(
 
 	const resolved: Resolved<E, R> = new Map();
 	const issues: Array<CoverageIssue> = [];
+
 	for (const occurrence of plan.occurrences) {
 		const issue = (tag: CoverageIssue["_tag"]) =>
 			issues.push({
@@ -509,6 +511,7 @@ const coverage = <E, R>(
 
 		const candidates = byAction.get(occurrence.action.id) ?? [];
 		const [selected] = candidates;
+
 		if (candidates.length > 1) issue("Duplicate");
 		else if (selected === undefined) issue("Missing");
 		else if (
@@ -613,6 +616,7 @@ const makeControl = (options: ControlOptions, subscribe: Subscribe | undefined) 
 
 		const stop = (reason: StopReason) => {
 			halt.reason ??= reason;
+
 			if (reason === "cancelled" || reason === "timeout") {
 				Deferred.doneUnsafe(stopped, Exit.void);
 			}
@@ -648,9 +652,11 @@ const makeControl = (options: ControlOptions, subscribe: Subscribe | undefined) 
 				const stopSignals: Array<Effect.Effect<"cancelled" | "timeout">> = [
 					Deferred.await(cancelled),
 				];
+
 				if (options.timeout !== undefined && timing === "timed") {
 					stopSignals.push(Effect.as(Effect.sleep(options.timeout), "timeout" as const));
 				}
+
 				const result = yield* Effect.raceFirst(
 					Effect.map(Effect.exit(tracked), (exit) => ({ _tag: "Done" as const, exit })),
 					Effect.raceAll(stopSignals).pipe(
@@ -660,6 +666,7 @@ const makeControl = (options: ControlOptions, subscribe: Subscribe | undefined) 
 						Effect.map((reason) => ({ _tag: "Stop" as const, reason })),
 					),
 				);
+
 				if (result._tag === "Done") return result;
 
 				// A timeout interrupts only this action. Siblings settle as after any failure.
@@ -698,6 +705,7 @@ const inScope = <E, R>(
 			const unsettled: Array<Promise<void>> = [];
 			const used = yield* Effect.exit(restore(use(scope, unsettled)));
 			const end = Exit.isSuccess(used) ? used.value : used;
+
 			if (unsettled.length > 0) {
 				const fiber = yield* Effect.forkDetach(
 					Effect.promise(() => Promise.all(unsettled)).pipe(
@@ -708,6 +716,7 @@ const inScope = <E, R>(
 				retain(fiber);
 			} else {
 				const closed = yield* Effect.exit(Scope.close(scope, end));
+
 				if (Exit.isFailure(closed)) yield* onCleanupFailure(closed.cause);
 			}
 
@@ -732,6 +741,7 @@ const unsuccessful = <T, E>(
 			settled: result.settled,
 		};
 	}
+
 	if (Exit.isFailure(result.exit) && Cause.hasInterruptsOnly(result.exit.cause)) {
 		stop("handler");
 
@@ -822,6 +832,7 @@ const execute = <A extends Action.Any, E, R>(
 					if (halt.reason !== undefined) return Effect.void;
 
 					const handler = resolved.get(occurrence.id);
+
 					if (handler === undefined) return Effect.void;
 
 					let phase: Handler.Phase = "prepare";
@@ -845,20 +856,28 @@ const execute = <A extends Action.Any, E, R>(
 					const use = (scope: Scope.Scope, unsettled: Array<Promise<void>>) =>
 						Effect.gen(function* () {
 							let step: Handler.Step<E, R>;
+
 							if (handler.prepares) {
 								yield* emitter.phaseStarted(occurrence, "prepare");
+
 								if (halt.reason !== undefined) return Exit.void;
+
 								const preparation = yield* runPhase(
 									handler.prepare(scope),
 									unsettled,
 								);
 								const stopped = unsuccessful("prepare", preparation, stop);
+
 								if (stopped !== undefined) return end(stopped);
+
 								if (preparation._tag !== "Done") return Exit.void;
+
 								if (Exit.isFailure(preparation.exit)) {
 									return fail(preparation.exit.cause);
 								}
+
 								step = preparation.exit.value;
+
 								// The occurrence has started, so a sibling failure or timeout lets it
 								// finish. Cancellation that arrived while preparing keeps it from
 								// applying, and the prepared value is discarded.
@@ -867,19 +886,25 @@ const execute = <A extends Action.Any, E, R>(
 								}
 							} else {
 								const started = yield* Effect.exit(handler.prepare(scope));
+
 								if (Exit.isFailure(started)) return fail(started.cause);
+
 								step = started.value;
 							}
+
 							if (step._tag === "Skip") {
 								return end({ _tag: "Skipped", reason: step.reason });
 							}
+
 							if (step._tag === "Confirm") {
 								// The interaction preflight guarantees one for every manual occurrence.
 								if (interaction === undefined) return Exit.void;
 
 								phase = "confirmation";
 								yield* emitter.phaseStarted(occurrence, "confirmation");
+
 								if (!admitted()) return Exit.void;
+
 								// The person may start changing state as soon as they are asked.
 								bodiesStarted = true;
 								const asked = yield* runPhase(
@@ -888,14 +913,19 @@ const execute = <A extends Action.Any, E, R>(
 									"untimed",
 								);
 								const unanswered = unsuccessful("confirmation", asked, stop);
+
 								if (unanswered !== undefined) return end(unanswered);
+
 								if (asked._tag !== "Done") return Exit.void;
+
 								if (Exit.isFailure(asked.exit)) return fail(asked.exit.cause);
+
 								if (asked.exit.value === "declined") {
 									stop("failure");
 
 									return end({ _tag: "Declined" });
 								}
+
 								if (step.verify === undefined) {
 									return end({
 										_tag: "Completed",
@@ -914,13 +944,20 @@ const execute = <A extends Action.Any, E, R>(
 										reason: "cancelled",
 										settled: true,
 									});
+
 								if (isCancelled()) return unverified();
+
 								yield* emitter.phaseStarted(occurrence, "verification");
+
 								if (isCancelled()) return unverified();
+
 								const checked = yield* runPhase(step.verify, unsettled);
 								const unchecked = unsuccessful("verification", checked, stop);
+
 								if (unchecked !== undefined) return end(unchecked);
+
 								if (checked._tag !== "Done") return Exit.void;
+
 								if (Exit.isFailure(checked.exit)) return fail(checked.exit.cause);
 
 								return end({
@@ -932,12 +969,17 @@ const execute = <A extends Action.Any, E, R>(
 
 							phase = "apply";
 							yield* emitter.phaseStarted(occurrence, "apply");
+
 							if (!admitted()) return Exit.void;
+
 							bodiesStarted = true;
 							const applied = yield* runPhase(step.apply, unsettled);
 							const stopped = unsuccessful("apply", applied, stop);
+
 							if (stopped !== undefined) return end(stopped);
+
 							if (applied._tag !== "Done") return Exit.void;
+
 							if (Exit.isFailure(applied.exit)) return fail(applied.exit.cause);
 
 							return end({ _tag: "Completed", performer: "automated" });
@@ -949,9 +991,11 @@ const execute = <A extends Action.Any, E, R>(
 					const onCleanupFailure = (cause: Cause.Cause<never>) =>
 						Effect.suspend(() => {
 							const outcome = outcomes.get(occurrence.id);
+
 							if (outcome?._tag === "Interrupted") {
 								return logCleanupFailure({ occurrence: occurrence.id })(cause);
 							}
+
 							stop("failure");
 							outcomes.set(occurrence.id, {
 								_tag: "Failed",
@@ -989,11 +1033,14 @@ const execute = <A extends Action.Any, E, R>(
 				};
 
 				yield* emitter.runStarted;
+
 				for (const step of plan.steps) {
 					// Migration steps are barriers: a step starts only after the previous one
 					// settled.
 					if (halt.reason !== undefined) break;
+
 					if (step.omitted) continue;
+
 					yield* emitter.stepStarted(step);
 					yield* runNode(step.node);
 					yield* emitter.stepSettled(step);
@@ -1015,7 +1062,9 @@ const execute = <A extends Action.Any, E, R>(
 					bodiesStarted,
 					emitter.failures,
 				);
+
 				if (reason === undefined) return result;
+
 				if (reason === "failure") {
 					return yield* new ExecutionFailed<A, E>({
 						failures: result.occurrences.filter(
@@ -1065,12 +1114,17 @@ const dryRun = <A extends Action.Any, E, R>(
 					const use = (scope: Scope.Scope, unsettled: Array<Promise<void>>) =>
 						Effect.gen(function* () {
 							yield* emitter.phaseStarted(occurrence, "prepare");
+
 							// Observers are awaited, so the run may have stopped while they heard it.
 							if (halt.reason !== undefined) return Exit.void;
+
 							const preparation = yield* runPhase(handler.prepare(scope), unsettled);
 							const stopped = unsuccessful("prepare", preparation, stop);
+
 							if (stopped !== undefined) return end(stopped);
+
 							if (preparation._tag !== "Done") return Exit.void;
+
 							if (Exit.isFailure(preparation.exit)) {
 								failedAt = id;
 
@@ -1079,6 +1133,7 @@ const dryRun = <A extends Action.Any, E, R>(
 									...failureOf(preparation.exit.cause),
 								});
 							}
+
 							// A dry run never applies: the prepared value is discarded.
 							const step = preparation.exit.value;
 
@@ -1095,9 +1150,11 @@ const dryRun = <A extends Action.Any, E, R>(
 					const onCleanupFailure = (cause: Cause.Cause<never>) =>
 						Effect.suspend(() => {
 							const outcome = outcomes.get(id);
+
 							if (outcome?._tag === "Interrupted") {
 								return logCleanupFailure({ occurrence: id })(cause);
 							}
+
 							failedAt ??= id;
 							outcomes.set(id, {
 								_tag: "PreparationFailed",
@@ -1124,15 +1181,18 @@ const dryRun = <A extends Action.Any, E, R>(
 					Effect.gen(function* () {
 						if (node._tag === "Sequence") {
 							let current = dirty;
+
 							for (const child of node.children)
 								current = yield* visit(child, current);
 
 							return current;
 						}
+
 						if (node._tag === "Parallel") {
 							// Branches are independent: each starts from the state before the group.
 							// They are evaluated one at a time so the report is deterministic.
 							let changed = dirty;
+
 							for (const branch of node.branches)
 								changed = (yield* visit(branch, dirty)) || changed;
 
@@ -1140,7 +1200,9 @@ const dryRun = <A extends Action.Any, E, R>(
 						}
 
 						const handler = resolved.get(node.id);
+
 						if (handler === undefined || halt.reason !== undefined) return dirty;
+
 						if (failedAt !== undefined) {
 							yield* settle(node, {
 								_tag: "Undetermined",
@@ -1150,6 +1212,7 @@ const dryRun = <A extends Action.Any, E, R>(
 
 							return true;
 						}
+
 						if (!handler.prepares) {
 							yield* settle(node, {
 								_tag: "WouldExecute",
@@ -1159,6 +1222,7 @@ const dryRun = <A extends Action.Any, E, R>(
 
 							return true;
 						}
+
 						if (dirty) {
 							yield* settle(node, {
 								_tag: "Undetermined",
@@ -1177,15 +1241,19 @@ const dryRun = <A extends Action.Any, E, R>(
 				yield* emitter.runStarted;
 				// Later migrations conservatively depend on every earlier migration.
 				let dirty = false;
+
 				for (const step of plan.steps) {
 					if (halt.reason !== undefined) break;
+
 					if (step.omitted) continue;
+
 					yield* emitter.stepStarted(step);
 					dirty = yield* visit(step.node, dirty);
 					yield* emitter.stepSettled(step);
 				}
 
 				const reason = halt.reason;
+
 				if (reason !== undefined && reason !== "failure") {
 					yield* emitter.runFinished("interrupted");
 
@@ -1237,6 +1305,7 @@ const run = <
 
 	return Effect.gen(function* () {
 		const checked = coverage(plan, handlers);
+
 		if (checked.issues.length > 0) {
 			return yield* new HandlerCoverageError<A>({
 				issues: checked.issues,
@@ -1258,6 +1327,7 @@ const run = <
 		const manual = plan.occurrences.filter(
 			(occurrence) => checked.resolved.get(occurrence.id)?.performer === "manual",
 		);
+
 		if (manual.length > 0 && interaction === undefined) {
 			return yield* new InteractionUnavailable<A>({
 				occurrences: manual,
@@ -1383,6 +1453,7 @@ export const runPromise = <
 				false,
 			),
 		});
+
 	if (signal?.aborted === true) return Promise.reject(notStarted());
 
 	// Until the run installs its own cancellation, an abort stops building the services
@@ -1399,6 +1470,7 @@ export const runPromise = <
 			? undefined
 			: (cancel) => {
 					cancelRun = cancel;
+
 					if (signal.aborted) cancel();
 				};
 	const retained: Array<Fiber.Fiber<void>> = [];
@@ -1417,14 +1489,17 @@ export const runPromise = <
 							const built = yield* Effect.exit(
 								restore(Layer.buildWithScope(services, scope)),
 							);
+
 							if (Exit.isFailure(built)) {
 								yield* Scope.close(scope, built);
 
 								return yield* built;
 							}
+
 							const exit = yield* Effect.exit(
 								restore(Effect.provideContext(program, built.value)),
 							);
+
 							if (retained.length === 0) yield* Scope.close(scope, exit);
 							else {
 								yield* Effect.forkDetach(

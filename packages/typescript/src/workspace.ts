@@ -100,13 +100,17 @@ const toPosix = (path: string) => path.replaceAll("\\", "/");
 /** An unclosed `{` stays literal. */
 const expandBraces = (pattern: string): ReadonlyArray<string> => {
 	const open = pattern.indexOf("{");
+
 	if (open === -1) return [pattern];
+
 	const head = pattern.slice(0, open);
 	const alternatives: Array<string> = [];
 	let depth = 0;
 	let from = open + 1;
+
 	for (let index = open; index < pattern.length; index++) {
 		const char = pattern.charAt(index);
+
 		if (char === "{") depth++;
 		else if (char === "," && depth === 1) {
 			alternatives.push(pattern.slice(from, index));
@@ -180,6 +184,7 @@ export const make = (options: {
 					new Set(paths.map((relative) => canonical(absolute(relative)))),
 					Order.String,
 				);
+
 				for (const key of keys) {
 					const semaphore = yield* RcMap.get(semaphores, key);
 					// Waiting for the permit stays interruptible; once taken, its release is
@@ -203,7 +208,9 @@ export const make = (options: {
 					if (escapesRoot(pattern))
 						return yield* readFailed(actionId, pattern, "pattern")();
 				}
+
 				const found = new Set<string>();
+
 				for (const pattern of include) {
 					const filter = PathFilter.select([
 						PathFilter.include(toPosix(pattern), { dot: false }),
@@ -212,14 +219,17 @@ export const make = (options: {
 					const matches = yield* fs
 						.glob(filter, { root: realRoot })
 						.pipe(Effect.mapError(readFailed(actionId, pattern, "unreadable")));
+
 					for (const matched of matches) {
 						if (!matched.endsWith(temporarySuffix)) found.add(toPosix(matched));
 					}
 				}
 
 				const files: Array<string> = [];
+
 				for (const relative of Arr.sort(found, Order.String)) {
 					const target = absolute(relative);
+
 					// Check every match too, so no pattern can reach a file outside the root.
 					if (
 						escapesPath(relative) ||
@@ -227,6 +237,7 @@ export const make = (options: {
 					) {
 						return yield* readFailed(actionId, relative, "pattern")();
 					}
+
 					const info = yield* fs
 						.stat(target)
 						.pipe(Effect.mapError(readFailed(actionId, relative, "unreadable")));
@@ -234,14 +245,19 @@ export const make = (options: {
 						Effect.as(true),
 						Effect.orElseSucceed(() => false),
 					);
+
 					if (link) return yield* readFailed(actionId, relative, "link")();
+
 					if (info.type === "Directory") continue;
+
 					const real = yield* fs
 						.realPath(target)
 						.pipe(Effect.mapError(readFailed(actionId, relative, "unreadable")));
+
 					if (canonical(real) !== canonical(target)) {
 						return yield* readFailed(actionId, relative, "link")();
 					}
+
 					files.push(relative);
 				}
 
@@ -322,6 +338,7 @@ export const make = (options: {
 						),
 					);
 				}
+
 				// Check every original before renaming any, so a conflict replaces nothing.
 				for (const entry of staged) {
 					const current = yield* readText(entry.target).pipe(
@@ -335,6 +352,7 @@ export const make = (options: {
 							),
 						),
 					);
+
 					if (current !== entry.expected) {
 						return yield* failed(
 							entry,
@@ -344,7 +362,9 @@ export const make = (options: {
 						);
 					}
 				}
+
 				const written: Array<string> = [];
+
 				for (const entry of staged) {
 					yield* fs
 						.rename(entry.temporary, entry.target)

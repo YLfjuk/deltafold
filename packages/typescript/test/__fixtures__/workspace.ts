@@ -27,6 +27,7 @@ export const fixture = (
 export const writeFiles = (root: string, files: Files) =>
 	Effect.gen(function* () {
 		const fs = yield* FileSystem.FileSystem;
+
 		for (const [path, text] of Object.entries(files)) {
 			const target = `${root}/${path}`;
 			yield* fs.makeDirectory(target.slice(0, target.lastIndexOf("/")), { recursive: true });
@@ -40,6 +41,7 @@ export const readFiles = (root: string, paths: ReadonlyArray<string>) =>
 		const entries: Array<[string, string]> = [];
 		// Effect's readFileString drops a byte order mark; decode the bytes to keep it.
 		const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
+
 		for (const path of paths)
 			entries.push([path, decoder.decode(yield* fs.readFile(`${root}/${path}`))]);
 
@@ -66,6 +68,7 @@ export const planOf = <A extends Action.Any>(action: A) => {
 		migrations: [Migration.make("1-to-2", { from: v1, to: v2 })`${action}`],
 	});
 	const resolved = History.resolve(history, { from: "1.0.0", to: "2.0.0" });
+
 	if (Result.isFailure(resolved)) throw resolved.failure;
 
 	return resolved.success;
@@ -95,9 +98,11 @@ export const outcomeOf = <A extends Action.Any, E>(
 			: "report" in result.failure
 				? result.failure.report
 				: undefined;
+
 		if (report === undefined) return yield* Effect.die(result);
 
 		const [occurrence] = report.occurrences;
+
 		if (occurrence === undefined) return yield* Effect.die("The plan ran no occurrence");
 
 		return occurrence.outcome;
@@ -106,6 +111,7 @@ export const outcomeOf = <A extends Action.Any, E>(
 /** The `TransformFailed` error of a failed outcome. */
 export const transformFailed = <E>(outcome: Executor.Outcome<TypeScript.Errors<E>>) => {
 	const error = outcome._tag === "Failed" ? outcome.error : undefined;
+
 	if (!(error instanceof TypeScript.TransformFailed)) {
 		throw new Error(`Expected a TransformFailed failure, got ${JSON.stringify(outcome)}`);
 	}

@@ -10,7 +10,9 @@ const localNames = (entries: ReadonlyArray<IndexEntry>): ReadonlyArray<string> =
 	return entries.map((entry) => {
 		const base = `v${entry.id.replace(/[^\w$]/g, "_")}`;
 		let name = base;
+
 		for (let suffix = 2; used.has(name); suffix++) name = `${base}_${suffix}`;
+
 		used.add(name);
 		return name;
 	});
@@ -35,7 +37,9 @@ const importLine =
 
 const idOf = (quoted: string): string | undefined => {
 	const specifier = Result.try((): unknown => JSON.parse(quoted));
+
 	if (Result.isFailure(specifier)) return undefined;
+
 	const value = specifier.success;
 
 	return typeof value === "string" && value.startsWith("./") && value.endsWith(".ts")
@@ -49,14 +53,21 @@ const idOf = (quoted: string): string | undefined => {
  */
 export const parseIndex = (text: string): ReadonlyArray<IndexEntry> | undefined => {
 	const [firstLine = "", ...rest] = text.split("\n");
+
 	if (!firstLine.startsWith(GenConfig.headerPrefix)) return undefined;
+
 	const entries: Array<IndexEntry> = [];
+
 	for (const line of rest) {
 		const match = importLine.exec(line);
+
 		if (match === null) break;
+
 		const [, exportName = "", quoted = ""] = match;
 		const id = idOf(quoted);
+
 		if (id === undefined || entries.some((entry) => entry.id === id)) return undefined;
+
 		entries.push({ id, exportName });
 	}
 

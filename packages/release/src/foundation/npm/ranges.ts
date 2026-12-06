@@ -12,11 +12,14 @@ export type Form =
 
 export const form = (range: string): Form => {
 	if (range.startsWith("workspace:")) return { _tag: "Workspace" };
+
 	const match = /^([~^]?)(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(range.trim());
 	const parsed = match?.[2] === undefined ? undefined : SemVer.parse(match[2]);
+
 	if (match === null || parsed === undefined || Result.isFailure(parsed)) {
 		return { _tag: "Unsupported" };
 	}
+
 	const operator = match[1] === "^" || match[1] === "~" ? match[1] : "";
 
 	return { _tag: "Rewritable", operator, version: parsed.success };

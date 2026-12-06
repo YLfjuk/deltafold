@@ -210,6 +210,7 @@ describe("Prepared handler typing", () => {
 				Effect.gen(function* () {
 					const locks = yield* Locks;
 					const lock = yield* locks.lock(payload.target);
+
 					if (payload.from === "") return yield* new ReadFailed();
 
 					return Handler.prepared(lock);
@@ -265,7 +266,9 @@ describe("Prepared handler typing", () => {
 			),
 		];
 		const plan = History.resolve(history, { from: "1.0.0", to: "2.0.0" });
+
 		if (plan._tag === "Failure") return;
+
 		const execution = Executor.effect(plan.success, { handlers });
 
 		expectTypeOf<Effect.Services<typeof execution>>().toEqualTypeOf<ConfigEditor>();

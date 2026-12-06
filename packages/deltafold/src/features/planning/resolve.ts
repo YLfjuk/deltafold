@@ -90,22 +90,27 @@ export const makeContext = (declarations: Declarations): Context => {
 	const ancestors = new Map<string, ReadonlySet<string>>();
 	const ancestorsOf = (id: string): ReadonlySet<string> => {
 		const known = ancestors.get(id);
+
 		if (known !== undefined) return known;
 
 		const result = new Set<string>();
 		let current = versions.get(id)?.previous;
+
 		while (current !== undefined && !result.has(current.id)) {
 			result.add(current.id);
 			current = versions.get(current.id)?.previous;
 		}
+
 		ancestors.set(id, result);
 
 		return result;
 	};
+
 	for (const id of versions.keys()) ancestorsOf(id);
 
 	const classOf = (from: string, to: string): Edge["class"] => {
 		if (ancestorsOf(to).has(from)) return "up";
+
 		if (ancestorsOf(from).has(to)) return "down";
 
 		return "cross";
@@ -121,6 +126,7 @@ export const makeContext = (declarations: Declarations): Context => {
 			cost: memberCost(migration),
 			class: classOf(migration.from.id, migration.to.id),
 		};
+
 		if (migration.revert === undefined) return [forward];
 
 		return [
@@ -135,6 +141,7 @@ export const makeContext = (declarations: Declarations): Context => {
 			},
 		];
 	});
+
 	for (const shortcut of declarations.shortcuts) {
 		edges.push({
 			from: shortcut.from,
@@ -153,7 +160,9 @@ export const makeContext = (declarations: Declarations): Context => {
 
 const requestDirection = (context: Context, from: string, to: string): RequestDirection => {
 	if (from === to) return "none";
+
 	if (context.ancestors.get(to)?.has(from)) return "upgrade";
+
 	if (context.ancestors.get(from)?.has(to)) return "downgrade";
 
 	return "cross-branch";
@@ -175,6 +184,7 @@ const routeCost = (edges: ReadonlyArray<Edge>) =>
 const routeOf = (from: Version, edges: ReadonlyArray<Edge>): Route => {
 	let id = routeStart(from.id);
 	const hops: Array<Hop> = [];
+
 	for (const edge of edges) {
 		if (edge.shortcut === undefined) {
 			id += routeHop(edge.to.id);
@@ -186,6 +196,7 @@ const routeOf = (from: Version, edges: ReadonlyArray<Edge>): Route => {
 			});
 			continue;
 		}
+
 		id += routeShortcut(edge.shortcut.id, edge.to.id);
 		hops.push({ _tag: "Shortcut", from: edge.from, to: edge.to, shortcut: edge.shortcut });
 	}
@@ -197,11 +208,13 @@ const graphOf = (context: Context, family: ReadonlySet<Edge["class"]>) => {
 	const nodes = new Map<string, Graph.NodeIndex>();
 	const graph = Graph.directed<string, Edge>((mutable) => {
 		for (const id of context.versions.keys()) nodes.set(id, Graph.addNode(mutable, id));
+
 		for (const edge of context.edges) {
 			if (!family.has(edge.class)) continue;
 
 			const source = nodes.get(edge.from.id);
 			const target = nodes.get(edge.to.id);
+
 			if (source !== undefined && target !== undefined)
 				Graph.addEdge(mutable, source, target, edge);
 		}
@@ -218,16 +231,19 @@ type Enumerated = {
 
 const enumerateRoutes = (context: Context, from: Version, to: Version): Enumerated => {
 	const routes = new Map<string, ReadonlyArray<Edge>>();
+
 	for (const family of families) {
 		const { graph, nodes } = graphOf(context, family);
 		const source = nodes.get(from.id);
 		const target = nodes.get(to.id);
+
 		if (source === undefined || target === undefined) continue;
 
 		for (const path of Graph.simplePaths(graph, { source, target, limit: routeLimit + 1 })) {
 			routes.set(routeOf(from, path.costs).id, path.costs);
 		}
 	}
+
 	const found = [...routes.values()];
 
 	return { routes: found.slice(0, routeLimit), overLimit: found.length > routeLimit };
@@ -236,6 +252,7 @@ const enumerateRoutes = (context: Context, from: Version, to: Version): Enumerat
 const toNode = (items: ReadonlyArray<Item>): ReadonlyArray<Node> =>
 	items.flatMap((item): ReadonlyArray<Node> => {
 		if (item._tag === "Occ") return [item.occurrence];
+
 		if (item._tag === "Barrier") return [];
 
 		return [
@@ -279,12 +296,14 @@ const buildPlan = (
 			origin: { _tag: "Declared" },
 		});
 		const declared = itemsOf(stepsOf(content), make, index);
+
 		if (declared.length === 0 && hasProse(content)) return [{ _tag: "Barrier", step: index }];
 
 		return declared;
 	});
 
 	const rewritten = rewrite(items, context.declarations.rules);
+
 	if (rewritten._tag === "Failure") {
 		const failure = rewritten.failure;
 		switch (failure._tag) {
@@ -310,6 +329,7 @@ const buildPlan = (
 			}),
 		);
 	}
+
 	const { items: optimized, trace } = rewritten.outcome;
 
 	const explanations: Array<Explanation> = trace.map((application) => ({
@@ -331,6 +351,7 @@ const buildPlan = (
 		// `noop` describes the zero-work sides. A revert added to a noop migration is work.
 		const noop = member.migration.noop && content.length === 0;
 		const omitted = noop || allRemoved;
+
 		if (omitted) {
 			explanations.push({
 				_tag: "OmittedStep",
@@ -339,6 +360,7 @@ const buildPlan = (
 				reason: noop ? "noop" : "all-actions-removed",
 			});
 		}
+
 		const [stepFrom, stepTo] =
 			member.direction === "forward"
 				? [member.migration.from, member.migration.to]
@@ -358,6 +380,7 @@ const buildPlan = (
 	});
 
 	const changes: Array<Change.Any> = [];
+
 	for (const member of members) {
 		for (const change of member.migration.addresses) {
 			if (!changes.some((known) => known.id === change.id)) changes.push(change);
@@ -458,6 +481,7 @@ const ancestryDistance = (context: Context, self: string, that: string): number 
 	const selfLine = [self, ...ancestorsInOrder(context, self)];
 	const thatLine = new Set([that, ...ancestorsInOrder(context, that)]);
 	const common = selfLine.find((id) => thatLine.has(id));
+
 	if (common === undefined) return Number.POSITIVE_INFINITY;
 
 	return depthOf(context, self) + depthOf(context, that) - 2 * depthOf(context, common);
@@ -466,6 +490,7 @@ const ancestryDistance = (context: Context, self: string, that: string): number 
 const ancestorsInOrder = (context: Context, id: string): ReadonlyArray<string> => {
 	const result: Array<string> = [];
 	let current = context.versions.get(id)?.previous;
+
 	while (current !== undefined && !result.includes(current.id)) {
 		result.push(current.id);
 		current = context.versions.get(current.id)?.previous;
@@ -478,6 +503,7 @@ const ancestryPath = (context: Context, from: string, to: string): ReadonlyArray
 	const fromLine = [from, ...ancestorsInOrder(context, from)];
 	const toLine = [to, ...ancestorsInOrder(context, to)];
 	const common = fromLine.find((id) => toLine.includes(id));
+
 	if (common === undefined) return [];
 
 	return [
@@ -493,6 +519,7 @@ const reachable = (
 ): ReadonlyArray<string> => {
 	const seen = new Set([from]);
 	const queue = [from];
+
 	for (let current = queue.shift(); current !== undefined; current = queue.shift()) {
 		for (const edge of context.edges) {
 			if (edge.from.id !== current || !family.has(edge.class) || seen.has(edge.to.id))
@@ -502,6 +529,7 @@ const reachable = (
 			queue.push(edge.to.id);
 		}
 	}
+
 	seen.delete(from);
 
 	return [...seen];
@@ -509,6 +537,7 @@ const reachable = (
 
 const familiesFor = (direction: RequestDirection) => {
 	if (direction === "upgrade") return [families[0]];
+
 	if (direction === "downgrade") return [families[1]];
 
 	return families;
@@ -533,10 +562,13 @@ const unsupported = (context: Context, from: string, to: string, direction: Requ
 
 	const path = ancestryPath(context, from, to);
 	const blockers: Array<Blocker> = [];
+
 	for (let index = 0; index + 1 < path.length; index++) {
 		const hopFrom = path[index];
 		const hopTo = path[index + 1];
+
 		if (hopFrom === undefined || hopTo === undefined) continue;
+
 		if (context.edges.some((edge) => edge.from.id === hopFrom && edge.to.id === hopTo))
 			continue;
 
@@ -553,6 +585,7 @@ const unsupported = (context: Context, from: string, to: string, direction: Requ
 			context.ancestors.get(from)?.has(id) === true &&
 			context.ancestors.get(to)?.has(id) === true,
 	);
+
 	if (blockers.length === 0 && turn !== undefined) {
 		blockers.push({
 			from,
@@ -597,6 +630,7 @@ const candidatesBetween = (
 ): Result.Result<ReadonlyArray<Candidate>, TooManyRoutes> => {
 	const direction = requestDirection(context, from.id, to.id);
 	const { routes, overLimit } = enumerateRoutes(context, from, to);
+
 	if (overLimit) {
 		return Result.fail(new TooManyRoutes({ from: from.id, to: to.id, limit: routeLimit }));
 	}
@@ -619,16 +653,19 @@ export const resolve = (
 		const from = yield* lookup(context, options.from);
 		const to = yield* lookup(context, options.to);
 		const direction = requestDirection(context, from.id, to.id);
+
 		if (direction === "none") {
 			return yield* buildPlan(context, from, to, direction, []);
 		}
 
 		const candidates = yield* candidatesBetween(context, from, to);
+
 		if (candidates.length === 0)
 			return yield* Result.fail(unsupported(context, from.id, to.id, direction));
 
 		if (options.route !== undefined) {
 			const selected = candidates.find((candidate) => candidate.route.id === options.route);
+
 			if (selected === undefined) {
 				return yield* Result.fail(
 					new UnknownRoute({
@@ -644,6 +681,7 @@ export const resolve = (
 		const chosen =
 			options.policy === undefined ? candidates : applyPolicy(options.policy, candidates);
 		const [only] = chosen;
+
 		if (chosen.length === 1 && only !== undefined) return yield* only.plan;
 
 		return yield* Result.fail(
@@ -672,6 +710,7 @@ export type Destination = {
 const semverOrder = (self: string, that: string): number | undefined => {
 	const parsedSelf = SemVer.parse(self);
 	const parsedThat = SemVer.parse(that);
+
 	if (Result.isFailure(parsedSelf) || Result.isFailure(parsedThat)) return undefined;
 
 	return SemVer.Order(parsedSelf.success, parsedThat.success);
@@ -688,24 +727,30 @@ export const destinations = (
 	kind: "upgrade" | "downgrade",
 ): ReadonlyArray<Destination> => {
 	const family = kind === "upgrade" ? families[0] : families[1];
+
 	if (family === undefined) return [];
 
 	return reachable(context, from.id, family).flatMap((id) => {
 		const version = context.versions.get(id);
+
 		if (version === undefined) return [];
 
 		const direction = requestDirection(context, from.id, id);
+
 		if (direction === "cross-branch") {
 			const order = semverOrder(id, from.id);
+
 			if (order !== undefined && (kind === "upgrade" ? order < 0 : order > 0)) return [];
 		} else if (direction !== kind) {
 			return [];
 		}
 
 		const { routes, overLimit } = enumerateRoutes(context, from, version);
+
 		if (!overLimit) {
 			return { version, routes: routes.map((edges) => routeOf(from, edges).id) };
 		}
+
 		const cheapest = Arr.sort(
 			routes,
 			Order.mapInput(Order.Number, (edges: ReadonlyArray<Edge>) => routeCost(edges)),

@@ -14,7 +14,9 @@ import { parseIndex, renderIndex } from "./version-index.ts";
 
 const occurrences = (text: string, token: string): ReadonlyArray<number> => {
 	const found: Array<number> = [];
+
 	if (token === "") return found;
+
 	for (
 		let index = text.indexOf(token);
 		index !== -1;
@@ -46,6 +48,7 @@ export const prepare = (
 		const read = (key: string) =>
 			Effect.gen(function* () {
 				if (reads.has(key)) return reads.get(key) ?? null;
+
 				const fsPath = location.toFs(key);
 				const text = (yield* fs.exists(fsPath)) ? yield* fs.readFileString(fsPath) : null;
 				reads.set(key, text);
@@ -55,6 +58,7 @@ export const prepare = (
 		const issues: Array<Issue> = [];
 		const resolved = (path: string | Issue): string | undefined => {
 			if (typeof path === "string") return path;
+
 			issues.push(path);
 			return undefined;
 		};
@@ -77,10 +81,12 @@ export const prepare = (
 				);
 			}
 		}
+
 		for (const glob of options.snapshot?.globs ?? []) {
 			const matched = yield* globAll(fs, location, glob.pattern, []);
 			const added = matched.filter((path) => !glob.matched.includes(path));
 			const removed = glob.matched.filter((path) => !matched.includes(path));
+
 			if (added.length > 0 || removed.length > 0) {
 				issues.push(
 					issue(
@@ -90,6 +96,7 @@ export const prepare = (
 					),
 				);
 			}
+
 			globs.push({ pattern: glob.pattern, exclude: [], except: [], matched: glob.matched });
 		}
 
@@ -97,13 +104,17 @@ export const prepare = (
 		const pendingPaths = yield* globAll(fs, location, pendingPatterns, []);
 		globs.push({ pattern: pendingPatterns, exclude: [], except: [], matched: pendingPaths });
 		const declarations = new Map<string, Declaration>();
+
 		for (const path of pendingPaths) {
 			const scanned = scan({ path, text: (yield* read(path)) ?? "" });
+
 			if ("reason" in scanned) {
 				issues.push(scanned);
 				continue;
 			}
+
 			const existing = declarations.get(scanned.changeId);
+
 			if (existing !== undefined) {
 				issues.push(
 					issue(
@@ -114,11 +125,14 @@ export const prepare = (
 				);
 				continue;
 			}
+
 			declarations.set(scanned.changeId, scanned);
 		}
+
 		const planned = new Set(
 			plan.versions.flatMap((entry) => entry.version.changes.map((change) => change.id)),
 		);
+
 		for (const declaration of declarations.values()) {
 			if (!planned.has(declaration.changeId)) {
 				issues.push(
@@ -137,6 +151,7 @@ export const prepare = (
 		const order: Array<string> = [];
 		const stage = (path: string, after: string | null) => {
 			if (!order.includes(path)) order.push(path);
+
 			next.set(path, after);
 		};
 
@@ -146,12 +161,16 @@ export const prepare = (
 			return files === undefined ? undefined : { files };
 		};
 		const indexed = new Map<string, Array<string>>();
+
 		for (const [name, files] of plan.files) {
 			if (files.index === false) continue;
+
 			// Paths outside the workspace are reported where they are used.
 			const dir = location.fromBase(files.versions);
+
 			if (typeof dir === "string") indexed.set(dir, [...(indexed.get(dir) ?? []), name]);
 		}
+
 		for (const [dir, names] of indexed) {
 			if (names.length > 1) {
 				issues.push(
@@ -163,13 +182,17 @@ export const prepare = (
 				);
 			}
 		}
+
 		for (const entry of plan.versions) {
 			const configured = registration(entry)?.files;
 			const versionsDir =
 				configured === undefined ? undefined : fromBase(configured.versions);
+
 			if (versionsDir === undefined) continue;
+
 			const previousId = entry.version.previous?.id ?? "";
 			const unusable = [entry.version.id, previousId].filter((id) => !plainFileName.test(id));
+
 			if (unusable.length > 0) {
 				issues.push(
 					issue(
@@ -180,8 +203,10 @@ export const prepare = (
 				);
 				continue;
 			}
+
 			const indexPath =
 				configured?.index === false ? undefined : join(versionsDir, "index.ts");
+
 			if (indexPath !== undefined && entry.version.id === "index") {
 				issues.push(
 					issue(
@@ -192,13 +217,17 @@ export const prepare = (
 				);
 				continue;
 			}
+
 			const target = join(versionsDir, `${entry.version.id}.ts`);
+
 			if ((yield* read(target)) !== null) {
 				issues.push(issue("VersionFileExists", `${target} already exists.`, [target]));
 				continue;
 			}
+
 			const indexText = indexPath === undefined ? null : yield* read(indexPath);
 			const listed = indexText === null ? [] : parseIndex(indexText);
+
 			if (
 				indexPath !== undefined &&
 				(listed === undefined ||
@@ -213,6 +242,7 @@ export const prepare = (
 				);
 				continue;
 			}
+
 			const generated = join(versionsDir, `${previousId}.ts`);
 			const explicit = options.previous?.find(
 				(source) => source.package === entry.package && source.version === previousId,
@@ -231,6 +261,7 @@ export const prepare = (
 								exportName: explicit.exportName,
 							}
 						: undefined;
+
 			if (previous === undefined) {
 				issues.push(
 					issue(
@@ -240,9 +271,12 @@ export const prepare = (
 					),
 				);
 			}
+
 			const copied: Array<Declaration> = [];
+
 			for (const change of entry.version.changes) {
 				const declaration = declarations.get(change.id);
+
 				if (declaration === undefined) {
 					issues.push(
 						issue(
@@ -253,7 +287,9 @@ export const prepare = (
 					);
 				} else copied.push(declaration);
 			}
+
 			if (previous === undefined || copied.length !== entry.version.changes.length) continue;
+
 			const rendered = render({
 				path: target,
 				version: entry.version,
@@ -263,22 +299,29 @@ export const prepare = (
 				dependencies: entry.dependencies,
 				consumed: pendingPaths,
 			});
+
 			if ("issues" in rendered) {
 				issues.push(...rendered.issues);
 				continue;
 			}
+
 			stage(target, rendered.text);
+
 			if (indexPath === undefined || listed === undefined) continue;
+
 			stage(indexPath, renderIndex([...listed, { id: entry.version.id, exportName }]));
 		}
 
 		for (const entry of plan.versions) {
 			const configured = registration(entry)?.files.manifest;
 			const path = configured === undefined ? undefined : fromBase(configured);
+
 			if (path === undefined) continue;
+
 			const text = yield* current(path);
 			const field = text === null ? undefined : locate(text, ["version"]);
 			const previousId = entry.version.previous?.id;
+
 			if (text === null || field === undefined || field.value !== previousId) {
 				issues.push(
 					issue(
@@ -289,6 +332,7 @@ export const prepare = (
 				);
 				continue;
 			}
+
 			stage(
 				path,
 				`${text.slice(0, field.start)}${jsonContent(entry.version.id)}${text.slice(field.end)}`,
@@ -296,13 +340,17 @@ export const prepare = (
 		}
 
 		const checked = new Set<string>();
+
 		for (const proposal of plan.dependents) {
 			const path = fromRoot(proposal.manifest);
+
 			if (path === undefined) continue;
+
 			const text = yield* read(path);
 			const found =
 				text === null ? undefined : findRange(text, proposal.field, proposal.dependency);
 			const edge = JSON.stringify([path, proposal.field, proposal.dependency]);
+
 			if (found?.range !== proposal.range && !checked.has(edge)) {
 				issues.push(
 					issue(
@@ -312,7 +360,9 @@ export const prepare = (
 					),
 				);
 			}
+
 			checked.add(edge);
+
 			if (proposal.action === "missing-selection") {
 				issues.push(
 					issue(
@@ -323,13 +373,18 @@ export const prepare = (
 				);
 			}
 		}
+
 		for (const update of plan.dependencyUpdates) {
 			const path = fromRoot(update.manifest);
+
 			if (path === undefined) continue;
+
 			const text = yield* current(path);
 			const found =
 				text === null ? undefined : findRange(text, update.field, update.dependency);
+
 			if (text === null || found === undefined || found.range !== update.from) continue;
+
 			stage(
 				path,
 				`${text.slice(0, found.start)}${jsonContent(update.to)}${text.slice(found.end)}`,
@@ -341,6 +396,7 @@ export const prepare = (
 			string,
 			Array<{ start: number; end: number; rule: Release.Replacement }>
 		>();
+
 		for (const rule of plan.replacements) {
 			const patterns = allFromBase(rule.files);
 			const exclude = allFromBase(rule.exclude ?? []);
@@ -352,16 +408,19 @@ export const prepare = (
 			const version = plan.versions.find((entry) => entry.package === rule.versionOf.name)
 				?.version.id;
 			const files: Array<{ path: string; occurrences: number }> = [];
+
 			for (const path of matched) {
 				const text = (yield* read(path)) ?? "";
 				const starts = occurrences(text, rule.match);
 				files.push({ path, occurrences: starts.length });
 				const ranges = claimed.get(path) ?? [];
+
 				for (const start of starts) {
 					const end = start + rule.match.length;
 					const overlap = ranges.find(
 						(range) => range.rule !== rule && start < range.end && range.start < end,
 					);
+
 					if (overlap !== undefined) {
 						issues.push(
 							issue(
@@ -371,10 +430,13 @@ export const prepare = (
 							),
 						);
 					}
+
 					ranges.push({ start, end, rule });
 				}
+
 				claimed.set(path, ranges);
 			}
+
 			reports.push({
 				match: rule.match,
 				versionOf: rule.versionOf.name,
@@ -383,6 +445,7 @@ export const prepare = (
 				zeroMatches: files.every((file) => file.occurrences === 0),
 			});
 		}
+
 		for (const [path, ranges] of claimed) {
 			const original = (yield* read(path)) ?? "";
 			let text = original;
@@ -402,7 +465,9 @@ export const prepare = (
 					),
 				),
 			);
+
 			if (applicable.length === 0) continue;
+
 			// Replacement offsets refer to the file as read; manifests are not replacement targets.
 			if (next.has(path)) {
 				issues.push(
@@ -414,8 +479,10 @@ export const prepare = (
 				);
 				continue;
 			}
+
 			for (const range of descending)
 				text = `${text.slice(0, range.start)}${range.version}${text.slice(range.end)}`;
+
 			stage(path, text);
 		}
 
@@ -425,6 +492,7 @@ export const prepare = (
 		if (issues.length > 0) return yield* new PrepareError({ issues });
 
 		const edits: Array<Edit> = [];
+
 		for (const path of order)
 			edits.push({ path, before: reads.get(path) ?? null, after: next.get(path) ?? null });
 

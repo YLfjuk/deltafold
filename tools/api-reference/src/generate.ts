@@ -114,28 +114,36 @@ const select = (found: ReadonlyArray<Package>, selectors: ReadonlyArray<string>)
 export const pages = Effect.fn("pages")(function* (pkg: Package, options: RenderOptions = {}) {
 	const typedoc = yield* TypeDoc;
 	const conversion = yield* typedoc.convert(pkg);
+
 	for (const warning of conversion.warnings) {
 		yield* Effect.logWarning(warning).pipe(Effect.annotateLogs("package", pkg.name));
 	}
+
 	const rendered = renderPackage(pkg, conversion, options);
 	// Some file systems ignore case, so `./Sample` and `./sample` would share a file.
 	const files = new Map<string, string>();
 	const directories = new Map<string, string>();
+
 	for (const page of rendered) {
 		const key = page.path.toLowerCase();
 		const other = files.get(key) ?? directories.get(key);
+
 		if (other !== undefined) {
 			return yield* new DuplicatePage({ package: pkg.name, paths: [other, page.path] });
 		}
+
 		files.set(key, page.path);
+
 		for (const ancestor of ancestorsOf(key)) {
 			const file = files.get(ancestor);
+
 			if (file !== undefined) {
 				return yield* new DuplicatePage({
 					package: pkg.name,
 					paths: [file, page.path],
 				});
 			}
+
 			directories.set(ancestor, page.path);
 		}
 	}
@@ -165,12 +173,15 @@ const sync = (
 		// Where each page path that already exists resolves. A file system that ignores case
 		// resolves `widgets` to a stored `Widgets`, so entries are matched by this, not by name.
 		const targets = new Map<string, string>();
+
 		for (const file of [...directories, ...pageFiles]) {
 			const real = yield* fs
 				.realPath(absoluteOf(file))
 				.pipe(Effect.orElseSucceed(() => undefined));
+
 			if (real !== undefined) targets.set(real, file);
 		}
+
 		const pagePaths = new Set([...directories, ...pageFiles].map((file) => file.toLowerCase()));
 		const conflicts: Array<string> = [];
 		const stale: Array<string> = [];
@@ -182,6 +193,7 @@ const sync = (
 				const real = yield* fs
 					.realPath(absoluteOf(file))
 					.pipe(Effect.orElseSucceed(() => undefined));
+
 				if (real === undefined) {
 					if (!owns(file) && !pagePaths.has(file.toLowerCase())) return "skip";
 
@@ -190,14 +202,20 @@ const sync = (
 						reason: "cannot be resolved, so it may be a broken link",
 					});
 				}
+
 				const target = targets.get(real);
+
 				if (target === undefined && !owns(file)) return "skip";
+
 				// A link could lead removal or writes outside `dir`.
 				if (real !== path.join(root, ...file.split("/"))) {
 					return yield* new OutputError({ path: absoluteOf(file), reason: "is a link" });
 				}
+
 				const { type } = yield* fs.stat(absoluteOf(file));
+
 				if (target === undefined) return "stale";
+
 				// Replace an entry spelled in another case, so the output keeps page names.
 				if (target !== file || type !== (pageFiles.has(file) ? "File" : "Directory")) {
 					return "conflict";
@@ -211,9 +229,11 @@ const sync = (
 		): Effect.Effect<void, OutputError | PlatformError.PlatformError> =>
 			Effect.gen(function* () {
 				const names = yield* fs.readDirectory(parent === "" ? dir : absoluteOf(parent));
+
 				for (const name of Arr.sort(names, Order.String)) {
 					const file = parent === "" ? name : `${parent}/${name}`;
 					const kind = yield* classify(file);
+
 					if (kind === "stale") stale.push(file);
 					else if (kind === "conflict") conflicts.push(file);
 					else if (kind === "visit") yield* visit(file);
@@ -222,17 +242,22 @@ const sync = (
 		yield* visit("");
 
 		for (const file of conflicts) yield* fs.remove(absoluteOf(file), { recursive: true });
+
 		const written: Array<string> = [];
+
 		for (const file of files) {
 			const target = absoluteOf(file.path);
 			const current = yield* fs
 				.readFileString(target)
 				.pipe(Effect.orElseSucceed(() => undefined));
+
 			if (current === file.contents) continue;
+
 			yield* fs.makeDirectory(path.dirname(target), { recursive: true });
 			yield* fs.writeFileString(target, file.contents);
 			written.push(file.path);
 		}
+
 		for (const file of stale) yield* fs.remove(absoluteOf(file), { recursive: true });
 
 		return { written, removed: Arr.sort([...conflicts, ...stale], Order.String) };

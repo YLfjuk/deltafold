@@ -221,6 +221,7 @@ layer(NodeFileSystem.layer)("TypeScript.Workspace", (it) => {
 				"project-sibling/secret.ts": "",
 			});
 			const root = `${base}/project`;
+
 			for (const pattern of [
 				`{${base}/outside.ts,src/a.ts}`,
 				"{/etc/hosts,src/a.ts}",
@@ -282,6 +283,7 @@ layer(NodeFileSystem.layer)("TypeScript.Workspace", (it) => {
 	it.effect("refuses glob results outside the root, whatever the pattern", () =>
 		Effect.gen(function* () {
 			const root = yield* fixture({ "src/a.ts": "" });
+
 			for (const result of ["../secret.ts", "/etc/hosts", "C:/outside.ts"]) {
 				const exit = yield* withFileSystem(
 					root,
@@ -484,6 +486,7 @@ layer(NodeFileSystem.layer)("TypeScript.Workspace", (it) => {
 			yield* withWorkspace(root, (workspace) =>
 				Effect.gen(function* () {
 					const { release } = yield* holdLock(workspace, "src/a.ts");
+
 					for (const alias of ["./src/a.ts", "src/./a.ts", "src/../src/a.ts"]) {
 						expect({
 							alias,
@@ -493,6 +496,7 @@ layer(NodeFileSystem.layer)("TypeScript.Workspace", (it) => {
 							waiting: true,
 						});
 					}
+
 					yield* release;
 				}),
 			);

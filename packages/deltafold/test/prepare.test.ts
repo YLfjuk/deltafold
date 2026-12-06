@@ -19,6 +19,7 @@ const planOf = (content: Action.Step) => {
 		migrations: [Migration.make("1-to-2", { from: v1, to: v2 })`${content}`],
 	});
 	const result = History.resolve(history, { from: "1.0.0", to: "2.0.0" });
+
 	if (Result.isFailure(result)) throw result.failure;
 
 	return Plan.withRuntimeCoverage(result.success);
@@ -275,7 +276,9 @@ describe("Prepared handlers in real runs", () => {
 			const error = yield* Fiber.join(fiber);
 
 			expect(error._tag).toBe("deltafold/ExecutionFailed");
+
 			if (error._tag !== "deltafold/ExecutionFailed") throw error;
+
 			expect(outcomesOf(error.report).map((outcome) => outcome._tag)).toEqual([
 				"Failed",
 				"Completed",
@@ -417,7 +420,9 @@ describe("Occurrence scopes", () => {
 			);
 
 			expect(error._tag).toBe("deltafold/ExecutionFailed");
+
 			if (error._tag !== "deltafold/ExecutionFailed") throw error;
+
 			const [first, second] = outcomesOf(error.report);
 			expect(first).toMatchObject({ _tag: "Failed", phase: "apply", error: undefined });
 			expect(second).toEqual({ _tag: "Unattempted" });

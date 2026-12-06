@@ -38,7 +38,9 @@ const findMember = async (
 ): Promise<Symbol | undefined> => {
 	for (const name of await program.getSourceFileNames()) {
 		const file = String(name);
+
 		if (file.endsWith(".d.ts")) continue;
+
 		const sourceFile = await program.getSourceFile(file);
 		const declaration = sourceFile?.statements.find(
 			(statement) =>
@@ -46,14 +48,19 @@ const findMember = async (
 				isStringLiteral(statement.moduleSpecifier) &&
 				statement.moduleSpecifier.text === module,
 		);
+
 		if (declaration === undefined || !isImportDeclaration(declaration)) continue;
+
 		const moduleSymbol = await checker.getSymbolAtLocation(declaration.moduleSpecifier);
+
 		if (moduleSymbol === undefined) throw new MissingMember(`${module} does not resolve`);
+
 		const exported = (await checker.getExportsOfModule(moduleSymbol)).find(
 			(symbol) => symbol.name === type,
 		);
 		const members = (await exported?.getMembers())?.values() ?? [];
 		const member = [...members].find((symbol) => symbol.name === from);
+
 		if (member === undefined) throw new MissingMember(`${module} has no ${type}.${from}`);
 
 		return member;
@@ -94,6 +101,7 @@ const handler = TypeScript.Project.promise(
 	renameA1,
 	async ({ payload, program, checker, references, edit }) => {
 		const member = await findMember(program, checker, payload);
+
 		if (member === undefined) return [];
 
 		return (await references(member)).map((reference) =>
@@ -241,12 +249,15 @@ layer(NodeFileSystem.layer)("TypeScript.Project", (it) => {
 					seen.push(
 						context.project.kind === "configured" ? context.project.config : "inferred",
 					);
+
 					for (const path of context.files) await context.sourceFile(path);
+
 					const member = await findMember(
 						context.program,
 						context.checker,
 						context.payload,
 					);
+
 					if (member === undefined) return [];
 
 					return (await context.references(member)).map((reference) =>

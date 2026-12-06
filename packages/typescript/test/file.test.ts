@@ -45,17 +45,21 @@ const renameImports = (
 ): ReadonlyArray<TypeScript.TextEdit> =>
 	sourceFile.statements.flatMap((statement) => {
 		if (!isImportDeclaration(statement)) return [];
+
 		if (
 			!isStringLiteral(statement.moduleSpecifier) ||
 			statement.moduleSpecifier.text !== module
 		) {
 			return [];
 		}
+
 		const bindings = statement.importClause?.namedBindings;
+
 		if (bindings === undefined || !isNamedImports(bindings)) return [];
 
 		return bindings.elements.flatMap((element) => {
 			const imported = element.propertyName ?? element.name;
+
 			if (imported.kind !== SyntaxKind.Identifier || imported.text !== from) return [];
 
 			return element.propertyName === undefined
@@ -99,6 +103,7 @@ const jsonKeys = (node: Node, name: string): Array<Node> => {
 		) {
 			found.push(child.name);
 		}
+
 		child.forEachChild(visit);
 	};
 	visit(node);
@@ -117,6 +122,7 @@ const namesCalled = (node: Node, name: string): Array<Node> => {
 		) {
 			found.push(child);
 		}
+
 		child.forEachChild(visit);
 	};
 	visit(node);
@@ -249,6 +255,7 @@ layer(NodeFileSystem.layer)("TypeScript.File", (it) => {
 				renameCreateClient,
 				async ({ path }) => {
 					if (path.endsWith(".tsx")) throw new Unsupported({ file: path });
+
 					if (path.endsWith("unrelated.ts")) throw new Error("boom");
 
 					return [];
@@ -471,8 +478,10 @@ layer(NodeFileSystem.layer)("TypeScript.File", (it) => {
 				renameTimeout,
 				async (context) => {
 					const edits: Array<TypeScript.FileEdit> = [];
+
 					for (const path of context.files) {
 						const sourceFile = await context.sourceFile(path);
+
 						for (const key of jsonKeys(sourceFile, context.payload.from)) {
 							edits.push(context.edit.rename(key, context.payload.to));
 						}
@@ -536,6 +545,7 @@ layer(NodeFileSystem.layer)("TypeScript.File", (it) => {
 				({ path, program, edit }) =>
 					Effect.gen(function* () {
 						if (path !== "src/a.ts") return [];
+
 						// The compiler names files by their real path, which can differ from the
 						// fixture's temporary path, such as a Windows short name.
 						const other = yield* Effect.promise(async () => {
@@ -544,6 +554,7 @@ layer(NodeFileSystem.layer)("TypeScript.File", (it) => {
 
 							return name === undefined ? undefined : program.getSourceFile(name);
 						});
+
 						if (other === undefined)
 							return yield* Effect.die("src/b.ts is not in the program");
 
@@ -560,6 +571,7 @@ layer(NodeFileSystem.layer)("TypeScript.File", (it) => {
 					["src/a.ts", "@deltafold/typescript/EditRejected"],
 				]);
 			}
+
 			expect(yield* readFiles(root, Object.keys(sources))).toEqual(sources);
 		}),
 	);

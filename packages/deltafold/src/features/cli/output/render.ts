@@ -42,6 +42,7 @@ export const plan = (pkg: string, value: AnyPlan, explain: boolean, style: Style
 		style.bold(`${pkg} ${value.from.id} ${style.arrow} ${value.to.id} (${value.direction})`),
 		`Route  ${value.route.id}`,
 	];
+
 	for (const step of value.steps) {
 		const direction = step.direction === "revert" ? " (revert)" : "";
 		const header = `${step.from.id} ${style.arrow} ${step.to.id}  ${step.migration.id}${direction}`;
@@ -50,8 +51,10 @@ export const plan = (pkg: string, value: AnyPlan, explain: boolean, style: Style
 			"",
 			step.omitted && occurrences.length === 0 ? style.dim(`${header}  no actions`) : header,
 		);
+
 		for (const entry of occurrences) {
 			lines.push(`  ${entry.id}`, `    ${entry.action.description}`);
+
 			if (entry.origin._tag === "Replacement") {
 				const replaced = entry.origin.replaces
 					.map((replacedEntry) => replacedEntry.id)
@@ -60,8 +63,10 @@ export const plan = (pkg: string, value: AnyPlan, explain: boolean, style: Style
 			}
 		}
 	}
+
 	if (explain && value.explanations.length > 0) {
 		lines.push("", "Explanations");
+
 		for (const entry of value.explanations) {
 			lines.push(
 				entry._tag === "Rewrite"
@@ -70,6 +75,7 @@ export const plan = (pkg: string, value: AnyPlan, explain: boolean, style: Style
 			);
 		}
 	}
+
 	lines.push(
 		"",
 		value.occurrences.length === 0
@@ -87,6 +93,7 @@ export const destinations = (
 	style: Style,
 ) => {
 	if (value.length === 0) return [`No ${kind}s from ${from}`];
+
 	const width = Math.max(...value.map((entry) => entry.version.id.length));
 
 	return [
@@ -158,6 +165,7 @@ const actionLine = (
 
 const reportDetail = (value: Executor.Outcome) => {
 	if (value._tag === "Failed") return ` (${value.phase}): ${outcomeError(value).message}`;
+
 	if (value._tag === "PreparationFailed") return `: ${outcomeError(value).message}`;
 
 	return commonDetail(value);
@@ -166,7 +174,9 @@ const reportDetail = (value: Executor.Outcome) => {
 const summaryDetail = (value: Observer.OutcomeSummary) => {
 	const tag =
 		value._tag === "Failed" || value._tag === "PreparationFailed" ? value.errorTag : undefined;
+
 	if (value._tag === "Failed") return ` (${value.phase})${tag === undefined ? "" : `: ${tag}`}`;
+
 	if (value._tag === "PreparationFailed") return tag === undefined ? "" : `: ${tag}`;
 
 	return commonDetail(value);
@@ -177,6 +187,7 @@ export const progress = (event: Observer.Event, style: Style): ReadonlyArray<str
 	switch (event._tag) {
 		case "StepStarted": {
 			const { step } = event;
+
 			if (step.kind !== "execute") return [];
 
 			return [style.bold(`Step ${step.id}  ${step.from} ${style.arrow} ${step.to}`)];
@@ -219,16 +230,21 @@ const headline = (value: Executor.Report, style: Style) => {
 
 export const report = (value: Executor.Report, style: Style) => {
 	const lines = [headline(value, style)];
+
 	for (const entry of value.occurrences) {
 		lines.push(
 			actionLine(entry.outcome._tag, entry.occurrence.id, reportDetail(entry.outcome), style),
 		);
 	}
+
 	const summary = [...counts(value.occurrences)].flatMap(([status, count]) =>
 		count > 0 ? `${statusLabels[status]} ${count}` : [],
 	);
+
 	if (summary.length > 0) lines.push("", `${summary.join(", ")}.`);
+
 	const pending = unsettled(value);
+
 	if (pending.length > 0) {
 		lines.push(
 			style.yellow(
@@ -236,12 +252,15 @@ export const report = (value: Executor.Report, style: Style) => {
 			),
 		);
 	}
+
 	const declined = value.occurrences.flatMap((entry) =>
 		entry.outcome._tag === "Declined" ? entry.occurrence.id : [],
 	);
+
 	if (declined.length > 0) {
 		lines.push(style.red(`Declined manual work stopped the run: ${declined.join(", ")}.`));
 	}
+
 	if (value.mode === "execute" && value.status !== "completed" && value.bodiesStarted) {
 		lines.push(
 			"Completed actions were not rolled back. Progress is not saved: running again repeats them.",

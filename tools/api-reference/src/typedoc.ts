@@ -60,7 +60,9 @@ class CollectingLogger extends Logger {
 
 	override log(message: string, level: Exclude<LogLevel, LogLevel.None>) {
 		super.log(message, level);
+
 		if (level === LogLevel.Error) this.errors.push(message);
+
 		if (level === LogLevel.Warn) this.warnings.push(message);
 	}
 }
@@ -92,11 +94,14 @@ const declarationFor = (reflection: Reflection, symbol: ts.Symbol) => {
 const aliasedComment = (context: ConverterContext, reflection: Reflection): Comment | undefined => {
 	const parent = reflection.parent && context.getSymbolFromReflection(reflection.parent);
 	let symbol = parent?.exports?.get(ts.escapeLeadingUnderscores(reflection.name));
+
 	while (symbol !== undefined && symbol.flags & ts.SymbolFlags.Alias) {
 		const declaration = symbol.declarations?.[0];
 		const statement = declaration && ts.findAncestor(declaration, ts.isExportDeclaration);
 		const comment = statement && context.getNodeComment(statement, false);
+
 		if (comment !== undefined) return comment;
+
 		symbol = context.checker.getImmediateAliasedSymbol(symbol);
 	}
 
@@ -112,6 +117,7 @@ const statementNames = (statement: ts.Statement): ReadonlyArray<string> => {
 			ts.isIdentifier(declaration.name) ? declaration.name.text : [],
 		);
 	}
+
 	if (
 		(ts.isFunctionDeclaration(statement) ||
 			ts.isClassDeclaration(statement) ||
@@ -129,6 +135,7 @@ const statementNames = (statement: ts.Statement): ReadonlyArray<string> => {
 /** A declaration's name, qualified by the TypeScript namespaces around it. */
 const qualifiedName = (declaration: ts.Node, name: string) => {
 	const names = [name];
+
 	for (let node = declaration.parent; !ts.isSourceFile(node); node = node.parent) {
 		if (ts.isModuleDeclaration(node) && ts.isIdentifier(node.name))
 			names.unshift(node.name.text);
@@ -141,6 +148,7 @@ const qualifiedName = (declaration: ts.Node, name: string) => {
 const namespaceBody = (statement: ts.ModuleDeclaration, prefix: string) => {
 	let body = statement.body;
 	let inner = `${prefix}${statement.name.text}.`;
+
 	while (body !== undefined && ts.isModuleDeclaration(body)) {
 		inner += `${body.name.text}.`;
 		body = body.body;
@@ -154,8 +162,10 @@ const namespaceBody = (statement: ts.ModuleDeclaration, prefix: string) => {
 /** Declarations keyed by source file, then by statement kind and qualified name. */
 const declarationIndex = (program: ts.Program, files: ReadonlySet<ts.SourceFile>) => {
 	const index = new Map<ts.SourceFile, Map<string, Array<string>>>();
+
 	for (const source of files) {
 		let text = source.isDeclarationFile ? source.text : undefined;
+
 		if (text === undefined) {
 			program.emit(
 				source,
@@ -166,7 +176,9 @@ const declarationIndex = (program: ts.Program, files: ReadonlySet<ts.SourceFile>
 				true,
 			);
 		}
+
 		if (text === undefined) continue;
+
 		const declarations = ts.createSourceFile(
 			source.fileName,
 			text,
@@ -198,12 +210,16 @@ const declarationIndex = (program: ts.Program, files: ReadonlySet<ts.SourceFile>
 						: [],
 				),
 			);
+
 			for (const statement of statements) {
 				if (ts.isModuleDeclaration(statement) && ts.isIdentifier(statement.name)) {
 					const inner = namespaceBody(statement, prefix);
+
 					if (inner !== undefined) walk(inner.statements, inner.prefix);
+
 					continue;
 				}
+
 				let body = bodyOf(statement);
 				// A class that extends a call, such as `Schema.TaggedError<Self, { readonly brand: unique symbol }>()("…", fields)`, extends a
 				// `<Name>_base` constant that only the declaration file has.
@@ -214,7 +230,9 @@ const declarationIndex = (program: ts.Program, files: ReadonlySet<ts.SourceFile>
 					base && ts.isIdentifier(base) && base.text.endsWith("_base")
 						? variables.get(base.text)
 						: undefined;
+
 				if (baseBody !== undefined) body = `${baseBody}\n${body}`;
+
 				for (const name of statementNames(statement)) {
 					const key = `${statement.kind}:${prefix}${name}`;
 					byKey.set(key, [...(byKey.get(key) ?? []), body]);
@@ -261,6 +279,7 @@ const configOf = (pkg: Package, tsconfig: string) => {
 		},
 	);
 	errors.push(...(config?.errors ?? []).map(flatten));
+
 	if (config === undefined || errors.length > 0) {
 		throw new ConversionError({ package: pkg.name, messages: errors });
 	}
@@ -280,11 +299,14 @@ const sourcesOf = (pkg: Package, root: string, tsconfig: string) => {
 	const nextProgram = () => {
 		for (let path = pending.shift(); path !== undefined; path = pending.shift()) {
 			if (seen.has(path)) continue;
+
 			seen.add(path);
 			const config = configOf(pkg, path);
+
 			for (const reference of config.projectReferences ?? []) {
 				pending.push(ts.resolveProjectReferencePath(reference));
 			}
+
 			const program = programOf(config);
 			programs.push(program);
 
@@ -295,8 +317,10 @@ const sourcesOf = (pkg: Package, root: string, tsconfig: string) => {
 	};
 	const sources = pkg.entries.map((entry) => {
 		const path = ts.sys.resolvePath(`${root}/${entry.source}`);
+
 		for (let i = 0; ; i++) {
 			const program = programs[i] ?? nextProgram();
+
 			if (program === undefined) {
 				throw new ConversionError({
 					package: pkg.name,
@@ -305,7 +329,9 @@ const sourcesOf = (pkg: Package, root: string, tsconfig: string) => {
 					],
 				});
 			}
+
 			const sourceFile = program.getSourceFile(path);
+
 			if (sourceFile !== undefined) return { program, sourceFile };
 		}
 	});
@@ -349,14 +375,19 @@ const convert = (pkg: Package) =>
 			const modules = new Map<ts.SourceFile, ContainerReflection>();
 			app.converter.on(Converter.EVENT_CREATE_DECLARATION, (context, reflection) => {
 				const symbol = context.getSymbolFromReflection(reflection);
+
 				if (symbol === undefined) return;
+
 				const resolved = resolveAlias(context.checker, symbol);
 				const declaration = declarationFor(reflection, resolved);
+
 				if (declaration === undefined) return;
+
 				if (reflection.kindOf(ReflectionKind.Module)) {
 					modules.set(declaration.getSourceFile(), reflection);
 					return;
 				}
+
 				// Only exports of a module or namespace need a declaration.
 				if (
 					!reflection.parent?.kindOf([
@@ -367,12 +398,14 @@ const convert = (pkg: Package) =>
 				) {
 					return;
 				}
+
 				if (
 					reflection.kindOf(ReflectionKind.Namespace) &&
 					reflection.comment === undefined
 				) {
 					reflection.comment = aliasedComment(context, reflection);
 				}
+
 				declarations.set(reflection, declaration);
 			});
 
@@ -383,6 +416,7 @@ const convert = (pkg: Package) =>
 					sourceFile,
 				})),
 			);
+
 			if (logger.hasErrors()) {
 				throw new ConversionError({ package: pkg.name, messages: logger.errors });
 			}
@@ -408,6 +442,7 @@ const convert = (pkg: Package) =>
 					const source = sources[i];
 					const reflection =
 						unique.length === 1 ? project : source && modules.get(source);
+
 					if (reflection === undefined) {
 						throw new ConversionError({
 							package: pkg.name,
@@ -420,9 +455,11 @@ const convert = (pkg: Package) =>
 				declarationOf: (reflection) => {
 					const declaration = declarations.get(reflection);
 					const name = declaration && ts.getNameOfDeclaration(declaration);
+
 					if (declaration === undefined || name === undefined || !ts.isIdentifier(name)) {
 						return undefined;
 					}
+
 					const found = index
 						.get(declaration.getSourceFile())
 						?.get(

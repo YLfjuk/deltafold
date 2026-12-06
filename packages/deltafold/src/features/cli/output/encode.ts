@@ -35,9 +35,11 @@ type Json =
 /** Names a value that JSON cannot hold, such as `[Date]`, `[Map]`, or `[BigInt]`. */
 const marker = (value: unknown) => {
 	if (typeof value === "function") return "[Function]";
+
 	if (typeof value !== "object" || value === null) {
 		return `[${typeof value === "bigint" ? "BigInt" : typeof value === "symbol" ? "Symbol" : String(value)}]`;
 	}
+
 	const name: unknown = attempt(() => Object.getPrototypeOf(value)?.constructor?.name, undefined);
 
 	return `[${typeof name === "string" && name !== "" ? name : "Object"}]`;
@@ -50,13 +52,21 @@ const marker = (value: unknown) => {
 const plain = (value: unknown, seen: ReadonlySet<object> = new Set()): Json =>
 	attempt((): Json => {
 		if (value === undefined || value === null) return null;
+
 		if (typeof value === "boolean" || typeof value === "string") return value;
+
 		if (typeof value === "number") return Number.isFinite(value) ? value : marker(value);
+
 		if (typeof value !== "object") return marker(value);
+
 		if (seen.has(value)) return "[Circular]";
+
 		const inner = new Set([...seen, value]);
+
 		if (Array.isArray(value)) return value.map((item: unknown) => plain(item, inner));
+
 		const prototype: unknown = Object.getPrototypeOf(value);
+
 		if (prototype !== Object.prototype && prototype !== null) return marker(value);
 
 		return Object.fromEntries(
@@ -155,6 +165,7 @@ export const destination = (value: History.Destination) => ({
 const stringField = (value: unknown, key: string) =>
 	attempt(() => {
 		if (typeof value !== "object" || value === null || !(key in value)) return undefined;
+
 		const field: unknown = Reflect.get(value, key);
 
 		return typeof field === "string" ? field : undefined;
@@ -188,9 +199,11 @@ const reduce = (value: unknown, withCause: boolean): EncodedError => {
 	const message =
 		stringField(value, "message") ?? attempt(() => String(value), "Unprintable value");
 	const base = { tag, message, code: stringField(value, "code") ?? null };
+
 	if (!withCause || !wrappers.has(tag) || typeof value !== "object" || value === null) {
 		return base;
 	}
+
 	const cause: unknown = attempt(() => Reflect.get(value, "cause"), undefined);
 
 	// One level only, so a cause that refers back to its wrapper cannot recurse.
@@ -267,6 +280,7 @@ const outcome = (value: Executor.Outcome) => {
 /** Includes zeros, in a stable order. */
 export const counts = (entries: ReadonlyArray<Executor.OccurrenceReport>) => {
 	const result = new Map<OutcomeStatus, number>(statuses.map((status) => [status, 0]));
+
 	for (const entry of entries) {
 		const status = outcome(entry.outcome).status;
 		result.set(status, (result.get(status) ?? 0) + 1);

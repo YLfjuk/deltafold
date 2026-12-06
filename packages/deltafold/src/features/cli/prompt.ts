@@ -30,7 +30,9 @@ type Stops = {
  */
 const instructionText = (occurrence: Occurrence): ReadonlyArray<string> => {
 	const { instruction } = occurrence;
+
 	if (instruction === undefined) return [occurrence.action.description];
+
 	const text = instruction.content
 		.map((item) => (item._tag === "Text" ? item.text : item.action.description))
 		.join("");
@@ -64,18 +66,22 @@ const ask = (output: Output["Service"], cancel: () => void, stops: Stops, occurr
 						"This step had already started; confirm only if you completed it.",
 					]),
 		]);
+
 		for (;;) {
 			yield* output.prompt("Did you complete it? (y/n) ");
 			const line = yield* Effect.result(terminal.readLine);
+
 			if (Result.isFailure(line)) {
 				yield* output.failure("");
 				cancel();
 
 				return yield* Effect.never;
 			}
+
 			const answer = yield* Effect.option(
 				Primitive.Boolean.parse(line.success.trim().toLowerCase()),
 			);
+
 			if (Option.isSome(answer)) {
 				// Recorded now, so that a prompt waiting for this one already knows.
 				if (!answer.value) {
@@ -84,6 +90,7 @@ const ask = (output: Output["Service"], cancel: () => void, stops: Stops, occurr
 
 				return answer.value ? "confirmed" : "declined";
 			}
+
 			yield* output.failure("Answer y or n.");
 		}
 	});
@@ -111,8 +118,10 @@ export const make = (output: Output["Service"], cancel: () => void) =>
 		const observe = (event: Observer.Event) =>
 			Effect.sync(() => {
 				if (event._tag !== "ActionSettled") return;
+
 				const { occurrence } = event.action;
 				const { outcome } = event;
+
 				if (outcome._tag === "Declined") stops.record({ occurrence, reason: "declined" });
 				else if (outcome._tag === "Failed" || outcome._tag === "PreparationFailed") {
 					stops.record({ occurrence, reason: "failed" });

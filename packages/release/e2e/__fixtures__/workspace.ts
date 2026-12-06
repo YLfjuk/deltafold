@@ -79,7 +79,9 @@ export const diagnostics = (files: ReadonlyMap<string, string>) => {
 	try {
 		using snapshot = api.updateSnapshot({ openProjects: [configPath] });
 		const project = snapshot.getProject(configPath);
+
 		if (project === undefined) throw new Error("Missing fixture compiler project");
+
 		return [
 			...project.program.getConfigFileParsingDiagnostics(),
 			...project.program.getProgramDiagnostics(),

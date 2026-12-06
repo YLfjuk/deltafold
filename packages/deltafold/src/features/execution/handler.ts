@@ -516,6 +516,7 @@ export function manual<
 > {
 	const adapt = adaptPromise(options ?? {});
 	const verify = options?.verify;
+
 	if (verify === undefined) return makeManual(action, undefined);
 
 	const check = verified(
@@ -560,6 +561,7 @@ export function manualEffect<A extends Action.Any, E, R>(
 	options?: ManualEffectOptions<A["payload"], E, R>,
 ): Handler<A, E | VerificationFailed, Exclude<R, Scope.Scope>> {
 	const verify = options?.verify;
+
 	if (verify === undefined) return makeManual(action, undefined);
 
 	return makeManual(action, (scope) =>

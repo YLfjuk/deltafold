@@ -57,6 +57,7 @@ const failure = <A>(result: Result.Result<A, PlanError>): PlanError => {
 
 const historyOf = (history: ReadonlyArray<string>) => {
 	const versions: Array<Version.Version> = [];
+
 	for (const id of history)
 		versions.push(Version.make(id, { previous: versions.at(-1), changes: [] }));
 
@@ -431,6 +432,7 @@ describe("strategy input validation", () => {
 
 	it("refuses asynchronous validation", () => {
 		const later = schemaOf<Step>(async (value) => ({ value: stepInput(value) }));
+
 		for (const release of [shared(later), own(later)]) {
 			expect(
 				failure(release.plan({ packages: [{ package: app, changes: [headers] }] })),
