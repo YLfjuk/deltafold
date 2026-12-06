@@ -122,11 +122,9 @@ export default defineConfig({
 				"error",
 				{ blankLine: "always", prev: "*", next: [...padded, ...overloads] },
 				{ blankLine: "always", prev: padded, next: "*" },
-				// An overload group stays together.
 				{ blankLine: "any", prev: overloads, next: [...functions, ...overloads] },
 			],
 			"unicorn/switch-case-braces": "error",
-			// Bracing a case would hide its declarations from the cases after it.
 			"no-case-declarations": "error",
 			// @effect/vitest adds Effect-aware test blocks.
 			"vitest/no-standalone-expect": [
