@@ -66,7 +66,7 @@ export default defineConfig({
 	lint: {
 		extends: [recommended],
 		plugins: ["typescript", "unicorn", "oxc", "import", "vitest"],
-		jsPlugins: ["@deltafold/oxlint-plugin"],
+		jsPlugins: ["@deltafold/oxlint-plugin", "@stylistic/eslint-plugin"],
 		categories: {
 			correctness: "error",
 			suspicious: "error",
@@ -110,6 +110,12 @@ export default defineConfig({
 			"import/consistent-type-specifier-style": ["error", "prefer-top-level"],
 			"import/no-default-export": "error",
 			"deltafold/suppression-reason": "error",
+			// A blank line sets off each `if` and loop, except at the start or end of a block.
+			"@stylistic/padding-line-between-statements": [
+				"error",
+				{ blankLine: "always", prev: "*", next: ["if", "for", "while", "do"] },
+				{ blankLine: "always", prev: ["if", "for", "while", "do"], next: "*" },
+			],
 			// @effect/vitest adds Effect-aware test blocks.
 			"vitest/no-standalone-expect": [
 				"error",
