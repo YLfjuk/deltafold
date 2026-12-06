@@ -1,5 +1,8 @@
 import { createRouter } from "@tanstack/react-router";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vite-plus/test";
+
+import { createElement } from "react";
 
 // Tests run without the Varlock and Fumadocs MDX Vite plugins.
 vi.mock("varlock/env", () => ({
@@ -16,6 +19,7 @@ import type { DocsOgPage } from "@/lib/docs/og";
 import { docsOgCard } from "@/lib/docs/og";
 import { getPageImageUrl } from "@/lib/docs/urls";
 import { OG_IMAGE_CONTENT_TYPE, OG_IMAGE_HEIGHT, OG_IMAGE_WIDTH, ogImageUrl } from "@/lib/og";
+import { OgCard } from "@/lib/og/card";
 import {
 	indexRouteOg,
 	OG_CACHE_CONTROL,
@@ -295,6 +299,31 @@ describe("real route tree OG integration", () => {
 		expect(Buffer.compare(homeBytes, playgroundBytes)).not.toBe(0);
 		expect(Buffer.compare(homeBytes, postBytes)).not.toBe(0);
 		expect(Buffer.compare(playgroundBytes, postBytes)).not.toBe(0);
+	});
+
+	it("preserves long identifiers after a short prefix instead of collapsing to the prefix", () => {
+		const longIdentifier =
+			"SuperLongQualifiedMigrationPlanExecutorIdentifierNameThatExceedsTheCardTitleLimit";
+		const html = renderToStaticMarkup(
+			createElement(OgCard, {
+				card: {
+					title: `API ${longIdentifier}`,
+					description:
+						"Normal prose description with several words that exceeds the card description budget so word-boundary clamping still avoids cutting a trailing word in half when enough text precedes the last space.",
+					badges: [],
+					footerPath: "/docs/api",
+					footerLabel: "deltafold docs",
+					footerTone: "lower",
+				},
+			}),
+		);
+		const titleMatch = /<h1[^>]*><span>([^<]+)<\/span><\/h1>/.exec(html);
+		const descriptionMatch = /<p[^>]*>([^<]+)<\/p>/.exec(html);
+
+		expect(titleMatch?.[1]).toBe(`API ${longIdentifier.slice(0, 71)}…`);
+		expect(descriptionMatch?.[1]).toBe(
+			"Normal prose description with several words that exceeds the card description budget so word-boundary clamping still avoids cutting a trailing word in half when enough text precedes the…",
+		);
 	});
 });
 

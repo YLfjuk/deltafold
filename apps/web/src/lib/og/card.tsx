@@ -63,7 +63,7 @@ function clampText(text: string, maxLength: number): string {
 
 	const slice = normalized.slice(0, maxLength - 1);
 	const lastSpace = slice.lastIndexOf(" ");
-	const boundary = lastSpace > 0 ? slice.slice(0, lastSpace) : slice;
+	const boundary = lastSpace >= Math.ceil(slice.length / 2) ? slice.slice(0, lastSpace) : slice;
 
 	return `${boundary.trimEnd()}…`;
 }

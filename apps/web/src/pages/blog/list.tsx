@@ -181,7 +181,7 @@ function FeaturedPostCard(props: PostCardProps) {
 					<div className={"flex flex-wrap items-center gap-x-3 gap-y-2"}>
 						<span
 							className={
-								"inline-flex items-center rounded-full bg-primary/10 px-2.5 py-0.5 font-mono text-xs font-medium text-primary ring-1 ring-primary/25 ring-inset"
+								"inline-flex items-center rounded-full px-2.5 py-0.5 font-mono text-xs font-medium text-primary ring-1 ring-primary/30 ring-inset"
 							}
 						>
 							Latest
