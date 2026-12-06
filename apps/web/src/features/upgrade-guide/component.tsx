@@ -74,31 +74,23 @@ export function UpgradeCalculator(props: Props) {
 						Options
 					</h2>
 					<div className={"grid gap-3 sm:grid-cols-2 lg:grid-cols-1"}>
-						<div className={"flex min-w-0 flex-col gap-1"}>
-							<Field label={"Package"}>
-								<select
-									aria-describedby={entry.example ? `${id}-example` : undefined}
-									className={
-										"w-full min-w-0 rounded-md border bg-background px-2 py-1.5 font-mono text-sm"
-									}
-									value={entry.id}
-									onChange={(event) => handlePackage(event.target.value)}
-								>
-									{guidePackages.map((option) => (
-										<option key={option.id} value={option.id}>
-											{option.example
-												? `${option.package.name} (example)`
-												: option.package.name}
-										</option>
-									))}
-								</select>
-							</Field>
-							{entry.example && (
-								<p id={`${id}-example`} className={"text-xs text-muted-foreground"}>
-									A made-up example package.
-								</p>
-							)}
-						</div>
+						<Field label={"Package"}>
+							<select
+								className={
+									"w-full min-w-0 rounded-md border bg-background px-2 py-1.5 font-mono text-sm"
+								}
+								value={entry.id}
+								onChange={(event) => handlePackage(event.target.value)}
+							>
+								{guidePackages.map((option) => (
+									<option key={option.id} value={option.id}>
+										{option.example
+											? `${option.package.name} (example)`
+											: option.package.name}
+									</option>
+								))}
+							</select>
+						</Field>
 						<div className={"grid grid-cols-2 gap-2"}>
 							<Field label={"From"}>
 								<VersionSelect
