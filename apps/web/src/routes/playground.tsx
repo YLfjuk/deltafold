@@ -1,24 +1,33 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { HomeLayout } from "fumadocs-ui/layouts/home";
 
-import { pageMeta, siteConfig } from "@/configs/site";
+import { siteConfig } from "@/configs/site";
 import { baseOptions } from "@/layouts/base";
-import { siteOgImage } from "@/lib/og";
+import { ogImageUrl } from "@/lib/og";
 import { seo } from "@/lib/seo";
 import { Playground } from "@/pages/playground";
+
+const description = "Run a scripted upgrade in a browser terminal and review the changes it makes.";
 
 export const Route = createFileRoute("/playground")({
 	// The playground runs entirely in the browser.
 	ssr: false,
+	staticData: {
+		og: {
+			title: "Playground",
+			description,
+			badges: [{ label: "Playground", tone: "orange" }],
+			footerLabel: "Browser workbench",
+			footerTone: "upper",
+			visual: "playground",
+		},
+	},
 	head: (): ReturnType<typeof seo> =>
 		seo({
-			title: `${pageMeta.playground.title} | ${siteConfig.name}`,
-			description: pageMeta.playground.description,
+			title: `Playground | ${siteConfig.name}`,
+			description,
 			path: Route.to,
-			image: {
-				path: siteOgImage.playground,
-				alt: `${pageMeta.playground.title} | ${siteConfig.name}`,
-			},
+			image: { path: ogImageUrl(Route.to), alt: `Playground | ${siteConfig.name}` },
 		}),
 	component: PlaygroundRoute,
 });

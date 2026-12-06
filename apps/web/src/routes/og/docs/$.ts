@@ -1,26 +1,30 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import { source } from "@/lib/docs";
-import { ogNotFound, renderOgCard, resolveDocsOgCard } from "@/lib/og";
+import { docsOgCard, source } from "@/lib/docs";
+import { ogNotFound, parseOgImageSplat, renderOgCard } from "@/lib/og";
 
 export const Route = createFileRoute("/og/docs/$")({
 	server: {
 		handlers: {
 			GET: ({ params }) => {
-				const card = resolveDocsOgCard(params._splat, (slugs) => {
-					const page = source.getPage(slugs);
+				const slugs = parseOgImageSplat(params._splat);
 
-					if (!page) return undefined;
+				if (slugs === undefined) return ogNotFound();
 
-					return {
+				const page = source.getPage([...slugs]);
+
+				if (page === undefined || page.slugs.join("/") !== slugs.join("/")) {
+					return ogNotFound();
+				}
+
+				return renderOgCard(
+					docsOgCard({
 						slugs: page.slugs,
 						url: page.url,
 						title: page.data.title,
 						description: page.data.description,
-					};
-				});
-
-				return card === undefined ? ogNotFound() : renderOgCard(card);
+					}),
+				);
 			},
 		},
 	},
