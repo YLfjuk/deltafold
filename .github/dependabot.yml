@@ -50,6 +50,10 @@ updates:
       versioning-strategy: increase-if-necessary
       cooldown:
           default-days: 7
+      # This job also reads the root catalog, which the root entry updates. TypeScript
+      # is the package's only dependency outside the catalog.
+      allow:
+          - dependency-name: typescript
       ignore:
           - dependency-name: typescript
             update-types: ["version-update:semver-major"]
