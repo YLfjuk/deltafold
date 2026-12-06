@@ -1,6 +1,14 @@
 import { recommended } from "@effect/tsgo/oxlint-presets";
 import { defineConfig } from "vite-plus";
 
+const exported = (declaration: string) => ({
+	selector: `:matches(ExportNamedDeclaration, ExportDefaultDeclaration)[declaration.type="${declaration}"]`,
+});
+
+const functions = ["function", exported("FunctionDeclaration")];
+const overloads = ["function-overload", exported("TSDeclareFunction")];
+const padded = ["if", "for", "while", "do", "switch", "try", ...functions];
+
 export default defineConfig({
 	fmt: {
 		useTabs: true,
@@ -112,18 +120,14 @@ export default defineConfig({
 			"deltafold/suppression-reason": "error",
 			"@stylistic/padding-line-between-statements": [
 				"error",
-				{
-					blankLine: "always",
-					prev: "*",
-					next: ["if", "for", "while", "do", "switch", "try", "function"],
-				},
-				{
-					blankLine: "always",
-					prev: ["if", "for", "while", "do", "switch", "try", "function"],
-					next: "*",
-				},
+				{ blankLine: "always", prev: "*", next: [...padded, ...overloads] },
+				{ blankLine: "always", prev: padded, next: "*" },
+				// An overload group stays together.
+				{ blankLine: "any", prev: overloads, next: [...functions, ...overloads] },
 			],
 			"unicorn/switch-case-braces": "error",
+			// Bracing a case would hide its declarations from the cases after it.
+			"no-case-declarations": "error",
 			// @effect/vitest adds Effect-aware test blocks.
 			"vitest/no-standalone-expect": [
 				"error",
