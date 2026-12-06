@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import { llmsIndex } from "@/lib/docs";
+import { llmsIndex } from "@/features/agent-files";
 
 export const Route = createFileRoute("/llms.txt")({
 	server: {

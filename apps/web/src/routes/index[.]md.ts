@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import { homeMarkdown } from "@/lib/docs";
+import { homeMarkdown } from "@/features/agent-files";
 
 export const Route = createFileRoute("/index.md")({
 	server: {

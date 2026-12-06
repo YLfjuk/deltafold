@@ -18,8 +18,8 @@ export function Privacy(props: { description: string }) {
 			</p>
 			<h2>Requests to the site</h2>
 			<p>
-				Docs searches, upgrade calculator pages, and MCP calls are answered by this site,
-				and its code keeps no record of them. The playground runs in your browser.
+				The site answers docs searches, upgrade calculator pages, and MCP calls without
+				keeping a record of them. The playground runs in your browser.
 			</p>
 			<p>
 				The site is hosted on Vercel, which processes request data such as IP addresses and

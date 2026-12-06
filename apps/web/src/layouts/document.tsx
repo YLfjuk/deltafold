@@ -5,7 +5,6 @@ type Props = PropsWithChildren<{
 	description: string;
 }>;
 
-/** A page of prose, such as About and Privacy. */
 export function DocumentLayout(props: Props) {
 	const { title, description, children } = props;
 

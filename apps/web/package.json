@@ -67,6 +67,7 @@
 		"tailwindcss": "4.3.5",
 		"typescript": "catalog:",
 		"varlock": "1.25.0",
-		"vite-plus": "catalog:"
+		"vite-plus": "catalog:",
+		"webmcp-types": "0.2.1"
 	}
 }

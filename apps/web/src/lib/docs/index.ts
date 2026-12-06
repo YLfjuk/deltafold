@@ -1,9 +1,8 @@
 export { getMDXComponents } from "./mdx";
 export {
-	changelogIndex,
 	changelogPages,
-	homeMarkdown,
-	llmsIndex,
+	docsSections,
+	markdownCopyUrl,
 	serveDocsFile,
 	versionIndexes,
 } from "./llms";

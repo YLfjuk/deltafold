@@ -85,9 +85,9 @@ export function seo(options: Options) {
 					{
 						type: "application/ld+json",
 						children: serializeJsonLd(
-							"@type" in jsonLd
-								? { "@context": "https://schema.org", ...jsonLd }
-								: { "@context": "https://schema.org", "@graph": jsonLd },
+							isJsonLdList(jsonLd)
+								? { "@context": "https://schema.org", "@graph": jsonLd }
+								: { "@context": "https://schema.org", ...jsonLd },
 						),
 					},
 				]
@@ -183,6 +183,11 @@ export function blogPostingJsonLd(options: BlogPostingOptions): JsonLd {
 
 export function absoluteUrl(path: string): string {
 	return new URL(path, envConfig.siteUrl).href;
+}
+
+// `Array.isArray` narrows to a mutable array, which leaves a readonly list in the other branch.
+function isJsonLdList(value: JsonLd | ReadonlyArray<JsonLd>): value is ReadonlyArray<JsonLd> {
+	return Array.isArray(value);
 }
 
 /** Escapes `<` so a value such as `</script>` cannot close the script element. */

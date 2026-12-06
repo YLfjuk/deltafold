@@ -3,7 +3,7 @@
 	"compilerOptions": {
 		"jsx": "react-jsx",
 		"lib": ["ES2023", "DOM", "DOM.Iterable"],
-		"types": ["vite-plus/client"],
+		"types": ["vite-plus/client", "webmcp-types"],
 		"paths": {
 			"@/*": ["./src/*"]
 		}

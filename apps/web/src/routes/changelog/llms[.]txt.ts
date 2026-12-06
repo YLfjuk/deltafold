@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import { changelogIndex } from "@/lib/docs";
+import { changelogIndex } from "@/features/agent-files";
 
 export const Route = createFileRoute("/changelog/llms.txt")({
 	server: {
