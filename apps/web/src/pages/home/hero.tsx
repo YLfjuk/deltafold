@@ -41,6 +41,16 @@ export function Hero() {
 						</Button>
 						<CopyCommand command={"pnpm add deltafold effect"} />
 					</div>
+					<p className={"mt-6 text-sm text-subtle-foreground"}>
+						Free and open source under the{" "}
+						<a
+							className={"underline-offset-4 hover:text-foreground hover:underline"}
+							href={`${siteConfig.repositoryUrl}/blob/main/LICENSE`}
+						>
+							MIT license
+						</a>
+						.
+					</p>
 				</div>
 			</div>
 		</section>

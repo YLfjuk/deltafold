@@ -4,7 +4,8 @@ import { describe, expect, it, vi } from "vite-plus/test";
 vi.mock("varlock/env", () => ({
 	ENV: { VITE_DEPLOY_ENV: "production", VITE_SITE_URL: "https://deltafold.localhost" },
 }));
-const { blogPostingJsonLd, seo } = await import("@/lib/seo");
+const { blogPostingJsonLd, seo, softwareApplicationJsonLd, websiteJsonLd } =
+	await import("@/lib/seo");
 
 describe("seo", () => {
 	it("resolves page, image, and Markdown paths against the site URL", () => {
@@ -62,6 +63,46 @@ describe("seo", () => {
 			datePublished: "2026-11-28",
 			description: "Ends with </script>",
 		});
+	});
+
+	it("puts several JSON-LD items in one graph, linking npm only for published packages", () => {
+		const { scripts } = seo({
+			title: "deltafold",
+			description: "Plan migrations.",
+			path: "/",
+			jsonLd: [
+				websiteJsonLd(),
+				softwareApplicationJsonLd([
+					{
+						name: "deltafold",
+						description: "Core.",
+						folder: "deltafold",
+						published: true,
+					},
+					{
+						name: "@deltafold/cli",
+						description: "CLI.",
+						folder: "cli",
+						published: false,
+					},
+				]),
+			],
+		});
+
+		const graph = JSON.parse(scripts[0]?.children ?? "");
+
+		expect(graph["@context"]).toBe("https://schema.org");
+		expect(graph["@graph"].map((item: { "@type": string }) => item["@type"])).toEqual([
+			"WebSite",
+			"SoftwareApplication",
+		]);
+		expect(graph["@graph"][1].hasPart).toEqual([
+			expect.objectContaining({
+				name: "deltafold",
+				url: "https://www.npmjs.com/package/deltafold",
+			}),
+			expect.not.objectContaining({ url: expect.anything() }),
+		]);
 	});
 
 	it("adds no scripts without JSON-LD", () => {

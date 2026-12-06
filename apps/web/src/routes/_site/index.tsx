@@ -1,7 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 
 import { siteConfig } from "@/configs/site";
-import { seo, websiteJsonLd } from "@/lib/seo";
+import { docsPackages, latestSnapshot } from "@/lib/docs";
+import { seo, softwareApplicationJsonLd, websiteJsonLd } from "@/lib/seo";
 import { highlightExamples, Home } from "@/pages/home";
 
 export const Route = createFileRoute("/_site/")({
@@ -13,7 +14,18 @@ export const Route = createFileRoute("/_site/")({
 			title: siteConfig.name,
 			description: siteConfig.description,
 			path: Route.to,
-			jsonLd: websiteJsonLd(),
+			markdownPath: "/index.md",
+			jsonLd: [
+				websiteJsonLd(),
+				softwareApplicationJsonLd(
+					docsPackages.map(({ folder, name, description }) => ({
+						folder,
+						name,
+						description,
+						published: latestSnapshot(folder) !== undefined,
+					})),
+				),
+			],
 		}),
 	component: Page,
 });
