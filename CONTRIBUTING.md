@@ -37,6 +37,11 @@ local overrides in
 generates before dev starts. To regenerate them after editing the schema with
 the server running, use `pnpm exec turbo run gen:env --filter @deltafold/web`.
 
+Before dev starts, Turbo also generates the API reference of the `next` docs from
+the packages' source into the gitignored `apps/web/.generated/api`. To regenerate
+it after editing a package with the server running, use
+`pnpm exec turbo run api --filter @deltafold/web`.
+
 The favicon uses the development palette in Vite dev and the preview variant
 when Vercel sets `VERCEL_ENV=preview`. Set `VITE_DEPLOY_ENV=preview` to check the
 preview favicon in a local build.
@@ -101,7 +106,10 @@ Changes that only touch tooling, tests, or notes do not need one.
 To release, a maintainer runs `pnpm run version` in a pull request. After the
 bump and before publishing, replace `@since @next` on APIs included in that
 release with their assigned package version. Preserve tags already stamped
-with a version, and review the tag diff.
+with a version, and review the tag diff. Then freeze the docs and API reference
+of each released package with
+`pnpm --filter @deltafold/web run docs:snapshot <pkg> <version>`, where `<pkg>`
+is the package's directory name under `packages/`.
 
 The release workflow builds, tests, and packs every pull request as a publish
 dry run. After the merge, it publishes each package version that npm does not

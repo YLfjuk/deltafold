@@ -1,18 +1,24 @@
 import { llms, loader } from "fumadocs-core/source";
 
+import { documentedPackages, mountApi, shortApiLabels } from "./api";
 import { dropMarkdownTitles } from "./remark-drop-title";
 import { mountSnapshots } from "./snapshots";
+import { api } from "./sources/api";
 import { docs } from "./sources/docs";
 import { snapshots } from "./sources/snapshots";
 import { docsRoute } from "./urls";
 import { latestRelease } from "./versions";
 
+const docsSource = docs.toFumadocsSource();
+
 export const source = loader({
 	source: {
-		docs: docs.toFumadocsSource(),
+		docs: docsSource,
 		snapshots: mountSnapshots(snapshots.toFumadocsSource()),
+		api: mountApi(api.toFumadocsSource(), documentedPackages(docsSource)),
 	},
 	baseUrl: docsRoute,
+	plugins: [shortApiLabels],
 });
 
 export const docsLlms = llms(source, {
