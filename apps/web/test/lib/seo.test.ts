@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 vi.mock("varlock/env", () => ({
 	ENV: { VITE_DEPLOY_ENV: "production", VITE_SITE_URL: "https://deltafold.localhost" },
 }));
-const { blogPostingJsonLd, seo } = await import("@/lib/seo");
+const { blogPostingJsonLd, seo, websiteJsonLd } = await import("@/lib/seo");
 
 describe("seo", () => {
 	it("resolves page, image, and Markdown paths against the site URL", () => {
@@ -68,5 +68,14 @@ describe("seo", () => {
 		expect(
 			seo({ title: "deltafold", description: "Plan migrations.", path: "/" }).scripts,
 		).toEqual([]);
+	});
+
+	it("includes resolved image metadata on website JSON-LD when provided", () => {
+		expect(websiteJsonLd({ image: "/og/image.webp" })).toMatchObject({
+			"@type": "WebSite",
+			url: "https://deltafold.localhost/",
+			image: "https://deltafold.localhost/og/image.webp",
+		});
+		expect(websiteJsonLd()).not.toHaveProperty("image");
 	});
 });

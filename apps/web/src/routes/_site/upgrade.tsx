@@ -1,18 +1,24 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import { siteConfig } from "@/configs/site";
+import { pageMeta, siteConfig } from "@/configs/site";
 import { parseSelection, selectionInput } from "@/features/upgrade-guide";
+import { siteOgImage } from "@/lib/og";
 import { seo } from "@/lib/seo";
 import { Upgrade } from "@/pages/upgrade";
-
-const description =
-	"Pick two versions of a package and read the upgrade guide its history resolves.";
 
 export const Route = createFileRoute("/_site/upgrade")({
 	// Any value passes, so a shared link with a bad value still opens the calculator.
 	validateSearch: selectionInput,
 	head: (): ReturnType<typeof seo> =>
-		seo({ title: `Upgrade calculator | ${siteConfig.name}`, description, path: Route.to }),
+		seo({
+			title: `${pageMeta.upgrade.title} | ${siteConfig.name}`,
+			description: pageMeta.upgrade.description,
+			path: Route.to,
+			image: {
+				path: siteOgImage.upgrade,
+				alt: `${pageMeta.upgrade.title} | ${siteConfig.name}`,
+			},
+		}),
 	component: Page,
 });
 
@@ -22,7 +28,7 @@ function Page() {
 
 	return (
 		<Upgrade
-			description={description}
+			description={pageMeta.upgrade.description}
 			parsed={parseSelection(search)}
 			onChange={(selection) => navigate({ search: selection, replace: true })}
 		/>
