@@ -22,6 +22,7 @@ export const resolveGuide = (
 	declaredId: (action: Action.Any) => string,
 ): ReadonlyArray<GuideItem> => {
 	const byAnchor = new Map<string, Array<Occurrence>>();
+
 	for (const occurrence of retained) {
 		const anchor = anchorOf(occurrence).id;
 		const list = byAnchor.get(anchor) ?? [];
@@ -46,6 +47,7 @@ export const resolveGuide = (
 				return items.length > 0 ? [items] : [];
 			},
 		);
+
 		if (children.length === 0) return [];
 
 		return [{ _tag: "Group", kind: step._tag, children }];

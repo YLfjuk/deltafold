@@ -63,7 +63,9 @@ const request = <T>(actionId: string, root: string, evaluate: () => PromiseLike<
 
 const projectInfo = (workspace: Internals, root: string, project: CompilerProject): Info => {
 	const config = project.configFileName;
+
 	if (config === undefined) return { kind: "inferred", id: String(project.id) };
+
 	const absolute = String(config).replaceAll("\\", "/");
 	const prefix = `${workspace.canonical(root)}/`;
 
@@ -96,10 +98,12 @@ const loadUnits = (
 		const { snapshot } = opened;
 		const compilerPath = (path: string) => opened.compilerPath(workspace.absolute(path));
 		const byCanonical = new Map<string, string>();
+
 		for (const path of paths) {
 			for (const name of [workspace.absolute(path), compilerPath(path)]) {
 				const key = workspace.canonical(name);
 				const owner = byCanonical.get(key);
+
 				// Two matched files must never share a compiler name.
 				if (owner !== undefined && owner !== path) {
 					return yield* new CompilerFailed({
@@ -109,15 +113,19 @@ const loadUnits = (
 						cause: new Error(`${path} and ${owner} share the compiler name ${name}`),
 					});
 				}
+
 				byCanonical.set(key, path);
 			}
 		}
+
 		const pathOf = (fileName: string) => byCanonical.get(workspace.canonical(fileName));
 		const groups = new Map<string, { project: CompilerProject; files: Array<string> }>();
+
 		for (const path of paths) {
 			const project = yield* request(actionId, root, () =>
 				snapshot.getDefaultProjectForFile(compilerPath(path)),
 			);
+
 			if (project === undefined) {
 				return yield* new CompilerFailed({
 					actionId,
@@ -126,6 +134,7 @@ const loadUnits = (
 					cause: new Error(`The compiler assigned no project to ${path}`),
 				});
 			}
+
 			const key = String(project.id);
 			const group = groups.get(key) ?? { project, files: [] };
 			group.files.push(path);
@@ -134,23 +143,28 @@ const loadUnits = (
 
 		const units: Array<Unit> = [];
 		const failures: Array<Failure<SyntaxErrors>> = [];
+
 		for (const { project, files } of groups.values()) {
 			const info = projectInfo(workspace, root, project);
 			const sources = new Map<string, SourceFile>();
 			let blocked = false;
+
 			for (const path of files) {
 				const sourceFile = yield* request(actionId, root, () =>
 					project.program.getSourceFile(compilerPath(path)),
 				);
+
 				if (
 					sourceFile === undefined ||
 					sourceFile.text !== splitByteOrderMark(raws.get(path) ?? "").text
 				) {
 					return yield* new ReadFailed({ actionId, root, path, reason: "changed" });
 				}
+
 				const diagnostics = yield* request(actionId, root, () =>
 					project.program.getSyntacticDiagnostics(compilerPath(path)),
 				);
+
 				if (diagnostics.length > 0) {
 					blocked = true;
 					failures.push({
@@ -170,6 +184,7 @@ const loadUnits = (
 				return makeEdits((sourceFile) => {
 					const fileName = String(sourceFile.fileName);
 					const path = pathOf(fileName);
+
 					if (path === undefined || !permitted.has(path)) {
 						throw new EditRejected({
 							path: path ?? fileName,
@@ -216,11 +231,13 @@ export const prepare = <C, R>(
 		const { root } = service;
 
 		const paths = yield* workspace.match(action.id, include);
+
 		if (paths.length === 0) return Handler.skip("No files match the include patterns");
 
 		yield* service.lock(paths);
 		const raws = new Map<string, string>();
 		const texts: Array<OpenFile> = [];
+
 		for (const path of paths) {
 			const raw = yield* workspace.read(action.id, path);
 			raws.set(path, raw);
@@ -234,8 +251,10 @@ export const prepare = <C, R>(
 				const collected: Array<Failure<C | AdapterCause>> = [...loaded.failures];
 				const produced: Array<FileEdit> = [];
 				const owners = new Map<string, Info>();
+
 				for (const unit of loaded.units) {
 					for (const path of unit.files) owners.set(path, unit.info);
+
 					const result = yield* run(unit);
 					collected.push(...result.failures);
 					produced.push(...result.edits);
@@ -244,6 +263,7 @@ export const prepare = <C, R>(
 				return { failures: collected, edits: produced, projects: owners };
 			}),
 		);
+
 		if (failures.length > 0) {
 			return yield* new TransformFailed<C>({
 				actionId: action.id,
@@ -253,27 +273,35 @@ export const prepare = <C, R>(
 		}
 
 		const byPath = new Map<string, Array<FileEdit>>();
+
 		for (const edit of edits) {
 			const list = byPath.get(edit.path) ?? [];
 			list.push(edit);
 			byPath.set(edit.path, list);
 		}
+
 		const writes: Array<Write> = [];
 		const rejected: Array<Failure<EditRejected>> = [];
+
 		for (const [path, fileEdits] of Arr.sort(byPath, byKey)) {
 			const raw = raws.get(path);
 			const project = projects.get(path);
+
 			// Earlier checks reject edits for files that were not matched.
 			if (raw === undefined || project === undefined) {
 				return yield* Effect.die(new Error(`${path} is not a matched file`));
 			}
+
 			const { bom, text } = splitByteOrderMark(raw);
 			const applied = applyEdits(path, text, fileEdits);
+
 			if (applied instanceof EditRejected) {
 				rejected.push({ project, path, cause: applied });
 				continue;
 			}
+
 			const reason = isJsonPath(path) ? checkJson(text, applied) : undefined;
+
 			if (reason !== undefined) {
 				rejected.push({
 					project,
@@ -282,12 +310,16 @@ export const prepare = <C, R>(
 				});
 				continue;
 			}
+
 			const next = bom + applied;
+
 			if (next !== raw) writes.push({ path, expected: raw, text: next });
 		}
+
 		if (rejected.length > 0) {
 			return yield* new TransformFailed<C>({ actionId: action.id, root, failures: rejected });
 		}
+
 		if (writes.length === 0) return Handler.skip("No matched file would change");
 
 		return Handler.prepared<Pending>({ writes });
@@ -315,6 +347,7 @@ export const classify =
 	<G extends ReadonlyArray<Handler.ErrorGuard>>(action: Action.Any, guards: G) =>
 	(cause: unknown): GuardedError<G[number]> | Handler.UnexpectedHandlerError | EditRejected => {
 		if (cause instanceof EditRejected) return cause;
+
 		const declared = guards.some((guard) =>
 			Schema.isSchema(guard) ? Schema.is(guard)(cause) : guard(cause),
 		);
@@ -364,8 +397,11 @@ export const runEffect = <T, E, R>(
 			transform,
 			(cause): Effect.Effect<never, E | Handler.UnexpectedHandlerError | EditRejected> => {
 				if (Cause.hasInterrupts(cause)) return Effect.failCause(Cause.interrupt());
+
 				const failure = Cause.findErrorOption(cause);
+
 				if (Option.isSome(failure)) return Effect.fail(failure.value);
+
 				const defect = Cause.squash(cause);
 
 				return Effect.fail(

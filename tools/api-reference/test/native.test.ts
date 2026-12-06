@@ -23,6 +23,7 @@ const inWorkspace = <A, E>(
 			widgets: manifest("@acme/widgets", [".", "./changelog"]),
 			single: manifest("@acme/single", ["."]),
 		};
+
 		for (const [id, contents] of Object.entries(packages)) {
 			yield* fs.makeDirectory(`${root}/packages/${id}`, { recursive: true });
 			yield* fs.writeFileString(`${root}/packages/${id}/package.json`, contents);

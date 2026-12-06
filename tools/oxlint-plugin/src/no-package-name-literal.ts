@@ -47,6 +47,7 @@ export const noPackageNameLiteral = defineRule({
 		};
 		const check = (node: ESTree.Node, text: string | null, owner: ESTree.Node) => {
 			if (text === null || keys.has(owner) || exempt.has(owner.parent?.type ?? "")) return;
+
 			if (pattern.test(text)) context.report({ node, messageId: "literal", data: { name } });
 		};
 

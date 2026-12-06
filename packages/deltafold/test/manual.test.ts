@@ -31,6 +31,7 @@ const v3 = Version.make("3.0.0", { previous: v2, changes: [] });
 
 const planOf = <A extends Action.Any>(history: History.History<A>, to = "3.0.0") => {
 	const result = History.resolve(history, { from: "1.0.0", to });
+
 	if (Result.isFailure(result)) throw result.failure;
 
 	return result.success;
@@ -130,6 +131,7 @@ describe("Manual handler typing", () => {
 			verify: ({ service }) =>
 				Effect.gen(function* () {
 					const keys = yield* KeyStore;
+
 					if (service === "") return yield* new PromptClosed();
 
 					return yield* Effect.promise(() => keys.isFresh(service));
@@ -331,7 +333,9 @@ describe("Manual handlers", () => {
 
 			expect(events).toEqual([]);
 			expect(error._tag).toBe("deltafold/InteractionUnavailable");
+
 			if (error._tag !== "deltafold/InteractionUnavailable") return;
+
 			expect(error.occurrences.map((occurrence) => occurrence.id)).toEqual([
 				"1-to-2/rotate-billing-key",
 			]);
@@ -352,7 +356,9 @@ describe("Manual handlers", () => {
 
 			expect(events).toEqual([]);
 			expect(error._tag).toBe("deltafold/HandlerCoverageError");
+
 			if (error._tag !== "deltafold/HandlerCoverageError") return;
+
 			expect(error.issues.map((issue) => [issue._tag, issue.actionId])).toEqual([
 				["Missing", "rotate-billing-key"],
 			]);
@@ -427,7 +433,9 @@ describe("Manual handlers", () => {
 
 			expect(events).toEqual(["before", "ask:rotate-billing-key"]);
 			expect(error._tag).toBe("deltafold/ExecutionFailed");
+
 			if (error._tag !== "deltafold/ExecutionFailed") return;
+
 			expect(error.declined).toEqual([]);
 			expect(error.failures.map((failure) => failure.occurrence.id)).toEqual([
 				"1-to-2/rotate-billing-key",
@@ -464,7 +472,9 @@ describe("Manual handlers", () => {
 
 			expect(events).toEqual(["before", "ask:rotate-billing-key"]);
 			expect(error._tag).toBe("deltafold/ExecutionFailed");
+
 			if (error._tag !== "deltafold/ExecutionFailed") return;
+
 			expect(error.failures).toEqual([]);
 			expect(error.declined.map((entry) => entry.occurrence.id)).toEqual([
 				"1-to-2/rotate-billing-key",
@@ -559,7 +569,9 @@ describe("Manual handlers", () => {
 			const error = yield* Fiber.join(fiber);
 
 			expect(error._tag).toBe("deltafold/ExecutionInterrupted");
+
 			if (error._tag !== "deltafold/ExecutionInterrupted") return;
+
 			expect(error.reason).toBe("timeout");
 			expect(outcomes(error.report)["rotate-billing-key"]).toEqual({
 				_tag: "Interrupted",
@@ -597,7 +609,9 @@ describe("Manual handlers", () => {
 
 		expect(aborted).toBe(true);
 		expect(error).toBeInstanceOf(Executor.ExecutionInterrupted);
+
 		if (!(error instanceof Executor.ExecutionInterrupted)) return;
+
 		expect(error.reason).toBe("cancelled");
 		expect(outcomes(error.report)).toEqual({
 			before: { _tag: "Completed", performer: "automated" },
@@ -683,7 +697,9 @@ describe("Manual handlers", () => {
 					// the run is cancelled.
 					interaction: Interaction.promise(async () => {
 						prompted?.();
+
 						for (let tick = 0; tick < 50; tick += 1) await Promise.resolve();
+
 						controller.abort();
 
 						return "confirmed";
@@ -694,7 +710,9 @@ describe("Manual handlers", () => {
 
 		expect(verifiedWork).toBe(false);
 		expect(error).toBeInstanceOf(Executor.ExecutionFailed);
+
 		if (!(error instanceof Executor.ExecutionFailed)) return;
+
 		expect(outcomes(error.report).fails).toMatchObject({ _tag: "Failed", phase: "apply" });
 		// The cancellation can win the race against the answer, or arrive just after it.
 		expect(outcomes(error.report).confirmed).toMatchObject({
@@ -730,7 +748,9 @@ describe("Manual handlers", () => {
 				[thrown, Interaction.UnexpectedInteractionError],
 			] as const) {
 				expect(error._tag).toBe("deltafold/ExecutionFailed");
+
 				if (error._tag !== "deltafold/ExecutionFailed") continue;
+
 				const outcome = outcomes(error.report)["rotate-billing-key"];
 				expect(outcome).toMatchObject({ _tag: "Failed", phase: "confirmation" });
 				expect(outcome?._tag === "Failed" && outcome.error).toBeInstanceOf(expected);
@@ -755,7 +775,9 @@ describe("Manual handlers", () => {
 				const error = yield* Effect.flip(Executor.effect(plan, { handlers, interaction }));
 
 				expect(error._tag).toBe("deltafold/ExecutionFailed");
+
 				if (error._tag !== "deltafold/ExecutionFailed") continue;
+
 				const outcome = outcomes(error.report)["rotate-billing-key"];
 				expect(outcome).toMatchObject({ _tag: "Failed", phase: "confirmation" });
 				expect(outcome?._tag === "Failed" && outcome.error).toMatchObject({
@@ -798,10 +820,14 @@ describe("Manual handlers", () => {
 					interaction: Interaction.effect(({ occurrence }) =>
 						Effect.gen(function* () {
 							asked.push(occurrence.action.id);
+
 							if (asked.length === 2) yield* Deferred.succeed(bothAsked, undefined);
+
 							// Neither prompt is answered until both are open.
 							yield* Deferred.await(bothAsked);
+
 							if (occurrence.action.id === "first") return "declined" as const;
+
 							// The sibling answers after the decline stopped admission.
 							yield* Effect.yieldNow;
 
@@ -813,7 +839,9 @@ describe("Manual handlers", () => {
 
 			expect(new Set(asked)).toEqual(new Set(["first", "second"]));
 			expect(error._tag).toBe("deltafold/ExecutionFailed");
+
 			if (error._tag !== "deltafold/ExecutionFailed") return;
+
 			expect(outcomes(error.report)).toEqual({
 				first: { _tag: "Declined" },
 				second: { _tag: "Completed", performer: "manual", confirmation: "asserted" },

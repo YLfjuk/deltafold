@@ -69,6 +69,7 @@ export const memory = (
 			writeFileString: (path, data) => {
 				if (path === faults.failWrite)
 					return Effect.fail(notFound("writeFileString", path));
+
 				files.set(path, data);
 
 				return Effect.void;
@@ -79,12 +80,16 @@ export const memory = (
 				}),
 			readDirectory: (path, options) => {
 				if (!isDirectory(path)) return Effect.fail(notFound("readDirectory", path));
+
 				const prefix = prefixOf(path);
 				const entries = new Set<string>();
+
 				for (const key of [...files.keys(), ...directories]) {
 					if (!key.startsWith(prefix)) continue;
+
 					const segments = key.slice(prefix.length).split("/");
 					const depth = options?.recursive === true ? segments.length : 1;
+
 					for (let i = 1; i <= depth; i++) entries.add(segments.slice(0, i).join("/"));
 				}
 
@@ -94,6 +99,7 @@ export const memory = (
 				Effect.sync(() => {
 					// Deleting the current entry does not disturb Map and Set iteration.
 					for (const key of files.keys()) if (isUnder(path, key)) files.delete(key);
+
 					for (const key of directories) if (isUnder(path, key)) directories.delete(key);
 				}),
 		}),

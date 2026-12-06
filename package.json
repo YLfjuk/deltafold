@@ -23,6 +23,7 @@
 		"@deltafold/oxlint-plugin": "workspace:*",
 		"@effect/tsgo": "catalog:",
 		"@shadcn/lint": "catalog:",
+		"@stylistic/eslint-plugin": "catalog:",
 		"knip": "catalog:",
 		"turbo": "catalog:",
 		"typescript": "catalog:",

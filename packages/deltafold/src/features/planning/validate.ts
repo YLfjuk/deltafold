@@ -52,12 +52,15 @@ const issueOrder = Order.combine(
 export const actionsOfSteps = (steps: ReadonlyArray<Action.Step>): ReadonlyArray<Action.Any> =>
 	steps.flatMap((step): ReadonlyArray<Action.Any> => {
 		switch (step._tag) {
-			case "Action":
+			case "Action": {
 				return [step];
-			case "Instruction":
+			}
+			case "Instruction": {
 				return [step.action];
-			case "Sequence":
+			}
+			case "Sequence": {
 				return actionsOfSteps(step.children);
+			}
 		}
 
 		return actionsOfSteps(step.branches);
@@ -89,8 +92,9 @@ const sameAction = (self: Action.Any, that: Action.Any) =>
 	self === that || (self.kind === that.kind && Equal.equals(self.payload, that.payload));
 
 /** Collects every distinct migration: registered ones and those inside shortcuts. */
-export const allMigrations = (declarations: Declarations): ReadonlyArray<Migration.Any> => {
+const allMigrations = (declarations: Declarations): ReadonlyArray<Migration.Any> => {
 	const result: Array<Migration.Any> = [...declarations.migrations];
+
 	for (const shortcut of declarations.shortcuts) {
 		for (const migration of shortcut.migrations) {
 			if (!result.includes(migration)) result.push(migration);
@@ -102,8 +106,10 @@ export const allMigrations = (declarations: Declarations): ReadonlyArray<Migrati
 
 const isChain = (migrations: ReadonlyArray<Migration.Any>, from: Version, to: Version): boolean => {
 	let current = from.id;
+
 	for (const migration of migrations) {
 		if (migration.from.id !== current) return false;
+
 		current = migration.to.id;
 	}
 
@@ -116,6 +122,7 @@ export const validate = (declarations: Declarations): ReadonlyArray<Issue> => {
 		issues.push({ _tag: tag, subject, message });
 
 	const versions = new Map<string, Version>();
+
 	for (const version of declarations.versions) {
 		if (versions.has(version.id)) {
 			issue(
@@ -125,32 +132,42 @@ export const validate = (declarations: Declarations): ReadonlyArray<Issue> => {
 			);
 			continue;
 		}
+
 		versions.set(version.id, version);
 	}
+
 	const unregistered = new Map<string, Array<string>>();
 	const requireVersion = (version: Version, referencedBy: string) => {
 		if (versions.get(version.id) !== undefined) return;
 
 		const referrers = unregistered.get(version.id) ?? [];
+
 		if (!referrers.includes(referencedBy)) referrers.push(referencedBy);
+
 		unregistered.set(version.id, referrers);
 	};
+
 	for (const version of versions.values()) {
 		if (version.previous !== undefined)
 			requireVersion(version.previous, `version "${version.id}"`);
 	}
+
 	const ancestry = Graph.directed<string, undefined>((graph) => {
 		const nodes = new Map<string, Graph.NodeIndex>();
+
 		for (const id of versions.keys()) nodes.set(id, Graph.addNode(graph, id));
+
 		for (const version of versions.values()) {
 			const source = nodes.get(version.id);
 			const target =
 				version.previous === undefined ? undefined : nodes.get(version.previous.id);
+
 			if (source !== undefined && target !== undefined)
 				Graph.addEdge(graph, source, target, undefined);
 		}
 	});
 	const cycle = Graph.findCycle(ancestry);
+
 	if (Option.isSome(cycle)) {
 		const ids = cycle.value.path.flatMap((index) =>
 			Option.toArray(Graph.getNode(ancestry, index)),
@@ -169,8 +186,10 @@ export const validate = (declarations: Declarations): ReadonlyArray<Issue> => {
 	const conflictingChanges = new Set<string>();
 	const visitChange = (change: Change.Any) => {
 		if (visited.has(change)) return;
+
 		visited.add(change);
 		const known = changes.get(change.id);
+
 		if (known === undefined) changes.set(change.id, change);
 		else if (!sameDefinition(known, change) && !conflictingChanges.has(change.id)) {
 			conflictingChanges.add(change.id);
@@ -180,9 +199,12 @@ export const validate = (declarations: Declarations): ReadonlyArray<Issue> => {
 				`Change "${change.id}" has conflicting definitions.`,
 			);
 		}
+
 		for (const reverted of change.reverts) visitChange(reverted);
+
 		if (change.backportOf !== undefined) visitChange(change.backportOf);
 	};
+
 	for (const version of declarations.versions) {
 		for (const change of version.changes) visitChange(change);
 	}
@@ -191,11 +213,13 @@ export const validate = (declarations: Declarations): ReadonlyArray<Issue> => {
 	const conflicting = new Set<string>();
 	const visitAction = (action: Action.Any) => {
 		const known = actions.get(action.id);
+
 		if (known === undefined) {
 			actions.set(action.id, action);
 
 			return;
 		}
+
 		if (!sameAction(known, action) && !conflicting.has(action.id)) {
 			conflicting.add(action.id);
 			issue(
@@ -209,6 +233,7 @@ export const validate = (declarations: Declarations): ReadonlyArray<Issue> => {
 	const migrations = allMigrations(declarations);
 	const migrationIds = new Map<string, Migration.Any>();
 	const registered = new Set<Migration.Any>();
+
 	for (const migration of declarations.migrations) {
 		if (registered.has(migration) || migrationIds.has(migration.id)) {
 			issue(
@@ -217,11 +242,14 @@ export const validate = (declarations: Declarations): ReadonlyArray<Issue> => {
 				`Migration "${migration.id}" is registered more than once. Register a migration once; register the result of Migration.withRevert in place of the original.`,
 			);
 		}
+
 		registered.add(migration);
 		migrationIds.set(migration.id, migration);
 	}
+
 	for (const migration of migrations) {
 		const known = migrationIds.get(migration.id);
+
 		if (known !== undefined && known !== migration && !registered.has(migration)) {
 			issue(
 				"DuplicateMigration",
@@ -229,10 +257,12 @@ export const validate = (declarations: Declarations): ReadonlyArray<Issue> => {
 				`Migration "${migration.id}" has another definition inside a shortcut.`,
 			);
 		}
+
 		if (known === undefined) migrationIds.set(migration.id, migration);
 
 		requireVersion(migration.from, `migration "${migration.id}"`);
 		requireVersion(migration.to, `migration "${migration.id}"`);
+
 		if (migration.from.id === migration.to.id) {
 			issue(
 				"SelfMigration",
@@ -240,14 +270,17 @@ export const validate = (declarations: Declarations): ReadonlyArray<Issue> => {
 				`Migration "${migration.id}" starts and ends at the same version.`,
 			);
 		}
+
 		for (const change of migration.addresses) visitChange(change);
 
 		const sides: ReadonlyArray<[string, Migration.Content | undefined]> = [
 			["forward", migration.content],
 			["revert", migration.revert],
 		];
+
 		for (const [direction, content] of sides) {
 			if (content === undefined) continue;
+
 			if (!migration.noop && !hasOccurrences(content) && !hasProse(content)) {
 				issue(
 					"EmptyMigration",
@@ -255,11 +288,14 @@ export const validate = (declarations: Declarations): ReadonlyArray<Issue> => {
 					`The ${direction} side of migration "${migration.id}" is empty. Use Migration.noop to declare a zero-work transition.`,
 				);
 			}
+
 			const counts = new Map<string, number>();
+
 			for (const action of actionsOfSteps(stepsOf(content))) {
 				visitAction(action);
 				counts.set(action.id, (counts.get(action.id) ?? 0) + 1);
 			}
+
 			for (const [actionId, count] of counts) {
 				if (count < 2) continue;
 
@@ -284,13 +320,17 @@ export const validate = (declarations: Declarations): ReadonlyArray<Issue> => {
 		side.labels.push(label);
 		edgeSides.set(key, side);
 	};
+
 	// A migration registered twice is already a DuplicateMigration issue.
 	for (const migration of new Set(migrationIds.values())) {
 		if (!registered.has(migration)) continue;
+
 		addSide(migration.from, migration.to, `"${migration.id}"`);
+
 		if (migration.revert !== undefined)
 			addSide(migration.to, migration.from, `the revert of "${migration.id}"`);
 	}
+
 	for (const { from, to, labels } of edgeSides.values()) {
 		if (labels.length < 2) continue;
 
@@ -302,18 +342,25 @@ export const validate = (declarations: Declarations): ReadonlyArray<Issue> => {
 	}
 
 	const rules = new Set<string>();
+
 	for (const rule of declarations.rules) {
 		if (rules.has(rule.id)) {
 			issue("DuplicateRule", rule.id, `Rule "${rule.id}" is registered more than once.`);
 		}
+
 		rules.add(rule.id);
+
 		if (rule.match.length === 0) {
 			issue("InvalidRule", rule.id, `Rule "${rule.id}" matches nothing.`);
 		}
+
 		const patternActions = actionsOfSteps(rule.match);
 		const replacementActions = actionsOfSteps(rule.replacement);
+
 		for (const action of [...patternActions, ...replacementActions]) visitAction(action);
+
 		const unique = new Set(replacementActions.map((action) => action.id));
+
 		if (unique.size !== replacementActions.length) {
 			issue(
 				"InvalidRule",
@@ -321,6 +368,7 @@ export const validate = (declarations: Declarations): ReadonlyArray<Issue> => {
 				`Rule "${rule.id}" repeats an action in its replacement.`,
 			);
 		}
+
 		// Same actions in a different structure, such as a sequence made parallel, is a
 		// real replacement.
 		if (rule.match.length > 0 && stepKey(rule.match) === stepKey(rule.replacement)) {
@@ -329,6 +377,7 @@ export const validate = (declarations: Declarations): ReadonlyArray<Issue> => {
 	}
 
 	const shortcuts = new Set<string>();
+
 	for (const shortcut of declarations.shortcuts) {
 		if (shortcuts.has(shortcut.id)) {
 			issue(
@@ -337,10 +386,12 @@ export const validate = (declarations: Declarations): ReadonlyArray<Issue> => {
 				`Shortcut "${shortcut.id}" is registered more than once.`,
 			);
 		}
+
 		shortcuts.add(shortcut.id);
 		requireVersion(shortcut.from, `shortcut "${shortcut.id}"`);
 		requireVersion(shortcut.to, `shortcut "${shortcut.id}"`);
 		const unknown = shortcut.replaces.filter((migration) => !registered.has(migration));
+
 		if (unknown.length > 0) {
 			issue(
 				"InvalidShortcut",
@@ -348,6 +399,7 @@ export const validate = (declarations: Declarations): ReadonlyArray<Issue> => {
 				`Shortcut "${shortcut.id}" replaces unregistered migrations: ${unknown.map((migration) => migration.id).join(", ")}.`,
 			);
 		}
+
 		if (!isChain(shortcut.replaces, shortcut.from, shortcut.to)) {
 			issue(
 				"InvalidShortcut",
@@ -355,6 +407,7 @@ export const validate = (declarations: Declarations): ReadonlyArray<Issue> => {
 				`Shortcut "${shortcut.id}" must replace a consecutive route from "${shortcut.from.id}" to "${shortcut.to.id}".`,
 			);
 		}
+
 		if (!isChain(shortcut.migrations, shortcut.from, shortcut.to)) {
 			issue(
 				"InvalidShortcut",

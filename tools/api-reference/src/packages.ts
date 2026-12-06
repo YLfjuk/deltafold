@@ -57,19 +57,24 @@ const isSource = (target: string) => /\.[cm]?tsx?$/.test(target) && !/\.d\.[cm]?
  */
 const sourceOf = (target: unknown, conditions: ReadonlyArray<string>): string | undefined => {
 	if (typeof target === "string") return isSource(target) ? target : undefined;
+
 	if (Array.isArray(target)) {
 		for (const fallback of target) {
 			const source = sourceOf(fallback, conditions);
+
 			if (source !== undefined) return source;
 		}
 
 		return undefined;
 	}
+
 	if (!isRecord(target)) return undefined;
 
 	const keys = [...conditions.filter((key) => key in target), ...Object.keys(target)];
+
 	for (const key of keys) {
 		const source = sourceOf(target[key], conditions);
+
 		if (source !== undefined) return source;
 	}
 
@@ -85,6 +90,7 @@ export const entriesOf = (
 	conditions: ReadonlyArray<string> = sourceConditions,
 ): ReadonlyArray<Entry> => {
 	const { exports } = manifest;
+
 	if (exports === undefined) return [];
 
 	const subpaths =
@@ -96,8 +102,11 @@ export const entriesOf = (
 		if (subpath === "./package.json" || subpath.includes("*") || subpath.endsWith("/")) {
 			return [];
 		}
+
 		if (subpath !== "." && !subpath.startsWith("./")) return [];
+
 		const source = sourceOf(target, conditions);
+
 		if (source === undefined) return [];
 
 		return {
@@ -150,19 +159,25 @@ export const discover = (root: string, directories: ReadonlyArray<string> = ["pa
 		const fs = yield* FileSystem.FileSystem;
 		const path = yield* Path.Path;
 		const packages: Array<Package> = [];
+
 		for (const directory of directories) {
 			const parent = path.join(root, directory);
 			const names = yield* fs.readDirectory(parent);
+
 			for (const name of names) {
 				const dir = path.join(parent, name);
+
 				if (!(yield* fs.exists(path.join(dir, "package.json")))) continue;
+
 				const found = yield* read(dir);
+
 				if (found.entries.length > 0) packages.push(found);
 			}
 		}
 
 		for (const pkg of packages) {
 			const dirs = packages.flatMap((other) => (other.id === pkg.id ? other.dir : []));
+
 			if (dirs.length > 1) return yield* new DuplicatePackageId({ id: pkg.id, dirs });
 		}
 

@@ -26,6 +26,10 @@ updates:
           # The vite and vitest overrides in pnpm-workspace.yaml must match the
           # vite-plus version, so update vite-plus by hand together with them.
           - dependency-name: vite-plus
+          # oxlint and @oxlint/plugins must match the exact versions that vite-plus
+          # pins, so raise them by hand together with it.
+          - dependency-name: oxlint
+          - dependency-name: "@oxlint/plugins"
           # The Node.js declarations match the oldest release in engines.node, so
           # raise them by hand when that range changes.
           - dependency-name: "@types/node"

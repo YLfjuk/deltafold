@@ -43,6 +43,7 @@ const writeDocument = (
 		const output = yield* Output;
 		const fs = yield* FileSystem.FileSystem;
 		const written = yield* Effect.result(fs.writeFileString(path, content));
+
 		if (Result.isFailure(written)) {
 			return yield* fail({
 				reason: "write_failed",

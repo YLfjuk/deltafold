@@ -123,21 +123,25 @@ export const makeTerminalSession = Effect.fnUntraced(function* (
 
 		for (const character of data) {
 			switch (character) {
-				case "\x03":
+				case "\x03": {
 					interrupt();
 					break;
-				case "\r":
+				}
+				case "\r": {
 					submit();
 					break;
+				}
 				case "\x7f":
-				case "\b":
+				case "\b": {
 					erase();
 					break;
-				default:
+				}
+				default: {
 					if (character >= " " && line.length < maxLineLength) {
 						line += character;
 						write(character);
 					}
+				}
 			}
 		}
 	};

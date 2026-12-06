@@ -31,6 +31,7 @@ const info = (type: FileSystem.File.Type): FileSystem.File.Info => ({
 /** A directory path as a key prefix: "" for the working directory, otherwise ending in "/". */
 const prefixOf = (path: string) => {
 	if (path === "/") return "/";
+
 	const trimmed = path.replace(/\/+$/, "");
 	return trimmed === "" || trimmed === "." ? "" : `${trimmed}/`;
 };
@@ -61,11 +62,14 @@ export const memoryFs = (
 	const children = (path: string) => {
 		const prefix = prefixOf(path);
 		const entries = new Map<string, FileSystem.File.Type>();
+
 		for (const key of files.keys()) {
 			if (prefix === "" ? isAbsoluteKey(key) : !key.startsWith(prefix)) continue;
+
 			const [name = "", ...rest] = key.slice(prefix.length).split("/");
 			entries.set(name, rest.length === 0 ? "File" : "Directory");
 		}
+
 		return entries;
 	};
 	// Effect's default glob walks these directory listings.
@@ -103,16 +107,20 @@ export const memoryFs = (
 		},
 		writeFileString: (path, data) => {
 			options.beforeWrite?.(path, files);
+
 			if (path === options.failWrite) return Effect.fail(notFound("writeFileString", path));
+
 			if (path === options.failWriteOnce && !failedOnce) {
 				failedOnce = true;
 				return Effect.fail(notFound("writeFileString", path));
 			}
+
 			if (path === options.partialWrite?.path && !partialWritten) {
 				partialWritten = true;
 				files.set(path, options.partialWrite.contents);
 				return Effect.fail(notFound("writeFileString", path));
 			}
+
 			files.set(path, data);
 
 			return Effect.void;

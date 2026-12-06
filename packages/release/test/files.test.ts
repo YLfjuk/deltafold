@@ -51,6 +51,7 @@ const plan = (() => {
 			{ package: react, previous: "1.5.2", changes: [headers] },
 		],
 	});
+
 	if (Result.isFailure(result)) throw new Error(result.failure.message);
 
 	return result.success;
@@ -229,12 +230,15 @@ export const version = Version.make("1.6.0", {
 				{ package: react, previous: "1.5.2", changes: [headers] },
 			],
 		});
+
 		if (Result.isFailure(result)) throw new Error(result.failure.message);
 
 		return Effect.gen(function* () {
 			const error = yield* Effect.flip(ReleaseFiles.prepare(result.success, options));
 			expect(error._tag).toBe("@deltafold/release/PrepareError");
+
 			if (error._tag !== "@deltafold/release/PrepareError") return;
+
 			expect(error.issues.map((entry) => entry.reason)).toEqual([
 				"UnsupportedRelocation",
 				"UnplannedPending",
@@ -273,6 +277,7 @@ const planDependents = (input: {
 			{ package: react, previous: "1.5.2", changes: input.reactChanges },
 		],
 	});
+
 	if (Result.isFailure(result)) throw new Error(result.failure.message);
 
 	return result.success;
@@ -369,7 +374,9 @@ describe("resolving input from manifests", () => {
 					),
 				).toEqual(["@acme/widgets@1.5.2", "@acme/widgets-react@1.5.2"]);
 				const result = release.plan(input);
+
 				if (Result.isFailure(result)) throw new Error(result.failure.message);
+
 				const resolvedPlan = result.success;
 
 				expect(
@@ -396,7 +403,9 @@ describe("resolving input from manifests", () => {
 		return Effect.gen(function* () {
 			const { input, snapshot } = yield* resolveWidgets;
 			const result = release.plan(input);
+
 			if (Result.isFailure(result)) throw new Error(result.failure.message);
+
 			files.set(
 				"apps/docs/package.json",
 				files.get("apps/docs/package.json")?.replace("^1.0.0", "^1.1.0") ?? "",
@@ -438,6 +447,7 @@ describe("generated version files", () => {
 				{ package: react, previous: "1.5.2", changes: [headers] },
 			],
 		});
+
 		if (Result.isFailure(result)) throw new Error(result.failure.message);
 
 		return Effect.gen(function* () {
@@ -486,7 +496,9 @@ describe("generated version files", () => {
 				{ package: odd, changes: [headers], version: "9" },
 			],
 		});
+
 		if (Result.isFailure(result)) throw new Error(result.failure.message);
+
 		const { provide } = memoryFs({
 			...workspace(),
 			"packages/odd/package.json": `{ "version": "../up" }`,
@@ -717,7 +729,9 @@ describe("preparation details", () => {
 				{ package: react, previous: "1.5.2", changes: [headers] },
 			],
 		});
+
 		if (Result.isFailure(result)) throw new Error(result.failure.message);
+
 		const { provide } = memoryFs(workspace());
 
 		return Effect.gen(function* () {
@@ -746,7 +760,9 @@ describe("preparation details", () => {
 				{ package: react, previous: "1.5.2", changes: [headers] },
 			],
 		});
+
 		if (Result.isFailure(result)) throw new Error(result.failure.message);
+
 		const { provide } = memoryFs({
 			...workspace(),
 			"docs/.hidden.md": "@next\n",
@@ -805,7 +821,9 @@ describe("preparation details", () => {
 				{ package: react, previous: "1.5.2", changes: [headers] },
 			],
 		});
+
 		if (Result.isFailure(result)) throw new Error(result.failure.message);
+
 		rule.match = "since";
 		widgetFiles.versions = "elsewhere";
 		const { provide } = memoryFs(workspace());
@@ -919,7 +937,9 @@ describe("manifest edits", () => {
 			version: '2"quoted',
 			packages: [{ package: widgets, previous: "1.5.2", changes: [retries, headers] }],
 		});
+
 		if (Result.isFailure(result)) throw new Error(result.failure.message);
+
 		const { files, provide } = memoryFs(workspace());
 
 		return Effect.gen(function* () {
@@ -958,6 +978,7 @@ describe("version index", () => {
 		const result = single(pkg, configured).plan({
 			packages: [{ package: pkg, previous, changes }],
 		});
+
 		if (Result.isFailure(result)) throw new Error(result.failure.message);
 
 		return result.success;
@@ -982,7 +1003,9 @@ describe("version index", () => {
 
 			current.set(".changes/headers.ts", pendingHeaders);
 			const [released] = first.versions;
+
 			if (released === undefined) throw new Error("expected a planned version");
+
 			const second = planned(advance(widgets, released), "1.6.0", [headers]);
 			const prepared = yield* ReleaseFiles.prepare(second, pending);
 			expect(prepared.edits.map((edit) => edit.path)).toEqual([
@@ -1084,6 +1107,7 @@ export const versions = [v1_6_0, v1_7_0] as const;
 				{ package: react, previous: "1.5.2", changes: [] },
 			],
 		});
+
 		if (Result.isFailure(shared)) throw new Error(shared.failure.message);
 
 		return Effect.gen(function* () {
@@ -1128,6 +1152,7 @@ export const versions = [v1_6_0, v1_7_0] as const;
 	it.effect("refuses an index that lists a version twice or has a malformed import", () =>
 		Effect.gen(function* () {
 			const line = `import { version as v1_5_2 } from "./1.5.2.ts";`;
+
 			for (const imports of [
 				`${line}\n${line}`,
 				`import { version as bad } from "./bad\\x.ts";`,
@@ -1162,6 +1187,7 @@ export const versions = [v1_6_0, v1_7_0] as const;
 			version: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),
 			exportName: "current",
 		}).plan({ packages: [{ package: history, previous: "1.6.0", changes: [retries] }] });
+
 		if (Result.isFailure(result)) throw new Error(result.failure.message);
 
 		return Effect.gen(function* () {

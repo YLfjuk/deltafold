@@ -1,6 +1,14 @@
 import { recommended } from "@effect/tsgo/oxlint-presets";
 import { defineConfig } from "vite-plus";
 
+const exported = (declaration: string) => ({
+	selector: `:matches(ExportNamedDeclaration, ExportDefaultDeclaration)[declaration.type="${declaration}"]`,
+});
+
+const functions = ["function", exported("FunctionDeclaration")];
+const overloads = ["function-overload", exported("TSDeclareFunction")];
+const padded = ["if", "for", "while", "do", "switch", "try", ...functions];
+
 export default defineConfig({
 	fmt: {
 		useTabs: true,
@@ -66,7 +74,7 @@ export default defineConfig({
 	lint: {
 		extends: [recommended],
 		plugins: ["typescript", "unicorn", "oxc", "import", "vitest"],
-		jsPlugins: ["@deltafold/oxlint-plugin"],
+		jsPlugins: ["@deltafold/oxlint-plugin", "@stylistic/eslint-plugin"],
 		categories: {
 			correctness: "error",
 			suspicious: "error",
@@ -110,6 +118,14 @@ export default defineConfig({
 			"import/consistent-type-specifier-style": ["error", "prefer-top-level"],
 			"import/no-default-export": "error",
 			"deltafold/suppression-reason": "error",
+			"@stylistic/padding-line-between-statements": [
+				"error",
+				{ blankLine: "always", prev: "*", next: [...padded, ...overloads] },
+				{ blankLine: "always", prev: padded, next: "*" },
+				{ blankLine: "any", prev: overloads, next: [...functions, ...overloads] },
+			],
+			"unicorn/switch-case-braces": "error",
+			"no-case-declarations": "error",
 			// @effect/vitest adds Effect-aware test blocks.
 			"vitest/no-standalone-expect": [
 				"error",
@@ -125,6 +141,31 @@ export default defineConfig({
 					],
 				},
 			],
+			"vitest/consistent-vitest-vi": "error",
+			"vitest/max-nested-describe": "error",
+			"vitest/no-alias-methods": "error",
+			"vitest/no-duplicate-hooks": "error",
+			"vitest/no-identical-title": "error",
+			"vitest/no-import-node-test": "error",
+			"vitest/no-interpolation-in-snapshots": "error",
+			"vitest/no-large-snapshots": "error",
+			"vitest/no-mocks-import": "error",
+			"vitest/no-test-prefixes": "error",
+			"vitest/no-test-return-statement": "error",
+			"vitest/no-unneeded-async-expect-function": "error",
+			"vitest/prefer-comparison-matcher": "error",
+			"vitest/prefer-each": "error",
+			"vitest/prefer-equality-matcher": "error",
+			"vitest/prefer-hooks-in-order": "error",
+			"vitest/prefer-hooks-on-top": "error",
+			"vitest/prefer-importing-vitest-globals": "error",
+			"vitest/prefer-spy-on": "error",
+			"vitest/prefer-strict-boolean-matchers": "error",
+			"vitest/prefer-to-be": "error",
+			"vitest/prefer-to-be-object": "error",
+			"vitest/prefer-to-have-been-called-times": "error",
+			"vitest/prefer-to-have-length": "error",
+			"vitest/prefer-todo": "error",
 		},
 		overrides: [
 			{

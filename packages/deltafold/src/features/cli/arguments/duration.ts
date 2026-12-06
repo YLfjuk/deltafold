@@ -18,6 +18,7 @@ const piece = regex("^(\\d+(?:\\.\\d+)?)(ns|ms|s|m|h|d)$");
  */
 export const parse = (text: string): Option.Option<Duration.Duration> => {
 	const trimmed = text.trim();
+
 	if (trimmed === "0") return Option.some(Duration.zero);
 
 	return Option.all(

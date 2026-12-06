@@ -72,7 +72,7 @@ export class CliFailure extends Schema.TaggedError<CliFailure, { readonly brand:
 }
 
 /** `args` excludes the command path. */
-export type Next = {
+type Next = {
 	readonly purpose: string;
 	readonly label: string;
 	readonly args: ReadonlyArray<string>;
@@ -97,8 +97,9 @@ const safe = /^[\w.,:@%+=/-]+$/;
  * for values without `"`, `$`, backticks, backslashes, or `!`; other values use POSIX
  * single quotes. The JSON `argv` field is the exact form.
  */
-export const quote = (arg: string) => {
+const quote = (arg: string) => {
 	if (safe.test(arg)) return arg;
+
 	if (!/["$`\\!]/.test(arg)) return `"${arg}"`;
 
 	return `'${arg.replaceAll("'", `'\\''`)}'`;
@@ -129,6 +130,7 @@ export const fail = (problem: Problem) =>
 			label: entry.label,
 			...invocation(output.program, output.json && entry.text !== true, entry.args),
 		}));
+
 		if (output.json) {
 			yield* output.failure(
 				stringify({
@@ -146,8 +148,10 @@ export const fail = (problem: Problem) =>
 				err.red(`${failureMark(err.rich)}${problem.message}`),
 				...(problem.details ?? []).map((line) => `  ${line}`),
 			];
+
 			for (const entry of next)
 				lines.push("", `${entry.label}:`, `    ${err.bold(entry.command)}`);
+
 			yield* output.failure(lines);
 		}
 
@@ -202,7 +206,7 @@ export const resolveProblem = (
 	replay: (extra: ReadonlyArray<string>) => ReadonlyArray<string>,
 ): Problem => {
 	switch (error._tag) {
-		case `${PackageConfig.name}/InvalidHistory`:
+		case `${PackageConfig.name}/InvalidHistory`: {
 			return {
 				reason: "invalid_history",
 				message: error.message.split(":")[0] ?? error.message,
@@ -220,7 +224,8 @@ export const resolveProblem = (
 				},
 				next: [{ purpose: "validate", label: "List every issue", args: ["validate"] }],
 			};
-		case `${PackageConfig.name}/UnknownVersion`:
+		}
+		case `${PackageConfig.name}/UnknownVersion`: {
 			return {
 				reason: "unknown_version",
 				message: error.message,
@@ -232,7 +237,8 @@ export const resolveProblem = (
 						: [`Known versions: ${capped(error.known, 10).join(", ")}`],
 				data: { version: error.version, known: error.known },
 			};
-		case `${PackageConfig.name}/UnknownRoute`:
+		}
+		case `${PackageConfig.name}/UnknownRoute`: {
 			return {
 				reason: "unknown_route",
 				message: error.message.split(" Candidates:")[0] ?? error.message,
@@ -245,7 +251,8 @@ export const resolveProblem = (
 				data: { route: error.route, candidates: error.candidates.map(summary) },
 				next: routeChoices(error.candidates, replay),
 			};
-		case `${PackageConfig.name}/AmbiguousRoute`:
+		}
+		case `${PackageConfig.name}/AmbiguousRoute`: {
 			return {
 				reason: "ambiguous_route",
 				message: `${error.candidates.length} routes connect ${error.from} and ${error.to}${
@@ -263,7 +270,8 @@ export const resolveProblem = (
 				},
 				next: routeChoices(error.candidates, replay),
 			};
-		case `${PackageConfig.name}/UnsupportedRoute`:
+		}
+		case `${PackageConfig.name}/UnsupportedRoute`: {
 			return {
 				reason: "unsupported_route",
 				message: `No declared ${error.direction} route from ${error.from} to ${error.to}`,
@@ -300,7 +308,8 @@ export const resolveProblem = (
 					},
 				],
 			};
-		case `${PackageConfig.name}/TooManyRoutes`:
+		}
+		case `${PackageConfig.name}/TooManyRoutes`: {
 			return {
 				reason: "too_many_routes",
 				message: error.message,
@@ -308,7 +317,8 @@ export const resolveProblem = (
 				exitCode: 1,
 				data: { from: error.from, to: error.to, limit: error.limit },
 			};
-		case `${PackageConfig.name}/RewriteCycle`:
+		}
+		case `${PackageConfig.name}/RewriteCycle`: {
 			return {
 				reason: "rewrite_cycle",
 				message: error.message,
@@ -316,7 +326,8 @@ export const resolveProblem = (
 				exitCode: 1,
 				data: { route: error.route, rules: error.rules, actions: error.actions },
 			};
-		case `${PackageConfig.name}/ConflictingRewrites`:
+		}
+		case `${PackageConfig.name}/ConflictingRewrites`: {
 			return {
 				reason: "conflicting_rewrites",
 				message: error.message,
@@ -324,6 +335,7 @@ export const resolveProblem = (
 				exitCode: 1,
 				data: { route: error.route, outcomes: error.outcomes },
 			};
+		}
 	}
 
 	return {

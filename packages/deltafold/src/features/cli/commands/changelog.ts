@@ -47,6 +47,7 @@ export const changelog = (definition: Definition, releases: () => ReadonlyArray<
 						try: () => {
 							if (Option.isNone(input.release))
 								return definition.changelog.history(pkg, { releases: all });
+
 							const id = input.release.value;
 							const release = all.find((entry) => entry.version.id === id);
 
@@ -65,6 +66,7 @@ export const changelog = (definition: Definition, releases: () => ReadonlyArray<
 							}),
 						),
 					);
+
 					if (document === undefined) {
 						const known = all.map((entry) => entry.version.id);
 
@@ -77,6 +79,7 @@ export const changelog = (definition: Definition, releases: () => ReadonlyArray<
 							data: { version: Option.getOrNull(input.release), known },
 						});
 					}
+
 					const content = yield* renderDocument(document, input.format);
 
 					return yield* emitDocument(

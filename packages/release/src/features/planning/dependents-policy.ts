@@ -74,14 +74,20 @@ const decide = (
 		if (!context.members.includes(requirement.dependent)) {
 			return [{ ...requirement, action: "cross-group" }];
 		}
+
 		const range = form(requirement.range);
+
 		if (range._tag === "Workspace") return [{ ...requirement, action: "workspace" }];
+
 		const version = context.versions.get(requirement.dependency);
 		const inRange = version !== undefined && satisfies(requirement.range, version);
+
 		if (inRange && (options.updateRanges ?? "out-of-range") === "out-of-range") {
 			return [{ ...requirement, action: "satisfied" }];
 		}
+
 		const edit: Proposal = { ...requirement, action: "edit" };
+
 		// A dev-only dependency does not change what consumers install.
 		if (
 			requirement.private ||

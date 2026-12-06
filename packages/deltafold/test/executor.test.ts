@@ -41,7 +41,9 @@ const configHistory = History.make({
 const typeOnly = (_check: () => void) => {};
 
 const resolved = History.resolve(configHistory, { from: "1.0.0", to: "2.0.0" });
+
 if (Result.isFailure(resolved)) throw resolved.failure;
+
 const plan = resolved.success;
 
 // Existing Promise callbacks keep working without refactoring.
@@ -132,6 +134,7 @@ const w3 = Version.make("3.0.0", { previous: w2, changes: [] });
 
 const planOf = <A extends Action.Any>(history: History.History<A>, to = "3.0.0") => {
 	const result = History.resolve(history, { from: "1.0.0", to });
+
 	if (Result.isFailure(result)) throw result.failure;
 
 	return result.success;
@@ -244,7 +247,9 @@ describe("Executor behavior", () => {
 
 			expect(events).toEqual([]);
 			expect(error._tag).toBe("deltafold/HandlerCoverageError");
+
 			if (error._tag !== "deltafold/HandlerCoverageError") return;
+
 			expect(error.issues.map((issue) => [issue._tag, issue.actionId])).toEqual([
 				["Missing", "rename-export"],
 				["Missing", "rename-source"],
@@ -361,7 +366,9 @@ describe("Executor behavior", () => {
 
 			expect(events).toEqual(["first"]);
 			expect(error._tag).toBe("deltafold/ExecutionFailed");
+
 			if (error._tag !== "deltafold/ExecutionFailed") return;
+
 			expect(outcomes(error.report)).toEqual({
 				first: "Completed",
 				skipped: "Skipped",
@@ -510,7 +517,9 @@ describe("Executor behavior", () => {
 				_tag: "deltafold/ExecutionInterrupted",
 				reason: "timeout",
 			});
+
 			if (error._tag !== "deltafold/ExecutionInterrupted") return;
+
 			expect(error.report.occurrences.map((entry) => entry.outcome)).toEqual([
 				{ _tag: "Interrupted", phase: "apply", reason: "timeout", settled: true },
 				{ _tag: "Completed", performer: "automated" },
@@ -538,6 +547,7 @@ describe("Executor behavior", () => {
 		let started = 0;
 		const start = () => {
 			started += 1;
+
 			if (started === 2) controller.abort();
 		};
 		const error: unknown = await Executor.runPromise(planOf(history), {
@@ -565,7 +575,9 @@ describe("Executor behavior", () => {
 		);
 
 		expect(error).toBeInstanceOf(Executor.ExecutionInterrupted);
+
 		if (!(error instanceof Executor.ExecutionInterrupted)) return;
+
 		expect(error.reason).toBe("cancelled");
 		expect(error.report.occurrences.map((entry) => entry.outcome)).toEqual([
 			{ _tag: "Interrupted", phase: "apply", reason: "cancelled", settled: true },
@@ -1010,6 +1022,7 @@ describe("Executor and a handler's own interruption", () => {
 				}),
 				Handler.effect(later, () => Effect.void),
 			];
+
 			for (const dryRun of [false, true]) {
 				const exit = yield* Effect.exit(
 					Executor.effect(interruptedPlan, { handlers, dryRun }),

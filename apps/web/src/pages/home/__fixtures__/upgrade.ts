@@ -48,6 +48,7 @@ const resolved = History.resolve(history, {
 	to: "2.0.0",
 	policy: "prefer-shortcuts",
 });
+
 if (Result.isFailure(resolved)) throw resolved.failure;
 
 const route = resolved.success.route.id;
