@@ -124,7 +124,6 @@ export default defineConfig({
 					next: "*",
 				},
 			],
-			// Empty cases that fall through stay bare.
 			"unicorn/switch-case-braces": "error",
 			// @effect/vitest adds Effect-aware test blocks.
 			"vitest/no-standalone-expect": [
