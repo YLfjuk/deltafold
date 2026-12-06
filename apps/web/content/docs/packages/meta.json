@@ -1,4 +1,4 @@
 {
 	"title": "Packages",
-	"pages": ["deltafold", "release", "typescript", "cli"]
+	"pages": ["deltafold", "release", "typescript", "cli", "..."]
 }
