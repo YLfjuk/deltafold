@@ -17,11 +17,12 @@ const {
 
 /**
  * Paths the server renders on request. The prerenderer fetches every path with a trailing
- * slash, which file routes such as `/llms.txt` and `/blog/rss.xml` do not match. Markdown
- * copies under `/llms.mdx` would also need one output path as both a file and a folder.
+ * slash, which file routes such as `/llms.txt`, `/blog/rss.xml`, and the `.md` copies of
+ * docs pages do not match. Markdown copies under `/llms.mdx` would also need one output path
+ * as both a file and a folder. `/upgrade` renders the versions in its query string.
  */
 function isServerRendered(path: string): boolean {
-	return path.startsWith("/llms") || path.endsWith(".xml");
+	return path.startsWith("/llms") || path === "/upgrade" || /\.(md|txt|xml)$/.test(path);
 }
 
 /**

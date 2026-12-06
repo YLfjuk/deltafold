@@ -1,4 +1,5 @@
 export { getMDXComponents } from "./mdx";
+export { llmsIndex, serveDocsFile } from "./llms";
 export { docsLlms, source } from "./source";
 export { docsRoute, getPageImageUrl } from "./urls";
 export { latestSnapshot } from "./released";

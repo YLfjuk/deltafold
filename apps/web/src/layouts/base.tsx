@@ -14,6 +14,7 @@ export function baseOptions(): BaseLayoutProps {
 		links: [
 			{ text: "Docs", url: "/docs" satisfies SplatRouteBase, active: "nested-url" },
 			{ text: "Playground", url: "/playground" satisfies RoutePath },
+			{ text: "Upgrade", url: "/upgrade" satisfies RoutePath },
 			{ text: "Changelog", url: "/changelog" satisfies RoutePath },
 			{ text: "Blog", url: "/blog" satisfies RoutePath, active: "nested-url" },
 		],

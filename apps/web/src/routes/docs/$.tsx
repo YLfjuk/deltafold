@@ -4,11 +4,18 @@ import { Schema } from "effect";
 import { useFumadocsLoader } from "fumadocs-core/source/client";
 
 import { siteConfig } from "@/configs/site";
-import { getPageImageUrl, latestRelease, source } from "@/lib/docs";
+import { getPageImageUrl, latestRelease, serveDocsFile, source } from "@/lib/docs";
 import { seo, techArticleJsonLd } from "@/lib/seo";
 import { Docs } from "@/pages/docs";
 
 export const Route = createFileRoute("/docs/$")({
+	server: {
+		handlers: {
+			// `<page>.md` and the `llms.txt` files of each docs version. Other paths render the page.
+			GET: async ({ request, next }) =>
+				(await serveDocsFile(new URL(request.url).pathname)) ?? next(),
+		},
+	},
 	component: Page,
 	loader: async ({ params }) => {
 		const slugs = splitSlugs(params._splat);

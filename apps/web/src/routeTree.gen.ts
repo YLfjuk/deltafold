@@ -15,6 +15,8 @@ import { Route as LlmsDottxtRouteImport } from './routes/llms[.]txt'
 import { Route as PlaygroundRouteImport } from './routes/playground'
 import { Route as SiteIndexRouteImport } from './routes/_site/index'
 import { Route as SiteChangelogRouteImport } from './routes/_site/changelog'
+import { Route as SiteUpgradeRouteImport } from './routes/_site/upgrade'
+import { Route as ApiMcpRouteImport } from './routes/api/mcp'
 import { Route as ApiSearchRouteImport } from './routes/api/search'
 import { Route as DocsSplatRouteImport } from './routes/docs/$'
 import { Route as SiteBlogIndexRouteImport } from './routes/_site/blog/index'
@@ -51,6 +53,16 @@ const SiteChangelogRoute = SiteChangelogRouteImport.update({
   id: '/changelog',
   path: '/changelog',
   getParentRoute: () => SiteRoute,
+} as any)
+const SiteUpgradeRoute = SiteUpgradeRouteImport.update({
+  id: '/upgrade',
+  path: '/upgrade',
+  getParentRoute: () => SiteRoute,
+} as any)
+const ApiMcpRoute = ApiMcpRouteImport.update({
+  id: '/api/mcp',
+  path: '/api/mcp',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const ApiSearchRoute = ApiSearchRouteImport.update({
   id: '/api/search',
@@ -94,6 +106,8 @@ export interface FileRoutesByFullPath {
   '/llms.txt': typeof LlmsDottxtRoute
   '/playground': typeof PlaygroundRoute
   '/changelog': typeof SiteChangelogRoute
+  '/upgrade': typeof SiteUpgradeRoute
+  '/api/mcp': typeof ApiMcpRoute
   '/api/search': typeof ApiSearchRoute
   '/docs/$': typeof DocsSplatRoute
   '/blog/$slug': typeof SiteBlogSlugRoute
@@ -107,6 +121,8 @@ export interface FileRoutesByTo {
   '/llms.txt': typeof LlmsDottxtRoute
   '/playground': typeof PlaygroundRoute
   '/changelog': typeof SiteChangelogRoute
+  '/upgrade': typeof SiteUpgradeRoute
+  '/api/mcp': typeof ApiMcpRoute
   '/api/search': typeof ApiSearchRoute
   '/docs/$': typeof DocsSplatRoute
   '/': typeof SiteIndexRoute
@@ -123,6 +139,8 @@ export interface FileRoutesById {
   '/llms.txt': typeof LlmsDottxtRoute
   '/playground': typeof PlaygroundRoute
   '/_site/changelog': typeof SiteChangelogRoute
+  '/_site/upgrade': typeof SiteUpgradeRoute
+  '/api/mcp': typeof ApiMcpRoute
   '/api/search': typeof ApiSearchRoute
   '/docs/$': typeof DocsSplatRoute
   '/_site/': typeof SiteIndexRoute
@@ -140,6 +158,8 @@ export interface FileRouteTypes {
     | '/llms.txt'
     | '/playground'
     | '/changelog'
+    | '/upgrade'
+    | '/api/mcp'
     | '/api/search'
     | '/docs/$'
     | '/blog/$slug'
@@ -153,6 +173,8 @@ export interface FileRouteTypes {
     | '/llms.txt'
     | '/playground'
     | '/changelog'
+    | '/upgrade'
+    | '/api/mcp'
     | '/api/search'
     | '/docs/$'
     | '/'
@@ -168,6 +190,8 @@ export interface FileRouteTypes {
     | '/llms.txt'
     | '/playground'
     | '/_site/changelog'
+    | '/_site/upgrade'
+    | '/api/mcp'
     | '/api/search'
     | '/docs/$'
     | '/_site/'
@@ -183,6 +207,7 @@ export interface RootRouteChildren {
   LlmsFullDottxtRoute: typeof LlmsFullDottxtRoute
   LlmsDottxtRoute: typeof LlmsDottxtRoute
   PlaygroundRoute: typeof PlaygroundRoute
+  ApiMcpRoute: typeof ApiMcpRoute
   ApiSearchRoute: typeof ApiSearchRoute
   DocsSplatRoute: typeof DocsSplatRoute
   LlmsDotmdxDocsSplatRoute: typeof LlmsDotmdxDocsSplatRoute
@@ -232,6 +257,20 @@ declare module '@tanstack/react-router' {
       fullPath: '/changelog'
       preLoaderRoute: typeof SiteChangelogRouteImport
       parentRoute: typeof SiteRoute
+    }
+    '/_site/upgrade': {
+      id: '/_site/upgrade'
+      path: '/upgrade'
+      fullPath: '/upgrade'
+      preLoaderRoute: typeof SiteUpgradeRouteImport
+      parentRoute: typeof SiteRoute
+    }
+    '/api/mcp': {
+      id: '/api/mcp'
+      path: '/api/mcp'
+      fullPath: '/api/mcp'
+      preLoaderRoute: typeof ApiMcpRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/api/search': {
       id: '/api/search'
@@ -287,6 +326,7 @@ declare module '@tanstack/react-router' {
 
 interface SiteRouteChildren {
   SiteChangelogRoute: typeof SiteChangelogRoute
+  SiteUpgradeRoute: typeof SiteUpgradeRoute
   SiteIndexRoute: typeof SiteIndexRoute
   SiteBlogSlugRoute: typeof SiteBlogSlugRoute
   SiteBlogRssDotxmlRoute: typeof SiteBlogRssDotxmlRoute
@@ -295,6 +335,7 @@ interface SiteRouteChildren {
 
 const SiteRouteChildren: SiteRouteChildren = {
   SiteChangelogRoute: SiteChangelogRoute,
+  SiteUpgradeRoute: SiteUpgradeRoute,
   SiteIndexRoute: SiteIndexRoute,
   SiteBlogSlugRoute: SiteBlogSlugRoute,
   SiteBlogRssDotxmlRoute: SiteBlogRssDotxmlRoute,
@@ -308,6 +349,7 @@ const rootRouteChildren: RootRouteChildren = {
   LlmsFullDottxtRoute: LlmsFullDottxtRoute,
   LlmsDottxtRoute: LlmsDottxtRoute,
   PlaygroundRoute: PlaygroundRoute,
+  ApiMcpRoute: ApiMcpRoute,
   ApiSearchRoute: ApiSearchRoute,
   DocsSplatRoute: DocsSplatRoute,
   LlmsDotmdxDocsSplatRoute: LlmsDotmdxDocsSplatRoute,

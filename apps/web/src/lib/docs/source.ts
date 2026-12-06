@@ -22,11 +22,14 @@ export const source = loader({
 });
 
 export const docsLlms = llms(source, {
-	// The /llms.mdx route serves each page as Markdown. Sections get no llms-full.txt of their own.
-	// Links to a heading keep the HTML page, since the Markdown copy has no anchors.
+	// The /llms.mdx route serves each page as Markdown. Links to a heading keep the HTML page,
+	// since the Markdown copy has no anchors.
 	renderUrl: (item) =>
-		item.url.includes("#") ? item.url : `/llms.mdx${item.url.replace(/\.md$/, "")}`,
-	section: () => false,
+		item.url.includes("#") || item.url.endsWith(".txt")
+			? item.url
+			: `/llms.mdx${item.url.replace(/\.md$/, "")}`,
+	// Each docs version gets its own llms-full.txt.
+	section: (folder) => folder.root === "version",
 	renderPage: async (page) => {
 		const body = dropMarkdownTitles(await page.data.getText("processed"));
 		return [`# ${page.data.title} (${page.url})`, unreleasedNotice(page.url), body]
