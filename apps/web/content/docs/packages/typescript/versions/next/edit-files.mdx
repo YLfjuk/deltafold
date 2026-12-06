@@ -14,8 +14,13 @@ import { TypeScript } from "@deltafold/typescript";
 const renameImports = TypeScript.File.promise(
 	renameCreateClient,
 	async ({ sourceFile, edit, payload }) =>
-		findNamedImports(sourceFile, payload.from) // your lookup
-			.map((node) => edit.replace(node, payload.to)),
+		findNamedImports(sourceFile, payload.from) // your lookup of import specifiers
+			.map((element) =>
+				// An alias keeps the local name, so existing calls still resolve.
+				element.propertyName === undefined
+					? edit.replace(element, `${payload.to} as ${element.name.text}`)
+					: edit.replace(element.propertyName, payload.to),
+			),
 	{ include: ({ include }) => include },
 );
 ```

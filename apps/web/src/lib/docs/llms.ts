@@ -61,9 +61,13 @@ function versionIndex(version: Version): string {
 		`# ${pkg} ${nameOf(folder)}`,
 		"",
 		...(description === "" ? [] : [`> ${description}`, ""]),
-		`- [All pages](${url}/llms-full.txt)`,
+		"## Pages",
 		"",
 		...childrenOf(folder).map((node) => docsLlms.indexNode(node)),
+		"",
+		"## Optional",
+		"",
+		`- [All pages](${url}/llms-full.txt): Every page of this version in one file.`,
 		"",
 	].join("\n");
 }

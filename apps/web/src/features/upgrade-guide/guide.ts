@@ -19,6 +19,8 @@ export type GuideRequest = {
 	readonly to: string;
 	/** Picks one route when several connect the versions. */
 	readonly policy?: History.RoutePolicy;
+	/** Selects a route by identifier, ahead of `policy`. */
+	readonly route?: string;
 };
 
 export type UpgradeGuide = {
@@ -32,8 +34,6 @@ export type UpgradeGuide = {
 	readonly actions: ReadonlyArray<string>;
 	readonly markdown: string;
 	readonly html: string;
-	/** The command that prints the same guide, when the package ships one. */
-	readonly command: string | undefined;
 };
 
 const changelog = Changelog.make();
@@ -55,7 +55,15 @@ export function upgradeGuide(
 			actions: plan.occurrences.map((occurrence) => occurrence.action.description),
 			markdown: Markdown.render(document),
 			html: Html.render(document),
-			command: entry.command?.(plan.from.id, plan.to.id),
 		};
 	});
+}
+
+/** The identifiers of the routes that connect two versions, or none when one route does. */
+export function routeChoices(entry: GuidePackage, from: string, to: string): ReadonlyArray<string> {
+	const result = History.resolve(entry.package.history, { from, to });
+
+	return Result.isFailure(result) && result.failure._tag === "deltafold/AmbiguousRoute"
+		? result.failure.candidates.map((candidate) => candidate.id)
+		: [];
 }

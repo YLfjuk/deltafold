@@ -84,6 +84,49 @@ const declarationFor = (reflection: Reflection, symbol: ts.Symbol) => {
 	);
 };
 
+const isTypeOnlyExport = (symbol: ts.Symbol | undefined) => {
+	const declaration = symbol?.declarations?.[0];
+
+	return (
+		declaration !== undefined &&
+		ts.isExportSpecifier(declaration) &&
+		(declaration.isTypeOnly || declaration.parent.parent.isTypeOnly)
+	);
+};
+
+/** Whether a type, such as `typeof Reason.Type`, is read off a value. */
+const readsValue = (node: ts.TypeNode): boolean =>
+	ts.isTypeQueryNode(node) ||
+	(ts.isIndexedAccessTypeNode(node) && readsValue(node.objectType)) ||
+	(ts.isParenthesizedTypeNode(node) && readsValue(node.type));
+
+const printer = ts.createPrinter({ newLine: ts.NewLineKind.LineFeed });
+
+/**
+ * A type alias read off a value, as the type it resolves to. Unions longer than a line
+ * put one member on each line.
+ */
+const resolvedAlias = (checker: ts.TypeChecker, declaration: ts.TypeAliasDeclaration) => {
+	if (declaration.typeParameters !== undefined || !readsValue(declaration.type)) {
+		return undefined;
+	}
+	const node = checker.typeToTypeNode(
+		checker.getTypeAtLocation(declaration.name),
+		declaration,
+		ts.NodeBuilderFlags.NoTruncation |
+			ts.NodeBuilderFlags.InTypeAlias |
+			ts.NodeBuilderFlags.MultilineObjectLiterals,
+	);
+	if (node === undefined) return undefined;
+	const source = declaration.getSourceFile();
+	const print = (type: ts.TypeNode) => printer.printNode(ts.EmitHint.Unspecified, type, source);
+	const name = declaration.name.text;
+	const line = `type ${name} = ${print(node)};`;
+	if (!ts.isUnionTypeNode(node) || line.length <= 100) return line;
+
+	return `type ${name} =\n${node.types.map((type) => `    | ${print(type)}`).join("\n")};`;
+};
+
 /**
  * `export { Executor } from "./index.ts"` carries no comment of its own, so TypeDoc
  * leaves the namespace undocumented. The comment sits on the `export * as Executor`
@@ -346,13 +389,41 @@ const convert = (pkg: Package) =>
 			];
 
 			const declarations = new Map<Reflection, ts.Declaration>();
+			const resolvedAliases = new Map<Reflection, string>();
 			const modules = new Map<ts.SourceFile, ContainerReflection>();
+			// TypeDoc converts a value exported with `export type` as a type alias. When the
+			// name also has a type, that alias repeats it, so it is removed after conversion.
+			const hiddenValues: Array<Reflection> = [];
+			const typeAliases = new Set<string>();
 			app.converter.on(Converter.EVENT_CREATE_DECLARATION, (context, reflection) => {
 				const symbol = context.getSymbolFromReflection(reflection);
 				if (symbol === undefined) return;
 				const resolved = resolveAlias(context.checker, symbol);
+				if (reflection.kindOf(ReflectionKind.TypeAlias) && reflection.parent) {
+					const parent = context.getSymbolFromReflection(reflection.parent);
+					const exported = parent?.exports?.get(
+						ts.escapeLeadingUnderscores(reflection.name),
+					);
+					const key = `${reflection.parent.id}:${reflection.name}`;
+					const first = !typeAliases.has(key);
+					typeAliases.add(key);
+					// TypeDoc converts values before types, so the value's alias comes first.
+					if (
+						first &&
+						isTypeOnlyExport(exported) &&
+						resolved.flags & ts.SymbolFlags.Value &&
+						resolved.flags & (ts.SymbolFlags.TypeAlias | ts.SymbolFlags.Interface)
+					) {
+						hiddenValues.push(reflection);
+						return;
+					}
+				}
 				const declaration = declarationFor(reflection, resolved);
 				if (declaration === undefined) return;
+				if (ts.isTypeAliasDeclaration(declaration)) {
+					const text = resolvedAlias(context.checker, declaration);
+					if (text !== undefined) resolvedAliases.set(reflection, text);
+				}
 				if (reflection.kindOf(ReflectionKind.Module)) {
 					modules.set(declaration.getSourceFile(), reflection);
 					return;
@@ -386,6 +457,7 @@ const convert = (pkg: Package) =>
 			if (logger.hasErrors()) {
 				throw new ConversionError({ package: pkg.name, messages: logger.errors });
 			}
+			for (const reflection of hiddenValues) project.removeReflection(reflection);
 
 			const declared = new Set(
 				[...declarations.values()].map((declaration) => declaration.getSourceFile()),
@@ -418,6 +490,8 @@ const convert = (pkg: Package) =>
 					return { entry, reflection, comment: reflection.comment };
 				}),
 				declarationOf: (reflection) => {
+					const resolved = resolvedAliases.get(reflection);
+					if (resolved !== undefined) return resolved;
 					const declaration = declarations.get(reflection);
 					const name = declaration && ts.getNameOfDeclaration(declaration);
 					if (declaration === undefined || name === undefined || !ts.isIdentifier(name)) {

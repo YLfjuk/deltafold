@@ -3,30 +3,33 @@ import { Result } from "effect";
 import type { ReactNode } from "react";
 
 import type { History } from "deltafold";
-import { routePolicies, upgradeGuide } from "./guide";
+import type { UpgradeGuide } from "./guide";
+import { routeChoices, routePolicies, upgradeGuide } from "./guide";
 import { findGuidePackage, guidePackages, versionsOf } from "./packages";
-
-export type Selection = {
-	readonly package: string;
-	readonly from: string;
-	readonly to: string;
-	readonly policy?: History.RoutePolicy;
-};
+import type { ParsedSelection, Selection } from "./selection";
 
 type Props = {
-	selection: Selection;
+	parsed: ParsedSelection;
 	onChange: (selection: Selection) => void;
 };
 
 export function UpgradeCalculator(props: Props) {
-	const { selection, onChange } = props;
-
-	const entry = findGuidePackage(selection.package) ?? guidePackages[0];
-
-	if (entry === undefined) return null;
+	const { parsed, onChange } = props;
+	const { entry, selection, notices } = parsed;
 
 	const versions = versionsOf(entry);
 	const result = upgradeGuide(entry, selection);
+	const routes =
+		Result.isFailure(result) && result.failure._tag === "deltafold/UnknownRoute"
+			? result.failure.candidates.map((candidate) => candidate.id)
+			: routeChoices(entry, selection.from, selection.to);
+	// A route belongs to one pair of versions, so other changes drop it.
+	const base = {
+		package: entry.id,
+		from: selection.from,
+		to: selection.to,
+		...(selection.policy === undefined ? {} : { policy: selection.policy }),
+	};
 
 	function handlePackage(id: string) {
 		const next = findGuidePackage(id);
@@ -39,6 +42,13 @@ export function UpgradeCalculator(props: Props) {
 
 	return (
 		<div className={"flex flex-col gap-6"}>
+			{notices.length > 0 && (
+				<ul className={"flex flex-col gap-1 rounded-lg border bg-card p-4 text-sm"}>
+					{notices.map((notice) => (
+						<li key={notice}>{notice}</li>
+					))}
+				</ul>
+			)}
 			<div className={"grid gap-3 sm:grid-cols-4"}>
 				<Field label={"Package"}>
 					<select
@@ -59,14 +69,14 @@ export function UpgradeCalculator(props: Props) {
 					<VersionSelect
 						value={selection.from}
 						versions={versions}
-						onChange={(from) => onChange({ ...selection, package: entry.id, from })}
+						onChange={(from) => onChange({ ...base, from })}
 					/>
 				</Field>
 				<Field label={"To"}>
 					<VersionSelect
 						value={selection.to}
 						versions={versions}
-						onChange={(to) => onChange({ ...selection, package: entry.id, to })}
+						onChange={(to) => onChange({ ...base, to })}
 					/>
 				</Field>
 				<Field label={"Route policy"}>
@@ -90,6 +100,37 @@ export function UpgradeCalculator(props: Props) {
 						))}
 					</select>
 				</Field>
+				{(routes.length > 1 || selection.route !== undefined) && (
+					<div className={"sm:col-span-4"}>
+						<Field label={"Route"}>
+							<select
+								className={
+									"rounded-md border bg-background px-2 py-1.5 font-mono text-sm"
+								}
+								value={
+									selection.route !== undefined &&
+									routes.includes(selection.route)
+										? selection.route
+										: ""
+								}
+								onChange={(event) =>
+									onChange(
+										event.target.value === ""
+											? base
+											: { ...base, route: event.target.value },
+									)
+								}
+							>
+								<option value={""}>picked by the route policy</option>
+								{routes.map((route) => (
+									<option key={route} value={route}>
+										{route}
+									</option>
+								))}
+							</select>
+						</Field>
+					</div>
+				)}
 			</div>
 			{entry.example && (
 				<p className={"text-sm text-muted-foreground"}>
@@ -97,6 +138,11 @@ export function UpgradeCalculator(props: Props) {
 					shortcut from 1.0.0 to 2.0.0, so the route policy changes the guide.
 				</p>
 			)}
+			<p role={"status"} className={"sr-only"}>
+				{Result.isSuccess(result)
+					? summaryOf(result.success)
+					: failureOf(result.failure, selection)}
+			</p>
 			{Result.isSuccess(result) ? (
 				<div className={"flex flex-col gap-3 rounded-lg border bg-card p-4"}>
 					<p className={"font-mono text-xs text-muted-foreground"}>
@@ -111,16 +157,11 @@ export function UpgradeCalculator(props: Props) {
 						className={"prose prose-sm"}
 						dangerouslySetInnerHTML={{ __html: result.success.html }}
 					/>
-					{result.success.command !== undefined && (
-						<pre
-							className={"rounded-md border bg-secondary px-3 py-2 font-mono text-xs"}
-						>
-							{result.success.command}
-						</pre>
-					)}
 				</div>
 			) : (
-				<p className={"rounded-lg border bg-card p-4 text-sm"}>{result.failure.message}</p>
+				<p className={"rounded-lg border bg-card p-4 text-sm"}>
+					{failureOf(result.failure, selection)}
+				</p>
 			)}
 		</div>
 	);
@@ -169,4 +210,29 @@ function VersionSelect(props: VersionSelectProps) {
 function policyOf(value: string): { readonly policy?: History.RoutePolicy } {
 	const policy = routePolicies.find((candidate) => candidate === value);
 	return policy === undefined ? {} : { policy };
+}
+
+function summaryOf(guide: UpgradeGuide): string {
+	const count = guide.actions.length;
+
+	if (count === 0) return `No actions run between ${guide.from} and ${guide.to}.`;
+
+	return `The guide from ${guide.from} to ${guide.to} has ${count} ${count === 1 ? "action" : "actions"}.`;
+}
+
+/** Route errors point at the form controls. Other errors keep the resolver's message. */
+function failureOf(error: History.ResolveError, selection: Selection): string {
+	switch (error._tag) {
+		case "deltafold/AmbiguousRoute": {
+			const routes = `${error.candidates.length} routes connect ${error.from} and ${error.to}`;
+
+			return selection.policy === undefined
+				? `${routes}. Pick a route, or a route policy that prefers one of them.`
+				: `${routes}, and the ${selection.policy} policy rates them the same. Pick a route, or another route policy.`;
+		}
+		case "deltafold/UnknownRoute":
+			return `No route between these versions has the identifier "${error.route}". Pick one of the listed routes.`;
+		default:
+			return error.message;
+	}
 }

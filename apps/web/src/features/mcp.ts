@@ -42,7 +42,7 @@ const ListPackages = Tool.make("list_packages", {
 
 const GetMigrationGuide = Tool.make("get_migration_guide", {
 	description:
-		"Resolve the upgrade or downgrade plan between two versions of a package and return its guide as Markdown, with the deltafold CLI command that prints the same guide.",
+		"Resolve the upgrade or downgrade plan between two versions of a package and return its guide as Markdown.",
 	parameters: Schema.Struct({
 		package: Schema.String.annotate({ description: "A package id from list_packages." }),
 		from: Schema.String.annotate({ description: "The installed version." }),
@@ -50,6 +50,12 @@ const GetMigrationGuide = Tool.make("get_migration_guide", {
 		policy: Schema.optionalKey(
 			Schema.Literals(routePolicies).annotate({
 				description: "Picks one route when several connect the versions.",
+			}),
+		),
+		route: Schema.optionalKey(
+			Schema.String.annotate({
+				description:
+					"A route identifier from an unresolvable error that lists several routes. Selects that route.",
 			}),
 		),
 	}),
@@ -61,7 +67,6 @@ const GetMigrationGuide = Tool.make("get_migration_guide", {
 		route: Schema.String,
 		actions: Schema.Array(Schema.String),
 		markdown: Schema.String,
-		command: Schema.optionalKey(Schema.String),
 	}),
 	failure: GuideFailure,
 })
@@ -96,8 +101,7 @@ const handlers = tools.toLayer({
 		return Result.match(upgradeGuide(entry, request), {
 			onFailure: (error) =>
 				Effect.fail({ code: "unresolvable" as const, message: error.message }),
-			onSuccess: ({ html: _html, command, ...guide }) =>
-				Effect.succeed({ ...guide, ...(command === undefined ? {} : { command }) }),
+			onSuccess: ({ html: _html, ...guide }) => Effect.succeed(guide),
 		});
 	},
 });
@@ -105,18 +109,14 @@ const handlers = tools.toLayer({
 const server = McpServer.toolkit(tools).pipe(
 	Layer.provide(handlers),
 	Layer.provide(
-		McpServer.layerHttp({
+		// Each request runs its own server, so no state ties a client to one server instance.
+		McpServer.layerHttpRequestScoped({
 			name: siteConfig.name,
 			version: manifest.version,
 			description: siteConfig.description,
 			websiteUrl: absoluteUrl("/"),
 			path: mcpRoute,
-			protocols: [
-				McpProtocol.v2026_07_28,
-				McpProtocol.v2025_11_25,
-				McpProtocol.v2025_06_18,
-				McpProtocol.v2025_03_26,
-			],
+			protocols: [McpProtocol.v2026_07_28],
 		}),
 	),
 	Layer.provide(HttpServer.layerServices),

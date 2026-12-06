@@ -1,14 +1,14 @@
-import type { Selection } from "@/features/upgrade-guide";
+import type { ParsedSelection, Selection } from "@/features/upgrade-guide";
 import { UpgradeCalculator } from "@/features/upgrade-guide";
 
 type Props = {
 	description: string;
-	selection: Selection;
+	parsed: ParsedSelection;
 	onChange: (selection: Selection) => void;
 };
 
 export function Upgrade(props: Props) {
-	const { description, selection, onChange } = props;
+	const { description, parsed, onChange } = props;
 
 	return (
 		<div className={"mx-auto w-full max-w-3xl px-4 py-16 sm:px-6"}>
@@ -16,7 +16,7 @@ export function Upgrade(props: Props) {
 				<h1 className={"text-3xl font-bold tracking-tight"}>Upgrade calculator</h1>
 				<p className={"mt-2 text-muted-foreground"}>{description}</p>
 			</header>
-			<UpgradeCalculator selection={selection} onChange={onChange} />
+			<UpgradeCalculator parsed={parsed} onChange={onChange} />
 		</div>
 	);
 }

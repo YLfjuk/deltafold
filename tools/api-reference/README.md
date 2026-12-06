@@ -119,4 +119,5 @@ Each page has a `title` (the full import specifier) and a `description` in its
 frontmatter. Namespaces are `##` sections and their members are `###` sections named
 like `Version.make`. Each member shows its declaration, its doc comment, and its
 `@since` version, including `@next` for unreleased additions. `@example` blocks are
-shown as written and are not type-checked.
+shown as written and are not type-checked. A type alias read off a value, such as
+`type Reason = typeof Reason.Type`, shows the type it resolves to.

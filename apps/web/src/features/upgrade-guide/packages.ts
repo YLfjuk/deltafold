@@ -8,18 +8,11 @@ export type GuidePackage = {
 	readonly package: Package.Package;
 	/** A made-up package that demonstrates the calculator, not a real history. */
 	readonly example: boolean;
-	/** The command that prints the same guide, for packages that ship one. */
-	readonly command?: (from: string, to: string) => string;
 };
 
-/** Every documented package that exports a history, then the example. */
-export const guidePackages: ReadonlyArray<GuidePackage> = [
-	{
-		id: "deltafold",
-		package: deltafold,
-		example: false,
-		command: (from, to) => `npx @deltafold/cli self guide --from ${from} --to ${to}`,
-	},
+/** Every documented package that exports a history, then the example. The first is the default. */
+export const guidePackages: readonly [GuidePackage, ...ReadonlyArray<GuidePackage>] = [
+	{ id: "deltafold", package: deltafold, example: false },
 	{ id: "example", package: widgets, example: true },
 ];
 

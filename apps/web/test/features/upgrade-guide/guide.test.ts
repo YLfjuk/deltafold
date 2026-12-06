@@ -2,9 +2,9 @@ import { Result } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
 import { findGuidePackage, upgradeGuide } from "@/features/upgrade-guide";
+import { routeChoices } from "@/features/upgrade-guide/guide";
 
 const example = findGuidePackage("example");
-const deltafold = findGuidePackage("deltafold");
 
 describe("upgradeGuide", () => {
 	it("renders the guide of the route a policy picks", () => {
@@ -21,7 +21,6 @@ describe("upgradeGuide", () => {
 			'In app.json, rename "timeout" to "requestTimeout"',
 		]);
 		expect(guide.markdown).toContain("# Upgrade @acme/widgets from 1.0.0 to 2.0.0");
-		expect(guide.command).toBeUndefined();
 	});
 
 	it("fails when several routes connect the versions and no policy picks one", () => {
@@ -32,11 +31,38 @@ describe("upgradeGuide", () => {
 		expect(Result.isFailure(result) && result.failure._tag).toBe("deltafold/AmbiguousRoute");
 	});
 
-	it("suggests the deltafold command for deltafold's own history", () => {
-		if (deltafold === undefined) throw new Error("The deltafold package is missing.");
+	it("renders the route a request selects, ahead of its policy", () => {
+		if (example === undefined) throw new Error("The example package is missing.");
 
-		const guide = Result.getOrThrow(upgradeGuide(deltafold, { from: "0.0.0", to: "0.0.0" }));
+		const [route] = routeChoices(example, "1.0.0", "2.0.0").filter(
+			(id) => id !== "1.0.0>[1-to-2]>2.0.0",
+		);
 
-		expect(guide.command).toBe("npx @deltafold/cli self guide --from 0.0.0 --to 0.0.0");
+		if (route === undefined) throw new Error("The example has no route without the shortcut.");
+
+		const guide = Result.getOrThrow(
+			upgradeGuide(example, {
+				from: "1.0.0",
+				to: "2.0.0",
+				policy: "prefer-shortcuts",
+				route,
+			}),
+		);
+
+		expect(guide.route).toBe(route);
+	});
+});
+
+describe("routeChoices", () => {
+	it("lists every route when several connect the versions", () => {
+		if (example === undefined) throw new Error("The example package is missing.");
+
+		expect(routeChoices(example, "1.0.0", "2.0.0")).toHaveLength(2);
+	});
+
+	it("lists nothing when one route connects the versions", () => {
+		if (example === undefined) throw new Error("The example package is missing.");
+
+		expect(routeChoices(example, "1.0.0", "1.2.0")).toEqual([]);
 	});
 });

@@ -109,7 +109,8 @@ release with their assigned package version. Preserve tags already stamped
 with a version, and review the tag diff. Then freeze the docs and API reference
 of each released package with
 `pnpm --filter @deltafold/web run docs:snapshot <pkg> <version>`, where `<pkg>`
-is the package's directory name under `packages/`.
+is the package's directory name under `packages/`. A package without TypeScript
+entry points, such as the CLI, gets a docs-only snapshot.
 
 The release workflow builds, tests, and packs every pull request as a publish
 dry run. After the merge, it publishes each package version that npm does not

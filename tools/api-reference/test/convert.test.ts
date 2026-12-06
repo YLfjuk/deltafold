@@ -93,6 +93,7 @@ describe("pages", () => {
 			"### Widget.Widget",
 			"### Widget.make",
 			"## WidgetError",
+			"## Color",
 			"## format",
 		]);
 	});
@@ -108,6 +109,13 @@ describe("pages", () => {
 	it("shows a type and a value that share a name once each", () => {
 		expect(count(page("index.mdx"), "type Widget<A = never> = {")).toBe(1);
 		expect(count(page("index.mdx"), "const Widget: {")).toBe(1);
+	});
+
+	it("shows a type exported with `export type` once, resolved from its value", () => {
+		expect(page("index.mdx")).toContain(
+			'## Color\n\n```ts\ntype Color = "red" | "green";\n```\n\nA color name.\n\n**Since** `1.3.0`\n',
+		);
+		expect(page("index.mdx")).not.toContain("The color names");
 	});
 
 	it("shows declarations inside a TypeScript namespace", () => {

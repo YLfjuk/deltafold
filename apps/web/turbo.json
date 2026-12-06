@@ -19,7 +19,7 @@
 				"$TURBO_ROOT$/packages/*/tsconfig*.json",
 				"$TURBO_ROOT$/packages/*/src/**"
 			],
-			"outputs": [".generated/api/**"]
+			"cache": false
 		},
 		"build": {
 			"dependsOn": ["$TURBO_EXTENDS$", "api"],
