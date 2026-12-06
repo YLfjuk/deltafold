@@ -1,4 +1,5 @@
 import { Link } from "@tanstack/react-router";
+import { ArrowUpRight } from "lucide-react";
 
 import { siteConfig } from "@/configs/site";
 import { docsPackages, latestSnapshot } from "@/lib/docs";
@@ -64,10 +65,11 @@ function PackageItem(props: DocsPackage) {
 					</>
 				)}
 				<a
-					className={"hover:underline"}
+					className={"inline-flex items-center gap-0.5 hover:underline"}
 					href={`${siteConfig.repositoryUrl}/tree/main/packages/${folder}`}
 				>
 					Source
+					<ArrowUpRight aria-hidden className={"size-3.5"} />
 				</a>
 			</div>
 		</li>

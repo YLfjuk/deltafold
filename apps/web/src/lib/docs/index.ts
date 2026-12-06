@@ -5,5 +5,5 @@ export type { DocsPackage } from "./packages";
 export { docsLlms, source } from "./source";
 export { docsRoute, getPageImageUrl } from "./urls";
 export { latestSnapshot } from "./released";
-export { isNextPage, latestRelease, latestVersionUrls, packageTab } from "./versions";
-export type { Release } from "./versions";
+export { latestVersionUrls, packageTab, versionNotice } from "./versions";
+export type { Release, VersionNotice } from "./versions";

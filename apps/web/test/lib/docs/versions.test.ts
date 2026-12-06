@@ -1,7 +1,7 @@
 import type * as PageTree from "fumadocs-core/page-tree";
 import { describe, expect, it } from "vite-plus/test";
 
-import { isNextPage, latestRelease, latestVersionUrls } from "@/lib/docs/versions";
+import { latestVersionUrls, versionNotice } from "@/lib/docs/versions";
 
 const versions = "/docs/packages/deltafold/versions";
 
@@ -17,26 +17,24 @@ const urls = [
 	"/docs/packages/release/versions/2.0.0",
 ];
 
-describe("isNextPage", () => {
-	it("matches a package's next docs and nothing else", () => {
-		expect(isNextPage(`${versions}/next`)).toBe(true);
-		expect(isNextPage(`${versions}/next/history`)).toBe(true);
-		expect(isNextPage(`${versions}/0.10.0`)).toBe(false);
-		expect(isNextPage(`${versions}/nextish`)).toBe(false);
-		expect(isNextPage("/docs")).toBe(false);
-	});
-});
-
-describe("latestRelease", () => {
+describe("versionNotice", () => {
 	it("links a next page to the same page in the newest stable version", () => {
-		expect(latestRelease(urls, `${versions}/next/history`)).toEqual({
-			version: "0.10.0",
-			url: `${versions}/0.10.0/history`,
+		expect(versionNotice(urls, `${versions}/next/history`)).toEqual({
+			version: "next",
+			latest: { version: "0.10.0", url: `${versions}/0.10.0/history` },
 		});
 	});
 
-	it("falls back to the version's first page when the page is new in next", () => {
-		expect(latestRelease(urls, `${versions}/next/new-page`)).toEqual({
+	it("links an older version to the same page in the newest stable version", () => {
+		expect(versionNotice(urls, `${versions}/0.9.0`)).toEqual({
+			version: "0.9.0",
+			latest: { version: "0.10.0", url: `${versions}/0.10.0` },
+		});
+		expect(versionNotice(urls, `${versions}/1.0.0-beta.1`)?.latest?.version).toBe("0.10.0");
+	});
+
+	it("falls back to the version's first page when the newest version lacks the page", () => {
+		expect(versionNotice(urls, `${versions}/next/new-page`)?.latest).toEqual({
 			version: "0.10.0",
 			url: `${versions}/0.10.0`,
 		});
@@ -44,20 +42,21 @@ describe("latestRelease", () => {
 
 	it("uses the newest prerelease when nothing stable is published", () => {
 		expect(
-			latestRelease(
-				[`${versions}/1.0.0-rc.2`, `${versions}/1.0.0-rc.10`],
-				`${versions}/next`,
-			),
-		).toEqual({
-			version: "1.0.0-rc.10",
-			url: `${versions}/1.0.0-rc.10`,
+			versionNotice([`${versions}/1.0.0-rc.2`, `${versions}/1.0.0-rc.10`], `${versions}/next`)
+				?.latest,
+		).toEqual({ version: "1.0.0-rc.10", url: `${versions}/1.0.0-rc.10` });
+	});
+
+	it("marks next as unreleased before a first release, without a link", () => {
+		expect(versionNotice([`${versions}/next`], `${versions}/next`)).toEqual({
+			version: "next",
+			latest: undefined,
 		});
 	});
 
-	it("returns nothing outside next or before a first release", () => {
-		expect(latestRelease(urls, `${versions}/0.10.0`)).toBeUndefined();
-		expect(latestRelease(urls, "/docs")).toBeUndefined();
-		expect(latestRelease([`${versions}/next`], `${versions}/next`)).toBeUndefined();
+	it("returns nothing on the newest version or outside version folders", () => {
+		expect(versionNotice(urls, `${versions}/0.10.0/history`)).toBeUndefined();
+		expect(versionNotice(urls, "/docs")).toBeUndefined();
 	});
 });
 

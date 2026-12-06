@@ -4,7 +4,7 @@ import { Schema } from "effect";
 import { useFumadocsLoader } from "fumadocs-core/source/client";
 
 import { siteConfig } from "@/configs/site";
-import { getPageImageUrl, isNextPage, latestRelease, serveDocsFile, source } from "@/lib/docs";
+import { getPageImageUrl, serveDocsFile, source, versionNotice } from "@/lib/docs";
 import { seo, techArticleJsonLd } from "@/lib/seo";
 import { Docs } from "@/pages/docs";
 
@@ -57,8 +57,7 @@ const serverLoader = createServerFn({ method: "GET" })
 			title: page.data.title,
 			description: page.data.description,
 			url: page.url,
-			unreleased: isNextPage(page.url),
-			release: latestRelease(
+			notice: versionNotice(
 				source.getPages().map((entry) => entry.url),
 				page.url,
 			),

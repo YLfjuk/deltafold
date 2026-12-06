@@ -11,7 +11,7 @@ export type Release = {
 };
 
 const versionsPrefix = regex(`^${docsRoute}/packages/[^/]+/versions/`);
-const nextPage = regex(`^(${docsRoute}/packages/[^/]+/versions/)next(/.*)?$`);
+const versionPage = regex(`^(${docsRoute}/packages/[^/]+/versions/)([^/]+)(/.*)?$`);
 
 type ParsedVersion = { readonly version: string; readonly semVer: SemVer.SemVer };
 
@@ -21,29 +21,40 @@ const releaseOrder = Order.combine(
 	Order.mapInput(SemVer.Order, (release: ParsedVersion) => release.semVer),
 );
 
-export function isNextPage(url: string): boolean {
-	return nextPage.test(url);
-}
+export type VersionNotice = {
+	/** `next`, or the published version the page belongs to. */
+	readonly version: string;
+	/** The same page in the newest published version, or that version's first page. */
+	readonly latest: Release | undefined;
+};
 
 /**
- * The newest published version of the package whose `next` docs contain `url`, linking to
- * the same page in that version when it exists. Published versions are the version folders
- * among `urls`; stable versions win over prereleases.
+ * What a page in a package's version folder tells readers who may want the newest release:
+ * every version except the newest has a notice, and `next` has one before a first release too.
+ * Stable versions win over prereleases.
  */
-export function latestRelease(urls: Iterable<string>, url: string): Release | undefined {
-	const match = nextPage.exec(url);
+export function versionNotice(urls: Iterable<string>, url: string): VersionNotice | undefined {
+	const match = versionPage.exec(url);
 
 	if (!match) return undefined;
 
-	const [, versionsRoute, rest = ""] = match;
+	const [, versionsRoute, version, rest = ""] = match;
 
 	const pages = new Set(urls);
 	const latest = newestVersion(pages, versionsRoute);
 
-	if (latest === undefined) return undefined;
+	if (version === latest) return undefined;
+
+	if (latest === undefined) return version === "next" ? { version, latest } : undefined;
 
 	const samePage = `${versionsRoute}${latest}${rest}`;
-	return { version: latest, url: pages.has(samePage) ? samePage : `${versionsRoute}${latest}` };
+	return {
+		version,
+		latest: {
+			version: latest,
+			url: pages.has(samePage) ? samePage : `${versionsRoute}${latest}`,
+		},
+	};
 }
 
 /**
