@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import cli from "@deltafold/cli/package.json" with { type: "json" };
 import { docsPackages, sidebarOrder } from "@/lib/docs/packages";
-import cli from "../../../../../packages/cli/package.json" with { type: "json" };
 import web from "../../../package.json" with { type: "json" };
 
 describe("docsPackages", () => {

@@ -13,9 +13,9 @@
 			// The shadcn CLI owns src/ui: `shadcn add` writes components that export every
 			// variant and part, and imports `cn` from src/ui/lib/utils.ts.
 			"ignore": ["src/ui/**"],
-			// The homepage reads these manifests with `import.meta.glob`. The dependencies put
-			// the packages in the web app's Turbo graph.
-			"ignoreDependencies": ["@deltafold/cli", "@deltafold/typescript"],
+			// The homepage reads this manifest with `import.meta.glob`. The dependency puts the
+			// package in the web app's Turbo graph.
+			"ignoreDependencies": ["@deltafold/typescript"],
 			// Knip loads configs from the repository root, where the Varlock plugin in
 			// vite.config.ts finds neither its binary nor .env.schema. Knip still reads the
 			// file for its imports.
