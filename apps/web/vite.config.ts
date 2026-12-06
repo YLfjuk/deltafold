@@ -11,6 +11,7 @@ import { ENV } from "varlock/env";
 import { defaultClientConditions, defaultServerConditions, defineConfig } from "vite-plus";
 
 import baseTsConfig from "../../tsconfig.base.json" with { type: "json" };
+import { markdownAccept } from "./src/core/accept";
 
 const {
 	compilerOptions: { customConditions },
@@ -38,7 +39,7 @@ function isFileCopy(path: string): boolean {
 function markdownRoute(src: string, dest: string) {
 	return {
 		src,
-		has: [{ type: "header" as const, key: "accept", value: { re: "text/markdown" } }],
+		has: [{ type: "header" as const, key: "accept", value: { re: markdownAccept } }],
 		dest,
 		check: true,
 		// Header routes after this one do not run for it.

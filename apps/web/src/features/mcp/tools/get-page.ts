@@ -20,7 +20,10 @@ export const GetPage = Tool.make("get_page", {
 		description: Schema.optionalKey(Schema.String),
 		markdown: Schema.String,
 	}),
-	failure: Schema.Struct({ code: Schema.Literal("not-found"), message: Schema.String }),
+	failure: Schema.Struct({
+		code: Schema.Literals(["invalid-path", "not-found"]),
+		message: Schema.String,
+	}),
 })
 	.annotate(Tool.Title, "Get docs page")
 	.annotate(Tool.Readonly, true)
@@ -32,18 +35,25 @@ export const GetPage = Tool.make("get_page", {
  * The path of a docs page from a path or URL that may carry a heading, a `.md` suffix, or the
  * `/llms.mdx` prefix of a Markdown copy.
  */
-function docsPagePath(input: string): string {
-	const { pathname } = new URL(input, absoluteUrl("/"));
-
-	return pathname
-		.replace(/^\/llms\.mdx(?=\/)/, "")
+function docsPagePath(input: string): string | undefined {
+	return URL.parse(input, absoluteUrl("/"))
+		?.pathname.replace(/^\/llms\.mdx(?=\/)/, "")
 		.replace(/\.md$/, "")
 		.replace(/\/$/, "");
 }
 
 export function getPage(catalog: Context.Service.Shape<typeof DocsCatalog>) {
-	return ({ path }: Tool.Parameters<typeof GetPage>) =>
-		catalog.page(docsPagePath(path)).pipe(
+	return ({ path }: Tool.Parameters<typeof GetPage>) => {
+		const pagePath = docsPagePath(path);
+
+		if (pagePath === undefined) {
+			return Effect.fail({
+				code: "invalid-path" as const,
+				message: `"${path}" is not a path or URL. Pass a path such as /docs/getting-started.`,
+			});
+		}
+
+		return catalog.page(pagePath).pipe(
 			Effect.flatMap(
 				Option.match({
 					onNone: () =>
@@ -56,4 +66,5 @@ export function getPage(catalog: Context.Service.Shape<typeof DocsCatalog>) {
 				}),
 			),
 		);
+	};
 }

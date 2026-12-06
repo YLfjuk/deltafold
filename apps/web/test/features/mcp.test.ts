@@ -134,6 +134,13 @@ describe("mcp", () => {
 		expect(JSON.parse(result.content[0].text)).toMatchObject({ code: "not-found" });
 	});
 
+	it("reports a malformed URL as an invalid-path tool error", async () => {
+		const { result } = await callTool("get_page", { path: "https://" });
+
+		expect(result.isError).toBe(true);
+		expect(JSON.parse(result.content[0].text)).toMatchObject({ code: "invalid-path" });
+	});
+
 	it("lists and reads the catalog's resources", async () => {
 		const { result: list } = await send("resources/list", {});
 		const [resource] = list.resources;

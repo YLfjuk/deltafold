@@ -44,6 +44,7 @@ export function llmsIndex(): string {
 		"",
 		"## Optional",
 		"",
+		"- [Docs index](/docs/llms.txt): The docs sections above, without the rest of this file.",
 		"- [All docs](/llms-full.txt): Every page of every version in one file.",
 		"- [Changelogs](/changelog/llms.txt): The changelog of each package.",
 		"- [Blog](/blog/llms.txt): Every post.",

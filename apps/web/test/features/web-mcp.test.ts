@@ -41,7 +41,7 @@ describe("registerTools", () => {
 	});
 
 	it("searches through the site's search API", async () => {
-		const fetch = vi.fn<(url: string) => Promise<Response>>(() =>
+		const fetch = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(() =>
 			Promise.resolve(
 				Response.json([{ id: "1", url: "/docs/a", type: "page", content: "A" }]),
 			),
@@ -51,7 +51,9 @@ describe("registerTools", () => {
 		await expect(call("search_docs", { query: "plan" })).resolves.toEqual({
 			results: [{ url: "/docs/a", type: "page", content: "A" }],
 		});
-		expect(fetch).toHaveBeenCalledWith("/api/search?query=plan");
+		expect(fetch).toHaveBeenCalledWith("/api/search?query=plan", {
+			signal: expect.any(AbortSignal),
+		});
 	});
 
 	it("reads a page's Markdown copy", async () => {
@@ -75,5 +77,12 @@ describe("registerTools", () => {
 		await expect(call("search_docs", {})).resolves.toMatchObject({
 			error: { code: "invalid-input" },
 		});
+	});
+
+	it("rejects the call when the site fails, rather than reporting a missing page", async () => {
+		vi.stubGlobal("fetch", () => Promise.resolve(new Response("", { status: 503 })));
+
+		await expect(call("get_page", { path: "/docs/getting-started" })).rejects.toThrow("503");
+		await expect(call("search_docs", { query: "plan" })).rejects.toThrow("503");
 	});
 });

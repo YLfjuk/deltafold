@@ -16,13 +16,19 @@ const SearchResults = Schema.Array(
 const titleLine = /^# (?<title>.+) \(\/\S*\)$/m;
 
 /**
- * The same docs the server reads, fetched from the site's search API and Markdown copies. A
- * failed request rejects the tool call.
+ * The same docs the server reads, fetched from the site's search API and Markdown copies. Only
+ * a 404 means a page is missing. Other failed requests reject the tool call, so the agent sees
+ * an error it can retry.
  */
 const catalog = Layer.succeed(DocsCatalog)({
 	search: (query) =>
-		Effect.promise(async () => {
-			const response = await fetch(`/api/search?query=${encodeURIComponent(query)}`);
+		Effect.promise(async (signal) => {
+			const response = await fetch(`/api/search?query=${encodeURIComponent(query)}`, {
+				signal,
+			});
+
+			if (!response.ok) throw new Error(`Docs search failed with status ${response.status}.`);
+
 			return response.json();
 		}).pipe(
 			Effect.flatMap(Schema.decodeUnknownEffect(SearchResults)),
@@ -32,9 +38,15 @@ const catalog = Layer.succeed(DocsCatalog)({
 			Effect.orDie,
 		),
 	page: (path) =>
-		Effect.promise(async () => {
-			const response = await fetch(`/llms.mdx${path}`);
-			return response.ok ? await response.text() : undefined;
+		Effect.promise(async (signal) => {
+			const response = await fetch(`/llms.mdx${path}`, { signal });
+
+			if (response.status === 404) return undefined;
+
+			if (!response.ok)
+				throw new Error(`Reading ${path} failed with status ${response.status}.`);
+
+			return response.text();
 		}).pipe(
 			Effect.map((markdown) => {
 				const title = markdown?.match(titleLine)?.groups?.title;
