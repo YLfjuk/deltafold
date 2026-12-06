@@ -4,7 +4,7 @@ import { agentErrorResponse } from "@/features/agent-errors";
 
 const errorsForAgents = createMiddleware().server(async ({ request, pathname, next }) => {
 	const result = await next();
-	return agentErrorResponse(request, pathname, result.response) ?? result;
+	return (await agentErrorResponse(request, pathname, result.response)) ?? result;
 });
 
 export const startInstance = createStart(() => ({

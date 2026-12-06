@@ -21,7 +21,7 @@ function respond(pathname: string, accept: string, response: Response) {
 describe("agentErrorResponse", () => {
 	it("answers a missing endpoint with a JSON 404, even after Start refuses the request", async () => {
 		for (const response of [refused(), missingPage(), new Response(null, { status: 404 })]) {
-			const result = respond("/api/no-such-endpoint", "application/json", response);
+			const result = await respond("/api/no-such-endpoint", "application/json", response);
 
 			expect(result?.status).toBe(404);
 			await expect(result?.json()).resolves.toMatchObject({ error: { code: "not-found" } });
@@ -29,31 +29,46 @@ describe("agentErrorResponse", () => {
 	});
 
 	it("answers a missing Markdown path with a Markdown 404", async () => {
-		const result = respond("/docs/missing.md", "text/markdown", refused());
+		const result = await respond("/docs/missing.md", "text/markdown", refused());
 
 		expect(result?.status).toBe(404);
 		expect(result?.headers.get("Content-Type")).toContain("text/markdown");
 		await expect(result?.text()).resolves.toContain("# Not found");
 	});
 
-	it("answers a missing page requested as Markdown with a Markdown 404", () => {
-		expect(respond("/missing", "text/markdown, text/html", missingPage())?.status).toBe(404);
+	it("answers a missing page requested as Markdown with a Markdown 404", async () => {
+		const result = await respond("/missing", "text/markdown, text/html", missingPage());
+
+		expect(result?.status).toBe(404);
 	});
 
 	it("answers a page without a Markdown copy with a Markdown 406", async () => {
-		const result = respond("/about", "text/markdown", refused());
+		const result = await respond("/about", "text/markdown", refused());
 
 		expect(result?.status).toBe(406);
 		await expect(result?.text()).resolves.toContain("# No Markdown copy");
 	});
 
-	it("keeps the response for HTML clients and for a refused Markdown request", () => {
-		expect(respond("/missing", "text/html", missingPage())).toBeUndefined();
-		expect(respond("/about", "application/json", refused())).toBeUndefined();
-		expect(respond("/missing", "text/html, text/markdown;q=0", missingPage())).toBeUndefined();
+	it("keeps the response for HTML clients and for a refused Markdown request", async () => {
+		await expect(respond("/missing", "text/html", missingPage())).resolves.toBeUndefined();
+		await expect(respond("/about", "application/json", refused())).resolves.toBeUndefined();
+		await expect(
+			respond("/missing", "text/html, text/markdown;q=0", missingPage()),
+		).resolves.toBeUndefined();
 	});
 
-	it("keeps successful responses", () => {
-		expect(respond("/about", "text/markdown", new Response("ok"))).toBeUndefined();
+	it("keeps a server route's own 406", async () => {
+		const mcpRefusal = Response.json(
+			{ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Not Acceptable" } },
+			{ status: 406 },
+		);
+
+		await expect(respond("/api/mcp", "application/json", mcpRefusal)).resolves.toBeUndefined();
+	});
+
+	it("keeps successful responses", async () => {
+		await expect(
+			respond("/about", "text/markdown", new Response("ok")),
+		).resolves.toBeUndefined();
 	});
 });

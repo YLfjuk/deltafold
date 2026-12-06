@@ -10,6 +10,7 @@ describe("acceptsMarkdown", () => {
 		"text/markdown; charset=utf-8",
 		"text/markdown;q=0.01",
 		"Text/Markdown",
+		"TEXT/MARKDOWN;Q=1",
 	])("accepts %s", (accept) => {
 		expect(acceptsMarkdown(accept)).toBe(true);
 	});
@@ -21,6 +22,7 @@ describe("acceptsMarkdown", () => {
 		"text/*",
 		"text/html, text/markdown;q=0",
 		"text/markdown; q=0.000",
+		"text/html, text/markdown;Q=0",
 		"text/markdown-extra",
 		"application/text/markdown",
 	])("rejects %s", (accept) => {
