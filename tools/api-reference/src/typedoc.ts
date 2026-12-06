@@ -1,7 +1,6 @@
 import { Context, Effect, Layer, Schema } from "effect";
 import type {
 	Context as ConverterContext,
-	ContainerReflection,
 	DeclarationReflection,
 	ProjectReflection,
 	Reflection,
@@ -9,10 +8,12 @@ import type {
 import type { Comment } from "typedoc";
 import {
 	Application,
+	ContainerReflection,
 	Converter,
 	Logger,
 	LogLevel,
 	OptionDefaults,
+	ReferenceReflection,
 	ReflectionKind,
 	TSConfigReader,
 } from "typedoc";
@@ -356,6 +357,48 @@ const sourcesOf = (pkg: Package, root: string, tsconfig: string) => {
 	return { sources, programs };
 };
 
+/** The type alias or interface that shares a name with `reflection` in its parent. */
+const typeBeside = (reflection: Reflection) => {
+	const parent = reflection.parent;
+
+	return parent instanceof ContainerReflection
+		? parent.children?.find(
+				(child) =>
+					child !== reflection &&
+					child.name === reflection.name &&
+					child.kindOf([ReflectionKind.TypeAlias, ReflectionKind.Interface]),
+			)
+		: undefined;
+};
+
+/**
+ * Points each reference to `from` at `to`, in the same place among its parent's exports,
+ * so that another entry point keeps an export when `from` is removed.
+ */
+const retarget = (project: ProjectReflection, from: Reflection, to: Reflection) => {
+	for (const reference of Object.values(project.reflections)) {
+		if (!(reference instanceof ReferenceReflection)) continue;
+
+		const parent = reference.parent;
+
+		if (
+			reference.tryGetTargetReflection() !== from ||
+			!(parent instanceof ContainerReflection)
+		) {
+			continue;
+		}
+
+		const replacement = new ReferenceReflection(reference.name, to, parent);
+		project.registerReflection(replacement, undefined, undefined);
+
+		for (const list of [parent.children, parent.childrenIncludingDocuments]) {
+			const index = list?.indexOf(reference) ?? -1;
+
+			if (list !== undefined && index !== -1) list[index] = replacement;
+		}
+	}
+};
+
 const convert = (pkg: Package) =>
 	Effect.tryPromise({
 		try: async () => {
@@ -457,7 +500,13 @@ const convert = (pkg: Package) =>
 			if (logger.hasErrors()) {
 				throw new ConversionError({ package: pkg.name, messages: logger.errors });
 			}
-			for (const reflection of hiddenValues) project.removeReflection(reflection);
+			for (const reflection of hiddenValues) {
+				const survivor = typeBeside(reflection);
+
+				if (survivor !== undefined) retarget(project, reflection, survivor);
+
+				project.removeReflection(reflection);
+			}
 
 			const declared = new Set(
 				[...declarations.values()].map((declaration) => declaration.getSourceFile()),

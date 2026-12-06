@@ -55,5 +55,5 @@ function versionNoticeText(url: string): string | undefined {
 
 	return latest === undefined
 		? intro
-		: `${intro} Read the ${latest.version} docs at /llms.mdx${latest.url}.`;
+		: `${intro} Read the [${latest.version} docs](/llms.mdx${latest.url}).`;
 }

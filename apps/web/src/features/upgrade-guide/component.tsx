@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import type { History } from "deltafold";
 import type { UpgradeGuide } from "./guide";
 import { routeChoices, routePolicies, upgradeGuide } from "./guide";
+import type { GuidePackage } from "./packages";
 import { findGuidePackage, guidePackages, versionsOf } from "./packages";
 import type { ParsedSelection, Selection } from "./selection";
 
@@ -20,10 +21,7 @@ export function UpgradeCalculator(props: Props) {
 
 	const versions = versionsOf(entry);
 	const result = upgradeGuide(entry, selection);
-	const routes =
-		Result.isFailure(result) && result.failure._tag === "deltafold/UnknownRoute"
-			? result.failure.candidates.map((candidate) => candidate.id)
-			: routeChoices(entry, selection.from, selection.to);
+	const routes = routeOptions(entry, selection, result);
 	const routeError =
 		Result.isFailure(result) &&
 		(result.failure._tag === "deltafold/AmbiguousRoute" ||
@@ -243,12 +241,32 @@ function policyOf(value: string): { readonly policy?: History.RoutePolicy } {
 	return policy === undefined ? {} : { policy };
 }
 
+/** The routes the route select lists. A selected route stays listed when no other route connects the versions. */
+function routeOptions(
+	entry: GuidePackage,
+	selection: Selection,
+	result: Result.Result<UpgradeGuide, History.ResolveError>,
+): ReadonlyArray<string> {
+	if (Result.isFailure(result) && result.failure._tag === "deltafold/UnknownRoute") {
+		return result.failure.candidates.map((candidate) => candidate.id);
+	}
+
+	const choices = routeChoices(entry, selection.from, selection.to);
+
+	return choices.length === 0 && Result.isSuccess(result) && selection.route !== undefined
+		? [result.success.route]
+		: choices;
+}
+
+/** Names the route, so a change of route with the same number of actions is announced too. */
 function summaryOf(guide: UpgradeGuide): string {
 	const count = guide.actions.length;
 
-	if (count === 0) return `No actions run between ${guide.from} and ${guide.to}.`;
+	if (count === 0) {
+		return `No actions run between ${guide.from} and ${guide.to} on route ${guide.route}.`;
+	}
 
-	return `The guide from ${guide.from} to ${guide.to} has ${count} ${count === 1 ? "action" : "actions"}.`;
+	return `The guide from ${guide.from} to ${guide.to} on route ${guide.route} has ${count} ${count === 1 ? "action" : "actions"}.`;
 }
 
 /** Route errors point at the form controls. Other errors keep the resolver's message. */

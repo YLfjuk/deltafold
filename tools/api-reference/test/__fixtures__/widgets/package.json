@@ -11,6 +11,10 @@
 			"@deltafold/dev.src": "./src/changelog.ts",
 			"default": "./dist/changelog.js"
 		},
+		"./colors": {
+			"@deltafold/dev.src": "./src/colors.ts",
+			"default": "./dist/colors.js"
+		},
 		"./package.json": "./package.json"
 	}
 }

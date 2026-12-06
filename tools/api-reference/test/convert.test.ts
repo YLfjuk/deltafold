@@ -75,6 +75,10 @@ describe("pages", () => {
 				title: "@acme/widgets/changelog",
 				description: "Text formatting for widget changelogs.",
 			},
+			"colors.mdx": {
+				title: "@acme/widgets/colors",
+				description: "API reference for @acme/widgets/colors.",
+			},
 		});
 		expect(page("index.mdx")).toContain(
 			'import { Gadget, Shapes, Widget, WidgetError } from "@acme/widgets";',
@@ -95,6 +99,7 @@ describe("pages", () => {
 			"## WidgetError",
 			"## Color",
 			"## format",
+			"## Color",
 		]);
 	});
 
@@ -116,6 +121,12 @@ describe("pages", () => {
 			'## Color\n\n```ts\ntype Color = "red" | "green";\n```\n\nA color name.\n\n**Since** `1.3.0`\n',
 		);
 		expect(page("index.mdx")).not.toContain("The color names");
+	});
+
+	it("keeps that type in another entry point that exports it", () => {
+		expect(page("colors.mdx")).toContain(
+			'import type { Color } from "@acme/widgets/colors";\n```\n\n## Color\n\n```ts\ntype Color = "red" | "green";\n```\n\nA color name.',
+		);
 	});
 
 	it("shows a module comment once, as the page description", () => {

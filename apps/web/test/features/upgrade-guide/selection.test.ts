@@ -1,6 +1,7 @@
+import { defaultParseSearch } from "@tanstack/react-router";
 import { describe, expect, it } from "vite-plus/test";
 
-import { parseSelection } from "@/features/upgrade-guide";
+import { parseSelection, selectionInput } from "@/features/upgrade-guide";
 
 describe("parseSelection", () => {
 	it("defaults to the first package and its oldest and newest versions", () => {
@@ -54,5 +55,26 @@ describe("parseSelection", () => {
 
 		expect(parsed.selection.package).toBe("deltafold");
 		expect(parsed.notices).toEqual(['Unknown package "nope". Showing deltafold.']);
+	});
+});
+
+describe("selectionInput", () => {
+	it("reports values that the router decodes from JSON", () => {
+		const search = defaultParseSearch(
+			"?package=example&from=1.0.0&from=1.2.0&to=2.0.0&policy=false",
+		);
+		const parsed = parseSelection(selectionInput(search));
+
+		expect(parsed.selection).toEqual({ package: "example", from: "1.0.0", to: "2.0.0" });
+		expect(parsed.notices).toEqual([
+			'@acme/widgets has no version "["1.0.0","1.2.0"]". Showing 1.0.0 instead.',
+			'Unknown route policy "false". Showing no policy.',
+		]);
+	});
+
+	it("drops search params that are not selection values", () => {
+		expect(selectionInput(defaultParseSearch("?from=1.0.0&utm_source=x"))).toEqual({
+			from: "1.0.0",
+		});
 	});
 });

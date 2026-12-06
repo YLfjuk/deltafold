@@ -1,11 +1,21 @@
 // Freezes a package's `next` docs and API reference as a released version:
 // pnpm run docs:snapshot <pkg> <version>
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import {
+	cpSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	renameSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { styleText } from "node:util";
+
+import { Result, SemVer } from "effect";
 
 function fail(message: string): never {
 	console.error(styleText("red", message));
@@ -21,7 +31,8 @@ if (!/^[a-z0-9][a-z0-9-]*$/.test(pkg)) {
 	fail(`"${pkg}" is not a package directory name, such as release.`);
 }
 
-if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(version)) {
+// The docs list a version only when it parses as SemVer.
+if (Result.isFailure(SemVer.parse(version))) {
 	fail(`"${version}" is not a release version, such as 1.2.0.`);
 }
 
@@ -44,8 +55,10 @@ const run = (script: string, scriptArgs: ReadonlyArray<string>) =>
 const { exports = {} } = JSON.parse(readFileSync(manifestPath, "utf8"));
 const hasApi = Object.keys(exports).some((subpath) => subpath !== "./package.json");
 
-// Built in a temporary directory, so a failed step leaves no partial snapshot behind.
-const staging = mkdtempSync(join(tmpdir(), "deltafold-snapshot-"));
+// Built in a hidden directory beside the snapshot, then renamed into place in one step,
+// so a failed step leaves no partial snapshot behind.
+mkdirSync(dirname(out), { recursive: true });
+const staging = mkdtempSync(join(dirname(out), `.${version}-`));
 
 try {
 	cpSync(next, staging, { recursive: true });
@@ -63,9 +76,13 @@ try {
 	}
 
 	run(import.meta.resolve("vite-plus/bin"), ["fmt", staging]);
-	cpSync(staging, out, { recursive: true });
-} finally {
+
+	if (existsSync(out)) throw new Error(`${out} already exists.`);
+
+	renameSync(staging, out);
+} catch (error) {
 	rmSync(staging, { recursive: true, force: true });
+	fail(error instanceof Error ? error.message : String(error));
 }
 
 console.log(styleText("green", `Snapshot written to ${out}`));

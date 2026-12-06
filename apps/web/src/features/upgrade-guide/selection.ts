@@ -20,6 +20,27 @@ export type SelectionInput = {
 	readonly route?: string;
 };
 
+const inputKeys = ["package", "from", "to", "policy", "route"] as const;
+
+/**
+ * Reads selection values from parsed URL search params. The router decodes JSON, such as
+ * `policy=false` or a repeated key, so other values are turned back into text for
+ * `parseSelection` to report.
+ */
+export function selectionInput(search: Readonly<Record<string, unknown>>): SelectionInput {
+	const input: { -readonly [Key in keyof SelectionInput]: string } = {};
+
+	for (const key of inputKeys) {
+		const value = search[key];
+
+		if (value !== undefined) {
+			input[key] = typeof value === "string" ? value : JSON.stringify(value);
+		}
+	}
+
+	return input;
+}
+
 export type ParsedSelection = {
 	readonly entry: GuidePackage;
 	readonly selection: Selection;
