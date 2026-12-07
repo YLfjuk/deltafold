@@ -115,6 +115,13 @@ describe("mcp", () => {
 		});
 	});
 
+	it("rejects a query over 200 characters before searching", async () => {
+		const { result } = await callTool("search_docs", { query: "a".repeat(201) });
+
+		expect(result.isError).toBe(true);
+		expect(result.content[0].text).toContain("at most 200");
+	});
+
 	it.each([
 		"/docs/getting-started",
 		"/docs/getting-started/",

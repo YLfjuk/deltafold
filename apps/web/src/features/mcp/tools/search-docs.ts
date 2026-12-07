@@ -8,10 +8,15 @@ import type { DocsCatalog } from "../catalog";
 /** The most search results one call returns. */
 const searchLimit = 10;
 
+/** The longest query the tool accepts, so oversized input fails before it reaches the index. */
+const queryMaxLength = 200;
+
 export const SearchDocs = Tool.make("search_docs", {
 	description: `Search the ${siteConfig.name} docs. Returns up to ${searchLimit} matching pages, headings, and passages with their URLs.`,
 	parameters: Schema.Struct({
-		query: Schema.NonEmptyString.annotate({ description: "The words to search for." }),
+		query: Schema.NonEmptyString.check(Schema.isMaxLength(queryMaxLength)).annotate({
+			description: "The words to search for.",
+		}),
 	}),
 	success: Schema.Struct({
 		results: Schema.Array(
