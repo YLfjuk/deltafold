@@ -102,6 +102,8 @@ describe("negotiateMarkdown", () => {
 		"/docs/packages/deltafold/versions/next/llms.txt",
 		"/docs/packages/deltafold/versions/next/llms-full.txt",
 		"/docs/getting-started.md",
+		"/docs/getting-started.md/",
+		"/docs/llms.txt/",
 		"/docsets",
 		"/about",
 		"/index.md",

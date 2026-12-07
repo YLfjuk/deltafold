@@ -40,6 +40,7 @@ function isFileCopy(path: string): boolean {
 function markdownRoute(src: string) {
 	return {
 		src,
+		methods: ["GET", "HEAD"],
 		has: [{ type: "header" as const, key: "accept", value: { re: markdownAccept } }],
 		dest: "/__server",
 		// Header routes after this one do not run for it.
@@ -49,8 +50,9 @@ function markdownRoute(src: string) {
 
 const markdownRoutes = [
 	markdownRoute("^/$"),
-	// Every docs page except the `.md` and `.txt` files under `/docs`.
-	markdownRoute(String.raw`^/docs(/(?!.*\.(?:md|txt)$).*)?$`),
+	// Every docs page except the `.md` and `.txt` files under `/docs`, with or without a
+	// trailing slash.
+	markdownRoute(String.raw`^/docs(/(?!.*\.(?:md|txt)/*$).*)?$`),
 ];
 
 /**

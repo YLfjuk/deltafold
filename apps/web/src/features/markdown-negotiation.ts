@@ -10,9 +10,10 @@ export type MarkdownCopies = {
 
 /**
  * Docs pages, with or without a trailing slash. The `.md` and `.txt` files under `/docs` keep
- * their own routes. The Vercel routes in vite.config.ts match the same paths.
+ * their own routes, which redirect a trailing slash. The Vercel routes in vite.config.ts
+ * match the same paths.
  */
-const docsPagePath = /^\/docs(?:\/(?!.*\.(?:md|txt)$)(.*?))?\/?$/;
+const docsPagePath = /^\/docs(?:\/(?!.*\.(?:md|txt)\/*$)(.*?))?\/?$/;
 
 function markdown(body: string): Response {
 	return new Response(body, {
