@@ -33,24 +33,24 @@ function isFileCopy(path: string): boolean {
 }
 
 /**
- * Vercel serves prerendered pages as static files, so it routes a request that accepts
- * Markdown to the page's Markdown copy before the files are checked.
+ * Vercel serves prerendered pages as static files, so it sends a request that accepts
+ * Markdown to the server function before the files are checked. The server answers it with
+ * the page's Markdown copy.
  */
-function markdownRoute(src: string, dest: string) {
+function markdownRoute(src: string) {
 	return {
 		src,
 		has: [{ type: "header" as const, key: "accept", value: { re: markdownAccept } }],
-		dest,
-		check: true,
+		dest: "/__server",
 		// Header routes after this one do not run for it.
 		headers: { Vary: "Accept" },
 	};
 }
 
 const markdownRoutes = [
-	markdownRoute("^/$", "/index.md"),
+	markdownRoute("^/$"),
 	// Every docs page except the `.md` and `.txt` files under `/docs`.
-	markdownRoute(String.raw`^/docs(/(?!.*\.(?:md|txt)$).*?)?/?$`, "/llms.mdx/docs$1"),
+	markdownRoute(String.raw`^/docs(/(?!.*\.(?:md|txt)$).*)?$`),
 ];
 
 /**
