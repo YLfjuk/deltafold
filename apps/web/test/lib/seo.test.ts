@@ -110,4 +110,13 @@ describe("seo", () => {
 			seo({ title: "deltafold", description: "Plan migrations.", path: "/" }).scripts,
 		).toEqual([]);
 	});
+
+	it("includes resolved image metadata on website JSON-LD when provided", () => {
+		expect(websiteJsonLd({ image: "/og/image.webp" })).toMatchObject({
+			"@type": "WebSite",
+			url: "https://deltafold.localhost/",
+			image: "https://deltafold.localhost/og/image.webp",
+		});
+		expect(websiteJsonLd()).not.toHaveProperty("image");
+	});
 });

@@ -26,6 +26,7 @@ import { Route as ApiSearchRouteImport } from './routes/api/search'
 import { Route as BlogLlmsDottxtRouteImport } from './routes/blog/llms[.]txt'
 import { Route as ChangelogLlmsDottxtRouteImport } from './routes/changelog/llms[.]txt'
 import { Route as DocsSplatRouteImport } from './routes/docs/$'
+import { Route as OgSplatRouteImport } from './routes/og/$'
 import { Route as SiteBlogIndexRouteImport } from './routes/_site/blog/index'
 import { Route as SiteBlogSlugRouteImport } from './routes/_site/blog/$slug'
 import { Route as SiteBlogRssDotxmlRouteImport } from './routes/_site/blog/rss[.]xml'
@@ -116,6 +117,11 @@ const DocsSplatRoute = DocsSplatRouteImport.update({
   path: '/docs/$',
   getParentRoute: () => rootRouteImport,
 } as any)
+const OgSplatRoute = OgSplatRouteImport.update({
+  id: '/og/$',
+  path: '/og/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SiteBlogIndexRoute = SiteBlogIndexRouteImport.update({
   id: '/blog/',
   path: '/blog/',
@@ -159,6 +165,7 @@ export interface FileRoutesByFullPath {
   '/blog/llms.txt': typeof BlogLlmsDottxtRoute
   '/changelog/llms.txt': typeof ChangelogLlmsDottxtRoute
   '/docs/$': typeof DocsSplatRoute
+  '/og/$': typeof OgSplatRoute
   '/blog/$slug': typeof SiteBlogSlugRoute
   '/blog/rss.xml': typeof SiteBlogRssDotxmlRoute
   '/llms.mdx/docs/$': typeof LlmsDotmdxDocsSplatRoute
@@ -181,6 +188,7 @@ export interface FileRoutesByTo {
   '/blog/llms.txt': typeof BlogLlmsDottxtRoute
   '/changelog/llms.txt': typeof ChangelogLlmsDottxtRoute
   '/docs/$': typeof DocsSplatRoute
+  '/og/$': typeof OgSplatRoute
   '/': typeof SiteIndexRoute
   '/blog/$slug': typeof SiteBlogSlugRoute
   '/blog/rss.xml': typeof SiteBlogRssDotxmlRoute
@@ -206,6 +214,7 @@ export interface FileRoutesById {
   '/blog/llms.txt': typeof BlogLlmsDottxtRoute
   '/changelog/llms.txt': typeof ChangelogLlmsDottxtRoute
   '/docs/$': typeof DocsSplatRoute
+  '/og/$': typeof OgSplatRoute
   '/_site/': typeof SiteIndexRoute
   '/_site/blog/$slug': typeof SiteBlogSlugRoute
   '/_site/blog/rss.xml': typeof SiteBlogRssDotxmlRoute
@@ -232,6 +241,7 @@ export interface FileRouteTypes {
     | '/blog/llms.txt'
     | '/changelog/llms.txt'
     | '/docs/$'
+    | '/og/$'
     | '/blog/$slug'
     | '/blog/rss.xml'
     | '/llms.mdx/docs/$'
@@ -254,6 +264,7 @@ export interface FileRouteTypes {
     | '/blog/llms.txt'
     | '/changelog/llms.txt'
     | '/docs/$'
+    | '/og/$'
     | '/'
     | '/blog/$slug'
     | '/blog/rss.xml'
@@ -278,6 +289,7 @@ export interface FileRouteTypes {
     | '/blog/llms.txt'
     | '/changelog/llms.txt'
     | '/docs/$'
+    | '/og/$'
     | '/_site/'
     | '/_site/blog/$slug'
     | '/_site/blog/rss.xml'
@@ -298,6 +310,7 @@ export interface RootRouteChildren {
   BlogLlmsDottxtRoute: typeof BlogLlmsDottxtRoute
   ChangelogLlmsDottxtRoute: typeof ChangelogLlmsDottxtRoute
   DocsSplatRoute: typeof DocsSplatRoute
+  OgSplatRoute: typeof OgSplatRoute
   LlmsDotmdxDocsSplatRoute: typeof LlmsDotmdxDocsSplatRoute
   OgDocsSplatRoute: typeof OgDocsSplatRoute
 }
@@ -423,6 +436,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DocsSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/og/$': {
+      id: '/og/$'
+      path: '/og/$'
+      fullPath: '/og/$'
+      preLoaderRoute: typeof OgSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/_site/blog/': {
       id: '/_site/blog/'
       path: '/blog'
@@ -499,6 +519,7 @@ const rootRouteChildren: RootRouteChildren = {
   BlogLlmsDottxtRoute: BlogLlmsDottxtRoute,
   ChangelogLlmsDottxtRoute: ChangelogLlmsDottxtRoute,
   DocsSplatRoute: DocsSplatRoute,
+  OgSplatRoute: OgSplatRoute,
   LlmsDotmdxDocsSplatRoute: LlmsDotmdxDocsSplatRoute,
   OgDocsSplatRoute: OgDocsSplatRoute,
 }

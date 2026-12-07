@@ -1,33 +1,30 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { generateOGImage } from "fumadocs-ui/og/takumi";
 
-import { siteConfig } from "@/configs/site";
-import { getPageImageUrl, source } from "@/lib/docs";
+import { docsOgCard, source } from "@/lib/docs";
+import { serveDocsOg } from "@/lib/og/server";
 
 export const Route = createFileRoute("/og/docs/$")({
 	server: {
 		handlers: {
-			GET: ({ params }) => {
-				const segments = (params._splat?.split("/") ?? []).filter(
-					(segment) => segment.length > 0,
-				);
-				const page = source.getPage(segments.slice(0, -1));
+			GET: ({ request, params }) =>
+				serveDocsOg({
+					request,
+					splat: params._splat,
+					resolveDocsPage: (slugs) => {
+						const page = source.getPage([...slugs]);
 
-				// Only the canonical image path renders, so other file names cannot add renders.
-				if (!page || getPageImageUrl(page).segments.at(-1) !== segments.at(-1)) {
-					return new Response(undefined, { status: 404 });
-				}
+						if (page === undefined || page.slugs.join("/") !== slugs.join("/")) {
+							return undefined;
+						}
 
-				const image = generateOGImage({
-					title: page.data.title,
-					description: page.data.description,
-					site: siteConfig.name,
-					format: "webp",
-				});
-				// Images change only with a deploy.
-				image.headers.set("Cache-Control", "public, max-age=3600, s-maxage=86400");
-				return image;
-			},
+						return docsOgCard({
+							slugs: page.slugs,
+							url: page.url,
+							title: page.data.title,
+							description: page.data.description,
+						});
+					},
+				}),
 		},
 	},
 });

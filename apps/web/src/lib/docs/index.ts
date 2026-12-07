@@ -6,6 +6,7 @@ export {
 	serveDocsFile,
 	versionIndexes,
 } from "./llms";
+export { docsOgCard } from "./og";
 export { docsPackages } from "./packages";
 export type { DocsPackage } from "./packages";
 export { docsSearch } from "./search";

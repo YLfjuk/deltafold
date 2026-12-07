@@ -2,6 +2,7 @@ import type { ComponentProps } from "react";
 
 import { envConfig } from "@/configs/env";
 import { siteConfig } from "@/configs/site";
+import { OG_IMAGE_CONTENT_TYPE, OG_IMAGE_HEIGHT, OG_IMAGE_WIDTH } from "@/lib/og";
 
 type JsonLd = { readonly "@type": string } & Readonly<Record<string, unknown>>;
 
@@ -13,7 +14,7 @@ type Options = {
 	 * `og:url`, as for the root defaults that pages override.
 	 */
 	path?: string;
-	/** A 1200 × 630 WebP card, as the docs image route renders. */
+	/** A 1200 × 630 WebP card rendered by the OG image routes. */
 	image?: { path: string; alt: string };
 	markdownPath?: string;
 	feed?: { title: string; path: string };
@@ -54,9 +55,9 @@ export function seo(options: Options) {
 			...(image
 				? [
 						{ property: "og:image", content: absoluteUrl(image.path) },
-						{ property: "og:image:type", content: "image/webp" },
-						{ property: "og:image:width", content: "1200" },
-						{ property: "og:image:height", content: "630" },
+						{ property: "og:image:type", content: OG_IMAGE_CONTENT_TYPE },
+						{ property: "og:image:width", content: String(OG_IMAGE_WIDTH) },
+						{ property: "og:image:height", content: String(OG_IMAGE_HEIGHT) },
 						{ property: "og:image:alt", content: image.alt },
 					]
 				: []),
@@ -96,12 +97,19 @@ export function seo(options: Options) {
 	};
 }
 
-export function websiteJsonLd(): JsonLd {
+type WebsiteOptions = {
+	image?: string;
+};
+
+export function websiteJsonLd(options: WebsiteOptions = {}): JsonLd {
+	const { image } = options;
+
 	return {
 		"@type": "WebSite",
 		name: siteConfig.name,
 		description: siteConfig.description,
 		url: absoluteUrl("/"),
+		...(image ? { image: absoluteUrl(image) } : {}),
 	};
 }
 

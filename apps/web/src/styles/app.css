@@ -241,6 +241,10 @@
 	height: calc(100dvh - var(--fd-nav-height, 3.5rem));
 }
 
+@utility max-h-toc {
+	max-height: calc(100dvh - 7rem);
+}
+
 @utility grid-workbench {
 	grid-template-columns: 16rem minmax(0, 1fr);
 	grid-template-rows: minmax(0, 1.1fr) minmax(18rem, 0.9fr);
