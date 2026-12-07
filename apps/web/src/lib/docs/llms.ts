@@ -33,6 +33,12 @@ export function markdownCopyUrl(pageUrl: string): string {
 	return `/llms.mdx${pageUrl}`;
 }
 
+/** The Markdown copy of the docs page at `slugs`, or undefined when no page exists there. */
+export async function docsPageMarkdown(slugs: ReadonlyArray<string>): Promise<string | undefined> {
+	const page = source.getPage([...slugs]);
+	return page === undefined ? undefined : docsLlms.page(page);
+}
+
 /** One section per docs tab, such as General and each package. */
 export function docsSections(): ReadonlyArray<string> {
 	return rootFolders(source.getPageTree().children).flatMap((folder) => [

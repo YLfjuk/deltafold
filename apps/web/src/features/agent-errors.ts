@@ -17,6 +17,20 @@ function markdown(lines: ReadonlyArray<string>, status: number): Response {
 	});
 }
 
+/** The Markdown 404 for a path that has no page. */
+export function notFoundMarkdown(pathname: string): Response {
+	return markdown(
+		[
+			"# Not found",
+			"",
+			`${siteConfig.name} has no page at \`${pathname}\`. It may have moved to another version of the docs.`,
+			"",
+			...agentLinks,
+		],
+		404,
+	);
+}
+
 /** The error message of the 406 that Start sends before matching page routes. */
 const startRefusal = "Only HTML requests are supported here";
 
@@ -68,16 +82,7 @@ export async function agentErrorResponse(
 	}
 
 	if (markdownPath.test(pathname) || (isBare404 && wantsMarkdown)) {
-		return markdown(
-			[
-				"# Not found",
-				"",
-				`${siteConfig.name} has no page at \`${pathname}\`. It may have moved to another version of the docs.`,
-				"",
-				...agentLinks,
-			],
-			404,
-		);
+		return notFoundMarkdown(pathname);
 	}
 
 	if (isRefused && wantsMarkdown) {

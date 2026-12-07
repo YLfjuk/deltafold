@@ -1,6 +1,7 @@
 export { getMDXComponents } from "./mdx";
 export {
 	changelogPages,
+	docsPageMarkdown,
 	docsSections,
 	markdownCopyUrl,
 	serveDocsFile,
