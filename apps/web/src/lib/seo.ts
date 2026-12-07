@@ -18,7 +18,8 @@ type Options = {
 	image?: { path: string; alt: string };
 	markdownPath?: string;
 	feed?: { title: string; path: string };
-	jsonLd?: JsonLd;
+	/** Several items share one `@graph`. */
+	jsonLd?: JsonLd | ReadonlyArray<JsonLd>;
 	/** `article` for docs pages and posts. */
 	type?: "website" | "article";
 	/** Placed before the generated tags, so `charSet` can come first. */
@@ -84,7 +85,12 @@ export function seo(options: Options) {
 			? [
 					{
 						type: "application/ld+json",
-						children: serializeJsonLd({ "@context": "https://schema.org", ...jsonLd }),
+						children: serializeJsonLd(
+							// `Array.isArray` leaves a readonly list in the other branch, so this checks for one item.
+							"@type" in jsonLd
+								? { "@context": "https://schema.org", ...jsonLd }
+								: { "@context": "https://schema.org", "@graph": jsonLd },
+						),
 					},
 				]
 			: [],
@@ -105,6 +111,42 @@ export function websiteJsonLd(options: WebsiteOptions = {}): JsonLd {
 		url: absoluteUrl("/"),
 		...(image ? { image: absoluteUrl(image) } : {}),
 	};
+}
+
+type SoftwarePackage = {
+	readonly name: string;
+	readonly description: string;
+	/** The package's folder under `packages/`. */
+	readonly folder: string;
+	/** Whether npm has a release of the package. */
+	readonly published: boolean;
+};
+
+export function softwareApplicationJsonLd(packages: ReadonlyArray<SoftwarePackage>): JsonLd {
+	return {
+		"@type": "SoftwareApplication",
+		name: siteConfig.name,
+		description: siteConfig.description,
+		url: absoluteUrl("/"),
+		applicationCategory: "DeveloperApplication",
+		operatingSystem: "Any",
+		isAccessibleForFree: true,
+		license: "https://opensource.org/license/mit",
+		offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+		sameAs: [siteConfig.repositoryUrl, npmUrl(siteConfig.name)],
+		hasPart: packages.map(({ name, description, folder, published }) => ({
+			"@type": "SoftwareSourceCode",
+			name,
+			description,
+			codeRepository: `${siteConfig.repositoryUrl}/tree/main/packages/${folder}`,
+			programmingLanguage: "TypeScript",
+			...(published ? { url: npmUrl(name) } : {}),
+		})),
+	};
+}
+
+function npmUrl(name: string): string {
+	return `https://www.npmjs.com/package/${name}`;
 }
 
 type ArticleOptions = {

@@ -13,6 +13,9 @@ const footerLinks = linkOptions([
 	{ to: "/blog", children: "Blog" },
 	{ to: "/blog/rss.xml", reloadDocument: true, children: "RSS" },
 	{ to: "/llms.txt", reloadDocument: true, children: "llms.txt" },
+	{ to: "/about", children: "About" },
+	{ to: "/privacy", children: "Privacy" },
+	{ to: "/contact", children: "Contact" },
 ]);
 
 export function SiteLayout(props: PropsWithChildren) {

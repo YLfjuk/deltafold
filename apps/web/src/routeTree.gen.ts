@@ -10,14 +10,21 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as SiteRouteImport } from './routes/_site'
+import { Route as IndexDotmdRouteImport } from './routes/index[.]md'
 import { Route as LlmsFullDottxtRouteImport } from './routes/llms-full[.]txt'
 import { Route as LlmsDottxtRouteImport } from './routes/llms[.]txt'
 import { Route as PlaygroundRouteImport } from './routes/playground'
+import { Route as RobotsDottxtRouteImport } from './routes/robots[.]txt'
 import { Route as SiteIndexRouteImport } from './routes/_site/index'
+import { Route as SiteAboutRouteImport } from './routes/_site/about'
 import { Route as SiteChangelogRouteImport } from './routes/_site/changelog'
+import { Route as SiteContactRouteImport } from './routes/_site/contact'
+import { Route as SitePrivacyRouteImport } from './routes/_site/privacy'
 import { Route as SiteUpgradeRouteImport } from './routes/_site/upgrade'
 import { Route as ApiMcpRouteImport } from './routes/api/mcp'
 import { Route as ApiSearchRouteImport } from './routes/api/search'
+import { Route as BlogLlmsDottxtRouteImport } from './routes/blog/llms[.]txt'
+import { Route as ChangelogLlmsDottxtRouteImport } from './routes/changelog/llms[.]txt'
 import { Route as DocsSplatRouteImport } from './routes/docs/$'
 import { Route as OgSplatRouteImport } from './routes/og/$'
 import { Route as SiteBlogIndexRouteImport } from './routes/_site/blog/index'
@@ -28,6 +35,11 @@ import { Route as OgDocsSplatRouteImport } from './routes/og/docs/$'
 
 const SiteRoute = SiteRouteImport.update({
   id: '/_site',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const IndexDotmdRoute = IndexDotmdRouteImport.update({
+  id: '/index.md',
+  path: '/index.md',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LlmsFullDottxtRoute = LlmsFullDottxtRouteImport.update({
@@ -45,14 +57,34 @@ const PlaygroundRoute = PlaygroundRouteImport.update({
   path: '/playground',
   getParentRoute: () => rootRouteImport,
 } as any)
+const RobotsDottxtRoute = RobotsDottxtRouteImport.update({
+  id: '/robots.txt',
+  path: '/robots.txt',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SiteIndexRoute = SiteIndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => SiteRoute,
 } as any)
+const SiteAboutRoute = SiteAboutRouteImport.update({
+  id: '/about',
+  path: '/about',
+  getParentRoute: () => SiteRoute,
+} as any)
 const SiteChangelogRoute = SiteChangelogRouteImport.update({
   id: '/changelog',
   path: '/changelog',
+  getParentRoute: () => SiteRoute,
+} as any)
+const SiteContactRoute = SiteContactRouteImport.update({
+  id: '/contact',
+  path: '/contact',
+  getParentRoute: () => SiteRoute,
+} as any)
+const SitePrivacyRoute = SitePrivacyRouteImport.update({
+  id: '/privacy',
+  path: '/privacy',
   getParentRoute: () => SiteRoute,
 } as any)
 const SiteUpgradeRoute = SiteUpgradeRouteImport.update({
@@ -68,6 +100,16 @@ const ApiMcpRoute = ApiMcpRouteImport.update({
 const ApiSearchRoute = ApiSearchRouteImport.update({
   id: '/api/search',
   path: '/api/search',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const BlogLlmsDottxtRoute = BlogLlmsDottxtRouteImport.update({
+  id: '/blog/llms.txt',
+  path: '/blog/llms.txt',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ChangelogLlmsDottxtRoute = ChangelogLlmsDottxtRouteImport.update({
+  id: '/changelog/llms.txt',
+  path: '/changelog/llms.txt',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DocsSplatRoute = DocsSplatRouteImport.update({
@@ -108,13 +150,20 @@ const OgDocsSplatRoute = OgDocsSplatRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof SiteIndexRoute
+  '/index.md': typeof IndexDotmdRoute
   '/llms-full.txt': typeof LlmsFullDottxtRoute
   '/llms.txt': typeof LlmsDottxtRoute
   '/playground': typeof PlaygroundRoute
+  '/robots.txt': typeof RobotsDottxtRoute
+  '/about': typeof SiteAboutRoute
   '/changelog': typeof SiteChangelogRoute
+  '/contact': typeof SiteContactRoute
+  '/privacy': typeof SitePrivacyRoute
   '/upgrade': typeof SiteUpgradeRoute
   '/api/mcp': typeof ApiMcpRoute
   '/api/search': typeof ApiSearchRoute
+  '/blog/llms.txt': typeof BlogLlmsDottxtRoute
+  '/changelog/llms.txt': typeof ChangelogLlmsDottxtRoute
   '/docs/$': typeof DocsSplatRoute
   '/og/$': typeof OgSplatRoute
   '/blog/$slug': typeof SiteBlogSlugRoute
@@ -124,13 +173,20 @@ export interface FileRoutesByFullPath {
   '/blog/': typeof SiteBlogIndexRoute
 }
 export interface FileRoutesByTo {
+  '/index.md': typeof IndexDotmdRoute
   '/llms-full.txt': typeof LlmsFullDottxtRoute
   '/llms.txt': typeof LlmsDottxtRoute
   '/playground': typeof PlaygroundRoute
+  '/robots.txt': typeof RobotsDottxtRoute
+  '/about': typeof SiteAboutRoute
   '/changelog': typeof SiteChangelogRoute
+  '/contact': typeof SiteContactRoute
+  '/privacy': typeof SitePrivacyRoute
   '/upgrade': typeof SiteUpgradeRoute
   '/api/mcp': typeof ApiMcpRoute
   '/api/search': typeof ApiSearchRoute
+  '/blog/llms.txt': typeof BlogLlmsDottxtRoute
+  '/changelog/llms.txt': typeof ChangelogLlmsDottxtRoute
   '/docs/$': typeof DocsSplatRoute
   '/og/$': typeof OgSplatRoute
   '/': typeof SiteIndexRoute
@@ -143,13 +199,20 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_site': typeof SiteRouteWithChildren
+  '/index.md': typeof IndexDotmdRoute
   '/llms-full.txt': typeof LlmsFullDottxtRoute
   '/llms.txt': typeof LlmsDottxtRoute
   '/playground': typeof PlaygroundRoute
+  '/robots.txt': typeof RobotsDottxtRoute
+  '/_site/about': typeof SiteAboutRoute
   '/_site/changelog': typeof SiteChangelogRoute
+  '/_site/contact': typeof SiteContactRoute
+  '/_site/privacy': typeof SitePrivacyRoute
   '/_site/upgrade': typeof SiteUpgradeRoute
   '/api/mcp': typeof ApiMcpRoute
   '/api/search': typeof ApiSearchRoute
+  '/blog/llms.txt': typeof BlogLlmsDottxtRoute
+  '/changelog/llms.txt': typeof ChangelogLlmsDottxtRoute
   '/docs/$': typeof DocsSplatRoute
   '/og/$': typeof OgSplatRoute
   '/_site/': typeof SiteIndexRoute
@@ -163,13 +226,20 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/index.md'
     | '/llms-full.txt'
     | '/llms.txt'
     | '/playground'
+    | '/robots.txt'
+    | '/about'
     | '/changelog'
+    | '/contact'
+    | '/privacy'
     | '/upgrade'
     | '/api/mcp'
     | '/api/search'
+    | '/blog/llms.txt'
+    | '/changelog/llms.txt'
     | '/docs/$'
     | '/og/$'
     | '/blog/$slug'
@@ -179,13 +249,20 @@ export interface FileRouteTypes {
     | '/blog/'
   fileRoutesByTo: FileRoutesByTo
   to:
+    | '/index.md'
     | '/llms-full.txt'
     | '/llms.txt'
     | '/playground'
+    | '/robots.txt'
+    | '/about'
     | '/changelog'
+    | '/contact'
+    | '/privacy'
     | '/upgrade'
     | '/api/mcp'
     | '/api/search'
+    | '/blog/llms.txt'
+    | '/changelog/llms.txt'
     | '/docs/$'
     | '/og/$'
     | '/'
@@ -197,13 +274,20 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/_site'
+    | '/index.md'
     | '/llms-full.txt'
     | '/llms.txt'
     | '/playground'
+    | '/robots.txt'
+    | '/_site/about'
     | '/_site/changelog'
+    | '/_site/contact'
+    | '/_site/privacy'
     | '/_site/upgrade'
     | '/api/mcp'
     | '/api/search'
+    | '/blog/llms.txt'
+    | '/changelog/llms.txt'
     | '/docs/$'
     | '/og/$'
     | '/_site/'
@@ -216,11 +300,15 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   SiteRoute: typeof SiteRouteWithChildren
+  IndexDotmdRoute: typeof IndexDotmdRoute
   LlmsFullDottxtRoute: typeof LlmsFullDottxtRoute
   LlmsDottxtRoute: typeof LlmsDottxtRoute
   PlaygroundRoute: typeof PlaygroundRoute
+  RobotsDottxtRoute: typeof RobotsDottxtRoute
   ApiMcpRoute: typeof ApiMcpRoute
   ApiSearchRoute: typeof ApiSearchRoute
+  BlogLlmsDottxtRoute: typeof BlogLlmsDottxtRoute
+  ChangelogLlmsDottxtRoute: typeof ChangelogLlmsDottxtRoute
   DocsSplatRoute: typeof DocsSplatRoute
   OgSplatRoute: typeof OgSplatRoute
   LlmsDotmdxDocsSplatRoute: typeof LlmsDotmdxDocsSplatRoute
@@ -234,6 +322,13 @@ declare module '@tanstack/react-router' {
       path: ''
       fullPath: '/'
       preLoaderRoute: typeof SiteRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/index.md': {
+      id: '/index.md'
+      path: '/index.md'
+      fullPath: '/index.md'
+      preLoaderRoute: typeof IndexDotmdRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/llms-full.txt': {
@@ -257,6 +352,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlaygroundRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/robots.txt': {
+      id: '/robots.txt'
+      path: '/robots.txt'
+      fullPath: '/robots.txt'
+      preLoaderRoute: typeof RobotsDottxtRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/_site/': {
       id: '/_site/'
       path: '/'
@@ -264,11 +366,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SiteIndexRouteImport
       parentRoute: typeof SiteRoute
     }
+    '/_site/about': {
+      id: '/_site/about'
+      path: '/about'
+      fullPath: '/about'
+      preLoaderRoute: typeof SiteAboutRouteImport
+      parentRoute: typeof SiteRoute
+    }
     '/_site/changelog': {
       id: '/_site/changelog'
       path: '/changelog'
       fullPath: '/changelog'
       preLoaderRoute: typeof SiteChangelogRouteImport
+      parentRoute: typeof SiteRoute
+    }
+    '/_site/contact': {
+      id: '/_site/contact'
+      path: '/contact'
+      fullPath: '/contact'
+      preLoaderRoute: typeof SiteContactRouteImport
+      parentRoute: typeof SiteRoute
+    }
+    '/_site/privacy': {
+      id: '/_site/privacy'
+      path: '/privacy'
+      fullPath: '/privacy'
+      preLoaderRoute: typeof SitePrivacyRouteImport
       parentRoute: typeof SiteRoute
     }
     '/_site/upgrade': {
@@ -290,6 +413,20 @@ declare module '@tanstack/react-router' {
       path: '/api/search'
       fullPath: '/api/search'
       preLoaderRoute: typeof ApiSearchRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/blog/llms.txt': {
+      id: '/blog/llms.txt'
+      path: '/blog/llms.txt'
+      fullPath: '/blog/llms.txt'
+      preLoaderRoute: typeof BlogLlmsDottxtRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/changelog/llms.txt': {
+      id: '/changelog/llms.txt'
+      path: '/changelog/llms.txt'
+      fullPath: '/changelog/llms.txt'
+      preLoaderRoute: typeof ChangelogLlmsDottxtRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/docs/$': {
@@ -345,7 +482,10 @@ declare module '@tanstack/react-router' {
 }
 
 interface SiteRouteChildren {
+  SiteAboutRoute: typeof SiteAboutRoute
   SiteChangelogRoute: typeof SiteChangelogRoute
+  SiteContactRoute: typeof SiteContactRoute
+  SitePrivacyRoute: typeof SitePrivacyRoute
   SiteUpgradeRoute: typeof SiteUpgradeRoute
   SiteIndexRoute: typeof SiteIndexRoute
   SiteBlogSlugRoute: typeof SiteBlogSlugRoute
@@ -354,7 +494,10 @@ interface SiteRouteChildren {
 }
 
 const SiteRouteChildren: SiteRouteChildren = {
+  SiteAboutRoute: SiteAboutRoute,
   SiteChangelogRoute: SiteChangelogRoute,
+  SiteContactRoute: SiteContactRoute,
+  SitePrivacyRoute: SitePrivacyRoute,
   SiteUpgradeRoute: SiteUpgradeRoute,
   SiteIndexRoute: SiteIndexRoute,
   SiteBlogSlugRoute: SiteBlogSlugRoute,
@@ -366,11 +509,15 @@ const SiteRouteWithChildren = SiteRoute._addFileChildren(SiteRouteChildren)
 
 const rootRouteChildren: RootRouteChildren = {
   SiteRoute: SiteRouteWithChildren,
+  IndexDotmdRoute: IndexDotmdRoute,
   LlmsFullDottxtRoute: LlmsFullDottxtRoute,
   LlmsDottxtRoute: LlmsDottxtRoute,
   PlaygroundRoute: PlaygroundRoute,
+  RobotsDottxtRoute: RobotsDottxtRoute,
   ApiMcpRoute: ApiMcpRoute,
   ApiSearchRoute: ApiSearchRoute,
+  BlogLlmsDottxtRoute: BlogLlmsDottxtRoute,
+  ChangelogLlmsDottxtRoute: ChangelogLlmsDottxtRoute,
   DocsSplatRoute: DocsSplatRoute,
   OgSplatRoute: OgSplatRoute,
   LlmsDotmdxDocsSplatRoute: LlmsDotmdxDocsSplatRoute,
@@ -381,10 +528,11 @@ export const routeTree = rootRouteImport
   ._addFileTypes<FileRouteTypes>()
 
 import type { getRouter } from './router.tsx'
-import type { createStart } from '@tanstack/react-start'
+import type { startInstance } from './start.ts'
 declare module '@tanstack/react-start' {
   interface Register {
     ssr: true
     router: Awaited<ReturnType<typeof getRouter>>
+    config: Awaited<ReturnType<typeof startInstance.getOptions>>
   }
 }

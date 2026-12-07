@@ -7,9 +7,11 @@ import { varlockVitePlugin } from "@varlock/vite-integration";
 import react from "@vitejs/plugin-react";
 import { fumadocsMdx } from "fumadocs-mdx/vite";
 import { nitro } from "nitro/vite";
+import { ENV } from "varlock/env";
 import { defaultClientConditions, defaultServerConditions, defineConfig } from "vite-plus";
 
 import baseTsConfig from "../../tsconfig.base.json" with { type: "json" };
+import { markdownAccept } from "./src/core/accept";
 
 const {
 	compilerOptions: { customConditions },
@@ -22,8 +24,34 @@ const {
  * as both a file and a folder. `/upgrade` renders the versions in its query string.
  */
 function isServerRendered(path: string): boolean {
-	return path.startsWith("/llms") || path === "/upgrade" || /\.(md|txt|xml)$/.test(path);
+	return isFileCopy(path) || path === "/upgrade";
 }
+
+/** Text and feed files, and the Markdown copies of pages. */
+function isFileCopy(path: string): boolean {
+	return path.startsWith("/llms") || /\.(md|txt|xml)$/.test(path);
+}
+
+/**
+ * Vercel serves prerendered pages as static files, so it routes a request that accepts
+ * Markdown to the page's Markdown copy before the files are checked.
+ */
+function markdownRoute(src: string, dest: string) {
+	return {
+		src,
+		has: [{ type: "header" as const, key: "accept", value: { re: markdownAccept } }],
+		dest,
+		check: true,
+		// Header routes after this one do not run for it.
+		headers: { Vary: "Accept" },
+	};
+}
+
+const markdownRoutes = [
+	markdownRoute("^/$", "/index.md"),
+	// Every docs page except the `.md` and `.txt` files under `/docs`.
+	markdownRoute(String.raw`^/docs(/(?!.*\.(?:md|txt)$).*?)?/?$`, "/llms.mdx/docs$1"),
+];
 
 /**
  * The `next` docs of each package. Only the version picker, which renders in the browser,
@@ -61,13 +89,32 @@ export default defineConfig(({ mode }) => ({
 							enabled: true,
 							// Crawling from `/` reaches every page, docs version, and blog post.
 							crawlLinks: true,
-							// Links to a heading would write the same page again.
-							filter: ({ path }) => !path.includes("#") && !isServerRendered(path),
+							// Links to a heading would write the same page again. The sitemap lists every
+							// page the crawler finds, so the filter also keeps those links, file copies,
+							// query variants, and trailing-slash duplicates out of it.
+							filter: (page) => {
+								const { path } = page;
+								const isVariant = path.includes("#") || path.includes("?");
+								const isDuplicate = path.length > 1 && path.endsWith("/");
+
+								if (isVariant || isDuplicate || isFileCopy(path)) {
+									page.sitemap = { ...page.sitemap, exclude: true };
+								}
+
+								return !isVariant && !isServerRendered(path);
+							},
 						},
+						sitemap: { host: ENV.VITE_SITE_URL },
 					}),
 					react(),
 					nitro({
 						preset: "vercel",
+						// The Markdown routes send the same URLs a different body.
+						routeRules: {
+							"/": { headers: { Vary: "Accept" } },
+							"/docs/**": { headers: { Vary: "Accept" } },
+						},
+						vercel: { config: { version: 3, routes: markdownRoutes } },
 					}),
 				],
 	test: {

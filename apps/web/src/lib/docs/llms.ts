@@ -1,7 +1,9 @@
 import type * as PageTree from "fumadocs-core/page-tree";
 
 import { siteConfig } from "@/configs/site";
+import { docsPackages } from "./packages";
 import { docsLlms, source } from "./source";
+import { docsRoute } from "./urls";
 
 type Version = {
 	readonly pkg: string;
@@ -10,36 +12,55 @@ type Version = {
 	readonly url: string;
 };
 
-/**
- * `/llms.txt`: one section per docs tab, such as General and each package. Package versions
- * link to their own `llms.txt` instead of listing every page.
- */
-export function llmsIndex(): string {
-	const sections = rootFolders(source.getPageTree().children).flatMap((folder) => [
+/** The changelog page of each package that has one, in sidebar order. */
+export function changelogPages() {
+	return docsPackages.flatMap(({ folder, name }) => {
+		const page = source.getPage(["packages", folder, "changelog"]);
+		return page === undefined ? [] : { name, page };
+	});
+}
+
+export function versionIndexes(): ReadonlyArray<{ path: string; title: string; text: string }> {
+	return versions().map((version) => ({
+		path: `${version.url}/llms.txt`,
+		title: `${version.pkg} ${nameOf(version.folder)}`,
+		text: versionIndex(version),
+	}));
+}
+
+/** The link that `llms.txt` files use for a page's Markdown copy. */
+export function markdownCopyUrl(pageUrl: string): string {
+	return `/llms.mdx${pageUrl}`;
+}
+
+/** One section per docs tab, such as General and each package. */
+export function docsSections(): ReadonlyArray<string> {
+	return rootFolders(source.getPageTree().children).flatMap((folder) => [
 		`## ${nameOf(folder)}`,
 		"",
 		...entries(folder),
 		"",
 	]);
-
-	return [
-		`# ${siteConfig.name}`,
-		"",
-		`> ${siteConfig.description}`,
-		"",
-		...sections,
-		"## Optional",
-		"",
-		"- [All docs](/llms-full.txt): Every page of every version in one file.",
-		"",
-	].join("\n");
 }
 
 /**
- * Serves `<version>/llms.txt`, `<version>/llms-full.txt`, and `<page>.md` for paths under
- * `/docs`. Returns undefined for other paths.
+ * Serves `/docs/llms.txt`, `<version>/llms.txt`, `<version>/llms-full.txt`, and `<page>.md`
+ * for paths under `/docs`. Returns undefined for other paths.
  */
 export async function serveDocsFile(pathname: string): Promise<Response | undefined> {
+	if (pathname === `${docsRoute}/llms.txt`) {
+		return new Response(
+			[
+				`# ${siteConfig.name} docs`,
+				"",
+				`> ${siteConfig.description}`,
+				"",
+				...docsSections(),
+			].join("\n"),
+			{ headers: { "Content-Type": "text/plain; charset=utf-8" } },
+		);
+	}
+
 	if (pathname.endsWith("/llms.txt")) {
 		const version = versions().find(({ url }) => `${url}/llms.txt` === pathname);
 

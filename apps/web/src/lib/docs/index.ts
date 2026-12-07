@@ -1,8 +1,15 @@
 export { getMDXComponents } from "./mdx";
-export { llmsIndex, serveDocsFile } from "./llms";
+export {
+	changelogPages,
+	docsSections,
+	markdownCopyUrl,
+	serveDocsFile,
+	versionIndexes,
+} from "./llms";
 export { docsOgCard } from "./og";
 export { docsPackages } from "./packages";
 export type { DocsPackage } from "./packages";
+export { docsSearch } from "./search";
 export { docsLlms, source } from "./source";
 export { docsRoute, getPageImageUrl } from "./urls";
 export { latestSnapshot } from "./released";
