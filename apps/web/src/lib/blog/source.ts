@@ -17,7 +17,6 @@ const Frontmatter = Schema.Struct({
 const posts = defineCollections({
 	type: "doc",
 	dir: "content/blog",
-	async: true,
 	schema: Schema.toStandardSchemaV1(Frontmatter),
 });
 
