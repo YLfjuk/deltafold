@@ -1,14 +1,8 @@
-import { createGetUrl } from "fumadocs-core/source";
-
+import { ogImageUrl } from "@/lib/og";
 import type { SplatRouteBase } from "@/lib/router";
 
 export const docsRoute = "/docs" satisfies SplatRouteBase;
-const docsImageRoute = "/og/docs" satisfies SplatRouteBase;
 
-const getImageUrl = createGetUrl(docsImageRoute);
-
-export function getPageImageUrl(page: { slugs: string[]; locale?: string }) {
-	const segments = [...page.slugs, "image.webp"];
-
-	return { segments, url: getImageUrl(segments, page.locale) };
+export function getPageImageUrl(page: { url: string }) {
+	return { url: ogImageUrl(page.url) };
 }

@@ -1,5 +1,6 @@
 export { getMDXComponents } from "./mdx";
 export { llmsIndex, serveDocsFile } from "./llms";
+export { docsOgCard } from "./og";
 export { docsPackages } from "./packages";
 export type { DocsPackage } from "./packages";
 export { docsLlms, source } from "./source";
