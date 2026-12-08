@@ -43,8 +43,3 @@ allowBuilds:
     "@mongodb-js/zstd": false
     esbuild: false
     node-liblzma: false
-
-minimumReleaseAgeExclude:
-    - fumadocs-core@16.20.0
-    - fumadocs-mdx@16.0.0
-    - fumadocs-ui@16.20.0
