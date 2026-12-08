@@ -201,13 +201,13 @@ describe("metadata through versions, migrations, and plans", () => {
 	it("rejects metadata reads that the declared types do not allow", () => {
 		expect.assertions(0);
 		// @ts-expect-error `area` is a string.
-		void (v1.changes.at(0)?.metadata.area satisfies number | undefined);
+		v1.changes.at(0)?.metadata.area satisfies number | undefined;
 		// @ts-expect-error the metadata declares no `nonexistent` field.
-		void v1.changes.at(0)?.metadata.nonexistent;
+		v1.changes.at(0)?.metadata.nonexistent satisfies unknown;
 		// @ts-expect-error `area` is a string on every addressed change.
-		void (plan.changes.at(0)?.metadata.area satisfies number | undefined);
+		plan.changes.at(0)?.metadata.area satisfies number | undefined;
 		// @ts-expect-error the ancestor's change type is not known here, so fields need narrowing.
-		void v2.previous?.changes.at(0)?.metadata.area;
+		v2.previous?.changes.at(0)?.metadata.area satisfies unknown;
 	});
 
 	it("keeps the change objects, nested metadata, and relationships at run time", () => {

@@ -11,26 +11,26 @@ catalog:
     "@changesets/cli": 3.1.0
     "@effect/platform-node": 4.2.0
     "@effect/platform-node-shared": 4.2.0
-    "@effect/tsgo": 0.74.1
+    "@effect/tsgo": 0.74.3
     "@effect/vitest": 4.2.0
     "@mdx-js/mdx": 3.1.1
-    "@oxlint/plugins": 1.94.0
+    "@oxlint/plugins": 1.96.0
     "@shadcn/lint": 0.2.5
     "@stylistic/eslint-plugin": 6.0.1
     "@types/node": 22.18.0
     effect: ^4.2.0
     knip: 6.51.1
-    oxlint: 1.94.0
+    oxlint: 1.96.0
     portless: 0.18.1
     publint: 0.3.25
     turbo: 2.11.13
     typedoc: 0.28.20
     typescript: 7.0.2
-    vite-plus: 1.8.0
+    vite-plus: 1.9.0
 
 overrides:
-    vite@*: npm:@voidzero-dev/vite-plus-core@8.3.8001
-    vitest@*: 5.1.1
+    vite@*: npm:@voidzero-dev/vite-plus-core@8.4.0
+    vitest@*: 5.1.2
 
 peerDependencyRules:
     allowedVersions:

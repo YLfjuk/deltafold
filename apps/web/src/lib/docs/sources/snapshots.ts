@@ -6,8 +6,6 @@ import { remarkDropTitle } from "../remark-drop-title";
 export const snapshots = defineDocs({
 	dir: "content/snapshots",
 	docs: {
-		async: true,
 		mdxOptions: applyMdxPreset({ remarkPlugins: (plugins) => [...plugins, remarkDropTitle] }),
-		postprocess: { includeProcessedMarkdown: true },
 	},
 });

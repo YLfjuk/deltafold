@@ -294,7 +294,7 @@ describe("Prepared handler typing", () => {
 
 		Handler.promise(renameA, async (_payload, context) => {
 			// @ts-expect-error services that were not declared are absent from the context.
-			void context.services.editor;
+			context.services.editor satisfies unknown;
 		});
 
 		// @ts-expect-error preconditions are prepare phases now.

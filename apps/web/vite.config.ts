@@ -121,6 +121,7 @@ export default defineConfig(({ mode }) => ({
 				],
 	test: {
 		include: ["test/**/*.test.ts"],
+		pool: "threads",
 		css: {
 			include: [/card\.css/],
 		},
