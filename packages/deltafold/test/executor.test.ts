@@ -840,48 +840,57 @@ describe("Executor admission, cancellation, and settlement", () => {
 		);
 	});
 
-	it("waits for an interrupted Promise within the settlement grace period", async () => {
+	it.effect("waits for an interrupted Promise within the settlement grace period", () => {
 		const ignoresAbort = touch("ignores-abort");
-		// The callback aborts the run and ignores its own signal. With `settlesAfterAbort`,
-		// its Promise settles 10 ms after the abort, so the run has to wait for it.
-		// Otherwise it settles only once the run has ended.
-		const run = async (settleTimeout: Duration.Input, settlesAfterAbort: boolean) => {
-			const controller = new AbortController();
-			const settlement = Deferred.makeUnsafe<void>();
-			const settle = () => Deferred.doneUnsafe(settlement, Exit.void);
-			const error: unknown = await Executor.runPromise(
-				Plan.withRuntimeCoverage(planOf(single(ignoresAbort), "2.0.0")),
-				{
-					signal: controller.signal,
-					settleTimeout,
-					handlers: [
-						Handler.promise(ignoresAbort, (_payload, { signal }) => {
-							if (settlesAfterAbort) {
-								signal.addEventListener("abort", () => {
-									void Effect.runPromise(Effect.sleep("10 millis")).then(settle);
-								});
-							}
+		// The action times out at 1 second. Its Promise ignores the abort and settles
+		// 500 ms later: within a 1 second grace period, after a 100 ms one.
+		const outcome = (settleTimeout: Duration.Input) =>
+			Effect.gen(function* () {
+				const started = yield* Deferred.make<void>();
+				let settle: (() => void) | undefined;
+				const settlement = new Promise<void>((resolve) => {
+					settle = resolve;
+				});
+				const fiber = yield* Effect.forkChild(
+					Effect.flip(
+						Executor.effect(planOf(single(ignoresAbort), "2.0.0"), {
+							timeout: "1 second",
+							settleTimeout,
+							handlers: [
+								Handler.promise(ignoresAbort, () => {
+									Deferred.doneUnsafe(started, Exit.void);
 
-							controller.abort();
-
-							return Effect.runPromise(Deferred.await(settlement));
+									return settlement;
+								}),
+							],
 						}),
-					],
-				},
-			).then(
-				() => undefined,
-				(cause: unknown) => cause,
-			);
-			// Releases the occurrence scope that an unsettled Promise keeps open.
-			settle();
+					),
+				);
+				yield* Deferred.await(started);
+				yield* TestClock.adjust("1 second");
+				yield* TestClock.adjust("500 millis");
+				settle?.();
+				const error = yield* Fiber.join(fiber);
 
-			return error instanceof Executor.ExecutionInterrupted
-				? error.report.occurrences[0]?.outcome
-				: undefined;
-		};
+				return error._tag === "deltafold/ExecutionInterrupted"
+					? error.report.occurrences[0]?.outcome
+					: undefined;
+			});
 
-		expect(await run("1 minute", true)).toMatchObject({ _tag: "Interrupted", settled: true });
-		expect(await run("1 millis", false)).toMatchObject({ _tag: "Interrupted", settled: false });
+		return Effect.gen(function* () {
+			expect(yield* outcome("1 second")).toEqual({
+				_tag: "Interrupted",
+				phase: "apply",
+				reason: "timeout",
+				settled: true,
+			});
+			expect(yield* outcome("100 millis")).toEqual({
+				_tag: "Interrupted",
+				phase: "apply",
+				reason: "timeout",
+				settled: false,
+			});
+		});
 	});
 
 	it("removes its abort listener when the run ends", async () => {
@@ -928,7 +937,9 @@ describe("Executor admission, cancellation, and settlement", () => {
 
 		const during = new AbortController();
 		const running = rejection(during.signal);
-		await Effect.runPromise(Deferred.await(acquiring));
+		// A run that ends before acquisition starts also ends the wait, so the
+		// assertions below report its result.
+		await Promise.race([Effect.runPromise(Deferred.await(acquiring)), running]);
 		during.abort();
 		const interrupted = await running;
 
