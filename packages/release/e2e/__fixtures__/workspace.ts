@@ -38,6 +38,7 @@ export const workspace = (options?: Parameters<typeof memoryFs>[1]) => {
 /** TypeScript reads release output from memory and dependencies through normal package exports. */
 export const diagnostics = (files: ReadonlyMap<string, string>) => {
 	const configPath = `${root}/tsconfig.json`;
+	const sources = [...files.keys()].filter((path) => path.endsWith(".ts"));
 	const virtual = createVirtualFileSystem({
 		...Object.fromEntries([...files].map(([path, text]) => [`${root}/${path}`, text])),
 		[configPath]: JSON.stringify({
@@ -58,7 +59,7 @@ export const diagnostics = (files: ReadonlyMap<string, string>) => {
 					],
 				},
 			},
-			files: [...files.keys()].filter((path) => path.endsWith(".ts")),
+			files: sources,
 		}),
 	});
 	const inWorkspace = (path: string) => path.replaceAll("\\", "/").startsWith(`${root}/`);
@@ -83,11 +84,14 @@ export const diagnostics = (files: ReadonlyMap<string, string>) => {
 
 		if (project === undefined) throw new Error("Missing fixture compiler project");
 
+		// The packages the workspace imports are checked by their own typecheck.
+		const checked = sources.map((path) => `${root}/${path}`);
+
 		return [
 			...project.program.getConfigFileParsingDiagnostics(),
 			...project.program.getProgramDiagnostics(),
-			...project.program.getSyntacticDiagnostics(),
-			...project.program.getSemanticDiagnostics(),
+			...checked.flatMap((path) => project.program.getSyntacticDiagnostics(path)),
+			...checked.flatMap((path) => project.program.getSemanticDiagnostics(path)),
 		].map((diagnostic) => diagnostic.text);
 	} finally {
 		api.close();
