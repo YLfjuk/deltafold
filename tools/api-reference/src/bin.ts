@@ -12,8 +12,6 @@ import { Argument, Command, Flag } from "effect/cli";
 
 import manifest from "../package.json" with { type: "json" };
 import type { Generated } from "./generate.ts";
-import { generatePackage, generateWorkspace, requireOutput } from "./generate.ts";
-import * as TypeDoc from "./typedoc.ts";
 
 /** The workspace root, relative to this file. */
 const workspaceRoot = Effect.gen(function* () {
@@ -25,6 +23,20 @@ const workspaceRoot = Effect.gen(function* () {
 	);
 });
 
+// TypeDoc and TypeScript are slow to load, so they load only after the arguments parse.
+const generator = Effect.promise(() => import("./generate.ts"));
+const typeDoc = Layer.unwrap(Effect.promise(async () => (await import("./typedoc.ts")).layer));
+
+// Resolving an empty path would target the working directory.
+const outFlag = (description: string) =>
+	Flag.String("out").pipe(
+		Flag.filter(
+			(out) => out.trim() !== "",
+			() => "The output directory must not be empty",
+		),
+		Flag.withDescription(description),
+	);
+
 const report = (generated: Generated) =>
 	Effect.log(
 		`Generated ${generated.packages.map((pkg) => pkg.name).join(", ")}: ` +
@@ -34,10 +46,8 @@ const report = (generated: Generated) =>
 const workspace = Command.make(
 	"workspace",
 	{
-		out: Flag.String("out").pipe(
-			Flag.withDescription(
-				"Directory that gets one directory per package. Without --package, everything else in it is removed",
-			),
+		out: outFlag(
+			"Directory that gets one directory per package. Without --package, everything else in it is removed",
 		),
 		packages: Flag.String("package").pipe(
 			Flag.atLeast(0),
@@ -46,9 +56,8 @@ const workspace = Command.make(
 	},
 	({ out, packages }) =>
 		Effect.gen(function* () {
-			// Resolving an empty path would target the working directory.
-			yield* requireOutput(out);
 			const path = yield* Path.Path;
+			const { generateWorkspace } = yield* generator;
 			const generated = yield* generateWorkspace({
 				root: yield* workspaceRoot,
 				out: path.resolve(out),
@@ -56,7 +65,10 @@ const workspace = Command.make(
 			});
 			yield* report(generated);
 		}),
-).pipe(Command.withDescription("Generate every package, each in its own directory"));
+).pipe(
+	Command.withDescription("Generate every package, each in its own directory"),
+	Command.provide(typeDoc),
+);
 
 const pkg = Command.make(
 	"package",
@@ -64,17 +76,12 @@ const pkg = Command.make(
 		target: Argument.String("package").pipe(
 			Argument.withDescription("The package's name or id"),
 		),
-		out: Flag.String("out").pipe(
-			Flag.withDescription(
-				"Directory to write the package's pages to. Everything else in it is removed",
-			),
-		),
+		out: outFlag("Directory to write the package's pages to. Everything else in it is removed"),
 	},
 	({ target, out }) =>
 		Effect.gen(function* () {
-			// Resolving an empty path would target the working directory.
-			yield* requireOutput(out);
 			const path = yield* Path.Path;
+			const { generatePackage } = yield* generator;
 			const generated = yield* generatePackage({
 				root: yield* workspaceRoot,
 				package: target,
@@ -82,7 +89,10 @@ const pkg = Command.make(
 			});
 			yield* report(generated);
 		}),
-).pipe(Command.withDescription("Generate one package straight into a directory"));
+).pipe(
+	Command.withDescription("Generate one package straight into a directory"),
+	Command.provide(typeDoc),
+);
 
 const command = Command.make("api-reference").pipe(
 	Command.withDescription("Generate API reference pages for workspace packages"),
@@ -91,13 +101,7 @@ const command = Command.make("api-reference").pipe(
 
 const services = NodeChildProcessSpawner.layer.pipe(
 	Layer.provideMerge(
-		Layer.mergeAll(
-			NodeFileSystem.layer,
-			NodePath.layer,
-			NodeStdio.layer,
-			NodeTerminal.layer,
-			TypeDoc.layer,
-		),
+		Layer.mergeAll(NodeFileSystem.layer, NodePath.layer, NodeStdio.layer, NodeTerminal.layer),
 	),
 );
 
