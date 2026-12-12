@@ -71,6 +71,8 @@ const commentOf = (reflection: DeclarationReflection) =>
 
 type Export = {
 	readonly name: string;
+	/** The container's child, which can be a reference to `reflection`. */
+	readonly child: DeclarationReflection;
 	readonly reflection: DeclarationReflection;
 };
 
@@ -81,7 +83,7 @@ const exportsOf = (container: ContainerReflection): ReadonlyArray<Export> =>
 			child instanceof ReferenceReflection ? child.tryGetTargetReflectionDeep() : child;
 
 		return target instanceof DeclarationReflection
-			? { name: child.name, reflection: target }
+			? { name: child.name, child, reflection: target }
 			: [];
 	});
 
@@ -147,16 +149,14 @@ const importList = (keyword: string, names: ReadonlyArray<string>, specifier: st
 	];
 };
 
-const renderImport = (module: Module) => {
+const renderImport = (module: Module, conversion: Conversion) => {
 	const exports = exportsOf(module.reflection);
 	const values = new Set(
-		exports.flatMap(({ name, reflection }) => (reflection.kindOf(typeKinds) ? [] : name)),
-	);
-	const types = new Set(
-		exports.flatMap(({ name, reflection }) =>
-			reflection.kindOf(typeKinds) && !values.has(name) ? name : [],
+		exports.flatMap(({ name, child, reflection }) =>
+			reflection.kindOf(typeKinds) || conversion.isTypeOnly(child) ? [] : name,
 		),
 	);
+	const types = new Set(exports.flatMap(({ name }) => (values.has(name) ? [] : name)));
 	const lines = [
 		...importList("import", [...values], module.entry.specifier),
 		...importList("import type", [...types], module.entry.specifier),
@@ -191,7 +191,7 @@ const segmentsOf = (entry: Entry, entries: ReadonlyArray<Entry>) => {
 const renderModule = (pkg: Package, module: Module, conversion: Conversion) =>
 	document([
 		frontmatter({ title: module.entry.specifier, description: descriptionOf(pkg, module) }),
-		renderImport(module),
+		renderImport(module, conversion),
 		// The summary is the page's description, so only the tags follow the import.
 		...(module.comment === undefined ? [] : renderTags(module.comment)),
 		...renderExports(module.reflection, "", 2, conversion),

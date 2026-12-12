@@ -37,6 +37,11 @@ export type Conversion = {
 	 * modifiers.
 	 */
 	readonly declarationOf: (reflection: DeclarationReflection) => string | undefined;
+	/**
+	 * Whether a module's child, such as a reference to a value that another entry point
+	 * exports, is exported as a type only.
+	 */
+	readonly isTypeOnly: (child: Reflection) => boolean;
 	readonly warnings: ReadonlyArray<string>;
 };
 
@@ -111,30 +116,30 @@ const isTypeOnlyExport = (
 	name: string,
 	seen: ReadonlySet<ts.Symbol> = new Set(),
 ): boolean => {
-	if (container === undefined || seen.has(container)) return false;
+	if (container === undefined) return false;
 
 	const escaped = ts.escapeLeadingUnderscores(name);
 	const direct = container.exports?.get(escaped);
 
 	if (direct !== undefined) return isTypeOnlyAlias(checker, direct);
 
+	const visited = new Set([...seen, container]);
 	const stars = container.exports?.get(ts.InternalSymbolName.ExportStar)?.declarations ?? [];
 	const paths = stars.flatMap((star) => {
 		if (!ts.isExportDeclaration(star) || star.moduleSpecifier === undefined) return [];
 
 		const target = checker.getSymbolAtLocation(star.moduleSpecifier);
 
+		// A star back to a module on the path brings nothing that the other stars do not.
 		if (
 			target === undefined ||
+			visited.has(target) ||
 			!checker.getExportsOfModule(target).some((symbol) => symbol.escapedName === escaped)
 		) {
 			return [];
 		}
 
-		return (
-			star.isTypeOnly ||
-			isTypeOnlyExport(checker, target, name, new Set([...seen, container]))
-		);
+		return star.isTypeOnly || isTypeOnlyExport(checker, target, name, visited);
 	});
 
 	return paths.length > 0 && paths.every(Boolean);
@@ -474,17 +479,61 @@ const retarget = (
 		project.registerReflection(replacement, undefined, undefined);
 		const keep = values.has(reference);
 		kept ||= keep;
-
-		for (const list of [parent.children, parent.childrenIncludingDocuments]) {
-			const index = list?.indexOf(reference) ?? -1;
-
-			if (list !== undefined && index !== -1) {
-				list.splice(index, 1, ...(keep ? [reference, replacement] : [replacement]));
-			}
-		}
+		replaceChild(parent, reference, keep ? [reference, replacement] : [replacement]);
 	}
 
 	return kept;
+};
+
+/**
+ * Replaces `child` in its parent's exports, in place. Unlike `removeReflection`, it
+ * keeps references that other entry points make to `child`.
+ */
+const replaceChild = (
+	parent: ContainerReflection,
+	child: Reflection,
+	replacements: ReadonlyArray<ReferenceReflection>,
+) => {
+	for (const list of [parent.children, parent.childrenIncludingDocuments]) {
+		const index = list?.findIndex((item) => item === child) ?? -1;
+
+		if (list !== undefined && index !== -1) list.splice(index, 1, ...replacements);
+	}
+};
+
+/**
+ * Points a type-only reference to a value at the type beside it. When the parent
+ * already exports that type, the reference leaves.
+ */
+const retargetTypeOnly = (project: ProjectReflection, reference: ReferenceReflection) => {
+	const target = reference.tryGetTargetReflectionDeep();
+	const type = target && !target.kindOf(typeKinds) ? typeBeside(target) : undefined;
+	const parent = reference.parent;
+
+	if (
+		type === undefined ||
+		!(parent instanceof ContainerReflection) ||
+		!parent.children?.includes(reference)
+	) {
+		return;
+	}
+
+	const exported = parent.children?.some(
+		(child) =>
+			child !== reference &&
+			(child === type ||
+				(child instanceof ReferenceReflection &&
+					child.tryGetTargetReflectionDeep() === type)),
+	);
+
+	if (exported) {
+		replaceChild(parent, reference, []);
+		return;
+	}
+
+	const replacement = new ReferenceReflection(reference.name, type, parent);
+	project.registerReflection(replacement, undefined, undefined);
+	replaceChild(parent, reference, [replacement]);
 };
 
 const convert = (pkg: Package) =>
@@ -532,6 +581,8 @@ const convert = (pkg: Package) =>
 			const typeOnlyNames = new Set<string>();
 			// References whose entry point exports the value, not only the type.
 			const valueReferences = new Set<Reflection>();
+			// Exports, references included, whose entry point exports the name as a type only.
+			const typeOnlyExports = new Set<Reflection>();
 			app.converter.on(Converter.EVENT_CREATE_DECLARATION, (context, reflection) => {
 				const symbol = context.getSymbolFromReflection(reflection);
 
@@ -545,6 +596,8 @@ const convert = (pkg: Package) =>
 					parentSymbol && resolveAlias(context.checker, parentSymbol),
 					reflection.name,
 				);
+
+				if (typeOnly) typeOnlyExports.add(reflection);
 
 				if (reflection.isReference() && !typeOnly) valueReferences.add(reflection);
 
@@ -635,6 +688,13 @@ const convert = (pkg: Package) =>
 				}
 			}
 
+			// A type-only export can reach a value that another entry point converted first.
+			for (const reflection of typeOnlyExports) {
+				if (!(reflection instanceof ReferenceReflection)) continue;
+
+				retargetTypeOnly(project, reflection);
+			}
+
 			const declared = new Set(
 				[...declarations.values()].map((declaration) => declaration.getSourceFile()),
 			);
@@ -686,6 +746,7 @@ const convert = (pkg: Package) =>
 
 					return found?.join("\n\n");
 				},
+				isTypeOnly: (child) => typeOnlyExports.has(child),
 				warnings: logger.warnings,
 			};
 

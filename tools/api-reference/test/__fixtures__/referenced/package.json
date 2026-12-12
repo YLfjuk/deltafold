@@ -1,0 +1,15 @@
+{
+	"name": "@acme/referenced",
+	"type": "module",
+	"exports": {
+		".": {
+			"@deltafold/dev.src": "./src/color.ts"
+		},
+		"./paint": {
+			"@deltafold/dev.src": "./src/paint.ts"
+		},
+		"./types": {
+			"@deltafold/dev.src": "./src/types.ts"
+		}
+	}
+}

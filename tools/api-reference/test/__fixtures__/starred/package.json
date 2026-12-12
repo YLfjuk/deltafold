@@ -10,6 +10,9 @@
 		},
 		"./values": {
 			"@deltafold/dev.src": "./src/values.ts"
+		},
+		"./cycle": {
+			"@deltafold/dev.src": "./src/cycle.ts"
 		}
 	}
 }
