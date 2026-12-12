@@ -1,4 +1,4 @@
 import { defineDocs } from "fumadocs-mdx/macro";
 
-/** API reference pages that `api-reference workspace` generates from the packages on `main`. */
+/** The `next` docs' API reference, which `api-reference workspace` generates from package source. */
 export const api = defineDocs({ dir: ".generated/api" });

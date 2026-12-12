@@ -1,0 +1,15 @@
+{
+	"name": "@acme/starred",
+	"type": "module",
+	"exports": {
+		".": {
+			"@deltafold/dev.src": "./src/index.ts"
+		},
+		"./types": {
+			"@deltafold/dev.src": "./src/types.ts"
+		},
+		"./values": {
+			"@deltafold/dev.src": "./src/values.ts"
+		}
+	}
+}

@@ -87,14 +87,57 @@ const declarationFor = (reflection: Reflection, symbol: ts.Symbol) => {
 	);
 };
 
-const isTypeOnlyExport = (symbol: ts.Symbol | undefined) => {
-	const declaration = symbol?.declarations?.[0];
+/** Whether an alias on the way from `symbol` to its declaration is type-only. */
+const isTypeOnlyAlias = (checker: ts.TypeChecker, symbol: ts.Symbol) => {
+	for (
+		let alias: ts.Symbol | undefined = symbol;
+		alias !== undefined && alias.flags & ts.SymbolFlags.Alias;
+		alias = checker.getImmediateAliasedSymbol(alias)
+	) {
+		if (alias.declarations?.some(ts.isTypeOnlyImportOrExportDeclaration)) return true;
+	}
 
-	return (
-		declaration !== undefined &&
-		ts.isExportSpecifier(declaration) &&
-		(declaration.isTypeOnly || declaration.parent.parent.isTypeOnly)
-	);
+	return false;
+};
+
+/**
+ * Whether `container` exports `name` as a type only. A name that comes through
+ * `export *` is type-only when every `export *` that brings it is `export type *` or
+ * brings a type-only export.
+ */
+const isTypeOnlyExport = (
+	checker: ts.TypeChecker,
+	container: ts.Symbol | undefined,
+	name: string,
+	seen: ReadonlySet<ts.Symbol> = new Set(),
+): boolean => {
+	if (container === undefined || seen.has(container)) return false;
+
+	const escaped = ts.escapeLeadingUnderscores(name);
+	const direct = container.exports?.get(escaped);
+
+	if (direct !== undefined) return isTypeOnlyAlias(checker, direct);
+
+	const stars = container.exports?.get(ts.InternalSymbolName.ExportStar)?.declarations ?? [];
+	const paths = stars.flatMap((star) => {
+		if (!ts.isExportDeclaration(star) || star.moduleSpecifier === undefined) return [];
+
+		const target = checker.getSymbolAtLocation(star.moduleSpecifier);
+
+		if (
+			target === undefined ||
+			!checker.getExportsOfModule(target).some((symbol) => symbol.escapedName === escaped)
+		) {
+			return [];
+		}
+
+		return (
+			star.isTypeOnly ||
+			isTypeOnlyExport(checker, target, name, new Set([...seen, container]))
+		);
+	});
+
+	return paths.length > 0 && paths.every(Boolean);
 };
 
 /** Whether a type, such as `typeof Reason.Type`, is read off a value. */
@@ -479,13 +522,14 @@ const convert = (pkg: Package) =>
 			const declarations = new Map<Reflection, ts.Declaration>();
 			const resolvedAliases = new Map<Reflection, string>();
 			const modules = new Map<ts.SourceFile, ContainerReflection>();
-			// TypeDoc converts a value exported with `export type` as a type alias. When the
-			// name also has a type, that alias repeats it, so it is removed after conversion.
+			// TypeDoc still converts the value of a name that is exported as a type only: as a
+			// type alias through `export type { … }`, as a variable through `export type *` or
+			// `export *`. When the name also has a type, it is removed after conversion.
 			const hiddenValues: Array<{
 				readonly reflection: DeclarationReflection;
 				readonly value: ts.Declaration | undefined;
 			}> = [];
-			const typeAliases = new Set<string>();
+			const typeOnlyNames = new Set<string>();
 			// References whose entry point exports the value, not only the type.
 			const valueReferences = new Set<Reflection>();
 			app.converter.on(Converter.EVENT_CREATE_DECLARATION, (context, reflection) => {
@@ -494,33 +538,29 @@ const convert = (pkg: Package) =>
 				if (symbol === undefined) return;
 
 				const resolved = resolveAlias(context.checker, symbol);
+				const parentSymbol =
+					reflection.parent && context.getSymbolFromReflection(reflection.parent);
+				const typeOnly = isTypeOnlyExport(
+					context.checker,
+					parentSymbol && resolveAlias(context.checker, parentSymbol),
+					reflection.name,
+				);
 
-				if (reflection.isReference()) {
-					const parent =
-						reflection.parent && context.getSymbolFromReflection(reflection.parent);
-					const exported = parent?.exports?.get(
-						ts.escapeLeadingUnderscores(reflection.name),
-					);
+				if (reflection.isReference() && !typeOnly) valueReferences.add(reflection);
 
-					if (!isTypeOnlyExport(exported)) valueReferences.add(reflection);
-				}
-
-				if (reflection.kindOf(ReflectionKind.TypeAlias) && reflection.parent) {
-					const parent = context.getSymbolFromReflection(reflection.parent);
-					const exported = parent?.exports?.get(
-						ts.escapeLeadingUnderscores(reflection.name),
-					);
+				if (
+					typeOnly &&
+					!reflection.isReference() &&
+					reflection.parent &&
+					resolved.flags & ts.SymbolFlags.Value &&
+					resolved.flags & (ts.SymbolFlags.TypeAlias | ts.SymbolFlags.Interface)
+				) {
 					const key = `${reflection.parent.id}:${reflection.name}`;
-					const first = !typeAliases.has(key);
-					typeAliases.add(key);
+					const first = !typeOnlyNames.has(key);
+					typeOnlyNames.add(key);
 
-					// TypeDoc converts values before types, so the value's alias comes first.
-					if (
-						first &&
-						isTypeOnlyExport(exported) &&
-						resolved.flags & ts.SymbolFlags.Value &&
-						resolved.flags & (ts.SymbolFlags.TypeAlias | ts.SymbolFlags.Interface)
-					) {
+					// TypeDoc converts values before types, so the value comes first.
+					if (first) {
 						hiddenValues.push({
 							reflection,
 							value: resolved.declarations?.find(

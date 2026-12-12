@@ -13,6 +13,7 @@ import * as TypeDoc from "../src/typedoc.ts";
 const fixture = fileURLToPath(new URL("__fixtures__/widgets", import.meta.url));
 const aliased = fileURLToPath(new URL("__fixtures__/aliased", import.meta.url));
 const solution = fileURLToPath(new URL("__fixtures__/solution", import.meta.url));
+const starred = fileURLToPath(new URL("__fixtures__/starred", import.meta.url));
 
 const render = (dir: string) =>
 	Effect.gen(function* () {
@@ -178,6 +179,29 @@ describe("pages", () => {
 
 		expect(rendered.get("index.mdx")).toContain("const add: (a: number, b: number) => number;");
 		expect(rendered.get("extra.mdx")).toContain("const double: (n: number) => number;");
+	});
+
+	it("imports a name that `export *` or `export type *` makes type-only as a type", async () => {
+		const rendered = new Map((await render(starred)).map((file) => [file.path, file.contents]));
+
+		for (const [path, specifier] of [
+			["index.mdx", "@acme/starred"],
+			["types.mdx", "@acme/starred/types"],
+		] as const) {
+			const contents = rendered.get(path) ?? "";
+
+			expect(contents).toContain(
+				`import { paint } from "${specifier}";\nimport type { Color } from "${specifier}";\n`,
+			);
+			expect(contents).toContain('type Color = "red" | "green";');
+			expect(contents).not.toContain("const Color");
+		}
+
+		const values = rendered.get("values.mdx") ?? "";
+
+		expect(values).toContain('import { Color } from "@acme/starred/values";');
+		expect(values).toContain("const Color: {");
+		expect(values).toContain('type Color = "red" | "green";');
 	});
 
 	it("keeps @since versions, including @next on a re-exported namespace", () => {

@@ -23,7 +23,8 @@ pnpm install
 ### Website development
 
 Run `pnpm exec turbo run dev --filter @deltafold/web` and open the URL that Portless prints.
-The primary checkout uses `deltafold.localhost`. In a linked Git worktree,
+Portless requires Node.js 24 or later, so the dev server does too. Builds and tests
+also support Node.js 22. The primary checkout uses `deltafold.localhost`. In a linked Git worktree,
 Portless prefixes the hostname with the last segment of the branch name.
 Use distinct final segments for concurrent worktrees, or set `PORTLESS_PREFIX`
 to choose a different prefix.
