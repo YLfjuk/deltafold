@@ -78,7 +78,7 @@ export class OutputError extends Schema.TaggedError<
 }
 
 /** Fails for an empty output path, which would otherwise resolve to the working directory. */
-export const requireOutput = (out: string) =>
+const requireOutput = (out: string) =>
 	out.trim() === ""
 		? Effect.fail(new OutputError({ path: out, reason: "must not be empty" }))
 		: Effect.void;
