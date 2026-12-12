@@ -194,7 +194,7 @@ describe("pages", () => {
 
 		expect(
 			Object.fromEntries(
-				["index.mdx", "types.mdx", "cycle.mdx"].map((path) => [
+				["index.mdx", "types.mdx", "cycle.mdx", "loop.mdx"].map((path) => [
 					path,
 					importsOf(rendered.get(path)),
 				]),
@@ -205,9 +205,10 @@ describe("pages", () => {
 			"types.mdx":
 				'import { paint } from "@acme/starred/types";\nimport type { Color, brush } from "@acme/starred/types";\n',
 			"cycle.mdx": 'import type { Color } from "@acme/starred/cycle";\n',
+			"loop.mdx": 'import type { Color } from "@acme/starred/loop";\n',
 		});
 
-		for (const path of ["index.mdx", "types.mdx", "cycle.mdx"]) {
+		for (const path of ["index.mdx", "types.mdx", "cycle.mdx", "loop.mdx"]) {
 			expect(rendered.get(path)).toContain('type Color = "red" | "green";');
 			expect(rendered.get(path)).not.toContain("const Color");
 		}
@@ -229,11 +230,27 @@ describe("pages", () => {
 			'import { Color } from "@acme/referenced";\n',
 		);
 		expect(importsOf(types)).toBe(
-			'import type { Color, paint } from "@acme/referenced/types";\n',
+			'import type { Color, Cool, paint, Warm } from "@acme/referenced/types";\n',
 		);
 		expect(types).toContain('type Color = "red" | "green";');
 		expect(types).not.toContain("const Color");
 		expect(types).toContain("const paint: (color: string) => string;");
+	});
+
+	it("keeps each type-only alias of the same type", async () => {
+		const rendered = await renderedPages(referenced);
+
+		expect(importsOf(rendered.get("tones.mdx"))).toBe(
+			'import type { Cool, Warm } from "@acme/referenced/tones";\n',
+		);
+
+		for (const path of ["types.mdx", "tones.mdx"]) {
+			for (const alias of ["Cool", "Warm"]) {
+				expect(rendered.get(path)).toContain(
+					`## ${alias}\n\n\`\`\`ts\ntype Color = "red" | "green";\n\`\`\``,
+				);
+			}
+		}
 	});
 
 	it("keeps @since versions, including @next on a re-exported namespace", () => {

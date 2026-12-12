@@ -106,20 +106,17 @@ const isTypeOnlyAlias = (checker: ts.TypeChecker, symbol: ts.Symbol) => {
 };
 
 /**
- * Whether `container` exports `name` as a type only. A name that comes through
- * `export *` is type-only when every `export *` that brings it is `export type *` or
- * brings a type-only export.
+ * Whether `container` exports `name` as a type only, or `undefined` when only stars back
+ * to modules on the path bring it. A name that comes through `export *` is type-only
+ * when every `export *` that brings it is `export type *` or brings a type-only export.
  */
-const isTypeOnlyExport = (
+const typeOnlyPaths = (
 	checker: ts.TypeChecker,
-	container: ts.Symbol | undefined,
-	name: string,
-	seen: ReadonlySet<ts.Symbol> = new Set(),
-): boolean => {
-	if (container === undefined) return false;
-
-	const escaped = ts.escapeLeadingUnderscores(name);
-	const direct = container.exports?.get(escaped);
+	container: ts.Symbol,
+	name: ts.__String,
+	seen: ReadonlySet<ts.Symbol>,
+): boolean | undefined => {
+	const direct = container.exports?.get(name);
 
 	if (direct !== undefined) return isTypeOnlyAlias(checker, direct);
 
@@ -134,16 +131,24 @@ const isTypeOnlyExport = (
 		if (
 			target === undefined ||
 			visited.has(target) ||
-			!checker.getExportsOfModule(target).some((symbol) => symbol.escapedName === escaped)
+			!checker.getExportsOfModule(target).some((symbol) => symbol.escapedName === name)
 		) {
 			return [];
 		}
 
-		return star.isTypeOnly || isTypeOnlyExport(checker, target, name, visited);
+		return star.isTypeOnly || (typeOnlyPaths(checker, target, name, visited) ?? []);
 	});
 
-	return paths.length > 0 && paths.every(Boolean);
+	return paths.length === 0 ? undefined : paths.every(Boolean);
 };
+
+const isTypeOnlyExport = (
+	checker: ts.TypeChecker,
+	container: ts.Symbol | undefined,
+	name: string,
+) =>
+	container !== undefined &&
+	typeOnlyPaths(checker, container, ts.escapeLeadingUnderscores(name), new Set()) === true;
 
 /** Whether a type, such as `typeof Reason.Type`, is read off a value. */
 const readsValue = (node: ts.TypeNode): boolean =>
@@ -503,7 +508,7 @@ const replaceChild = (
 
 /**
  * Points a type-only reference to a value at the type beside it. When the parent
- * already exports that type, the reference leaves.
+ * already exports that type under the same name, the reference leaves.
  */
 const retargetTypeOnly = (project: ProjectReflection, reference: ReferenceReflection) => {
 	const target = reference.tryGetTargetReflectionDeep();
@@ -521,6 +526,7 @@ const retargetTypeOnly = (project: ProjectReflection, reference: ReferenceReflec
 	const exported = parent.children?.some(
 		(child) =>
 			child !== reference &&
+			child.name === reference.name &&
 			(child === type ||
 				(child instanceof ReferenceReflection &&
 					child.tryGetTargetReflectionDeep() === type)),

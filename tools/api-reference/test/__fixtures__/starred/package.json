@@ -13,6 +13,9 @@
 		},
 		"./cycle": {
 			"@deltafold/dev.src": "./src/cycle.ts"
+		},
+		"./loop": {
+			"@deltafold/dev.src": "./src/loop.ts"
 		}
 	}
 }

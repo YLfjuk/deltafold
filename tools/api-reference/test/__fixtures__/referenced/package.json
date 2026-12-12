@@ -10,6 +10,9 @@
 		},
 		"./types": {
 			"@deltafold/dev.src": "./src/types.ts"
+		},
+		"./tones": {
+			"@deltafold/dev.src": "./src/tones.ts"
 		}
 	}
 }
