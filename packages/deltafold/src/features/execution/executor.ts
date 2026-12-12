@@ -9,7 +9,6 @@ import {
 	Fiber,
 	Layer,
 	Option,
-	Predicate,
 	References,
 	Schema,
 	Scope,
@@ -19,6 +18,7 @@ import * as PackageConfig from "../../configs/package.ts";
 import type * as Action from "../../foundation/action.ts";
 import type * as Plan from "../../foundation/plan.ts";
 import type { Node, Occurrence } from "../../foundation/plan.ts";
+import { AnyOccurrence, exact, record } from "../../foundation/schemas.ts";
 import type * as Handler from "./handler.ts";
 import { Phase } from "./handler.ts";
 import type * as Interaction from "./interaction.ts";
@@ -160,48 +160,103 @@ export const CoverageIssue = Schema.Struct({
 /** @since 0.0.1 */
 export type CoverageIssue = typeof CoverageIssue.Type;
 
-const hasStrings = (value: unknown, keys: ReadonlyArray<string>) =>
-	keys.every((key) => Predicate.hasProperty(value, key) && Predicate.isString(value[key]));
+/** @since @next */
+export const InterruptReason = Schema.Literals(["cancelled", "timeout", "handler"]);
 
-const isOccurrence = (value: unknown): value is Occurrence =>
-	Predicate.isTagged(value, "Occurrence") &&
-	hasStrings(value, ["id"]) &&
-	Predicate.hasProperty(value, "action") &&
-	hasStrings(value.action, ["description"]);
+/**
+ * `"handler"` means an Effect handler interrupted itself.
+ *
+ * @since 0.0.1
+ */
+export type InterruptReason = typeof InterruptReason.Type;
 
-/** Checks the outcome fields that error messages read. */
-const isOutcome = (value: unknown) => {
-	if (!Predicate.hasProperty(value, "_tag") || !Predicate.isString(value._tag)) return false;
+const PerformerSchema = Schema.Literals(["automated", "manual"]);
 
-	switch (value._tag) {
-		case "Failed": {
-			return Predicate.hasProperty(value, "phase") && Schema.is(Phase)(value.phase);
-		}
-		case "Interrupted": {
-			return (
-				Predicate.hasProperty(value, "phase") &&
-				Schema.is(Phase)(value.phase) &&
-				Predicate.hasProperty(value, "settled") &&
-				Predicate.isBoolean(value.settled)
-			);
-		}
-		default: {
-			return true;
-		}
-	}
-};
+const CauseSchema = Schema.Cause(Schema.Unknown, Schema.Unknown);
 
-const isOccurrenceReport = (value: unknown): value is OccurrenceReport =>
-	Predicate.hasProperty(value, "occurrence") &&
-	isOccurrence(value.occurrence) &&
-	Predicate.hasProperty(value, "outcome") &&
-	isOutcome(value.outcome);
+const OutcomeSchema = <E extends Schema.Top>(error: E) =>
+	Schema.Union([
+		Schema.TaggedStruct("Completed", {
+			performer: Schema.Literal("automated"),
+		}),
+		Schema.TaggedStruct("Completed", {
+			performer: Schema.Literal("manual"),
+			confirmation: Schema.Literals(["asserted", "verified"]),
+		}),
+		Schema.TaggedStruct("Skipped", { reason: Schema.String }),
+		Schema.TaggedStruct("Declined", {}),
+		Schema.TaggedStruct("Failed", {
+			phase: Phase,
+			error: Schema.UndefinedOr(error),
+			cause: CauseSchema,
+		}),
+		Schema.TaggedStruct("Interrupted", {
+			phase: Phase,
+			reason: InterruptReason,
+			settled: Schema.Boolean,
+		}),
+		Schema.TaggedStruct("Unattempted", {}),
+		Schema.TaggedStruct("WouldExecute", {
+			evaluated: Schema.Boolean,
+			performer: PerformerSchema,
+		}),
+		Schema.TaggedStruct("WouldSkip", { reason: Schema.String }),
+		Schema.TaggedStruct("Undetermined", {
+			reason: Schema.String,
+			performer: PerformerSchema,
+		}),
+		Schema.TaggedStruct("PreparationFailed", {
+			error: Schema.UndefinedOr(error),
+			cause: CauseSchema,
+		}),
+	]);
 
-const isReport = (value: unknown): value is Report =>
-	Predicate.isTagged(value, "Report") &&
-	Predicate.hasProperty(value, "occurrences") &&
-	Array.isArray(value.occurrences) &&
-	value.occurrences.every(isOccurrenceReport);
+const OccurrenceReportSchema = record<OccurrenceReport>()(
+	Schema.Struct({
+		occurrence: AnyOccurrence,
+		outcome: exact<Outcome>()(OutcomeSchema(Schema.Unknown)),
+	}),
+	"OccurrenceReport",
+);
+
+const ObservationFailureSchema = exact<Observer.ObservationFailure>()(
+	Schema.Struct({
+		observer: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+		event: Schema.Literals([
+			"RunStarted",
+			"StepStarted",
+			"ActionPhaseStarted",
+			"ActionSettled",
+			"StepSettled",
+			"RunFinished",
+		]),
+		seq: Schema.Int,
+		reason: Schema.Literals(["failed", "abandoned"]),
+		cause: CauseSchema,
+	}),
+);
+
+const ReportSchema = record<Report>()(
+	Schema.TaggedStruct("Report", {
+		mode: Schema.Literals(["execute", "dry-run"]),
+		status: Schema.Literals([
+			"completed",
+			"failed",
+			"interrupted",
+			"not-started",
+			"would-complete",
+			"would-fail",
+		]),
+		from: Schema.String,
+		to: Schema.String,
+		route: Schema.String,
+		occurrences: Schema.Array(OccurrenceReportSchema),
+		bodiesStarted: Schema.Boolean,
+		persistence: Schema.Literal("none"),
+		observation: Schema.Array(ObservationFailureSchema),
+	}),
+	"Report",
+);
 
 /**
  * Handler coverage failed before any handler phase ran. Every occurrence needs exactly
@@ -216,7 +271,7 @@ export class HandlerCoverageError<A extends Action.Any = Action.Any> extends Sch
 	{ readonly brand: unique symbol }
 >()("deltafold/HandlerCoverageError", {
 	issues: Schema.Array(CoverageIssue),
-	report: Schema.declare(isReport),
+	report: ReportSchema,
 }) {
 	declare readonly report: Report<A, never>;
 
@@ -248,8 +303,8 @@ export class InteractionUnavailable<A extends Action.Any = Action.Any> extends S
 	InteractionUnavailable,
 	{ readonly brand: unique symbol }
 >()("deltafold/InteractionUnavailable", {
-	occurrences: Schema.Array(Schema.declare(isOccurrence)),
-	report: Schema.declare(isReport),
+	occurrences: Schema.Array(AnyOccurrence),
+	report: ReportSchema,
 }) {
 	/** The occurrences that a manual handler covers, in plan order. */
 	declare readonly occurrences: ReadonlyArray<Occurrence<A>>;
@@ -296,9 +351,9 @@ export class ExecutionFailed<
 > extends Schema.TaggedError<ExecutionFailed, { readonly brand: unique symbol }>()(
 	"deltafold/ExecutionFailed",
 	{
-		failures: Schema.Array(Schema.declare(isOccurrenceReport)),
-		declined: Schema.Array(Schema.declare(isOccurrenceReport)),
-		report: Schema.declare(isReport),
+		failures: Schema.Array(OccurrenceReportSchema),
+		declined: Schema.Array(OccurrenceReportSchema),
+		report: ReportSchema,
 	},
 ) {
 	declare readonly failures: ReadonlyArray<OccurrenceReport<A, E>>;
@@ -334,16 +389,6 @@ export class ExecutionFailed<
 	}
 }
 
-/** @since @next */
-export const InterruptReason = Schema.Literals(["cancelled", "timeout", "handler"]);
-
-/**
- * `"handler"` means an Effect handler interrupted itself.
- *
- * @since 0.0.1
- */
-export type InterruptReason = typeof InterruptReason.Type;
-
 const interruptedBy: Record<InterruptReason, string> = {
 	cancelled: "cancelled",
 	timeout: "stopped by a timeout",
@@ -356,7 +401,7 @@ export class ExecutionInterrupted<
 	E = unknown,
 > extends Schema.TaggedError<ExecutionInterrupted, { readonly brand: unique symbol }>()(
 	"deltafold/ExecutionInterrupted",
-	{ reason: InterruptReason, report: Schema.declare(isReport) },
+	{ reason: InterruptReason, report: ReportSchema },
 ) {
 	declare readonly report: Report<A, E>;
 
