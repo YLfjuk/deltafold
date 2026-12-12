@@ -30,6 +30,8 @@ const adapterIndex = "packages/adapter/.deltafold/versions/index.ts";
 const adapterHistory = "packages/adapter/.deltafold/package.ts";
 const widgetManifest = "packages/widgets/package.json";
 const adapterManifest = "packages/adapter/package.json";
+// Tests that start the TypeScript compiler.
+const compilerTimeout = 15_000;
 
 const prepareFirst = (input?: Parameters<typeof release.plan>[0]["input"]) =>
 	Effect.gen(function* () {
@@ -180,169 +182,180 @@ describe("fixture workspace consumer", () => {
 				);
 			}).pipe(provide);
 		},
-		15_000,
+		compilerTimeout,
 	);
 
-	it.effect("reloads indexed history and requires an explicit update for manual history", () => {
-		const { files, provide } = workspace();
-		return Effect.gen(function* () {
-			const first = yield* prepare;
-			yield* ReleaseFiles.apply(first);
-			files.set(pendingHeaders, fixtureText(queuedHeaders));
-			const nextWidgets = loadPackage(files, "widgets");
-			const staleAdapter = loadPackage(files, "adapter");
-			expect(nextWidgets.history.versions.map((version) => version.id)).toEqual([
-				"1.2.0",
-				"2.0.0",
-			]);
-			expect(staleAdapter.history.versions.map((version) => version.id)).toEqual(["1.2.0"]);
-			expect(files.has(adapterIndex)).toBe(false);
-			const stale = yield* ReleaseFiles.resolve(release, {
-				packages: [{ package: nextWidgets, changes: [headers] }, staleAdapter],
-			});
-			const refused = release.plan(stale.input);
+	it.effect(
+		"reloads indexed history and requires an explicit update for manual history",
+		() => {
+			const { files, provide } = workspace();
+			return Effect.gen(function* () {
+				const first = yield* prepare;
+				yield* ReleaseFiles.apply(first);
+				files.set(pendingHeaders, fixtureText(queuedHeaders));
+				const nextWidgets = loadPackage(files, "widgets");
+				const staleAdapter = loadPackage(files, "adapter");
+				expect(nextWidgets.history.versions.map((version) => version.id)).toEqual([
+					"1.2.0",
+					"2.0.0",
+				]);
+				expect(staleAdapter.history.versions.map((version) => version.id)).toEqual([
+					"1.2.0",
+				]);
+				expect(files.has(adapterIndex)).toBe(false);
+				const stale = yield* ReleaseFiles.resolve(release, {
+					packages: [{ package: nextWidgets, changes: [headers] }, staleAdapter],
+				});
+				const refused = release.plan(stale.input);
 
-			if (Result.isSuccess(refused)) throw new Error("Expected stale manual history to fail");
+				if (Result.isSuccess(refused))
+					throw new Error("Expected stale manual history to fail");
 
-			expect(refused.failure).toMatchObject({
-				reason: "UnknownPrevious",
-				subjects: [adapter.name, "2.0.0"],
-			});
+				expect(refused.failure).toMatchObject({
+					reason: "UnknownPrevious",
+					subjects: [adapter.name, "2.0.0"],
+				});
 
-			updateAdapterHistory(files, "2.0.0");
-			const nextAdapter = loadPackage(files, "adapter");
-			const resolved = yield* ReleaseFiles.resolve(release, {
-				packages: [{ package: nextWidgets, changes: [headers] }, nextAdapter],
-			});
-			const result = release.plan(resolved.input);
+				updateAdapterHistory(files, "2.0.0");
+				const nextAdapter = loadPackage(files, "adapter");
+				const resolved = yield* ReleaseFiles.resolve(release, {
+					packages: [{ package: nextWidgets, changes: [headers] }, nextAdapter],
+				});
+				const result = release.plan(resolved.input);
 
-			if (Result.isFailure(result)) throw result.failure;
+				if (Result.isFailure(result)) throw result.failure;
 
-			expect(
-				result.success.versions.map((entry) => [
-					entry.package,
-					entry.version.id,
-					entry.version.previous?.id,
-				]),
-			).toEqual([
-				[widgets.name, "2.0.1", "2.0.0"],
-				[adapter.name, "2.0.1", "2.0.0"],
-			]);
-			expect(result.success.dependencyUpdates).toEqual([]);
-			const prepared = yield* ReleaseFiles.prepare(result.success, {
-				pending: [pending],
-				snapshot: resolved.snapshot,
-			});
-			const before = new Map(files);
-			const report = yield* ReleaseFiles.apply(prepared);
-			expect(report).toEqual({
-				written: [
-					"packages/widgets/.deltafold/versions/2.0.1.ts",
-					widgetsIndex,
-					"packages/adapter/.deltafold/versions/2.0.1.ts",
-					widgetManifest,
-					adapterManifest,
-				],
-				removed: [pendingHeaders],
-			});
+				expect(
+					result.success.versions.map((entry) => [
+						entry.package,
+						entry.version.id,
+						entry.version.previous?.id,
+					]),
+				).toEqual([
+					[widgets.name, "2.0.1", "2.0.0"],
+					[adapter.name, "2.0.1", "2.0.0"],
+				]);
+				expect(result.success.dependencyUpdates).toEqual([]);
+				const prepared = yield* ReleaseFiles.prepare(result.success, {
+					pending: [pending],
+					snapshot: resolved.snapshot,
+				});
+				const before = new Map(files);
+				const report = yield* ReleaseFiles.apply(prepared);
+				expect(report).toEqual({
+					written: [
+						"packages/widgets/.deltafold/versions/2.0.1.ts",
+						widgetsIndex,
+						"packages/adapter/.deltafold/versions/2.0.1.ts",
+						widgetManifest,
+						adapterManifest,
+					],
+					removed: [pendingHeaders],
+				});
 
-			for (const name of ["widgets", "adapter"]) {
-				expect(files.get(`packages/${name}/.deltafold/versions/2.0.1.ts`)).toBe(
-					generatedFixtureText(`${name}-2.0.1.ts.txt`),
+				for (const name of ["widgets", "adapter"]) {
+					expect(files.get(`packages/${name}/.deltafold/versions/2.0.1.ts`)).toBe(
+						generatedFixtureText(`${name}-2.0.1.ts.txt`),
+					);
+					expect(files.get(`packages/${name}/package.json`)).toBe(
+						before.get(`packages/${name}/package.json`)?.replace('"2.0.0"', '"2.0.1"'),
+					);
+				}
+
+				expect(files.has(pendingHeaders)).toBe(false);
+				expect(files.get(widgetsIndex)).toBe(
+					generatedFixtureText("widgets-index-second.ts.txt"),
 				);
-				expect(files.get(`packages/${name}/package.json`)).toBe(
-					before.get(`packages/${name}/package.json`)?.replace('"2.0.0"', '"2.0.1"'),
-				);
-			}
+				expect(files.has(adapterIndex)).toBe(false);
+				expect(
+					loadPackage(files, "widgets").history.versions.map((version) => version.id),
+				).toEqual(["1.2.0", "2.0.0", "2.0.1"]);
 
-			expect(files.has(pendingHeaders)).toBe(false);
-			expect(files.get(widgetsIndex)).toBe(
-				generatedFixtureText("widgets-index-second.ts.txt"),
-			);
-			expect(files.has(adapterIndex)).toBe(false);
-			expect(
-				loadPackage(files, "widgets").history.versions.map((version) => version.id),
-			).toEqual(["1.2.0", "2.0.0", "2.0.1"]);
+				for (const [path, contents] of before) {
+					if (![...report.written, ...report.removed].includes(path))
+						expect(files.get(path)).toBe(contents);
+				}
 
-			for (const [path, contents] of before) {
-				if (![...report.written, ...report.removed].includes(path))
-					expect(files.get(path)).toBe(contents);
-			}
+				files.set("consumer.ts", fixtureText("second-consumer.ts.txt"));
+				expect(diagnostics(files)).toEqual([]);
+			}).pipe(provide);
+		},
+		compilerTimeout,
+	);
 
-			files.set("consumer.ts", fixtureText("second-consumer.ts.txt"));
-			expect(diagnostics(files)).toEqual([]);
-		}).pipe(provide);
-	});
+	it.effect(
+		"starts and continues a prerelease from the applied history",
+		() => {
+			const { files, provide } = workspace();
+			return Effect.gen(function* () {
+				const first = yield* prepareFirst({ pre: { tag: "beta", continue: false } });
+				expect(
+					first.plan.versions.map((entry) => [
+						entry.package,
+						entry.version.id,
+						entry.version.previous?.id,
+					]),
+				).toEqual([
+					[widgets.name, "2.0.0-beta.0", "1.2.0"],
+					[adapter.name, "2.0.0-beta.0", "1.2.0"],
+				]);
+				yield* ReleaseFiles.apply(first);
 
-	it.effect("starts and continues a prerelease from the applied history", () => {
-		const { files, provide } = workspace();
-		return Effect.gen(function* () {
-			const first = yield* prepareFirst({ pre: { tag: "beta", continue: false } });
-			expect(
-				first.plan.versions.map((entry) => [
-					entry.package,
-					entry.version.id,
-					entry.version.previous?.id,
-				]),
-			).toEqual([
-				[widgets.name, "2.0.0-beta.0", "1.2.0"],
-				[adapter.name, "2.0.0-beta.0", "1.2.0"],
-			]);
-			yield* ReleaseFiles.apply(first);
+				for (const path of [widgetManifest, adapterManifest]) {
+					expect(files.get(path)).toContain('"version": "2.0.0-beta.0"');
+				}
 
-			for (const path of [widgetManifest, adapterManifest]) {
-				expect(files.get(path)).toContain('"version": "2.0.0-beta.0"');
-			}
+				expect(files.has(adapterIndex)).toBe(false);
 
-			expect(files.has(adapterIndex)).toBe(false);
+				files.set(pendingHeaders, fixtureText(queuedHeaders));
+				updateAdapterHistory(files, "2.0.0-beta.0");
+				const resolved = yield* ReleaseFiles.resolve(release, {
+					packages: [
+						{ package: loadPackage(files, "widgets"), changes: [headers] },
+						loadPackage(files, "adapter"),
+					],
+					input: { pre: { tag: "beta", continue: true } },
+				});
+				const continued = release.plan(resolved.input);
 
-			files.set(pendingHeaders, fixtureText(queuedHeaders));
-			updateAdapterHistory(files, "2.0.0-beta.0");
-			const resolved = yield* ReleaseFiles.resolve(release, {
-				packages: [
-					{ package: loadPackage(files, "widgets"), changes: [headers] },
-					loadPackage(files, "adapter"),
-				],
-				input: { pre: { tag: "beta", continue: true } },
-			});
-			const continued = release.plan(resolved.input);
+				if (Result.isFailure(continued)) throw continued.failure;
 
-			if (Result.isFailure(continued)) throw continued.failure;
+				expect(
+					continued.success.versions.map((entry) => [
+						entry.package,
+						entry.version.id,
+						entry.version.previous?.id,
+					]),
+				).toEqual([
+					[widgets.name, "2.0.0-beta.1", "2.0.0-beta.0"],
+					[adapter.name, "2.0.0-beta.1", "2.0.0-beta.0"],
+				]);
+				const prepared = yield* ReleaseFiles.prepare(continued.success, {
+					pending: [pending],
+					snapshot: resolved.snapshot,
+				});
+				expect((yield* ReleaseFiles.apply(prepared)).removed).toEqual([pendingHeaders]);
+				expect(files.has(adapterIndex)).toBe(false);
+				expect(
+					loadPackage(files, "widgets").history.versions.map((version) => [
+						version.id,
+						version.previous?.id,
+					]),
+				).toEqual([
+					["1.2.0", undefined],
+					["2.0.0-beta.0", "1.2.0"],
+					["2.0.0-beta.1", "2.0.0-beta.0"],
+				]);
 
-			expect(
-				continued.success.versions.map((entry) => [
-					entry.package,
-					entry.version.id,
-					entry.version.previous?.id,
-				]),
-			).toEqual([
-				[widgets.name, "2.0.0-beta.1", "2.0.0-beta.0"],
-				[adapter.name, "2.0.0-beta.1", "2.0.0-beta.0"],
-			]);
-			const prepared = yield* ReleaseFiles.prepare(continued.success, {
-				pending: [pending],
-				snapshot: resolved.snapshot,
-			});
-			expect((yield* ReleaseFiles.apply(prepared)).removed).toEqual([pendingHeaders]);
-			expect(files.has(adapterIndex)).toBe(false);
-			expect(
-				loadPackage(files, "widgets").history.versions.map((version) => [
-					version.id,
-					version.previous?.id,
-				]),
-			).toEqual([
-				["1.2.0", undefined],
-				["2.0.0-beta.0", "1.2.0"],
-				["2.0.0-beta.1", "2.0.0-beta.0"],
-			]);
+				for (const path of [widgetManifest, adapterManifest]) {
+					expect(files.get(path)).toContain('"version": "2.0.0-beta.1"');
+				}
 
-			for (const path of [widgetManifest, adapterManifest]) {
-				expect(files.get(path)).toContain('"version": "2.0.0-beta.1"');
-			}
-
-			expect(diagnostics(files)).toEqual([]);
-		}).pipe(provide);
-	});
+				expect(diagnostics(files)).toEqual([]);
+			}).pipe(provide);
+		},
+		compilerTimeout,
+	);
 
 	it.effect(
 		"refuses reviewed artifacts after pending inputs and a replacement target change",
