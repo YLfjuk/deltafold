@@ -28,7 +28,7 @@ export type Migration<A extends Action.Any = Action.Any, C extends Change.Any = 
 	readonly to: Version;
 	readonly addresses: ReadonlyArray<C>;
 	readonly noop: boolean;
-	/** Used only by the `lowest-cost` route policy. */
+	/** Used only by the `lowest-cost` route policy. A finite number of at least 0. */
 	readonly cost: number | undefined;
 	readonly content: Content;
 	/** Absent means no reverse edge. */

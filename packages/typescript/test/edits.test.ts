@@ -82,11 +82,25 @@ describe("applyEdits", () => {
 			{ pos: 3, end: 2, newText: "" },
 			{ pos: 0, end: 13, newText: "" },
 			{ pos: 0.5, end: 1, newText: "" },
-			{ pos: Number.NaN, end: 1, newText: "" },
-			{ pos: 0, end: Number.POSITIVE_INFINITY, newText: "" },
 		]) {
-			expect(applyEdits("f.ts", text, [edit])).toBeInstanceOf(EditRejected);
+			const rejected = applyEdits("f.ts", text, [edit]);
+
+			expect(rejected).toBeInstanceOf(EditRejected);
+			expect(rejected).toMatchObject({ ranges: [{ pos: edit.pos, end: edit.end }] });
 		}
+	});
+
+	it("rejects non-finite offsets without a range, naming them in the reason", () => {
+		expect(applyEdits("f.ts", text, [{ pos: Number.NaN, end: 1, newText: "" }])).toMatchObject({
+			reason: "The edit from NaN to 1 is outside the text of length 12",
+			ranges: [],
+		});
+		expect(
+			applyEdits("f.ts", text, [{ pos: 0, end: Number.POSITIVE_INFINITY, newText: "" }]),
+		).toMatchObject({
+			reason: "The edit from 0 to Infinity is outside the text of length 12",
+			ranges: [],
+		});
 	});
 });
 

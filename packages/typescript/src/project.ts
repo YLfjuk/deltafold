@@ -7,7 +7,7 @@ import type { Checker, Program, Symbol } from "typescript-7.1/async";
 import type { Action } from "deltafold";
 import { Handler } from "deltafold";
 import type { Edits, FileEdit, NameForm } from "./edits.ts";
-import { nameForm } from "./edits.ts";
+import { nameForm, rangesOf } from "./edits.ts";
 import type { NoServices, ResolvedServices, ServiceIds, Unit, UnitResult } from "./engine.ts";
 import {
 	apply,
@@ -193,7 +193,7 @@ const checkPaths = <C>(
 			cause: new EditRejected({
 				path: edit.path,
 				reason: "The edit names a file outside this project's matched files",
-				ranges: [{ pos: edit.pos, end: edit.end }],
+				ranges: rangesOf(edit),
 			}),
 		})),
 		edits: [],

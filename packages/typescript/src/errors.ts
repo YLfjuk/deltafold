@@ -16,7 +16,7 @@ export class EditRejected extends Schema.TaggedError<
 >()("@deltafold/typescript/EditRejected", {
 	path: Schema.String,
 	reason: Schema.String,
-	ranges: Schema.Array(Schema.Struct({ pos: Schema.Number, end: Schema.Number })),
+	ranges: Schema.Array(Schema.Struct({ pos: Schema.Finite, end: Schema.Finite })),
 }) {
 	override get message() {
 		return `Edits for ${this.path} were rejected: ${this.reason}`;

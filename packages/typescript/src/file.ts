@@ -6,6 +6,7 @@ import type { Checker, Program } from "typescript-7.1/async";
 import type { Action } from "deltafold";
 import { Handler } from "deltafold";
 import type { Edits, FileEdit, TextEdit } from "./edits.ts";
+import { rangesOf } from "./edits.ts";
 import type { NoServices, ResolvedServices, ServiceIds, Unit, UnitResult } from "./engine.ts";
 import { apply, classify, prepare, resolveServices, runEffect, runPromise } from "./engine.ts";
 import type { AdapterCause, Errors, Failure, GuardedError } from "./errors.ts";
@@ -55,7 +56,7 @@ const checkFile = <C>(
 					cause: new EditRejected({
 						path,
 						reason: `A file transform returned an edit for ${outside.path}`,
-						ranges: [{ pos: outside.pos, end: outside.end }],
+						ranges: rangesOf(outside),
 					}),
 				},
 			],
