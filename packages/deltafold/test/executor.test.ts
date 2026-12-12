@@ -866,7 +866,8 @@ describe("Executor admission, cancellation, and settlement", () => {
 						}),
 					),
 				);
-				yield* Deferred.await(started);
+				// A run that fails before the callback starts also ends the wait.
+				yield* Effect.raceFirst(Deferred.await(started), Fiber.await(fiber));
 				yield* TestClock.adjust("1 second");
 				yield* TestClock.adjust("500 millis");
 				settle?.();
@@ -874,7 +875,7 @@ describe("Executor admission, cancellation, and settlement", () => {
 
 				return error._tag === "deltafold/ExecutionInterrupted"
 					? error.report.occurrences[0]?.outcome
-					: undefined;
+					: error;
 			});
 
 		return Effect.gen(function* () {
@@ -891,6 +892,50 @@ describe("Executor admission, cancellation, and settlement", () => {
 				settled: false,
 			});
 		});
+	});
+
+	it("passes its settlement grace period through runPromise", async () => {
+		const ignoresAbort = touch("ignores-abort");
+		// The callback aborts the run and ignores its own signal. With `settlesAfterAbort`,
+		// its Promise settles 200 ms after the abort. Otherwise it settles only once the
+		// run has ended.
+		const run = async (settleTimeout: Duration.Input, settlesAfterAbort: boolean) => {
+			const controller = new AbortController();
+			const settlement = Deferred.makeUnsafe<void>();
+			const settle = () => Deferred.doneUnsafe(settlement, Exit.void);
+			const error: unknown = await Executor.runPromise(
+				Plan.withRuntimeCoverage(planOf(single(ignoresAbort), "2.0.0")),
+				{
+					signal: controller.signal,
+					settleTimeout,
+					handlers: [
+						Handler.promise(ignoresAbort, (_payload, { signal }) => {
+							if (settlesAfterAbort) {
+								signal.addEventListener("abort", () => {
+									void Effect.runPromise(Effect.sleep("200 millis")).then(settle);
+								});
+							}
+
+							controller.abort();
+
+							return Effect.runPromise(Deferred.await(settlement));
+						}),
+					],
+				},
+			).then(
+				() => undefined,
+				(cause: unknown) => cause,
+			);
+			// Releases the occurrence scope that an unsettled Promise keeps open.
+			settle();
+
+			return error instanceof Executor.ExecutionInterrupted
+				? error.report.occurrences[0]?.outcome
+				: error;
+		};
+
+		expect(await run("1 minute", true)).toMatchObject({ _tag: "Interrupted", settled: true });
+		expect(await run("1 millis", false)).toMatchObject({ _tag: "Interrupted", settled: false });
 	});
 
 	it("removes its abort listener when the run ends", async () => {
