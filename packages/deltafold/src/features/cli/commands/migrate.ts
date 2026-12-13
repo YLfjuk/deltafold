@@ -1,5 +1,5 @@
 import type { Context } from "effect";
-import { Duration, Effect, Fiber, Option } from "effect";
+import { Duration, Effect, Exit, Fiber, Option, Scope } from "effect";
 import { Command, Flag } from "effect/cli";
 
 import * as Plan from "../../../foundation/plan.ts";
@@ -138,12 +138,20 @@ export const migrate = (
 					// report. Interrupting this fiber aborts the signal and waits for the report.
 					// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- `Command.make` carries the handlers' services, which the erased handler array cannot
 					const services = (yield* Effect.context()) as Context.Context<any>;
-					const controller = new AbortController();
+					// Closing `run` aborts the signal.
+					const run = yield* Scope.make();
+					const signal = yield* Effect.abortSignal.pipe(Scope.provide(run));
+					const abort = Scope.close(run, Exit.void);
 					let cancelledAtPrompt = false;
-					const terminal = yield* Prompt.make(output, () => {
-						cancelledAtPrompt = true;
-						controller.abort();
-					});
+					const terminal = yield* Prompt.make(
+						output,
+						Effect.andThen(
+							Effect.sync(() => {
+								cancelledAtPrompt = true;
+							}),
+							abort,
+						),
+					);
 					// Without an interaction, the executor refuses to start a run that has manual
 					// handlers. A dry run never asks.
 					const interaction =
@@ -167,7 +175,7 @@ export const migrate = (
 							observers,
 							...interaction,
 							dryRun: input.dryRun,
-							signal: controller.signal,
+							signal,
 							services,
 							...(Option.isSome(input.actionTimeout)
 								? { timeout: input.actionTimeout.value }
@@ -203,7 +211,7 @@ export const migrate = (
 							return yield* restore(Fiber.join(fiber)).pipe(
 								Effect.onInterrupt(() =>
 									Effect.gen(function* () {
-										controller.abort();
+										yield* abort;
 										yield* output.diagnostic(
 											"Canceling. Waiting for running actions to stop.",
 											"Warn",
@@ -224,7 +232,7 @@ export const migrate = (
 								),
 							);
 						}),
-					);
+					).pipe(Effect.ensuring(abort));
 
 					if (settled._tag === "Report") {
 						yield* printReport(settled.report);

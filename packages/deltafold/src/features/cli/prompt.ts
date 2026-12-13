@@ -48,7 +48,12 @@ const instructionText = (occurrence: Occurrence): ReadonlyArray<string> => {
  * Reads answers until one is valid. A prompt shown after the run started stopping says so;
  * its step had already started and settles normally.
  */
-const ask = (output: Output["Service"], cancel: () => void, stops: Stops, occurrence: Occurrence) =>
+const ask = (
+	output: Output["Service"],
+	cancel: Effect.Effect<void>,
+	stops: Stops,
+	occurrence: Occurrence,
+) =>
 	Effect.gen(function* () {
 		const terminal = yield* Terminal.Terminal;
 		const { err } = output;
@@ -73,7 +78,7 @@ const ask = (output: Output["Service"], cancel: () => void, stops: Stops, occurr
 
 			if (Result.isFailure(line)) {
 				yield* output.failure("");
-				cancel();
+				yield* cancel;
 
 				return yield* Effect.never;
 			}
@@ -101,7 +106,7 @@ const ask = (output: Output["Service"], cancel: () => void, stops: Stops, occurr
  * interrupted, never as declined. `observe` reads the run's events to learn when the run
  * starts stopping.
  */
-export const make = (output: Output["Service"], cancel: () => void) =>
+export const make = (output: Output["Service"], cancel: Effect.Effect<void>) =>
 	Effect.gen(function* () {
 		const semaphore = yield* Semaphore.make(1);
 		let prompting = false;
