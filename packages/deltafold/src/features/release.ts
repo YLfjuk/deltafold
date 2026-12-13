@@ -12,7 +12,7 @@ export type Release<M> = {
 };
 
 /**
- * Creates a release annotation for a changelog.
+ * Returns a release that pairs `version` with `metadata`.
  *
  * @example
  * ```ts
