@@ -4,7 +4,7 @@ import type * as Action from "./action.ts";
 import type * as Change from "./change.ts";
 import type { Instruction } from "./instruction.ts";
 import type * as Migration from "./migration.ts";
-import type { Direction, Occurrence, Origin } from "./plan.ts";
+import type * as Plan from "./plan.ts";
 import type * as Rule from "./rule.ts";
 import type { Version } from "./version.ts";
 
@@ -45,6 +45,26 @@ const enqueue = (state: Traversal, check: Check, value: object) => {
 	state.pending.push({ check, value });
 };
 
+/** Runs `start` in the current walk, or in a new one that then checks every queued record. */
+const walk = (start: (state: Traversal) => boolean): boolean => {
+	if (traversal !== undefined) return start(traversal);
+
+	const state: Traversal = { seen: new Map(), pending: [] };
+	traversal = state;
+
+	try {
+		if (!start(state)) return false;
+
+		for (let next = state.pending.pop(); next !== undefined; next = state.pending.pop()) {
+			if (!next.check(next.value)) return false;
+		}
+
+		return true;
+	} finally {
+		traversal = undefined;
+	}
+};
+
 /**
  * Checks values against `schema`, which accepts exactly the values of type `T`, and returns
  * them unchanged, so a field keeps the caller's object.
@@ -65,43 +85,32 @@ export const record =
 		const tag = "tag" in options ? options.tag : undefined;
 
 		return Schema.declare(
-			(value: unknown): value is T => {
-				if (!Predicate.isObjectKeyword(value)) return false;
-
-				if (tag !== undefined && !Predicate.isTagged(value, tag)) return false;
-
-				if (traversal !== undefined) {
-					enqueue(traversal, check, value);
-
-					return true;
-				}
-
-				const state: Traversal = { seen: new Map(), pending: [] };
-				traversal = state;
-
-				try {
+			(value: unknown): value is T =>
+				Predicate.isObjectKeyword(value) &&
+				(tag === undefined || Predicate.isTagged(value, tag)) &&
+				walk((state) => {
 					enqueue(state, check, value);
 
-					for (
-						let next = state.pending.pop();
-						next !== undefined;
-						next = state.pending.pop()
-					) {
-						if (!next.check(next.value)) return false;
-					}
-
 					return true;
-				} finally {
-					traversal = undefined;
-				}
-			},
+				}),
 			{ expected: "tag" in options ? options.tag : options.expected },
 		);
 	};
 
-const TextSchema = Schema.TaggedStruct("Text", { text: Schema.String });
+/** An array of records, checked in one walk so that records the entries share are checked once. */
+export const Records = <T>(item: Schema.Schema<T>) => {
+	const is = Schema.is(item);
 
-const ActionSchema = <P extends Schema.Top>(payload: P) =>
+	return Schema.declare(
+		(value: unknown): value is ReadonlyArray<T> =>
+			Array.isArray(value) && walk(() => value.every((entry: unknown) => is(entry))),
+		{ expected: "array" },
+	);
+};
+
+const Text = Schema.TaggedStruct("Text", { text: Schema.String });
+
+const ActionOf = <P extends Schema.Top>(payload: P) =>
 	Schema.TaggedStruct("Action", {
 		id: Schema.String,
 		kind: Schema.String,
@@ -109,21 +118,21 @@ const ActionSchema = <P extends Schema.Top>(payload: P) =>
 		description: Schema.String,
 	});
 
-const AnyAction = record<Action.Any>()(ActionSchema(Schema.Unknown), { tag: "Action" });
+const AnyAction = record<Action.Any>()(ActionOf(Schema.Unknown), { tag: "Action" });
 
-const RefSchema = Schema.TaggedStruct("ActionRef", { action: AnyAction });
+const Ref = Schema.TaggedStruct("ActionRef", { action: AnyAction });
 
-const InstructionSchema = record<Instruction>()(
+const AnyInstruction = record<Instruction>()(
 	Schema.TaggedStruct("Instruction", {
 		action: AnyAction,
-		content: Schema.Array(Schema.Union([TextSchema, RefSchema])),
+		content: Schema.Array(Schema.Union([Text, Ref])),
 	}),
 	{ tag: "Instruction" },
 );
 
 // History validation uses `Number.isInteger`. `Schema.Int` would also reject unsafe
 // integers such as 2 ** 53.
-const ConcurrencySchema = Schema.Union([
+const Concurrency = Schema.Union([
 	Schema.Finite.check(
 		Schema.makeFilter((n: number) => Number.isInteger(n), { expected: "an integer" }),
 		Schema.isGreaterThan(0),
@@ -131,53 +140,53 @@ const ConcurrencySchema = Schema.Union([
 	Schema.Literal("unbounded"),
 ]);
 
-const ParallelSchema: Schema.Schema<Action.Parallel> = record<Action.Parallel>()(
+const AnyParallel: Schema.Schema<Action.Parallel> = record<Action.Parallel>()(
 	Schema.TaggedStruct("Parallel", {
-		branches: Schema.Array(Schema.suspend(() => StepSchema)),
-		concurrency: ConcurrencySchema,
+		branches: Schema.Array(Schema.suspend(() => AnyStep)),
+		concurrency: Concurrency,
 	}),
 	{ tag: "Parallel" },
 );
 
-const SequenceSchema: Schema.Schema<Action.Sequence> = record<Action.Sequence>()(
+const AnySequence: Schema.Schema<Action.Sequence> = record<Action.Sequence>()(
 	Schema.TaggedStruct("Sequence", {
-		children: Schema.Array(Schema.suspend(() => StepSchema)),
+		children: Schema.Array(Schema.suspend(() => AnyStep)),
 	}),
 	{ tag: "Sequence" },
 );
 
-const StepSchema = exact<Action.Step>()(
-	Schema.Union([AnyAction, InstructionSchema, SequenceSchema, ParallelSchema]),
+const AnyStep = exact<Action.Step>()(
+	Schema.Union([AnyAction, AnyInstruction, AnySequence, AnyParallel]),
 );
 
-const ChangeSchema: Schema.Schema<Change.Any> = record<Change.Any>()(
+const AnyChange: Schema.Schema<Change.Any> = record<Change.Any>()(
 	Schema.TaggedStruct("Change", {
 		id: Schema.String,
 		metadata: Schema.declare(Predicate.isObjectKeyword, { expected: "object" }),
 		description: Schema.String,
-		reverts: Schema.Array(Schema.suspend(() => ChangeSchema)),
-		backportOf: Schema.UndefinedOr(Schema.suspend(() => ChangeSchema)),
+		reverts: Schema.Array(Schema.suspend(() => AnyChange)),
+		backportOf: Schema.UndefinedOr(Schema.suspend(() => AnyChange)),
 	}),
 	{ tag: "Change" },
 );
 
-const VersionSchema: Schema.Schema<Version> = record<Version>()(
+const AnyVersion: Schema.Schema<Version> = record<Version>()(
 	Schema.TaggedStruct("Version", {
 		id: Schema.String,
-		previous: Schema.UndefinedOr(Schema.suspend(() => VersionSchema)),
-		changes: Schema.Array(ChangeSchema),
+		previous: Schema.UndefinedOr(Schema.suspend(() => AnyVersion)),
+		changes: Schema.Array(AnyChange),
 	}),
 	{ tag: "Version" },
 );
 
-const ContentSchema = Schema.Array(Schema.Union([TextSchema, RefSchema, StepSchema]));
+const Content = Schema.Array(Schema.Union([Text, Ref, AnyStep]));
 
-const MigrationSchema = record<Migration.Any>()(
+const AnyMigration = record<Migration.Any>()(
 	Schema.TaggedStruct("Migration", {
 		id: Schema.String,
-		from: VersionSchema,
-		to: VersionSchema,
-		addresses: Schema.Array(ChangeSchema),
+		from: AnyVersion,
+		to: AnyVersion,
+		addresses: Schema.Array(AnyChange),
 		noop: Schema.Boolean,
 		cost: Schema.UndefinedOr(
 			Schema.Finite.check(
@@ -185,43 +194,45 @@ const MigrationSchema = record<Migration.Any>()(
 				Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER),
 			),
 		),
-		content: ContentSchema,
-		revert: Schema.UndefinedOr(ContentSchema),
+		content: Content,
+		revert: Schema.UndefinedOr(Content),
 	}),
 	{ tag: "Migration" },
 );
 
-const RuleSchema = record<Rule.Any>()(
+const AnyRule = record<Rule.Any>()(
 	Schema.TaggedStruct("Rule", {
 		id: Schema.String,
-		match: Schema.Array(Schema.Union([AnyAction, ParallelSchema])),
-		replacement: Schema.Array(StepSchema),
+		match: Schema.Array(Schema.Union([AnyAction, AnyParallel])),
+		replacement: Schema.Array(AnyStep),
 	}),
 	{ tag: "Rule" },
 );
 
-const DirectionSchema = exact<Direction>()(Schema.Literals(["forward", "revert"]));
+const Direction = exact<Plan.Direction>()(Schema.Literals(["forward", "revert"]));
 
-const OriginSchema = exact<Origin>()(
+const Origin = exact<Plan.Origin>()(
 	Schema.Union([
 		Schema.TaggedStruct("Declared", {}),
 		Schema.TaggedStruct("Replacement", {
-			rule: RuleSchema,
-			replaces: Schema.Array(Schema.suspend((): Schema.Schema<Occurrence> => AnyOccurrence)),
+			rule: AnyRule,
+			replaces: Schema.Array(
+				Schema.suspend((): Schema.Schema<Plan.Occurrence> => AnyOccurrence),
+			),
 		}),
 	]),
 );
 
-const OccurrenceSchema = <A extends Schema.Top>(action: A) =>
+const OccurrenceOf = <A extends Schema.Top>(action: A) =>
 	Schema.TaggedStruct("Occurrence", {
 		id: Schema.String,
 		action,
-		migration: MigrationSchema,
-		direction: DirectionSchema,
-		instruction: Schema.UndefinedOr(InstructionSchema),
-		origin: OriginSchema,
+		migration: AnyMigration,
+		direction: Direction,
+		instruction: Schema.UndefinedOr(AnyInstruction),
+		origin: Origin,
 	});
 
-export const AnyOccurrence = record<Occurrence>()(OccurrenceSchema(AnyAction), {
+export const AnyOccurrence = record<Plan.Occurrence>()(OccurrenceOf(AnyAction), {
 	tag: "Occurrence",
 });

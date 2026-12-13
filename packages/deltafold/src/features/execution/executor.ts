@@ -18,7 +18,7 @@ import * as PackageConfig from "../../configs/package.ts";
 import type * as Action from "../../foundation/action.ts";
 import type * as Plan from "../../foundation/plan.ts";
 import type { Node, Occurrence } from "../../foundation/plan.ts";
-import { AnyOccurrence, exact, record } from "../../foundation/schemas.ts";
+import { AnyOccurrence, Records, exact, record } from "../../foundation/schemas.ts";
 import type * as Handler from "./handler.ts";
 import { Phase } from "./handler.ts";
 import type * as Interaction from "./interaction.ts";
@@ -170,9 +170,9 @@ export const InterruptReason = Schema.Literals(["cancelled", "timeout", "handler
  */
 export type InterruptReason = typeof InterruptReason.Type;
 
-const PerformerSchema = Schema.Literals(["automated", "manual"]);
+const Performer = Schema.Literals(["automated", "manual"]);
 
-const OutcomeSchema = <E extends Schema.Top>(error: E) =>
+const OutcomeOf = <E extends Schema.Top>(error: E) =>
 	Schema.Union([
 		Schema.TaggedStruct("Completed", {
 			performer: Schema.Literal("automated"),
@@ -196,12 +196,12 @@ const OutcomeSchema = <E extends Schema.Top>(error: E) =>
 		Schema.TaggedStruct("Unattempted", {}),
 		Schema.TaggedStruct("WouldExecute", {
 			evaluated: Schema.Boolean,
-			performer: PerformerSchema,
+			performer: Performer,
 		}),
 		Schema.TaggedStruct("WouldSkip", { reason: Schema.String }),
 		Schema.TaggedStruct("Undetermined", {
 			reason: Schema.String,
-			performer: PerformerSchema,
+			performer: Performer,
 		}),
 		Schema.TaggedStruct("PreparationFailed", {
 			error: Schema.UndefinedOr(error),
@@ -209,24 +209,24 @@ const OutcomeSchema = <E extends Schema.Top>(error: E) =>
 		}),
 	]);
 
-const OccurrenceReportSchema = record<OccurrenceReport>()(
+const AnyOccurrenceReport = record<OccurrenceReport>()(
 	Schema.Struct({
 		occurrence: AnyOccurrence,
-		outcome: exact<Outcome>()(OutcomeSchema(Schema.Unknown)),
+		outcome: exact<Outcome>()(OutcomeOf(Schema.Unknown)),
 	}),
 	{ expected: "OccurrenceReport" },
 );
 
 // Preflight errors stop before any handler runs, so their outcomes carry no typed failure.
-const PreflightOccurrenceReportSchema = record<OccurrenceReport<Action.Any, never>>()(
+const PreflightOccurrenceReport = record<OccurrenceReport<Action.Any, never>>()(
 	Schema.Struct({
 		occurrence: AnyOccurrence,
-		outcome: exact<Outcome<never>>()(OutcomeSchema(Schema.Never)),
+		outcome: exact<Outcome<never>>()(OutcomeOf(Schema.Never)),
 	}),
 	{ expected: "OccurrenceReport" },
 );
 
-const ObservationFailureSchema = exact<Observer.ObservationFailure>()(
+const ObservationFailure = exact<Observer.ObservationFailure>()(
 	Schema.Struct({
 		observer: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
 		event: Schema.Literals([
@@ -259,16 +259,16 @@ const reportFields = <O extends Schema.Top>(occurrence: O) => ({
 	occurrences: Schema.Array(occurrence),
 	bodiesStarted: Schema.Boolean,
 	persistence: Schema.Literal("none"),
-	observation: Schema.Array(ObservationFailureSchema),
+	observation: Schema.Array(ObservationFailure),
 });
 
-const ReportSchema = record<Report>()(
-	Schema.TaggedStruct("Report", reportFields(OccurrenceReportSchema)),
+const AnyReport = record<Report>()(
+	Schema.TaggedStruct("Report", reportFields(AnyOccurrenceReport)),
 	{ tag: "Report" },
 );
 
-const PreflightReportSchema = record<Report<Action.Any, never>>()(
-	Schema.TaggedStruct("Report", reportFields(PreflightOccurrenceReportSchema)),
+const PreflightReport = record<Report<Action.Any, never>>()(
+	Schema.TaggedStruct("Report", reportFields(PreflightOccurrenceReport)),
 	{ tag: "Report" },
 );
 
@@ -285,7 +285,7 @@ export class HandlerCoverageError<A extends Action.Any = Action.Any> extends Sch
 	{ readonly brand: unique symbol }
 >()("deltafold/HandlerCoverageError", {
 	issues: Schema.Array(CoverageIssue),
-	report: PreflightReportSchema,
+	report: PreflightReport,
 }) {
 	declare readonly report: Report<A, never>;
 
@@ -317,8 +317,8 @@ export class InteractionUnavailable<A extends Action.Any = Action.Any> extends S
 	InteractionUnavailable,
 	{ readonly brand: unique symbol }
 >()("deltafold/InteractionUnavailable", {
-	occurrences: Schema.Array(AnyOccurrence),
-	report: PreflightReportSchema,
+	occurrences: Records(AnyOccurrence),
+	report: PreflightReport,
 }) {
 	/** The occurrences that a manual handler covers, in plan order. */
 	declare readonly occurrences: ReadonlyArray<Occurrence<A>>;
@@ -365,9 +365,9 @@ export class ExecutionFailed<
 > extends Schema.TaggedError<ExecutionFailed, { readonly brand: unique symbol }>()(
 	"deltafold/ExecutionFailed",
 	{
-		failures: Schema.Array(OccurrenceReportSchema),
-		declined: Schema.Array(OccurrenceReportSchema),
-		report: ReportSchema,
+		failures: Records(AnyOccurrenceReport),
+		declined: Records(AnyOccurrenceReport),
+		report: AnyReport,
 	},
 ) {
 	declare readonly failures: ReadonlyArray<OccurrenceReport<A, E>>;
@@ -415,7 +415,7 @@ export class ExecutionInterrupted<
 	E = unknown,
 > extends Schema.TaggedError<ExecutionInterrupted, { readonly brand: unique symbol }>()(
 	"deltafold/ExecutionInterrupted",
-	{ reason: InterruptReason, report: ReportSchema },
+	{ reason: InterruptReason, report: AnyReport },
 ) {
 	declare readonly report: Report<A, E>;
 

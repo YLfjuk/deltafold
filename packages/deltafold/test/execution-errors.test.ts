@@ -302,6 +302,47 @@ describe("Executor error payloads", () => {
 			}),
 	);
 
+	it.effect("check a migration that several entries share once per array", () =>
+		Effect.gen(function* () {
+			const error = yield* executionFailed(plan);
+			const [entry] = error.report.occurrences;
+
+			if (entry === undefined) throw new Error("Expected an entry");
+
+			const { migration } = entry.occurrence;
+			let reads = 0;
+			const shared = {
+				...migration,
+				get content() {
+					reads += 1;
+
+					return migration.content;
+				},
+			};
+			const entries = Array.from({ length: 8 }, () => ({
+				...entry,
+				occurrence: { ...entry.occurrence, migration: shared },
+			}));
+			const report = { ...error.report, occurrences: [] };
+
+			const failed = new Executor.ExecutionFailed({
+				failures: entries,
+				declined: [],
+				report,
+			});
+			expect(failed.failures[0]).toBe(entries[0]);
+			expect(reads).toBe(1);
+
+			reads = 0;
+			const unavailable = new Executor.InteractionUnavailable({
+				occurrences: entries.map(({ occurrence }) => occurrence),
+				report,
+			});
+			expect(unavailable.occurrences[0]).toBe(entries[0]?.occurrence);
+			expect(reads).toBe(1);
+		}),
+	);
+
 	it.effect("reject a typed failure in a preflight report", () =>
 		Effect.gen(function* () {
 			const uncovered = yield* Effect.flip(
