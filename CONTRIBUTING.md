@@ -57,7 +57,7 @@ Project agent skills come from [skills.sh](https://skills.sh). Restore them with
 Run `pnpm run check` before you push. It runs the format check and lint, then
 typecheck, build, and test. `pnpm run format` rewrites files to fix formatting.
 The `scripts` field of the root [package.json](package.json) lists the
-individual checks.
+individual checks. After updating dependencies, run `pnpm peers check`.
 
 While you iterate, `pnpm run check:affected` is faster. It runs the format check
 and lint on the whole workspace, then typechecks, builds, and tests only the
@@ -92,9 +92,7 @@ and restart the editor. For TypeScript language service setup, see the
 [Effect language service documentation](https://github.com/Effect-TS/tsgo#readme).
 
 CI runs the same scripts on Ubuntu and Windows, and builds and tests on the
-minimum and newest supported Node.js lines. It also runs `pnpm peers check`,
-which fails when an installed version does not satisfy a peer dependency range.
-Run it after a dependency update.
+minimum and newest supported Node.js lines.
 
 ## Changesets
 
