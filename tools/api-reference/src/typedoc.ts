@@ -38,8 +38,8 @@ export type Conversion = {
 	 */
 	readonly declarationOf: (reflection: DeclarationReflection) => string | undefined;
 	/**
-	 * Whether a module's child, such as a reference to a value that another entry point
-	 * exports, is exported as a type only.
+	 * Whether a module exports `child` only as a type, even when `child` is a value or a
+	 * reference to one.
 	 */
 	readonly isTypeOnly: (child: Reflection) => boolean;
 	readonly warnings: ReadonlyArray<string>;
@@ -92,7 +92,7 @@ const declarationFor = (reflection: Reflection, symbol: ts.Symbol) => {
 	);
 };
 
-/** Whether an alias on the way from `symbol` to its declaration is type-only. */
+/** Whether any alias between `symbol` and its declaration is type-only. */
 const isTypeOnlyAlias = (checker: ts.TypeChecker, symbol: ts.Symbol) => {
 	for (
 		let alias: ts.Symbol | undefined = symbol;
@@ -106,9 +106,9 @@ const isTypeOnlyAlias = (checker: ts.TypeChecker, symbol: ts.Symbol) => {
 };
 
 /**
- * Whether `container` exports `name` as a type only, or `undefined` when only stars back
- * to modules on the path bring it. A name that comes through `export *` is type-only
- * when every `export *` that brings it is `export type *` or brings a type-only export.
+ * Whether `container` exports `name` only as a type. Through `export *`, a name is
+ * type-only when every star that brings it is `export type *` or brings it as a type
+ * only. Gives `undefined` when only stars back to a module on the path bring `name`.
  */
 const typeOnlyPaths = (
 	checker: ts.TypeChecker,
@@ -491,8 +491,8 @@ const retarget = (
 };
 
 /**
- * Replaces `child` in its parent's exports, in place. Unlike `removeReflection`, it
- * keeps references that other entry points make to `child`.
+ * Splices `replacements` into `child`'s place. Unlike `removeReflection`, this leaves
+ * other entry points' references to `child` intact.
  */
 const replaceChild = (
 	parent: ContainerReflection,
@@ -507,8 +507,8 @@ const replaceChild = (
 };
 
 /**
- * Points a type-only reference to a value at the type beside it. When the parent
- * already exports that type under the same name, the reference leaves.
+ * Points a type-only reference to a value at the type of the same name, or drops the
+ * reference when its parent already exports that type under that name.
  */
 const retargetTypeOnly = (project: ProjectReflection, reference: ReferenceReflection) => {
 	const target = reference.tryGetTargetReflectionDeep();
@@ -577,9 +577,9 @@ const convert = (pkg: Package) =>
 			const declarations = new Map<Reflection, ts.Declaration>();
 			const resolvedAliases = new Map<Reflection, string>();
 			const modules = new Map<ts.SourceFile, ContainerReflection>();
-			// TypeDoc still converts the value of a name that is exported as a type only: as a
-			// type alias through `export type { … }`, as a variable through `export type *` or
-			// `export *`. When the name also has a type, it is removed after conversion.
+			// TypeDoc also converts the value behind a type-only export: as a type alias through
+			// `export type { … }`, and as a variable through `export type *` or `export *`. When
+			// the name also has a type, the value is removed after conversion.
 			const hiddenValues: Array<{
 				readonly reflection: DeclarationReflection;
 				readonly value: ts.Declaration | undefined;
@@ -587,7 +587,7 @@ const convert = (pkg: Package) =>
 			const typeOnlyNames = new Set<string>();
 			// References whose entry point exports the value, not only the type.
 			const valueReferences = new Set<Reflection>();
-			// Exports, references included, whose entry point exports the name as a type only.
+			// Reflections, references included, that their entry point exports only as a type.
 			const typeOnlyExports = new Set<Reflection>();
 			app.converter.on(Converter.EVENT_CREATE_DECLARATION, (context, reflection) => {
 				const symbol = context.getSymbolFromReflection(reflection);
@@ -694,7 +694,8 @@ const convert = (pkg: Package) =>
 				}
 			}
 
-			// A type-only export can reach a value that another entry point converted first.
+			// A type-only reference can target a value that another entry point converted, so
+			// point it at the type instead.
 			for (const reflection of typeOnlyExports) {
 				if (!(reflection instanceof ReferenceReflection)) continue;
 

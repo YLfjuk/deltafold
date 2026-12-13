@@ -71,7 +71,7 @@ const commentOf = (reflection: DeclarationReflection) =>
 
 type Export = {
 	readonly name: string;
-	/** The container's child, which can be a reference to `reflection`. */
+	/** Either `reflection` or the container's reference to it. */
 	readonly child: DeclarationReflection;
 	readonly reflection: DeclarationReflection;
 };

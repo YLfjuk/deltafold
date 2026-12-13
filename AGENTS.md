@@ -28,8 +28,8 @@ These settle choices that the skills in `.agents/skills/` leave open.
 - Import types in separate top-level `import type` statements.
 - Use named exports. Only `*.config.*` files may default-export.
 - Prefer `type` to `interface`, unless declaration merging is the point.
-- Give a schema and the type derived from it the same name, without a `Schema`
-  suffix: `export type Reason = typeof Reason.Type`.
+- Give a schema and its type the same name, without a `Schema` suffix:
+  `export type Reason = typeof Reason.Type`.
 - Keep `readonly` on object fields where the code already uses it.
 - Avoid `!` non-null assertions in `src/` and `test/`. Narrow instead.
 - A package that uses its own name declares it in `src/configs/package.ts` as

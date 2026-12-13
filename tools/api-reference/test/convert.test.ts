@@ -189,7 +189,7 @@ describe("pages", () => {
 		expect(rendered.get("extra.mdx")).toContain("const double: (n: number) => number;");
 	});
 
-	it("imports a name that `export *` or `export type *` makes type-only as a type", async () => {
+	it("imports a type-only name from `export *` or `export type *` as a type", async () => {
 		const rendered = await renderedPages(starred);
 
 		expect(
