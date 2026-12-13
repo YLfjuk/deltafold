@@ -1,9 +1,9 @@
-import { DependentsPolicy, Release, ReleaseFiles, SemVerStrategy } from "@deltafold/release";
+import { DependentsPolicy, ReleaseGroup, ReleaseFiles, SemVerStrategy } from "@deltafold/release";
 import { ProjectChange } from "./.deltafold/change.ts";
 import { adapter } from "./packages/adapter/.deltafold/package.ts";
 import { widgets } from "./packages/widgets/.deltafold/package.ts";
 
-export const release = Release.make("fixture-widgets", {
+export const group = ReleaseGroup.make("fixture-widgets", {
 	packages: [
 		{
 			package: widgets,

@@ -54,6 +54,10 @@
 			"@deltafold/dev.src": "./src/features/documents/renderers/markdown.ts",
 			"default": "./dist/markdown.js"
 		},
+		"./release": {
+			"@deltafold/dev.src": "./src/release.ts",
+			"default": "./dist/release.js"
+		},
 		"./package.json": "./package.json"
 	},
 	"publishConfig": {
@@ -64,6 +68,7 @@
 			"./delta": "./dist/delta.js",
 			"./html": "./dist/html.js",
 			"./markdown": "./dist/markdown.js",
+			"./release": "./dist/release.js",
 			"./package.json": "./package.json"
 		},
 		"access": "public"

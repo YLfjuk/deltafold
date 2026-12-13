@@ -1,7 +1,7 @@
 import { Effect, Option } from "effect";
 import { Command, Flag } from "effect/cli";
 
-import type { Release } from "../../../foundation/version.ts";
+import type { Release } from "../../release.ts";
 import * as Flags from "../arguments/flags.ts";
 import type { Definition } from "../definition.ts";
 import { fail } from "../failure.ts";

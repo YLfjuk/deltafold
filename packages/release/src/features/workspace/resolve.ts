@@ -6,7 +6,7 @@ import { issue, PrepareError } from "../../foundation/error.ts";
 import type { Issue } from "../../foundation/error.ts";
 import { readManifest } from "../../foundation/npm/index.ts";
 import type { Manifest } from "../../foundation/npm/index.ts";
-import type { DependentsPolicy, Release } from "../planning/index.ts";
+import type { DependentsPolicy, ReleaseGroup } from "../planning/index.ts";
 import { globAll } from "./glob.ts";
 import { paths } from "./paths.ts";
 import type { Location } from "./paths.ts";
@@ -37,11 +37,11 @@ export type Resolved<
 	V,
 	I,
 	D,
-	_Rs extends ReadonlyArray<Release.Registration<M>>,
+	_Rs extends ReadonlyArray<ReleaseGroup.Registration<M>>,
 	Ps extends ReadonlyArray<unknown>,
 > = {
 	/** Every member with its manifest version as a stated `previous`. */
-	readonly input: Release.Options<M, V, I, D> & {
+	readonly input: ReleaseGroup.Options<M, V, I, D> & {
 		readonly packages: { readonly [K in keyof Ps]: WithPrevious<Ps[K]> };
 		readonly requirements: ReadonlyArray<DependentsPolicy.Requirement>;
 	};
@@ -54,11 +54,11 @@ export type ResolveOptions<
 	V,
 	I,
 	D,
-	Rs extends ReadonlyArray<Release.Registration<M>>,
+	Rs extends ReadonlyArray<ReleaseGroup.Registration<M>>,
 	Ps extends ReadonlyArray<unknown>,
 > = Location &
-	Release.Options<M, V, I, D> & {
-		readonly packages: Release.Packages<M, V, I, D, Rs, Ps>;
+	ReleaseGroup.Options<M, V, I, D> & {
+		readonly packages: ReleaseGroup.Packages<M, V, I, D, Rs, Ps>;
 		/**
 		 * Glob patterns of other manifests to scan for dependents outside the group. They are
 		 * reported as cross-group requirements, never added.
@@ -78,10 +78,10 @@ export const resolve = <
 	V,
 	I,
 	D,
-	Rs extends ReadonlyArray<Release.Registration<M>>,
-	const Ps extends ReadonlyArray<Release.Entry<Rs>>,
+	Rs extends ReadonlyArray<ReleaseGroup.Registration<M>>,
+	const Ps extends ReadonlyArray<ReleaseGroup.Entry<Rs>>,
 >(
-	release: Release.Release<M, V, I, D, Rs>,
+	group: ReleaseGroup.ReleaseGroup<M, V, I, D, Rs>,
 	options: ResolveOptions<M, V, I, D, Rs, Ps>,
 ): Effect.Effect<
 	Resolved<M, V, I, D, Rs, Ps>,
@@ -101,7 +101,7 @@ export const resolve = <
 			issues.push(resolved);
 			return undefined;
 		};
-		const members = release.config.packages.map((registration) => registration.package.name);
+		const members = group.config.packages.map((registration) => registration.package.name);
 		const load = (key: string) =>
 			Effect.gen(function* () {
 				const fsPath = location.toFs(key);
@@ -126,7 +126,7 @@ export const resolve = <
 				Package.isPackage(member) ? { package: member, changes: [] } : member
 			) as { readonly package: Package.Package<any> };
 			const name = selection.package.name;
-			const configured = release.config.packages.find(
+			const configured = group.config.packages.find(
 				(registration) => registration.package.name === name,
 			)?.files.manifest;
 			const path = configured === undefined ? undefined : fromBase(configured);

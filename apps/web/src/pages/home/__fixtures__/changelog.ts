@@ -1,7 +1,7 @@
 // The homepage shows the region of this file. The rest declares what the snippet leaves out.
 import { ReleaseChange } from "@deltafold/release";
 import { ReleaseChangelog } from "@deltafold/release/changelog";
-import { History, Package, Version } from "deltafold";
+import { History, Package, Release, Version } from "deltafold";
 import { Changelog } from "deltafold/changelog";
 import * as Markdown from "deltafold/markdown";
 
@@ -17,7 +17,7 @@ const widgets = Package.make("@acme/widgets", {
 	history: History.make({ versions: [v1_2, v2], migrations: [] }),
 });
 const releases = [
-	Version.withMetadata(v2, {
+	Release.make(v2, {
 		dependencies: [
 			{
 				dependency: "@acme/core",

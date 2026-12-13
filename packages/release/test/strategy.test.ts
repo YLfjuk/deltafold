@@ -3,7 +3,7 @@ import { Effect, Order, Result, SemVer } from "effect";
 import type { StandardSchemaV1 } from "effect/StandardSchema";
 
 import {
-	Release,
+	ReleaseGroup,
 	ReleaseFiles,
 	SemVerStrategy,
 	VersionScheme,
@@ -40,7 +40,7 @@ const buildNumber = VersionScheme.make<number>({
 	order: Order.Number,
 });
 
-const ids = (plan: Release.Plan) => plan.versions.map((planned) => planned.version.id);
+const ids = (plan: ReleaseGroup.Plan) => plan.versions.map((planned) => planned.version.id);
 
 const success = <A>(result: Result.Result<A, PlanError>): A => {
 	if (Result.isFailure(result))
@@ -79,7 +79,7 @@ const calendar = VersionStrategy.make<ProjectMetadata, SemVerStrategy.Version>({
 	}),
 });
 
-const group = Release.make("widgets", {
+const group = ReleaseGroup.make("widgets", {
 	change: ProjectChange,
 	version: semver,
 	packages: [
@@ -163,7 +163,7 @@ describe("plan input types", () => {
 			typeof group.plan<readonly [{ readonly package: typeof widgets }]>
 		>[0];
 		expectTypeOf<NonNullable<Entry["packages"][0]["input"]>>().toEqualTypeOf<
-			Release.SharedInputError<"@acme/widgets">
+			ReleaseGroup.SharedInputError<"@acme/widgets">
 		>();
 	});
 
@@ -176,7 +176,7 @@ describe("plan input types", () => {
 
 	it("gives strategies without a schema `undefined` input", () => {
 		expectTypeOf<VersionStrategy.InputOf<typeof calendar>>().toEqualTypeOf<undefined>();
-		const solo = Release.make("site", {
+		const solo = ReleaseGroup.make("site", {
 			change: ProjectChange,
 			version: calendar,
 			packages: [
@@ -229,7 +229,7 @@ describe("schemes beyond SemVer", () => {
 			}),
 		});
 		const app = Package.make("app", { history: historyOf(["1", "7"]) });
-		const builds = Release.make("app", {
+		const builds = ReleaseGroup.make("app", {
 			change: ProjectChange,
 			version: next,
 			packages: [
@@ -269,7 +269,7 @@ describe("schemes beyond SemVer", () => {
 				versions: [{ package: "@acme/elsewhere", version: SemVer.parseUnsafe("3.0.0") }],
 			}),
 		});
-		const solo = Release.make("solo", {
+		const solo = ReleaseGroup.make("solo", {
 			change: ProjectChange,
 			version: stray,
 			packages: [
@@ -301,7 +301,7 @@ describe("the SemVer strategy", () => {
 	});
 
 	it("refuses a bump that is not major, minor, or patch", () => {
-		const loose = Release.make("widgets", {
+		const loose = ReleaseGroup.make("widgets", {
 			change: ProjectChange,
 			version: SemVerStrategy.make<ProjectMetadata>({ bump: () => JSON.parse('"huge"') }),
 			packages: [
@@ -380,13 +380,13 @@ describe("strategy input validation", () => {
 			}),
 		});
 	const shared = (input: StandardSchemaV1<unknown, Step>) =>
-		Release.make("app", {
+		ReleaseGroup.make("app", {
 			change: ProjectChange,
 			version: stepper(input),
 			packages: [{ package: app, files }],
 		});
 	const own = (input: StandardSchemaV1<unknown, Step>) =>
-		Release.make("app", {
+		ReleaseGroup.make("app", {
 			change: ProjectChange,
 			version: calendar,
 			packages: [{ package: app, files, version: stepper(input) }],
@@ -488,7 +488,7 @@ describe("strategy input validation", () => {
 				version: (participants[0]?.previous ?? 0) + input.step,
 			}),
 		});
-		const sharedRequired = Release.make("app", {
+		const sharedRequired = ReleaseGroup.make("app", {
 			change: ProjectChange,
 			version: required,
 			packages: [{ package: app, files }],
@@ -509,7 +509,7 @@ describe("strategy input validation", () => {
 			),
 		).toEqual(["10"]);
 
-		const ownRequired = Release.make("app", {
+		const ownRequired = ReleaseGroup.make("app", {
 			change: ProjectChange,
 			version: calendar,
 			packages: [{ package: app, files, version: required }],
@@ -530,7 +530,7 @@ describe("strategy boundaries", () => {
 	const otherLine = Package.make("@acme/beta-three", {
 		history: historyOf(["1.0.0", "3.0.0-beta.1"]),
 	});
-	const lines = Release.make("lines", {
+	const lines = ReleaseGroup.make("lines", {
 		change: ProjectChange,
 		version: semver,
 		packages: [
@@ -564,7 +564,7 @@ describe("strategy boundaries", () => {
 	});
 
 	it("refuses a SemVer target with build metadata, but keeps literal versions exact", () => {
-		const solo = Release.make("solo", {
+		const solo = ReleaseGroup.make("solo", {
 			change: ProjectChange,
 			version: semver,
 			packages: [
@@ -595,7 +595,7 @@ describe("strategy boundaries", () => {
 		const built = Package.make("@acme/built", {
 			history: historyOf(["1.0.0+build", "2.0.0-beta.0"]),
 		});
-		const solo = Release.make("built", {
+		const solo = ReleaseGroup.make("built", {
 			change: ProjectChange,
 			version: semver,
 			packages: [
@@ -623,7 +623,7 @@ describe("strategy boundaries", () => {
 				throw new PlanError({ reason: "Downgrade", message: "fake", subjects: [] });
 			},
 		});
-		const solo = Release.make("solo", {
+		const solo = ReleaseGroup.make("solo", {
 			change: ProjectChange,
 			version: forged,
 			packages: [

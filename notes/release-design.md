@@ -9,8 +9,10 @@ implementation findings are listed at the end.
 `@deltafold/release` owns release-group configuration, release planning, local
 apply, optional version strategies, dependents policies, release authoring
 conveniences, and its release CLI. Composition with `@deltafold/cli` is later
-work. Core owns headless Change and Version/migration models, not bump policy,
-pending discovery, source writing, or publication.
+work. Core owns changes, versions, migrations, and release annotations.
+`deltafold` and `deltafold/release` export the same `Release` namespace.
+`Release.make(version, metadata)` keeps the metadata outside the version graph.
+An annotation says nothing about publication.
 
 Migrations are authored separately against assigned versions. Release tooling
 does not discover or rewrite their relationships. A future NextVersion helper is
@@ -36,7 +38,7 @@ plan-level choice, not a property of individual changes.
 ## Group configuration and planning
 
 ```ts
-const release = Release.make("widgets", {
+const group = ReleaseGroup.make("widgets", {
 	packages: [
 		{
 			package: widgets,
@@ -70,7 +72,7 @@ const release = Release.make("widgets", {
 
 // Previous versions and requirements come from manifests. A bare package stands for a
 // member with no changes and no overrides.
-const resolved = ReleaseFiles.resolve(release, {
+const resolved = ReleaseFiles.resolve(group, {
 	root: workspaceRoot,
 	base: configDirectory,
 	packages: [{ package: widgets, changes: widgetChanges }, widgetsReact, tools],
@@ -78,39 +80,39 @@ const resolved = ReleaseFiles.resolve(release, {
 });
 ```
 
-Release.make requires a stable group ID. Membership is bounded to registered
-packages; plan input cannot silently introduce another package. Package/change
-associations belong to release configuration/input, not to core Change or the
-pending declaration. A shared change can be included for several packages.
+`ReleaseGroup.make` takes a stable group ID. The resulting group has the tag
+`"ReleaseGroup"` and exposes that ID as `group.id`. A successful plan keeps the
+group at `plan.group` and the tag `"ReleasePlan"`. The group can release only
+registered packages. Plan input assigns changes to packages, so several
+packages can share a change.
 
-Each member's previous version is, in order: a stated `previous`; in
-`ReleaseFiles.resolve`, the manifest's version, always passed to plan as stated;
-in a direct `release.plan` call, the single head of the package history, the one
-version nothing descends from. A bare `Package`, or a member without `previous`,
-uses that head. Several heads (for example a backport merged forward) refuse
-with `PreviousRequired`, naming every such package and its heads; an empty
-history refuses with `NoPrevious`. Each planned and unchanged member reports
-`previousFrom: "stated" | "history-head"`, and an explanation names the head
-used. `Release.heads(pkg)` lists the heads. A
-planned version must be new to the whole package history (`ExistingVersion`).
+`ReleaseFiles.resolve` reads each member's version from its manifest and passes
+it to the plan as `previous`. A direct `group.plan` call uses the stated
+`previous` or, if omitted, the only head of the package history. When a package
+has several heads and no stated `previous`, planning fails with
+`PreviousRequired`, naming every such package and its heads. An empty history
+fails with `NoPrevious`. Each planned and unchanged member
+reports `previousFrom: "stated" | "history-head"`, and an explanation names the head
+used. `heads(pkg)` lists the heads. A planned version must be new to the whole
+package history (`ExistingVersion`).
 
 Releasing from a version that already has later versions forks beside them. It
 is allowed for now: it can be intentional, or come from a stale manifest or a
 bad merge. The plan's explanations note each such fork and the later versions.
 A refusal with an explicit acknowledgement was considered and deferred.
 
-Release.plan remains the one-off equivalent of a configured planner. Root
+`ReleaseGroup.plan` builds a group and plans once. Root
 version settings supply a shared calculation; per-package overrides supply
 independent versions or strategies. Only inheriting packages influence the
 shared calculation. Literal target versions are plan input only, at the root or
-per package. Release.make takes strategies only, in its type: a group is reused
-across releases, so a fixed version there would apply to every future release.
+per package. `ReleaseGroup.make` takes strategies because a fixed version there
+would apply to every future release.
 
 Per-run options override configured defaults at the same level; per-package
 options override root settings. Arrays replace arrays rather than concatenate.
 Omitted defaults inherit; an empty list explicitly disables that list. Strategy
 input, such as SemVer's `pre`, is an exception: it exists only on plan input and
-never on Release.make. The plan's `input` goes to the shared calculation; a
+never on `ReleaseGroup.make`. The plan's `input` goes to the shared calculation; a
 package entry takes `input` only with its own `version` strategy, and the type
 of each is its strategy's input type.
 
@@ -253,8 +255,9 @@ A release caused only by dependency updates records no changes. It joins the
 version calculation as patch intent, so a group that aligns moves it to the
 shared version, and a drifting group gives it its own patch. Planning repeats
 until no new dependent release appears, so dependents of dependents are
-included. The generated version module records the range edits as release
-metadata, `Version.withMetadata(version, { dependencies })`, and
+included. When there are range edits, the generated version module imports
+`Release` from `deltafold/release` and exports the annotation as
+`export const release = Release.make(version, { dependencies })`.
 `ReleaseChangelog.dependencies()`, from the `@deltafold/release/changelog`
 entry, renders them as "Updated Dependencies", one `name@version` entry each;
 `{ verbose: true }` adds the edited field and its range change.
@@ -369,7 +372,7 @@ Explicit previous versions and manifest-backed sources are supported. The source
 is separate from version policy. A local manifest is not proof of remote registry
 freshness. Do not invent ancestry for an unknown resolved previous version.
 
-`ReleaseFiles.resolve(release, options)` is the manifest-backed source. It reads
+`ReleaseFiles.resolve(group, options)` is the manifest-backed source. It reads
 each member's `package.json`: `version` becomes the previous version, and the
 `dependencies`, `peerDependencies`, `optionalDependencies`, and
 `devDependencies` fields become requirements. `devDependencies` can get range

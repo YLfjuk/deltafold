@@ -10,6 +10,7 @@ export * as Migration from "./foundation/migration.ts";
 export * as Package from "./features/package.ts";
 /** @since 0.0.1 */
 export * as Plan from "./foundation/plan.ts";
+export { Release } from "./release.ts";
 /** @since 0.0.1 */
 export * as Rule from "./foundation/rule.ts";
 /** @since 0.0.1 */

@@ -42,31 +42,3 @@ export const make = <C extends Change.Any = never>(
 
 /** @since 0.0.1 */
 export const isVersion = (value: unknown): value is Version => Predicate.isTagged(value, "Version");
-
-/**
- * Does not modify the version registered in history.
- *
- * @since 0.0.1
- */
-export type Release<M> = {
-	readonly _tag: "Release";
-	readonly version: Version;
-	readonly metadata: M;
-};
-
-/**
- * @example
- * ```ts
- * export const release200 = Version.withMetadata(v200, {
- * 	releasedAt: "2026-11-06T12:00:00Z",
- * 	commit: "abc123",
- * });
- * ```
- *
- * @since 0.0.1
- */
-export const withMetadata = <const M>(version: Version, metadata: M): Release<M> => ({
-	_tag: "Release",
-	version,
-	metadata,
-});

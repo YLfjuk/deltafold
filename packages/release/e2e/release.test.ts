@@ -3,7 +3,7 @@ import { Effect, Result } from "effect";
 
 import { ReleaseFiles } from "@deltafold/release";
 import { ReleaseChangelog } from "@deltafold/release/changelog";
-import { History, Package, Version } from "deltafold";
+import { History, Package, Release } from "deltafold";
 import { Changelog } from "deltafold/changelog";
 import * as Markdown from "deltafold/markdown";
 import { loadPackage } from "./__fixtures__/load-package.ts";
@@ -13,7 +13,7 @@ import {
 	generatedFixtureText,
 	workspace,
 } from "./__fixtures__/workspace.ts";
-import { release } from "./__fixtures__/workspace/deltafold.config.ts";
+import { group } from "./__fixtures__/workspace/deltafold.config.ts";
 import { adapter } from "./__fixtures__/workspace/packages/adapter/.deltafold/package.ts";
 import { timeout } from "./__fixtures__/workspace/packages/widgets/.deltafold/changes/timeout.ts";
 import { widgets } from "./__fixtures__/workspace/packages/widgets/.deltafold/package.ts";
@@ -33,13 +33,13 @@ const adapterManifest = "packages/adapter/package.json";
 // Tests that start the TypeScript compiler.
 const compilerTimeout = 15_000;
 
-const prepareFirst = (input?: Parameters<typeof release.plan>[0]["input"]) =>
+const prepareFirst = (input?: Parameters<typeof group.plan>[0]["input"]) =>
 	Effect.gen(function* () {
-		const resolved = yield* ReleaseFiles.resolve(release, {
+		const resolved = yield* ReleaseFiles.resolve(group, {
 			packages: [{ package: widgets, changes: [timeout] }, adapter],
 			input,
 		});
-		const result = release.plan(resolved.input);
+		const result = group.plan(resolved.input);
 
 		if (Result.isFailure(result)) throw result.failure;
 
@@ -166,7 +166,7 @@ describe("fixture workspace consumer", () => {
 						changelog.history(released, {
 							versions: [entry.version],
 							releases: [
-								Version.withMetadata(entry.version, {
+								Release.make(entry.version, {
 									dependencies: entry.dependencies,
 								}),
 							],
@@ -203,10 +203,10 @@ describe("fixture workspace consumer", () => {
 					"1.2.0",
 				]);
 				expect(files.has(adapterIndex)).toBe(false);
-				const stale = yield* ReleaseFiles.resolve(release, {
+				const stale = yield* ReleaseFiles.resolve(group, {
 					packages: [{ package: nextWidgets, changes: [headers] }, staleAdapter],
 				});
-				const refused = release.plan(stale.input);
+				const refused = group.plan(stale.input);
 
 				if (Result.isSuccess(refused))
 					throw new Error("Expected stale manual history to fail");
@@ -218,10 +218,10 @@ describe("fixture workspace consumer", () => {
 
 				updateAdapterHistory(files, "2.0.0");
 				const nextAdapter = loadPackage(files, "adapter");
-				const resolved = yield* ReleaseFiles.resolve(release, {
+				const resolved = yield* ReleaseFiles.resolve(group, {
 					packages: [{ package: nextWidgets, changes: [headers] }, nextAdapter],
 				});
-				const result = release.plan(resolved.input);
+				const result = group.plan(resolved.input);
 
 				if (Result.isFailure(result)) throw result.failure;
 
@@ -309,14 +309,14 @@ describe("fixture workspace consumer", () => {
 
 				files.set(pendingHeaders, fixtureText(queuedHeaders));
 				updateAdapterHistory(files, "2.0.0-beta.0");
-				const resolved = yield* ReleaseFiles.resolve(release, {
+				const resolved = yield* ReleaseFiles.resolve(group, {
 					packages: [
 						{ package: loadPackage(files, "widgets"), changes: [headers] },
 						loadPackage(files, "adapter"),
 					],
 					input: { pre: { tag: "beta", continue: true } },
 				});
-				const continued = release.plan(resolved.input);
+				const continued = group.plan(resolved.input);
 
 				if (Result.isFailure(continued)) throw continued.failure;
 

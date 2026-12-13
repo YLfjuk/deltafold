@@ -1,7 +1,7 @@
 import { describe, expect, expectTypeOf, it } from "@effect/vitest";
 import { Result } from "effect";
 
-import { Change, History, Migration, Package, Version } from "deltafold";
+import { Change, History, Migration, Package, Release, Version } from "deltafold";
 import { Changelog } from "deltafold/changelog";
 import * as Markdown from "deltafold/markdown";
 
@@ -111,7 +111,7 @@ describe("changelog sections and change metadata", () => {
 	const pkg = Package.make("@acme/tool", {
 		history: History.make({ versions: [v1], migrations: [] }),
 	});
-	const release = Version.withMetadata(v1, {});
+	const release = Release.make(v1, {});
 
 	it("lists every change under one section without classifying by metadata", () => {
 		expect(Markdown.render(Changelog.make<{}>().release(pkg, release))).toBe(
@@ -237,7 +237,7 @@ describe("metadata through versions, migrations, and plans", () => {
 		});
 		const pkg = Package.make("@acme/tool", { history });
 
-		expect(Markdown.render(changelog.release(pkg, Version.withMetadata(v1, {})))).toBe(
+		expect(Markdown.render(changelog.release(pkg, Release.make(v1, {})))).toBe(
 			"# 1\n\n## Tools\n\n- Rename the flag.\n",
 		);
 	});

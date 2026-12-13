@@ -2,7 +2,17 @@ import { describe, expect, expectTypeOf, it } from "@effect/vitest";
 import { Cause, Context, Deferred, Effect, Exit, Fiber } from "effect";
 import * as EffectCli from "effect/cli";
 
-import { Action, Change, Handler, History, Migration, Observer, Package, Version } from "deltafold";
+import {
+	Action,
+	Change,
+	Handler,
+	History,
+	Migration,
+	Observer,
+	Package,
+	Release,
+	Version,
+} from "deltafold";
 import { Changelog } from "deltafold/changelog";
 import { Cli, Command } from "deltafold/cli";
 import {
@@ -60,10 +70,10 @@ const migrator = (calls: Calls = [], options: { readonly failAddRetries?: boolea
 			return handlersFor(calls, options);
 		},
 		releases: [
-			Version.withMetadata(v1, { date: "2026-01-01" }),
-			Version.withMetadata(v2, { date: "2026-02-01" }),
-			Version.withMetadata(v3, { date: "2026-03-01" }),
-			Version.withMetadata(v4, { date: "2026-04-01" }),
+			Release.make(v1, { date: "2026-01-01" }),
+			Release.make(v2, { date: "2026-02-01" }),
+			Release.make(v3, { date: "2026-03-01" }),
+			Release.make(v4, { date: "2026-04-01" }),
 		],
 		changelog: Changelog.make<{ date: string }>(),
 	});

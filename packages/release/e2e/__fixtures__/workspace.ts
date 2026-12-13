@@ -8,6 +8,9 @@ import { API } from "typescript/unstable/sync";
 import releaseManifest from "@deltafold/release/package.json" with { type: "json" };
 import { memoryFs } from "../../test/__fixtures__/memory-fs.ts";
 
+const releaseDirectory = fileURLToPath(
+	new URL(".", import.meta.resolve("@deltafold/release/package.json")),
+);
 const fixtureDirectory = fileURLToPath(new URL(".", import.meta.url));
 const root = resolve(fixtureDirectory, "workspace").replaceAll("\\", "/");
 
@@ -48,13 +51,14 @@ export const diagnostics = (files: ReadonlyMap<string, string>) => {
 				paths: {
 					"@deltafold/release": [
 						resolve(
-							fileURLToPath(
-								new URL(
-									".",
-									import.meta.resolve("@deltafold/release/package.json"),
-								),
-							),
+							releaseDirectory,
 							releaseManifest.exports["."]["@deltafold/dev.src"],
+						),
+					],
+					"@deltafold/release/changelog": [
+						resolve(
+							releaseDirectory,
+							releaseManifest.exports["./changelog"]["@deltafold/dev.src"],
 						),
 					],
 				},

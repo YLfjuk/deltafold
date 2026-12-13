@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 
 import { ReleaseChangelog } from "@deltafold/release/changelog";
-import { History, Package, Version } from "deltafold";
+import { History, Package, Release, Version } from "deltafold";
 import { Changelog } from "deltafold/changelog";
 import * as Markdown from "deltafold/markdown";
 import { headers, retries, timeout } from "./__fixtures__/packages.ts";
@@ -18,8 +18,8 @@ describe("ReleaseChangelog.dependencies", () => {
 				plugins: [ReleaseChangelog.dependencies(options)],
 			}).history(react, {
 				releases: [
-					Version.withMetadata(v140, {}),
-					Version.withMetadata(v141, {
+					Release.make(v140, {}),
+					Release.make(v141, {
 						dependencies: [
 							{
 								dependency: "@acme/widgets",
@@ -66,8 +66,8 @@ describe("ReleaseChangelog.bySignificance", () => {
 		const markdown = Markdown.render(
 			changelog.history(widgets, {
 				releases: [
-					Version.withMetadata(v100, {}),
-					Version.withMetadata(v200, {
+					Release.make(v100, {}),
+					Release.make(v200, {
 						dependencies: [
 							{
 								dependency: "@acme/core",

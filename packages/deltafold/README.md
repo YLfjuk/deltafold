@@ -35,6 +35,7 @@ checking needs DOM or Node.js types for `AbortSignal`.
 - `deltafold/cli`: `Command.make` and `Cli.run`, for a package's own migrator command.
 - `deltafold/delta`: deltafold's own version history.
 - `deltafold/markdown` and `deltafold/html`: renderers for those documents.
+- `deltafold/release`: version annotations.
 
 Obtain plans and execution reports through deltafold's APIs. Patch-version
 compatibility does not cover `Plan.Step` or `Executor.Report` objects built by
@@ -323,21 +324,24 @@ migrations and must replace every migration along those hops.
 ```ts
 import { Changelog } from "deltafold/changelog";
 import * as Markdown from "deltafold/markdown";
+import { Release } from "deltafold/release";
 
 const changelog = Changelog.make();
 
 Markdown.render(changelog.upgrade(plan, { package: widgets }));
 Markdown.render(
 	changelog.history(widgets, {
-		releases: [Version.withMetadata(v1, {}), Version.withMetadata(v2, {})],
+		releases: [Release.make(v1, {}), Release.make(v2, {})],
 	}),
 );
 ```
 
 `changelog.upgrade` renders a plan's resolved instructions; pass
 `explain: true` to include rule omissions. `changelog.history` includes every
-historical change, including reverted ones, using one `Version.withMetadata`
-annotation per release. `Html.render` from `deltafold/html` renders HTML.
+historical change, including reverted ones. Supply one annotation per included
+version. The changelog rejects missing or duplicate annotations and annotations
+for versions outside the package history. `Html.render` from `deltafold/html`
+renders HTML.
 
 Without configured sections, a release places all changes under "Changes".
 `Changelog.section` groups changes by metadata, leaving unmatched changes under
