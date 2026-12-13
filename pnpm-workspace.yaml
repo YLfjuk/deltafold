@@ -31,6 +31,11 @@ catalog:
 overrides:
     vite@*: npm:@voidzero-dev/vite-plus-core@8.4.2000
     vitest@*: 5.1.2
+    # TypeDoc 0.28.20 depends on minimatch 10, which has no fix for GHSA-g3hv-75wg-m249 or
+    # GHSA-c859-jr93-m5j4. TypeDoc also calls Minimatch#matchOne, which minimatch 11 made
+    # private, so patches/typedoc@0.28.20.patch replaces that call. Remove the override and
+    # the patch when a TypeDoc release depends on minimatch 11.0.8 or later.
+    typedoc>minimatch: 11.0.12
 
 peerDependencyRules:
     allowedVersions:
@@ -43,3 +48,6 @@ allowBuilds:
     "@mongodb-js/zstd": false
     esbuild: false
     node-liblzma: false
+
+patchedDependencies:
+    typedoc@0.28.20: patches/typedoc@0.28.20.patch
