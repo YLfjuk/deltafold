@@ -56,9 +56,11 @@
 	"devDependencies": {
 		"@arethetypeswrong/core": "catalog:",
 		"@effect/vitest": "catalog:",
+		"@tanstack/oracles": "0.0.1",
 		"@types/node": "catalog:",
 		"deltafold": "workspace:*",
 		"effect": "catalog:",
+		"fast-check": "4.11.0",
 		"publint": "catalog:",
 		"typescript": "catalog:",
 		"vite-plus": "catalog:"

@@ -74,6 +74,48 @@ const selectBaseline = (
 	});
 
 describe("group planning", () => {
+	it("plans in registration order and includes an omitted dependent without file paths", () => {
+		const config = {
+			packages: [widgets, react, tools],
+			change: ProjectChange,
+			version: SemVerStrategy.make<ProjectMetadata>({
+				bump: (change) => change.metadata.bump,
+				unchanged: "drift",
+			}),
+			dependents: DependentsPolicy.propose(),
+		};
+		const input = {
+			requirements: [
+				{
+					dependency: widgets.name,
+					dependent: react.name,
+					field: "dependencies",
+					range: "^1.5.0",
+					private: false,
+				},
+			],
+			packages: [
+				{ package: tools, changes: [headers] },
+				{ package: widgets, changes: [timeout] },
+			],
+		} as const;
+		const plan = success(ReleaseGroup.plan("widgets", config, input));
+		expect(summary(plan)).toEqual([
+			"@acme/widgets@2.0.0<1.5.2",
+			"@acme/widgets-react@1.4.1<1.4.0",
+			"@acme/tools@2.0.0<0.3.0",
+		]);
+		expect(plan.files.size).toBe(0);
+		expect(plan.dependencyUpdates).toMatchObject([{ dependent: react.name, to: "^2.0.0" }]);
+		const reordered = success(
+			ReleaseGroup.plan("widgets", config, {
+				...input,
+				packages: [input.packages[1], input.packages[0]],
+			}),
+		);
+		expect(reordered.versions).toEqual(plan.versions);
+	});
+
 	it("aligns unchanged members to the shared version and keeps each package's own ancestry", () => {
 		const plan = success(
 			group.plan({
@@ -209,7 +251,6 @@ describe("group planning", () => {
 				}),
 			).reason,
 		).toBe("OutsideGroup");
-		expect(failure(group.plan({ packages: base.slice(0, 2) })).reason).toBe("MissingMember");
 		expect(
 			failure(
 				group.plan({ packages: [{ ...base[0], previous: "1.5.1" }, base[1], base[2]] }),
@@ -1058,6 +1099,165 @@ const groupOf = (...packages: ReadonlyArray<Package.Package>) =>
 		version: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),
 	});
 
+describe("empty histories", () => {
+	const pkg = packageWith("@acme/new", []);
+	const first = ReleaseGroup.make("widgets", {
+		packages: [{ package: pkg, initial: "0.1.0" }],
+		change: ProjectChange,
+		version: semver,
+	});
+	const selection = { package: pkg, changes: [retries] };
+
+	it("starts at the initial target without an ancestor and bumps the next release", () => {
+		const plan = success(first.plan({ packages: [selection] }));
+		expect(plan.versions).toMatchObject([
+			{
+				previousFrom: "initial",
+				version: { id: "0.1.0", previous: undefined, changes: [retries] },
+			},
+		]);
+		expect(pkg.history.versions).toEqual([]);
+		const [root] = plan.versions;
+
+		if (root === undefined) throw new Error("expected a first release");
+
+		const next = success(
+			first.plan({ packages: [{ ...selection, package: advance(pkg, root) }] }),
+		);
+		expect(summary(next)).toEqual(["@acme/new@0.2.0<0.1.0"]);
+	});
+
+	it("keeps an initial target for a later plan when there are no changes", () => {
+		const idle = success(first.plan({ packages: [] }));
+		expect(idle.versions).toEqual([]);
+		expect(idle.unchanged).toEqual([
+			{
+				package: pkg.name,
+				version: undefined,
+				previousFrom: "initial",
+				reason: "no-changes",
+			},
+		]);
+		const once = success(first.plan({ packages: [{ ...selection, version: "0.2.0" }] }));
+		expect(once.versions[0]?.version.id).toBe("0.2.0");
+		expect(once.versions[0]?.version.previous).toBeUndefined();
+		expect(success(first.plan({ packages: [selection] })).versions[0]?.version.id).toBe(
+			"0.1.0",
+		);
+	});
+
+	it("requires an exact first prerelease instead of ignoring strategy input", () => {
+		const result = first.plan({
+			input: { pre: { tag: "beta", continue: false } },
+			packages: [selection],
+		});
+		expect(failure(result).reason).toBe("InvalidInput");
+		const plan = success(first.plan({ version: "0.1.0-beta.0", packages: [selection] }));
+		expect(plan.versions[0]?.version.id).toBe("0.1.0-beta.0");
+	});
+
+	it("uses a manifest version as the first target and a recorded version as the baseline", () => {
+		const manifest = { version: "4.7.2" };
+		const groupWithInitial = ReleaseGroup.make("widgets", {
+			...first.config,
+			packages: [{ package: pkg, initial: manifest.version }],
+		});
+		const result = success(groupWithInitial.plan({ packages: [selection] }));
+		expect(result.versions[0]?.version.id).toBe("4.7.2");
+		expect(result.versions[0]?.version.previous).toBeUndefined();
+		const recorded = packageWith(pkg.name, [manifest.version]);
+		const next = success(
+			groupWithInitial.plan({ packages: [{ ...selection, package: recorded }] }),
+		);
+		expect(summary(next)).toEqual(["@acme/new@4.8.0<4.7.2"]);
+	});
+
+	it("rejects invalid starting versions and gaps in recorded history", () => {
+		expect(
+			failure(
+				ReleaseGroup.plan(
+					"widgets",
+					{ ...first.config, packages: [{ package: pkg, initial: "bad" }] },
+					{ packages: [selection] },
+				),
+			).reason,
+		).toBe("InvalidVersion");
+		expect(
+			failure(
+				first.plan({
+					packages: [{ package: packageWith(pkg.name, ["1.0.0"]), previous: "4.7.2" }],
+				}),
+			).reason,
+		).toBe("UnknownPrevious");
+		expect(
+			failure(
+				groupOf(widgets).plan({
+					previous: new Map([[widgets.name, "1.5.1"]]),
+					packages: [],
+				}),
+			).reason,
+		).toBe("UnknownPrevious");
+	});
+
+	it("requires matching shared targets unless the package has its own override", () => {
+		const existing = { package: widgets, changes: [timeout] };
+		const shared = ReleaseGroup.make("widgets", {
+			...first.config,
+			packages: [widgets, ...first.config.packages],
+		});
+		expect(failure(shared.plan({ packages: [existing, selection] }))).toMatchObject({
+			reason: "BaselineMismatch",
+			subjects: [pkg.name, "0.1.0", "2.0.0"],
+		});
+		const split = success(
+			shared.plan({ packages: [existing, { ...selection, version: "0.1.0" }] }),
+		);
+		expect(summary(split)).toEqual(["@acme/widgets@2.0.0<1.5.2", "@acme/new@0.1.0<undefined"]);
+		const aligned = success(shared.plan({ packages: [existing], version: "2.0.0" }));
+		expect(aligned.versions.map(({ version }) => version.id)).toEqual(["2.0.0", "2.0.0"]);
+	});
+
+	it("lets omitted members drift on either side of a first release", () => {
+		const other = packageWith("@acme/other", []);
+		const drifting = ReleaseGroup.make("widgets", {
+			packages: [widgets, ...first.config.packages, { package: other, initial: "3.0.0" }],
+			change: ProjectChange,
+			version: SemVerStrategy.make({
+				bump: (change) => change.metadata.bump,
+				unchanged: "drift",
+			}),
+		});
+		const start = success(drifting.plan({ packages: [selection] }));
+		expect(start.versions.map(({ version }) => version.id)).toEqual(["0.1.0"]);
+		expect(start.unchanged).toMatchObject([
+			{ package: widgets.name, version: "1.5.2", reason: "drift" },
+			{ package: other.name, version: undefined, reason: "drift" },
+		]);
+		const existing = { package: widgets, changes: [timeout] };
+		const later = success(drifting.plan({ packages: [existing] }));
+		expect(summary(later)).toEqual(["@acme/widgets@2.0.0<1.5.2"]);
+		expect(later.unchanged.map((entry) => entry.reason)).toEqual(["drift", "drift"]);
+		expect(failure(drifting.plan({ packages: [existing, selection] })).reason).toBe(
+			"BaselineMismatch",
+		);
+	});
+
+	it("aligns a new member when the shared calculation matches its first target", () => {
+		const shared = ReleaseGroup.make("widgets", {
+			...first.config,
+			packages: [widgets, { package: pkg, initial: "2.0.0" }],
+		});
+		const result = success(
+			shared.plan({ packages: [{ package: widgets, changes: [timeout] }] }),
+		);
+		expect(result.versions[1]).toMatchObject({
+			package: pkg.name,
+			reason: "alignment",
+			version: { id: "2.0.0", previous: undefined },
+		});
+	});
+});
+
 describe("previous versions in plan input", () => {
 	const v152 = Version.make("1.5.2", { changes: [] });
 	const branched = Package.make("@acme/branched", {
@@ -1095,6 +1295,22 @@ describe("previous versions in plan input", () => {
 		expect(heads(branched).map((version) => version.id)).toEqual(["2.0.0", "1.5.3"]);
 	});
 
+	it("prefers a selection over the supplied map and uses the map for omitted members", () => {
+		const result = success(
+			groupOf(chain, branched).plan({
+				previous: new Map([
+					[chain.name, "1.5.2"],
+					[branched.name, "1.5.3"],
+				]),
+				packages: [{ package: chain, previous: "1.5.0" }],
+			}),
+		);
+		expect(result.unchanged).toMatchObject([
+			{ package: chain.name, version: "1.5.0", previousFrom: "stated" },
+			{ package: branched.name, version: "1.5.3", previousFrom: "stated" },
+		]);
+	});
+
 	it("refuses several heads and empty histories, naming every package at once", () => {
 		const twoHeads = packageWith("@acme/other", ["1.0.0"]);
 		const another = Package.make("@acme/forked", {
@@ -1109,9 +1325,7 @@ describe("previous versions in plan input", () => {
 		});
 
 		expect(
-			failure(
-				groupOf(branched, another, chain).plan({ packages: [branched, another, chain] }),
-			),
+			failure(groupOf(branched, another, chain).plan({ packages: [chain] })),
 		).toMatchObject({
 			reason: "PreviousRequired",
 			subjects: ["@acme/branched", "2.0.0", "1.5.3", "@acme/forked", "1.1.0", "1.0.1"],

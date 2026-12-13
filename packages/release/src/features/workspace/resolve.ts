@@ -1,11 +1,12 @@
 import { Effect, FileSystem, Struct } from "effect";
 import type { PlatformError } from "effect";
 
-import { Package } from "deltafold";
+import type { Package } from "deltafold";
 import { issue, PrepareError } from "../../foundation/error.ts";
 import type { Issue } from "../../foundation/error.ts";
 import { readManifest } from "../../foundation/npm/index.ts";
 import type { Manifest } from "../../foundation/npm/index.ts";
+import { registrationOf } from "../planning/index.ts";
 import type { DependentsPolicy, ReleaseGroup } from "../planning/index.ts";
 import { globAll } from "./glob.ts";
 import { paths } from "./paths.ts";
@@ -37,12 +38,14 @@ export type Resolved<
 	V,
 	I,
 	D,
-	_Rs extends ReadonlyArray<ReleaseGroup.Registration<M>>,
+	_Rs extends ReadonlyArray<ReleaseGroup.Member<M>>,
 	Ps extends ReadonlyArray<unknown>,
 > = {
-	/** Every member with its manifest version as a stated `previous`. */
+	/** Selections keep their fields. Omitted members use the versions in `previous`. */
 	readonly input: ReleaseGroup.Options<M, V, I, D> & {
 		readonly packages: { readonly [K in keyof Ps]: WithPrevious<Ps[K]> };
+		/** @since @next */
+		readonly previous: ReadonlyMap<string, string>;
 		readonly requirements: ReadonlyArray<DependentsPolicy.Requirement>;
 	};
 	readonly snapshot: Snapshot;
@@ -54,7 +57,7 @@ export type ResolveOptions<
 	V,
 	I,
 	D,
-	Rs extends ReadonlyArray<ReleaseGroup.Registration<M>>,
+	Rs extends ReadonlyArray<ReleaseGroup.Member<M>>,
 	Ps extends ReadonlyArray<unknown>,
 > = Location &
 	ReleaseGroup.Options<M, V, I, D> & {
@@ -78,7 +81,7 @@ export const resolve = <
 	V,
 	I,
 	D,
-	Rs extends ReadonlyArray<ReleaseGroup.Registration<M>>,
+	Rs extends ReadonlyArray<ReleaseGroup.Member<M>>,
 	const Ps extends ReadonlyArray<ReleaseGroup.Entry<Rs>>,
 >(
 	group: ReleaseGroup.ReleaseGroup<M, V, I, D, Rs>,
@@ -101,7 +104,8 @@ export const resolve = <
 			issues.push(resolved);
 			return undefined;
 		};
-		const members = group.config.packages.map((registration) => registration.package.name);
+		const registrations = group.config.packages.map(registrationOf);
+		const members = registrations.map(({ package: pkg }) => pkg.name);
 		const load = (key: string) =>
 			Effect.gen(function* () {
 				const fsPath = location.toFs(key);
@@ -120,16 +124,23 @@ export const resolve = <
 		}> = [];
 		const manifests: Array<{ readonly path: string; readonly manifest: Manifest }> = [];
 
-		for (const member of options.packages as ReadonlyArray<unknown>) {
-			// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- entries are bare packages or selections, as the public types check
-			const selection = (
-				Package.isPackage(member) ? { package: member, changes: [] } : member
-			) as { readonly package: Package.Package<any> };
-			const name = selection.package.name;
-			const configured = group.config.packages.find(
-				(registration) => registration.package.name === name,
-			)?.files.manifest;
-			const path = configured === undefined ? undefined : fromBase(configured);
+		const previous = new Map<string, string>();
+
+		for (const { package: pkg, files } of registrations) {
+			const name = pkg.name;
+
+			if (files === undefined) {
+				issues.push(
+					issue(
+						"MissingSource",
+						`Register files for ${name} before resolving its manifest.`,
+						[name],
+					),
+				);
+				continue;
+			}
+
+			const path = fromBase(files.manifest);
 			const loaded = path === undefined ? undefined : yield* load(path);
 			const manifest = loaded?.manifest;
 
@@ -149,8 +160,24 @@ export const resolve = <
 				continue;
 			}
 
-			packages.push({ ...selection, previous: manifest.version });
+			previous.set(name, manifest.version);
 			manifests.push({ path: loaded.path, manifest });
+		}
+
+		const selections: ReadonlyArray<
+			Package.Package<any> | { readonly package: Package.Package<any> }
+		> = options.packages;
+
+		for (const member of selections) {
+			const selection = "package" in member ? member : { package: member, changes: [] };
+			const name = selection.package.name;
+			const version = previous.get(name);
+
+			if (version !== undefined) packages.push({ ...selection, previous: version });
+			else if (!members.includes(name))
+				issues.push(
+					issue("OutsideGroup", `Group "${group.id}" does not contain ${name}.`, [name]),
+				);
 		}
 
 		const globs: Array<Snapshot["globs"][number]> = [];
@@ -188,12 +215,14 @@ export const resolve = <
 						: [],
 				),
 		);
-		// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- each entry keeps its own fields, with the manifest's version as `previous`
-		const input = {
+		const resolved = {
 			...Struct.omit(options, ["manifests", "root", "base"]),
 			packages,
+			previous,
 			requirements,
-		} as unknown as Resolved<M, V, I, D, Rs, Ps>["input"];
+		};
+		// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- each entry keeps its own fields, with the manifest's version as `previous`
+		const input = resolved as unknown as Resolved<M, V, I, D, Rs, Ps>["input"];
 
 		return { input, snapshot: { reads, globs } };
 	}).pipe(Effect.withSpan("ReleaseFiles.resolve"));

@@ -587,6 +587,69 @@ describe("generated version files", () => {
 });
 
 describe("bare packages in resolve input", () => {
+	it.effect("plans an initial release without looking up the manifest version in history", () => {
+		const empty = packageWith(widgets.name, []);
+		const group = ReleaseGroup.make("widgets", {
+			...release.config,
+			packages: [{ ...release.config.packages[0], package: empty, initial: "1.5.2" }],
+		});
+		return Effect.gen(function* () {
+			const resolved = yield* ReleaseFiles.resolve(group, {
+				packages: [{ package: empty, changes: [retries] }],
+			});
+			const result = group.plan(resolved.input);
+
+			if (Result.isFailure(result)) throw result.failure;
+
+			expect(result.success.versions[0]?.version.id).toBe("1.5.2");
+			expect(result.success.versions[0]?.version.previous).toBeUndefined();
+			expect(yield* Effect.flip(ReleaseFiles.prepare(result.success, options))).toMatchObject(
+				{
+					issues: [{ reason: "MissingPreviousSource", subjects: [widgets.name] }],
+				},
+			);
+		}).pipe(memoryFs(workspace()).provide);
+	});
+
+	it.effect("uses the omitted member's manifest even when its history has advanced", () => {
+		const newer = packageWith(react.name, ["1.5.2", "2.0.0"]);
+		const group = ReleaseGroup.make("widgets", {
+			...release.config,
+			packages: [
+				release.config.packages[0],
+				{ ...release.config.packages[1], package: newer },
+			],
+		});
+		return Effect.gen(function* () {
+			const resolved = yield* ReleaseFiles.resolve(group, {
+				packages: [{ package: widgets, changes: [retries] }],
+			});
+			const result = group.plan(resolved.input);
+
+			if (Result.isFailure(result)) throw result.failure;
+
+			expect(result.success.versions[1]?.version.previous?.id).toBe("1.5.2");
+			expect(result.success.explanations.join(" ")).toContain("forks beside");
+			expect(resolved.snapshot.reads.has("packages/react/package.json")).toBe(true);
+		}).pipe(memoryFs(workspace()).provide);
+	});
+
+	it.effect("refuses to resolve or prepare a release without file locations", () => {
+		const group = ReleaseGroup.make("widgets", { ...release.config, packages: [widgets] });
+		const input = { packages: [{ package: widgets, changes: [retries, headers] }] };
+		const result = group.plan(input);
+
+		if (Result.isFailure(result)) throw result.failure;
+
+		return Effect.gen(function* () {
+			const error = { issues: [{ reason: "MissingSource", subjects: [widgets.name] }] };
+			expect(yield* Effect.flip(ReleaseFiles.resolve(group, input))).toMatchObject(error);
+			expect(yield* Effect.flip(ReleaseFiles.prepare(result.success, options))).toMatchObject(
+				error,
+			);
+		}).pipe(memoryFs(workspace()).provide);
+	});
+
 	it.effect("stand for members with no changes and read their previous version", () => {
 		const { provide } = memoryFs(workspace());
 

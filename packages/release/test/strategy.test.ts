@@ -97,6 +97,50 @@ const group = ReleaseGroup.make("widgets", {
 });
 
 describe("plan input types", () => {
+	it("preserves the spelling of an initial target in a custom scheme", () => {
+		const app = Package.make("app", { history: historyOf([]) });
+		const build = VersionStrategy.make<ProjectMetadata, number>({
+			name: "build",
+			scheme: buildNumber,
+			calculate: ({ participants }) => ({ version: (participants[0]?.previous ?? 0) + 1 }),
+		});
+		const config = { change: ProjectChange, version: semver };
+		const start = ReleaseGroup.make("builds", {
+			...config,
+			packages: [{ package: app, version: build, initial: "007" }],
+		});
+		const selection = { package: app, changes: [retries] };
+		expect(ids(success(start.plan({ packages: [selection] })))).toEqual(["007"]);
+		ReleaseGroup.make("builds", {
+			...config,
+			// @ts-expect-error Even numeric schemes use a string version id.
+			packages: [{ package: app, version: build, initial: 7 }],
+		});
+	});
+
+	it("infers metadata and keeps the input types of bare and independent members", () => {
+		const mixed = ReleaseGroup.make("widgets", {
+			change: ProjectChange,
+			version: SemVerStrategy.make({
+				bump: (change) => {
+					expectTypeOf(change.metadata.area).toEqualTypeOf<"api" | "docs">();
+					return change.metadata.bump;
+				},
+			}),
+			packages: [widgets, react, { package: site, version: calendar }],
+		});
+		const plan = success(mixed.plan({ packages: [{ package: widgets, changes: [retries] }] }));
+		expectTypeOf(plan.versions[0]?.details).toEqualTypeOf<SemVerStrategy.Details | undefined>();
+		expect(ids(plan)).toEqual(["1.6.0", "1.6.0"]);
+		expect(plan.unchanged[0]?.package).toBe(site.name);
+		// @ts-expect-error Only registered packages can receive changes.
+		mixed.plan({ packages: [stranger] });
+		// @ts-expect-error A bare member inherits the shared strategy's input.
+		mixed.plan({ packages: [{ package: widgets, input: { target: "2.0.0" } }] });
+		// @ts-expect-error The calendar strategy accepts no input.
+		mixed.plan({ packages: [{ package: site, input: { target: "2.0.0" } }] });
+	});
+
 	it("types input per level and keeps per-package strategies to their registration", () => {
 		const plan = success(
 			group.plan({
@@ -514,6 +558,7 @@ describe("strategy input validation", () => {
 			version: calendar,
 			packages: [{ package: app, files, version: required }],
 		});
+		expect(success(ownRequired.plan({ packages: [] })).unchanged[0]?.version).toBe("7");
 		// @ts-expect-error a bare package cannot carry the input its strategy requires.
 		expect(failure(ownRequired.plan({ packages: [app] })).reason).toBe("InvalidInput");
 		expect(

@@ -1,7 +1,7 @@
 import { form, satisfies } from "../../foundation/npm/index.ts";
 
 /**
- * A dependency between workspace packages, resolved from manifests before planning.
+ * A dependency supplied directly or read from a workspace manifest.
  *
  * @since 0.0.1
  */
@@ -12,7 +12,7 @@ export type Requirement = {
 	readonly field: string;
 	readonly range: string;
 	/** The dependent's manifest, relative to the workspace root. */
-	readonly manifest: string;
+	readonly manifest?: string;
 	/** A private dependent can need a manifest edit without being published. */
 	readonly private: boolean;
 };
