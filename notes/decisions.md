@@ -171,6 +171,11 @@ These work today but need confirmation before 1.0:
   has no non-interactive confirmation.
 - CLI JSON keeps every change metadata key and replaces values that JSON cannot
   hold with a type marker such as `[Date]`, without a serialization library.
+- Executor errors check every record in their reports and occurrences on
+  construction and decoding, and keep the caller's objects. The record schemas
+  are internal, so a future JSON report format can claim `Executor.Report`. They
+  accept exactly the costs and concurrency that history validation allows, so
+  the executor can always build an error for a plan that resolved.
 
 ## Design limitations
 
