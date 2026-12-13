@@ -1,8 +1,7 @@
 import type { Version } from "../foundation/version.ts";
 
 /**
- * Metadata for a version, kept outside the history graph. An annotation does
- * not imply that anyone published the version.
+ * A version paired with metadata that stays outside the history graph.
  *
  * @since @next
  */
@@ -13,7 +12,7 @@ export type Release<M> = {
 };
 
 /**
- * Keeps both arguments by reference.
+ * Creates a release annotation for a changelog.
  *
  * @example
  * ```ts
