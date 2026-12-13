@@ -81,7 +81,7 @@ const calendar = VersionStrategy.make<ProjectMetadata, SemVerStrategy.Version>({
 
 const group = ReleaseGroup.make("widgets", {
 	change: ProjectChange,
-	version: semver,
+	versioning: { strategy: semver },
 	packages: [
 		{
 			package: widgets,
@@ -91,9 +91,174 @@ const group = ReleaseGroup.make("widgets", {
 		{
 			package: site,
 			files: ReleaseFiles.at("apps/site", { manifest: "package.json" }),
-			version: calendar,
+			versioning: calendar,
 		},
 	],
+});
+
+describe("independent versions", () => {
+	const adapter = Package.make("adapter", { history: historyOf(["1.4.0"]) });
+	const clock = VersionStrategy.make<
+		ProjectMetadata,
+		SemVerStrategy.Version,
+		{ readonly month: number }
+	>({
+		name: "calendar",
+		scheme: SemVerStrategy.scheme,
+		input: schemaOf<{ readonly month: number }>((value) =>
+			typeof value === "object" &&
+			value !== null &&
+			"month" in value &&
+			typeof value.month === "number"
+				? { value: { month: value.month } }
+				: { issues: [{ message: "Choose a month." }] },
+		),
+		calculate: ({ input }) => ({
+			version: SemVer.make({ major: 2026, minor: input.month, patch: 0 }),
+		}),
+	});
+	const independent = ReleaseGroup.make("independent", {
+		change: ProjectChange,
+		versioning: { strategy: semver, mode: "independent" },
+		packages: [
+			widgets,
+			adapter,
+			{ package: react, versioning: "independent" },
+			{ package: site, versioning: clock },
+		],
+	});
+
+	it("applies a plan target to inherited members even when they have no changes", () => {
+		const packages = [
+			{ package: widgets, changes: [retries] },
+			{ package: react, changes: [headers] },
+			{ package: site, changes: [headers], input: { month: 12 } },
+		] as const;
+		const normal = success(independent.plan({ packages }));
+		expect(ids(normal)).toEqual(["1.6.0", "1.5.3", "2026.12.0"]);
+		expect(normal.unchanged).toMatchObject([{ package: adapter.name, version: "1.4.0" }]);
+		const exact = success(independent.plan({ packages, version: "3.0.0" }));
+		expect(ids(exact)).toEqual(["3.0.0", "3.0.0", "1.5.3", "2026.12.0"]);
+		expect(exact.versions.map((item) => item.version.previous?.id)).toEqual([
+			"1.5.2",
+			"1.4.0",
+			"1.5.2",
+			"2026.10.0",
+		]);
+		expect(
+			ids(
+				success(
+					independent.plan({
+						version: "3.0.0",
+						packages: [...packages, { package: adapter, version: "2.0.0" }],
+					}),
+				),
+			),
+		).toEqual(["3.0.0", "2.0.0", "1.5.3", "2026.12.0"]);
+		expect(failure(independent.plan({ version: "1.4.1", packages: [] })).reason).toBe(
+			"Downgrade",
+		);
+	});
+
+	it("uses each inherited strategy's input and skips calculation for literals", () => {
+		const plan = success(
+			independent.plan({
+				input: { pre: { tag: "beta", continue: false } },
+				packages: [
+					{ package: widgets, changes: [retries] },
+					{ package: adapter, changes: [headers], input: { target: "1.4.5" } },
+					{ package: react, changes: [headers], input: {} },
+				],
+			}),
+		);
+		expect(ids(plan)).toEqual(["1.6.0-beta.0", "1.4.5", "1.5.3"]);
+		const exact = ReleaseGroup.plan(
+			"exact",
+			{
+				change: ProjectChange,
+				packages: [widgets, adapter],
+				versioning: {
+					mode: "independent",
+					strategy: SemVerStrategy.make({
+						bump: () => {
+							throw new Error("unexpected bump");
+						},
+					}),
+				},
+			},
+			{ packages: [{ package: widgets, changes: [headers] }], version: "3.0.0" },
+		);
+		expect(ids(success(exact))).toEqual(["3.0.0", "3.0.0"]);
+		// @ts-expect-error The inherited strategy has SemVer input.
+		independent.plan({ packages: [{ package: adapter, input: { month: 10 } }] });
+		// @ts-expect-error The calendar requires a month.
+		independent.plan({ packages: [{ package: site, input: { target: "1.2.3" } }] });
+		const mixed = (pkg: typeof widgets | typeof site) =>
+			// @ts-expect-error Only the SemVer member accepts a target.
+			independent.plan({ packages: [{ package: pkg, input: { target: "1.6.0" } }] });
+		expect(failure(mixed(site)).reason).toBe("InvalidInput");
+	});
+
+	it("keeps independent members out of shared baseline checks and alignment", () => {
+		const mixed = ReleaseGroup.make("mixed", {
+			change: ProjectChange,
+			packages: [
+				{ package: adapter, versioning: "independent" },
+				widgets,
+				react,
+				{ package: site, versioning: clock },
+			],
+			versioning: { strategy: semver, baseline: "require-matching" },
+		});
+		const plan = success(
+			mixed.plan({
+				packages: [
+					{ package: widgets, changes: [retries] },
+					{
+						package: adapter,
+						changes: [headers],
+						input: { pre: { tag: "rc", continue: false } },
+					},
+				],
+			}),
+		);
+		expect(ids(plan)).toEqual(["1.4.1-rc.0", "1.6.0", "1.6.0"]);
+		expect(plan.versions.map((entry) => entry.source)).toEqual([
+			"independent",
+			"shared",
+			"shared",
+		]);
+	});
+
+	it("rejects shared settings in independent mode and conflicting baseline choices", () => {
+		const config = { change: ProjectChange, packages: [widgets] };
+		expect(() =>
+			ReleaseGroup.make("widgets", {
+				...config,
+				// @ts-expect-error Independent members cannot drift from a shared target.
+				versioning: { strategy: semver, mode: "independent", drift: "patch" },
+			}),
+		).toThrow("shared");
+		expect(() =>
+			ReleaseGroup.make("widgets", {
+				...config,
+				// @ts-expect-error Independent members have no shared baseline.
+				versioning: { strategy: semver, mode: "independent", baseline: "highest" },
+			}),
+		).toThrow("shared");
+		expect(() =>
+			ReleaseGroup.make("widgets", {
+				...config,
+				// @ts-expect-error An explicit baseline replaces selection.
+				versioning: { strategy: semver, baseline: { version: "1.0.0", maxDrift: "minor" } },
+			}),
+		).toThrow("explicit baseline");
+		ReleaseGroup.make("widgets", {
+			...config,
+			// @ts-expect-error SemVer does not define this drift level.
+			versioning: { strategy: semver, drift: "build" },
+		});
+	});
 });
 
 describe("plan input types", () => {
@@ -109,11 +274,13 @@ describe("plan input types", () => {
 			scheme: SemVerStrategy.scheme,
 			calculate: () => ({ version: SemVer.parseUnsafe("2.0.0"), details: { build: 42 } }),
 		});
-		const registration: { readonly package: typeof widgets; readonly version?: typeof custom } =
-			{ package: widgets, version: custom };
+		const registration: {
+			readonly package: typeof widgets;
+			readonly versioning?: typeof custom;
+		} = { package: widgets, versioning: custom };
 		const mixed = ReleaseGroup.make("widgets", {
 			change: ProjectChange,
-			version: semver,
+			versioning: { strategy: semver },
 			packages: [react, { package: site }, registration],
 		});
 		const plan = success(mixed.plan({ packages: [{ package: widgets, changes: [retries] }] }));
@@ -130,30 +297,32 @@ describe("plan input types", () => {
 			scheme: buildNumber,
 			calculate: ({ participants }) => ({ version: (participants[0]?.previous ?? 0) + 1 }),
 		});
-		const config = { change: ProjectChange, version: semver };
+		const config = { change: ProjectChange, versioning: { strategy: semver } };
 		const start = ReleaseGroup.make("builds", {
 			...config,
-			packages: [{ package: app, version: build, initial: "007" }],
+			packages: [{ package: app, versioning: build, initial: "007" }],
 		});
 		const selection = { package: app, changes: [retries] };
 		expect(ids(success(start.plan({ packages: [selection] })))).toEqual(["007"]);
 		ReleaseGroup.make("builds", {
 			...config,
 			// @ts-expect-error Even numeric schemes use a string version id.
-			packages: [{ package: app, version: build, initial: 7 }],
+			packages: [{ package: app, versioning: build, initial: 7 }],
 		});
 	});
 
 	it("infers metadata and keeps the input types of bare and independent members", () => {
 		const mixed = ReleaseGroup.make("widgets", {
 			change: ProjectChange,
-			version: SemVerStrategy.make({
-				bump: (change) => {
-					expectTypeOf(change.metadata.area).toEqualTypeOf<"api" | "docs">();
-					return change.metadata.bump;
-				},
-			}),
-			packages: [widgets, react, { package: site, version: calendar }],
+			versioning: {
+				strategy: SemVerStrategy.make({
+					bump: (change) => {
+						expectTypeOf(change.metadata.area).toEqualTypeOf<"api" | "docs">();
+						return change.metadata.bump;
+					},
+				}),
+			},
+			packages: [widgets, react, { package: site, versioning: calendar }],
 		});
 		const plan = success(mixed.plan({ packages: [{ package: widgets, changes: [retries] }] }));
 		expectTypeOf(plan.versions[0]?.details).toEqualTypeOf<SemVerStrategy.Details | undefined>();
@@ -248,7 +417,7 @@ describe("plan input types", () => {
 		expectTypeOf<VersionStrategy.InputOf<typeof calendar>>().toEqualTypeOf<undefined>();
 		const solo = ReleaseGroup.make("site", {
 			change: ProjectChange,
-			version: calendar,
+			versioning: { strategy: calendar },
 			packages: [
 				{
 					package: site,
@@ -272,6 +441,34 @@ describe("plan input types", () => {
 });
 
 describe("schemes beyond SemVer", () => {
+	it("uses the scheme's drift levels for selection and alignment", () => {
+		const scheme = VersionScheme.make<number, "batch">({
+			...buildNumber,
+			withinDrift: (left, right) => Math.floor(left / 10) === Math.floor(right / 10),
+		});
+		const strategy = VersionStrategy.make({
+			name: "batch",
+			scheme,
+			calculate: ({ baseline }) => ({ version: (baseline ?? 0) + 1 }),
+		});
+		const app = Package.make("app", { history: historyOf(["11"]) });
+		const builds = (previous: string) =>
+			ReleaseGroup.make("builds", {
+				change: ProjectChange,
+				packages: [app, Package.make("tools", { history: historyOf([previous]) })],
+				versioning: { strategy, drift: "batch", baseline: { maxDrift: "batch" } },
+			}).plan({ packages: [{ package: app, changes: [headers] }] });
+		expect(ids(success(builds("17")))).toEqual(["18"]);
+		expect(ids(success(builds("19")))).toEqual(["20", "20"]);
+		expect(failure(builds("21")).reason).toBe("BaselineMismatch");
+		ReleaseGroup.make("builds", {
+			change: ProjectChange,
+			packages: [app],
+			// @ts-expect-error The scheme only supports batch, none and any.
+			versioning: { strategy, drift: "patch" },
+		});
+	});
+
 	it("plans with any scheme: decoding, ordering, downgrades, and encoding", () => {
 		const build = VersionScheme.make<number>({
 			name: "build-number",
@@ -301,7 +498,7 @@ describe("schemes beyond SemVer", () => {
 		const app = Package.make("app", { history: historyOf(["1", "7"]) });
 		const builds = ReleaseGroup.make("app", {
 			change: ProjectChange,
-			version: next,
+			versioning: { strategy: next },
 			packages: [
 				{ package: app, files: ReleaseFiles.at("apps/app", { manifest: "package.json" }) },
 			],
@@ -341,7 +538,7 @@ describe("schemes beyond SemVer", () => {
 		});
 		const solo = ReleaseGroup.make("solo", {
 			change: ProjectChange,
-			version: stray,
+			versioning: { strategy: stray },
 			packages: [
 				{
 					package: widgets,
@@ -373,7 +570,11 @@ describe("the SemVer strategy", () => {
 	it("refuses a bump that is not major, minor, or patch", () => {
 		const loose = ReleaseGroup.make("widgets", {
 			change: ProjectChange,
-			version: SemVerStrategy.make<ProjectMetadata>({ bump: () => JSON.parse('"huge"') }),
+			versioning: {
+				strategy: SemVerStrategy.make<ProjectMetadata>({
+					bump: () => JSON.parse('"huge"'),
+				}),
+			},
 			packages: [
 				{
 					package: widgets,
@@ -453,14 +654,14 @@ describe("strategy input validation", () => {
 	const shared = (input: StandardSchemaV1<unknown, Step>) =>
 		ReleaseGroup.make("app", {
 			change: ProjectChange,
-			version: stepper(input),
+			versioning: { strategy: stepper(input) },
 			packages: [{ package: app, files }],
 		});
 	const own = (input: StandardSchemaV1<unknown, Step>) =>
 		ReleaseGroup.make("app", {
 			change: ProjectChange,
-			version: calendar,
-			packages: [{ package: app, files, version: stepper(input) }],
+			versioning: { strategy: calendar },
+			packages: [{ package: app, files, versioning: stepper(input) }],
 		});
 
 	it("passes the schema's output to the strategy", () => {
@@ -564,7 +765,7 @@ describe("strategy input validation", () => {
 		const fresh = Package.make("fresh", { history: historyOf([]) });
 		const initial = ReleaseGroup.make("app", {
 			change: ProjectChange,
-			version: required,
+			versioning: { strategy: required },
 			packages: [{ package: fresh, initial: "7" }],
 		});
 		const first = success(
@@ -577,7 +778,7 @@ describe("strategy input validation", () => {
 		expect(calls).toBe(0);
 		const sharedRequired = ReleaseGroup.make("app", {
 			change: ProjectChange,
-			version: required,
+			versioning: { strategy: required },
 			packages: [{ package: app, files }],
 		});
 		expect(
@@ -598,8 +799,8 @@ describe("strategy input validation", () => {
 
 		const ownRequired = ReleaseGroup.make("app", {
 			change: ProjectChange,
-			version: calendar,
-			packages: [{ package: app, files, version: required }],
+			versioning: { strategy: calendar },
+			packages: [{ package: app, files, versioning: required }],
 		});
 		expect(success(ownRequired.plan({ packages: [] })).unchanged[0]?.version).toBe("7");
 		// @ts-expect-error a bare package cannot carry the input its strategy requires.
@@ -620,7 +821,7 @@ describe("strategy boundaries", () => {
 	});
 	const lines = ReleaseGroup.make("lines", {
 		change: ProjectChange,
-		version: semver,
+		versioning: { strategy: semver },
 		packages: [
 			{
 				package: onLine,
@@ -654,7 +855,7 @@ describe("strategy boundaries", () => {
 	it("refuses a SemVer target with build metadata, but keeps literal versions exact", () => {
 		const solo = ReleaseGroup.make("solo", {
 			change: ProjectChange,
-			version: semver,
+			versioning: { strategy: semver },
 			packages: [
 				{
 					package: widgets,
@@ -685,7 +886,7 @@ describe("strategy boundaries", () => {
 		});
 		const solo = ReleaseGroup.make("built", {
 			change: ProjectChange,
-			version: semver,
+			versioning: { strategy: semver },
 			packages: [
 				{
 					package: built,
@@ -713,7 +914,7 @@ describe("strategy boundaries", () => {
 		});
 		const solo = ReleaseGroup.make("solo", {
 			change: ProjectChange,
-			version: forged,
+			versioning: { strategy: forged },
 			packages: [
 				{
 					package: widgets,

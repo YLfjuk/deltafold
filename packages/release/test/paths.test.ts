@@ -41,7 +41,9 @@ describe("locations", () => {
 		ReleaseGroup.make("widgets", {
 			packages: [{ package: widgets, files: { manifest, versions } }],
 			change: ProjectChange,
-			version: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),
+			versioning: {
+				strategy: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),
+			},
 		});
 	const planFor = (manifest: string, versions?: string) => {
 		const result = configured(manifest, versions).plan({
@@ -178,7 +180,9 @@ describe("drive-relative paths", () => {
 		const result = ReleaseGroup.make("widgets", {
 			packages: [{ package: widgets, files: { manifest, versions: "versions" } }],
 			change: ProjectChange,
-			version: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),
+			versioning: {
+				strategy: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),
+			},
 		}).plan({ packages: [{ package: widgets, previous: "1.5.2", changes: [retries] }] });
 
 		if (Result.isFailure(result)) throw new Error(result.failure.message);

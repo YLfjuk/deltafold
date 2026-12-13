@@ -33,7 +33,7 @@ const release = ReleaseGroup.make("widgets", {
 		},
 	],
 	change: ProjectChange,
-	version: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),
+	versioning: { strategy: SemVerStrategy.make({ bump: (change) => change.metadata.bump }) },
 	replacements: [
 		{
 			files: ["packages/widgets/src/**/*.ts", "docs/**/*.md"],
@@ -297,12 +297,15 @@ const planDependents = (input: {
 	readonly reactChanges: ReadonlyArray<typeof headers>;
 	readonly unchanged?: "align" | "drift";
 }) => {
-	const result = release.plan({
+	const result = ReleaseGroup.make("widgets", {
+		...release.config,
+		versioning: {
+			...release.config.versioning,
+			drift: input.unchanged === "drift" ? "any" : "none",
+		},
+	}).plan({
 		dependents: input.dependents,
-		version: SemVerStrategy.make({
-			bump: (change) => change.metadata.bump,
-			unchanged: input.unchanged ?? "align",
-		}),
+
 		requirements: [reactRequirement(input.range)],
 		packages: [
 			{ package: widgets, previous: "1.5.2", changes: [retries, headers] },
@@ -449,8 +452,11 @@ const resolvedWorkspace = () => ({
 	"apps/docs/package.json": `{\n\t"name": "@acme/docs-site",\n\t"private": true,\n\t"dependencies": {\n\t\t"@acme/widgets": "^1.0.0"\n\t}\n}\n`,
 });
 
-const resolveWidgets = ReleaseFiles.resolve(release, {
-	version: SemVerStrategy.make({ bump: (change) => change.metadata.bump, unchanged: "drift" }),
+const drifting = ReleaseGroup.make("widgets", {
+	...release.config,
+	versioning: { ...release.config.versioning, drift: "any" },
+});
+const resolveWidgets = ReleaseFiles.resolve(drifting, {
 	dependents: DependentsPolicy.propose(),
 	manifests: ["apps/*/package.json"],
 	packages: [
@@ -460,6 +466,35 @@ const resolveWidgets = ReleaseFiles.resolve(release, {
 });
 
 describe("resolving input from manifests", () => {
+	it.effect("plans separate versions from each resolved manifest and package input", () => {
+		const { provide } = memoryFs(resolvedWorkspace());
+		const independent = ReleaseGroup.make("widgets", {
+			...release.config,
+			versioning: { strategy: release.config.versioning.strategy, mode: "independent" },
+		});
+
+		return Effect.gen(function* () {
+			const { input } = yield* ReleaseFiles.resolve(independent, {
+				packages: [
+					{ package: widgets, changes: [retries] },
+					{
+						package: react,
+						changes: [headers],
+						input: { pre: { tag: "beta", continue: false } },
+					},
+				],
+			});
+			const result = independent.plan(input);
+
+			if (Result.isFailure(result)) throw new Error(result.failure.message);
+
+			expect(result.success.versions.map(({ version }) => version.id)).toEqual([
+				"1.6.0",
+				"1.5.3-beta.0",
+			]);
+		}).pipe(provide);
+	});
+
 	it.effect(
 		"reads previous versions and requirements; dev dependencies edit but never release",
 		() => {
@@ -472,7 +507,7 @@ describe("resolving input from manifests", () => {
 						(selection) => `${selection.package.name}@${selection.previous}`,
 					),
 				).toEqual(["@acme/widgets@1.5.2", "@acme/widgets-react@1.5.2"]);
-				const result = release.plan(input);
+				const result = drifting.plan(input);
 
 				if (Result.isFailure(result)) throw new Error(result.failure.message);
 
@@ -501,7 +536,7 @@ describe("resolving input from manifests", () => {
 
 		return Effect.gen(function* () {
 			const { input, snapshot } = yield* resolveWidgets;
-			const result = release.plan(input);
+			const result = drifting.plan(input);
 
 			if (Result.isFailure(result)) throw new Error(result.failure.message);
 
@@ -578,11 +613,13 @@ describe("generated version files", () => {
 				},
 			],
 			change: ProjectChange,
-			version: VersionStrategy.make<object, string>({
-				name: "identity",
-				scheme: identity,
-				calculate: () => ({ version: "9" }),
-			}),
+			versioning: {
+				strategy: VersionStrategy.make<object, string>({
+					name: "identity",
+					scheme: identity,
+					calculate: () => ({ version: "9" }),
+				}),
+			},
 		});
 		const result = group.plan({
 			packages: [
@@ -1146,11 +1183,13 @@ describe("manifest edits", () => {
 				},
 			],
 			change: ProjectChange,
-			version: VersionStrategy.make<object, string>({
-				name: "identity",
-				scheme: identity,
-				calculate: () => ({ version: "9" }),
-			}),
+			versioning: {
+				strategy: VersionStrategy.make<object, string>({
+					name: "identity",
+					scheme: identity,
+					calculate: () => ({ version: "9" }),
+				}),
+			},
 		});
 		const result = group.plan({
 			version: '2"quoted',
@@ -1186,7 +1225,9 @@ describe("version index", () => {
 		ReleaseGroup.make("widgets", {
 			packages: [{ package: pkg, files: configured }],
 			change: ProjectChange,
-			version: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),
+			versioning: {
+				strategy: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),
+			},
 		});
 	const planned = (
 		pkg: typeof widgets,
@@ -1319,7 +1360,9 @@ export const versions = [v1_6_0, v1_7_0] as const;
 				{ package: react, files: { ...files, manifest: "packages/react/package.json" } },
 			],
 			change: ProjectChange,
-			version: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),
+			versioning: {
+				strategy: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),
+			},
 		}).plan({
 			packages: [
 				{ package: widgets, previous: "1.5.2", changes: [retries] },
@@ -1403,7 +1446,9 @@ export const versions = [v1_6_0, v1_7_0] as const;
 		const result = ReleaseGroup.make("widgets", {
 			packages: [{ package: history, files }],
 			change: ProjectChange,
-			version: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),
+			versioning: {
+				strategy: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),
+			},
 			exportName: "current",
 		}).plan({ packages: [{ package: history, previous: "1.6.0", changes: [retries] }] });
 

@@ -3,7 +3,7 @@ import { Array as Arr, Result, Schema, SemVer } from "effect";
 import type { Change, Package, Version as DeltafoldVersion } from "deltafold";
 import { diagnose } from "../foundation/diagnostic.ts";
 import { PlanError } from "../foundation/error.ts";
-import { UnchangedOnInitial } from "../foundation/initial.ts";
+import { ValidateInitial } from "../foundation/initial.ts";
 import * as VersionScheme from "../foundation/version-scheme.ts";
 import * as VersionStrategy from "../foundation/version-strategy.ts";
 import type { ValueOf } from "../types.ts";
@@ -32,12 +32,19 @@ const isBump = Schema.is(Schema.Enum(Bump));
 export type Version = SemVer.SemVer;
 
 /**
+ * The highest component that may differ. `"major"` and `"any"` both allow
+ * unrestricted drift. Only a counter can change within a prerelease line.
+ * @since @next
+ */
+export type Drift = "none" | "counter" | "prerelease" | Bump | "any";
+
+/**
  * Canonical SemVer ids. Build metadata is accepted by the scheme, so literal targets such
  * as `1.6.0+build.4` pass through; the strategy refuses to calculate from it.
  *
  * @since 0.0.1
  */
-export const scheme: VersionScheme.VersionScheme<Version> = VersionScheme.make({
+export const scheme = VersionScheme.make<Version, Drift>({
 	name: "semver",
 	decode: (id) => {
 		const parsed = SemVer.parse(id);
@@ -50,6 +57,30 @@ export const scheme: VersionScheme.VersionScheme<Version> = VersionScheme.make({
 	},
 	encode: SemVer.format,
 	order: SemVer.Order,
+	withinDrift: (a, b, limit) => {
+		if (limit === "any" || limit === "major" || SemVer.equals(a, b)) return true;
+
+		if (a.major !== b.major) return false;
+
+		if (limit === "minor") return true;
+
+		if (a.minor !== b.minor) return false;
+
+		if (limit === "patch") return true;
+
+		if (a.patch !== b.patch) return false;
+
+		if (limit === "prerelease") return true;
+
+		const left = lineOf(a, []);
+		const right = lineOf(b, []);
+		return (
+			limit === "counter" &&
+			left !== undefined &&
+			right !== undefined &&
+			left.tag === right.tag
+		);
+	},
 });
 
 /**
@@ -137,24 +168,9 @@ export const lineOf = (version: Version, ancestry: ReadonlyArray<Version>): Line
 	};
 };
 
-/**
- * How the version a calculation starts from is chosen.
- *
- * - `"highest"`: the participant version with the highest SemVer precedence, whole.
- * - `"require-matching"`: every participant must have the same version.
- * - `{ version }`: an explicit version, used for calculation only. Alignment does not
- *   apply to it; each package's downgrade check still does.
- *
- * @since 0.0.1
- */
-export type Baseline = "highest" | "require-matching" | { readonly version: string };
-
 /** @since 0.0.1 */
 export type Options<M extends object> = {
 	readonly bump: (change: Change.Change<M>) => Bump;
-	readonly baseline?: Baseline;
-	/** Participants without changes follow the new version by default. */
-	readonly unchanged?: "align" | "drift";
 	/** The strategy name shown in diagnostics. Defaults to `"semver"`. */
 	readonly name?: string;
 };
@@ -251,24 +267,6 @@ const sharedLine = (participants: ReadonlyArray<Participant<object>>, purpose: s
 	};
 };
 
-/** Lines with different targets or tags cannot share a calculation, even when starting a new line. */
-const startingLine = (participants: ReadonlyArray<Participant<object>>): Line | undefined => {
-	const lines = participants.flatMap((participant) => ownLine(participant) ?? []);
-	const [first] = lines;
-
-	if (first !== undefined && lines.some((line) => !sameLine(line, first))) {
-		failWith(
-			"PrereleaseContext",
-			"Starting a prerelease line needs participants on at most one prerelease line; lines with different targets or tags cannot share a calculation. Calculate independent lines separately.",
-			subjects(participants),
-		);
-	}
-
-	return first?.baseline === undefined
-		? first
-		: { ...first, baseline: calculable(first.baseline, "The line's baseline") };
-};
-
 const raise = (line: Line, bumps: ReadonlyArray<Bump>): Version => {
 	const intent = strongest(bumps);
 
@@ -290,17 +288,19 @@ const onLine = (target: Version, tag: string, counter: number): Version =>
  *
  * @example
  * ```ts
- * const strategy = SemVerStrategy.make({ bump: (change) => change.metadata.bump });
+ * const strategy = SemVerStrategy.make<ProjectMetadata>({ bump: (change) => change.metadata.bump });
  * ```
  *
  * @since 0.0.1
  */
 export const make = <M extends object>(
 	options: Options<M>,
-): VersionStrategy.VersionStrategy<M, Version, Input | undefined, Details> => {
-	const unchanged = options.unchanged ?? "align";
-
-	const calculate = (participants: ReadonlyArray<Participant<M>>, input: Input): Version => {
+): VersionStrategy.VersionStrategy<M, Version, Input | undefined, Details, Drift> => {
+	const calculate = (
+		participants: ReadonlyArray<Participant<M>>,
+		input: Input,
+		selected?: Version,
+	): Version => {
 		const built = participants.filter((participant) => SemVer.hasBuild(participant.previous));
 
 		if (built.length > 0) {
@@ -317,20 +317,8 @@ export const make = <M extends object>(
 			return failWith("MissingMember", "A calculation needs at least one participant.");
 		}
 
-		const policy = options.baseline ?? "highest";
-
-		if (policy === "require-matching" && versions.some((v) => !SemVer.equals(v, versions[0]))) {
-			failWith(
-				"BaselineMismatch",
-				"The baseline policy requires matching versions.",
-				participants.map(label),
-			);
-		}
-
 		const baseline = calculable(
-			typeof policy === "object"
-				? decode(policy.version)
-				: Arr.reduce(versions, versions[0], (a, b) => SemVer.max(a, b)),
+			selected ?? Arr.reduce(versions, versions[0], (a, b) => SemVer.max(a, b)),
 			"The baseline",
 		);
 
@@ -357,13 +345,17 @@ export const make = <M extends object>(
 		const target =
 			input.target === undefined ? undefined : calculable(decode(input.target), "The target");
 		const pre = input.pre;
+		const hasPrerelease = versions.some(SemVer.isPrerelease);
 
 		if (pre === undefined) {
+			const line =
+				hasPrerelease || SemVer.isPrerelease(baseline)
+					? sharedLine(participants, "Promoting a prerelease to stable")
+					: undefined;
+
 			if (target !== undefined) return target;
 
-			if (SemVer.isPrerelease(baseline)) {
-				return raise(sharedLine(participants, "Promoting a prerelease to stable"), bumps);
-			}
+			if (line !== undefined && SemVer.isPrerelease(baseline)) return raise(line, bumps);
 
 			const intent = strongest(bumps);
 			return intent === undefined ? baseline : bumpStable(baseline, intent);
@@ -391,7 +383,9 @@ export const make = <M extends object>(
 
 		const prior = pre.continue
 			? sharedLine(participants, "Continuing a prerelease line")
-			: startingLine(participants);
+			: hasPrerelease
+				? sharedLine(participants, "Starting a prerelease line")
+				: undefined;
 
 		if (!pre.continue && SemVer.isPrerelease(baseline) && prior === undefined) {
 			failWith(
@@ -446,13 +440,12 @@ export const make = <M extends object>(
 		line: lineOf(version, [version, ...participant.ancestry]),
 	});
 
-	const strategy = VersionStrategy.make<M, Version, Input | undefined, Details>({
+	const strategy = VersionStrategy.make<M, Version, Input | undefined, Details, Drift>({
 		name: options.name ?? "semver",
 		scheme,
 		input: Schema.toStandardSchemaV1(Schema.UndefinedOr(InputSchema)),
-		calculate: ({ participants, input }) => {
+		calculate: ({ participants, input, baseline, drift }) => {
 			const settings = input ?? {};
-			const drift = unchanged === "drift";
 
 			// Stable drifting releases give dependency-only packages their own patch.
 			const own =
@@ -460,14 +453,19 @@ export const make = <M extends object>(
 					? participants.filter(dependencyOnly)
 					: [];
 			const core = participants.filter((participant) => !own.includes(participant));
-			const shared = calculate(core.length > 0 ? core : participants, settings);
+			const shared = calculate(core.length > 0 ? core : participants, settings, baseline);
 			const sharedLineOfResult = lineOf(shared, []);
 
 			const versionFor = (participant: Participant<M>): Version => {
 				if (own.includes(participant)) return calculate([participant], settings);
 
 				// Drifting packages on a shared line keep their own counters.
-				if (!drift || settings.pre === undefined || sharedLineOfResult === undefined) {
+				if (
+					!drift ||
+					settings.pre === undefined ||
+					sharedLineOfResult === undefined ||
+					(participant.changes.length === 0 && participant.dependencies.length === 0)
+				) {
 					return shared;
 				}
 
@@ -484,7 +482,6 @@ export const make = <M extends object>(
 			const [first] = participants;
 			return {
 				version: shared,
-				unchanged,
 				...(first === undefined ? {} : { details: detailsFor(first, shared) }),
 				versions: participants.map((participant) => {
 					const version = versionFor(participant);
@@ -499,7 +496,7 @@ export const make = <M extends object>(
 	});
 
 	return Object.assign(strategy, {
-		[UnchangedOnInitial]: (input: Input | undefined) => {
+		[ValidateInitial]: (input: Input | undefined) => {
 			if (input?.pre !== undefined || input?.target !== undefined) {
 				diagnose(
 					"InvalidInput",
@@ -507,8 +504,6 @@ export const make = <M extends object>(
 					[strategy.name],
 				);
 			}
-
-			return unchanged;
 		},
 	});
 };

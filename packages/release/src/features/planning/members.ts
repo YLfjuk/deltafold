@@ -102,7 +102,7 @@ export const selectMembers = (
 				...start,
 				selection: { ...selection, changes: selection.changes ?? [] },
 				omitted: supplied === undefined,
-				registered: registration.version,
+				registered: registration.versioning,
 			},
 		];
 	});

@@ -15,7 +15,7 @@ export const group = ReleaseGroup.make("fixture-widgets", {
 		},
 	],
 	change: ProjectChange,
-	version: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),
+	versioning: { strategy: SemVerStrategy.make({ bump: (change) => change.metadata.bump }) },
 	dependents: DependentsPolicy.propose(),
 	replacements: [
 		{

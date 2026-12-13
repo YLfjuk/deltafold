@@ -31,9 +31,9 @@ const semver = SemVerStrategy.make({
 });
 
 const group = ReleaseGroup.make("widgets", {
-	packages: [member(widgets), member(react), { ...member(tools), version: semver }],
+	packages: [member(widgets), member(react), { ...member(tools), versioning: semver }],
 	change: ProjectChange,
-	version: semver,
+	versioning: { strategy: semver },
 });
 
 const success = <A>(result: Result.Result<A, PlanError>): A => {
@@ -54,18 +54,11 @@ const summary = (plan: ReleaseGroup.Plan) =>
 		(planned) => `${planned.package}@${planned.version.id}<${planned.version.previous?.id}`,
 	);
 
-const selectBaseline = (
-	version:
-		| string
-		| VersionStrategy.VersionStrategy<
-				ProjectMetadata,
-				SemVerStrategy.Version,
-				SemVerStrategy.Input | undefined,
-				SemVerStrategy.Details
-		  >,
-) =>
-	group.plan({
-		version,
+const selectBaseline = (baseline: ReleaseGroup.Baseline) =>
+	ReleaseGroup.make("widgets", {
+		...group.config,
+		versioning: { strategy: semver, baseline },
+	}).plan({
 		packages: [
 			{ package: widgets, previous: "1.5.2", changes: [headers] },
 			{ package: react, previous: "1.4.0", changes: [] },
@@ -78,10 +71,12 @@ describe("group planning", () => {
 		const config = {
 			packages: [widgets, react, tools],
 			change: ProjectChange,
-			version: SemVerStrategy.make<ProjectMetadata>({
-				bump: (change) => change.metadata.bump,
-				unchanged: "drift",
-			}),
+			versioning: {
+				drift: "any" as const,
+				strategy: SemVerStrategy.make<ProjectMetadata>({
+					bump: (change) => change.metadata.bump,
+				}),
+			},
 			dependents: DependentsPolicy.propose(),
 		};
 		const input = {
@@ -141,13 +136,12 @@ describe("group planning", () => {
 		]);
 	});
 
-	it("lets unchanged members drift when the strategy allows it", () => {
+	it("lets unchanged members drift when the group allows it", () => {
 		const plan = success(
-			group.plan({
-				version: SemVerStrategy.make({
-					bump: (change) => change.metadata.bump,
-					unchanged: "drift",
-				}),
+			ReleaseGroup.make("widgets", {
+				...group.config,
+				versioning: { strategy: semver, drift: "any" },
+			}).plan({
 				packages: [
 					{ package: widgets, previous: "1.5.2", changes: [headers] },
 					{ package: react, previous: "1.4.0", changes: [] },
@@ -203,36 +197,13 @@ describe("group planning", () => {
 	});
 
 	it("applies baseline policies and rejects downgrades", () => {
-		expect(
-			failure(
-				selectBaseline(
-					SemVerStrategy.make({
-						bump: (change) => change.metadata.bump,
-						baseline: "require-matching",
-					}),
-				),
-			).reason,
-		).toBe("BaselineMismatch");
-		expect(
-			summary(
-				success(
-					selectBaseline(
-						SemVerStrategy.make({
-							bump: (change) => change.metadata.bump,
-							baseline: { version: "1.9.0" },
-						}),
-					),
-				),
-			),
-		).toEqual(["@acme/widgets@1.9.1<1.5.2", "@acme/widgets-react@1.9.1<1.4.0"]);
-		const downgrade = failure(
-			selectBaseline(
-				SemVerStrategy.make({
-					bump: (change) => change.metadata.bump,
-					baseline: { version: "1.4.0" },
-				}),
-			),
-		);
+		expect(failure(selectBaseline("require-matching")).reason).toBe("BaselineMismatch");
+		expect(summary(success(selectBaseline({ version: "1.9.0" })))).toEqual([
+			"@acme/widgets@1.9.1<1.5.2",
+			"@acme/widgets-react@1.9.1<1.4.0",
+		]);
+		const downgrade = failure(selectBaseline({ version: "1.4.0" }));
+
 		expect(downgrade).toMatchObject({ reason: "Downgrade", subjects: ["@acme/widgets"] });
 	});
 
@@ -257,7 +228,11 @@ describe("group planning", () => {
 			),
 		).toMatchObject({ reason: "UnknownPrevious", subjects: ["@acme/widgets", "1.5.1"] });
 		expect(() =>
-			ReleaseGroup.make(" ", { packages: [], change: ProjectChange, version: semver }),
+			ReleaseGroup.make(" ", {
+				packages: [],
+				change: ProjectChange,
+				versioning: { strategy: semver },
+			}),
 		).toThrow("stable identifier");
 	});
 
@@ -319,11 +294,13 @@ const strategyThat = (calculate: () => never) =>
 	ReleaseGroup.make("app", {
 		packages: [member(app)],
 		change: TeamChange,
-		version: VersionStrategy.make<Impact, SemVerStrategy.Version>({
-			name: "picky",
-			scheme: SemVerStrategy.scheme,
-			calculate,
-		}),
+		versioning: {
+			strategy: VersionStrategy.make<Impact, SemVerStrategy.Version>({
+				name: "picky",
+				scheme: SemVerStrategy.scheme,
+				calculate,
+			}),
+		},
 	}).plan({ packages: [{ package: app, changes: [breaking] }] });
 
 describe("custom factories and strategies", () => {
@@ -331,17 +308,19 @@ describe("custom factories and strategies", () => {
 		const custom = ReleaseGroup.make("app", {
 			packages: [member(app)],
 			change: TeamChange,
-			version: SemVerStrategy.make({
-				bump: (change) => {
-					expectTypeOf(change.metadata).toEqualTypeOf<Impact>();
+			versioning: {
+				strategy: SemVerStrategy.make({
+					bump: (change) => {
+						expectTypeOf(change.metadata).toEqualTypeOf<Impact>();
 
-					return change.metadata.impact === "breaking"
-						? "major"
-						: change.metadata.impact === "feature"
-							? "minor"
-							: "patch";
-				},
-			}),
+						return change.metadata.impact === "breaking"
+							? "major"
+							: change.metadata.impact === "feature"
+								? "minor"
+								: "patch";
+					},
+				}),
+			},
 		});
 
 		expect(
@@ -361,7 +340,7 @@ describe("custom factories and strategies", () => {
 		const custom = ReleaseGroup.make("app", {
 			packages: [member(app)],
 			change: TeamChange,
-			version: calendar,
+			versioning: { strategy: calendar },
 		});
 		expect(
 			summary(
@@ -376,7 +355,7 @@ describe("custom factories and strategies", () => {
 		const rejected = ReleaseGroup.make("app", {
 			packages: [member(app)],
 			change: TeamChange,
-			version: asynchronous,
+			versioning: { strategy: asynchronous },
 		});
 		expect(
 			failure(
@@ -397,14 +376,14 @@ describe("custom factories and strategies", () => {
 		const byStrategy = ReleaseGroup.make("app", {
 			packages: [member(app)],
 			change: TeamChange,
-			version: rejecting,
+			versioning: { strategy: rejecting },
 		}).plan({ packages: [{ package: app, previous: "4.1.0", changes: [breaking] }] });
 		expect(failure(byStrategy).reason).toBe("InvalidStrategyResult");
 
 		const byPolicy = ReleaseGroup.make("app", {
 			packages: [member(app)],
 			change: TeamChange,
-			version: calendar,
+			versioning: { strategy: calendar },
 			// @ts-expect-error dependents policies are synchronous.
 			dependents: () => Promise.reject(new Error("policy failed")),
 		}).plan({ packages: [{ package: app, previous: "4.1.0", changes: [breaking] }] });
@@ -420,7 +399,7 @@ describe("custom factories and strategies", () => {
 				packages: [member(app)],
 				change: TeamChange,
 				// @ts-expect-error a plain function is not a strategy.
-				version: plain,
+				versioning: { strategy: plain },
 			}),
 		).toThrow("not a version strategy");
 
@@ -445,7 +424,7 @@ describe("custom factories and strategies", () => {
 			ReleaseGroup.make("app", {
 				packages: [member(app)],
 				change: TeamChange,
-				version: calendar,
+				versioning: { strategy: calendar },
 				// @ts-expect-error pre is a per-plan choice.
 				input: { pre: { tag: "beta", continue: false } },
 			}),
@@ -458,19 +437,26 @@ describe("custom factories and strategies", () => {
 				packages: [member(app)],
 				change: TeamChange,
 				// @ts-expect-error a fixed version would apply to every release of the group.
-				version: "5.0.0",
+				versioning: { strategy: "5.0.0" },
+			}),
+		).toThrow("not a version strategy");
+		expect(() =>
+			ReleaseGroup.make("app", {
+				packages: [
+					{
+						...member(app),
+						// @ts-expect-error per-package group settings are strategies too.
+						versioning: "5.0.0",
+					},
+				],
+				change: TeamChange,
+				versioning: { strategy: calendar },
 			}),
 		).toThrow("not a version strategy");
 		const custom = ReleaseGroup.make("app", {
-			packages: [
-				{
-					...member(app),
-					// @ts-expect-error per-package group settings are strategies too.
-					version: "5.0.0",
-				},
-			],
+			packages: [member(app)],
 			change: TeamChange,
-			version: calendar,
+			versioning: { strategy: calendar },
 		});
 		expect(
 			summary(
@@ -500,7 +486,7 @@ describe("prerelease lines", () => {
 		ReleaseGroup.make("solo", {
 			packages: [member(pkg)],
 			change: ProjectChange,
-			version: strategy,
+			versioning: { strategy },
 		});
 
 	it("starts, continues, elevates, and changes tags", () => {
@@ -662,26 +648,21 @@ const actions = (plan: ReleaseGroup.Plan) =>
 	);
 
 describe("dependents", () => {
-	const drifting = SemVerStrategy.make({
-		bump: (change: Change.Change<ProjectMetadata>) => change.metadata.bump,
-		unchanged: "drift",
+	const drifting = ReleaseGroup.make("widgets", {
+		...group.config,
+		versioning: { strategy: semver, drift: "any" },
 	});
+
 	const planWith = (input: {
 		readonly widgetChanges: ReadonlyArray<Change.Change<ProjectMetadata>>;
 		readonly requirements: ReadonlyArray<DependentsPolicy.Requirement>;
 		readonly dependents: DependentsPolicy.Policy;
-		readonly version?:
-			| string
-			| VersionStrategy.VersionStrategy<
-					ProjectMetadata,
-					SemVerStrategy.Version,
-					SemVerStrategy.Input | undefined,
-					SemVerStrategy.Details
-			  >;
+		readonly version?: string;
+		readonly align?: boolean;
 	}) =>
-		group.plan({
+		(input.align ? group : drifting).plan({
 			dependents: input.dependents,
-			version: input.version ?? drifting,
+			version: input.version,
 			requirements: input.requirements,
 			packages: [
 				{ package: widgets, previous: "1.5.2", changes: input.widgetChanges },
@@ -734,7 +715,7 @@ describe("dependents", () => {
 		const plan = success(
 			planWith({
 				widgetChanges: [timeout],
-				version: semver,
+				align: true,
 				dependents: DependentsPolicy.propose(),
 				requirements: [requirement("@acme/widgets-react", "@acme/widgets", "^1.5.0")],
 			}),
@@ -828,10 +809,12 @@ describe("dependents", () => {
 		const lines = ReleaseGroup.make("pre-dep", {
 			packages: [member(prerelease), member(dependent)],
 			change: ProjectChange,
-			version: SemVerStrategy.make({
-				bump: (change) => change.metadata.bump,
-				unchanged: "drift",
-			}),
+			versioning: {
+				drift: "any" as const,
+				strategy: SemVerStrategy.make({
+					bump: (change) => change.metadata.bump,
+				}),
+			},
 			dependents: DependentsPolicy.propose(),
 		});
 		const continued = (range: string) =>
@@ -883,7 +866,9 @@ describe("stable promotion", () => {
 		ReleaseGroup.make("solo", {
 			packages: [member(solo)],
 			change: ProjectChange,
-			version: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),
+			versioning: {
+				strategy: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),
+			},
 		}).plan({
 			packages: [{ package: solo, previous: "2.0.0-beta.1", changes }],
 		});
@@ -944,7 +929,9 @@ describe("stable promotion", () => {
 		const raised = ReleaseGroup.make("patch", {
 			packages: [member(patchOnly)],
 			change: ProjectChange,
-			version: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),
+			versioning: {
+				strategy: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),
+			},
 		}).plan({
 			packages: [
 				{
@@ -962,7 +949,9 @@ describe("stable promotion", () => {
 				ReleaseGroup.make("unshaped", {
 					packages: [member(unshaped)],
 					change: ProjectChange,
-					version: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),
+					versioning: {
+						strategy: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),
+					},
 				}).plan({
 					packages: [{ package: unshaped, previous: "2.0.0-alpha", changes: [timeout] }],
 				}),
@@ -992,10 +981,12 @@ const planLines = (input: {
 	return ReleaseGroup.make("lines", {
 		packages: [member(a), member(b)],
 		change: ProjectChange,
-		version: SemVerStrategy.make({
-			bump: (change) => change.metadata.bump,
-			unchanged: input.unchanged,
-		}),
+		versioning: {
+			drift: input.unchanged === "drift" ? "any" : "none",
+			strategy: SemVerStrategy.make({
+				bump: (change) => change.metadata.bump,
+			}),
+		},
 	}).plan({
 		input: { pre: { tag: "beta", continue: true } },
 		packages: [
@@ -1070,7 +1061,9 @@ describe("build metadata", () => {
 		const strategy = ReleaseGroup.make("built", {
 			packages: [member(built)],
 			change: ProjectChange,
-			version: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),
+			versioning: {
+				strategy: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),
+			},
 		});
 		expect(
 			failure(
@@ -1096,7 +1089,7 @@ const groupOf = (...packages: ReadonlyArray<Package.Package>) =>
 	ReleaseGroup.make("previous", {
 		packages: packages.map(member),
 		change: ProjectChange,
-		version: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),
+		versioning: { strategy: SemVerStrategy.make({ bump: (change) => change.metadata.bump }) },
 	});
 
 describe("empty histories", () => {
@@ -1104,7 +1097,7 @@ describe("empty histories", () => {
 	const first = ReleaseGroup.make("widgets", {
 		packages: [{ package: pkg, initial: "0.1.0" }],
 		change: ProjectChange,
-		version: semver,
+		versioning: { strategy: semver },
 	});
 	const selection = { package: pkg, changes: [retries] };
 
@@ -1236,10 +1229,12 @@ describe("empty histories", () => {
 		const drifting = ReleaseGroup.make("widgets", {
 			packages: [widgets, ...first.config.packages, { package: other, initial: "3.0.0" }],
 			change: ProjectChange,
-			version: SemVerStrategy.make({
-				bump: (change) => change.metadata.bump,
-				unchanged: "drift",
-			}),
+			versioning: {
+				drift: "any" as const,
+				strategy: SemVerStrategy.make({
+					bump: (change) => change.metadata.bump,
+				}),
+			},
 		});
 		const start = success(drifting.plan({ packages: [selection] }));
 		expect(start.versions.map(({ version }) => version.id)).toEqual(["0.1.0"]);
@@ -1264,10 +1259,12 @@ describe("empty histories", () => {
 				{
 					packages: [{ package: pkg, initial: "2.0.0" }, dep],
 					change: ProjectChange,
-					version: SemVerStrategy.make({
-						bump: (change) => change.metadata.bump,
-						unchanged: "drift",
-					}),
+					versioning: {
+						drift: "any" as const,
+						strategy: SemVerStrategy.make({
+							bump: (change) => change.metadata.bump,
+						}),
+					},
 					dependents: DependentsPolicy.propose(),
 				},
 				{
@@ -1435,11 +1432,16 @@ describe("custom strategies and forks", () => {
 			ReleaseGroup.make("custom", {
 				packages: [member(solo)],
 				change: ProjectChange,
-				version: VersionStrategy.make<ProjectMetadata, SemVerStrategy.Version>({
-					name: "fixed",
-					scheme: SemVerStrategy.scheme,
-					calculate: () => ({ version: SemVer.parseUnsafe(version), unchanged: "drift" }),
-				}),
+				versioning: {
+					strategy: VersionStrategy.make<ProjectMetadata, SemVerStrategy.Version>({
+						name: "fixed",
+						scheme: SemVerStrategy.scheme,
+						calculate: () => ({
+							version: SemVer.parseUnsafe(version),
+							unchanged: "drift",
+						}),
+					}),
+				},
 			}).plan({ packages: [{ package: solo, changes: [headers] }] });
 
 		expect(summary(success(custom("2.0.0-beta.7")))).toEqual([
