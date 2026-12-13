@@ -10,6 +10,7 @@ import {
 	VersionScheme,
 	VersionStrategy,
 } from "@deltafold/release";
+import { History, Package } from "deltafold";
 import releasePackage from "../package.json" with { type: "json" };
 import { memoryFs } from "./__fixtures__/memory-fs.ts";
 import { advance, headers, packageWith, ProjectChange, retries } from "./__fixtures__/packages.ts";
@@ -617,6 +618,35 @@ describe("generated version files", () => {
 });
 
 describe("bare packages in resolve input", () => {
+	it.effect("allows a missing predecessor when the selected package could be new", () => {
+		const fresh = Package.make("@acme/widgets", {
+			history: History.make({ versions: [], migrations: [] }),
+		});
+		const established = Package.make("@acme/widgets-react", { history: react.history });
+		const group = ReleaseGroup.make("widgets", {
+			...release.config,
+			packages: [
+				{ ...release.config.packages[0], package: fresh, initial: "1.5.2" },
+				{ ...release.config.packages[1], package: established },
+			],
+		});
+		const resolveOne = (pkg: typeof fresh | typeof established) =>
+			ReleaseFiles.resolve(group, { packages: [{ package: pkg, changes: [retries] }] });
+
+		return Effect.gen(function* () {
+			const first = yield* resolveOne(fresh);
+			const next = yield* resolveOne(established);
+			expectTypeOf(first.input.packages[0].previous).toEqualTypeOf<string | undefined>();
+			expect(first.input.packages[0].previous).toBeUndefined();
+			expect(next.input.packages[0].previous).toBe("1.5.2");
+
+			const known = yield* ReleaseFiles.resolve(group, {
+				packages: [{ package: established }],
+			});
+			expectTypeOf(known.input.packages[0].previous).toEqualTypeOf<string>();
+		}).pipe(memoryFs(workspace()).provide);
+	});
+
 	it.effect("plans an initial release without looking up the manifest version in history", () => {
 		const empty = packageWith(widgets.name, []);
 		const group = ReleaseGroup.make("widgets", {

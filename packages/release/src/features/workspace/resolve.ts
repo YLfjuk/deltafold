@@ -32,15 +32,19 @@ export type WithPrevious<E> =
 		? { readonly package: E; readonly previous: string; readonly changes: ReadonlyArray<never> }
 		: Omit<E, "previous"> & { readonly previous: string };
 
-type InitialPackage<R> = R extends { readonly package: infer P }
+type InitialName<R> = R extends { readonly package: Package.Package<any, infer Name> }
 	? "initial" extends keyof R
-		? P
+		? Name
 		: never
 	: never;
 
-type ResolvedEntry<E, First> = E extends First | { readonly package: First }
-	? Omit<WithPrevious<E>, "previous"> & { readonly previous?: string }
-	: WithPrevious<E>;
+type ResolvedEntry<S, InitialNames> = S extends {
+	readonly package: Package.Package<any, infer Name>;
+}
+	? [Name & InitialNames] extends [never]
+		? S
+		: Omit<S, "previous"> & { readonly previous?: string }
+	: never;
 
 /** @since 0.0.1 */
 export type Resolved<
@@ -54,7 +58,7 @@ export type Resolved<
 	/** Selections keep their fields. Omitted members use the versions in `previous`. */
 	readonly input: ReleaseGroup.Options<M, V, I, D> & {
 		readonly packages: {
-			readonly [K in keyof Ps]: ResolvedEntry<Ps[K], InitialPackage<Rs[number]>>;
+			readonly [K in keyof Ps]: ResolvedEntry<WithPrevious<Ps[K]>, InitialName<Rs[number]>>;
 		};
 		/** @since @next */
 		readonly previous: ReadonlyMap<string, string>;
