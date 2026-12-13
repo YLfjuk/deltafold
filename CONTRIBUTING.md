@@ -57,7 +57,7 @@ Project agent skills come from [skills.sh](https://skills.sh). Restore them with
 Run `pnpm run check` before you push. It runs the format check and lint, then
 typecheck, build, and test. `pnpm run format` rewrites files to fix formatting.
 The `scripts` field of the root [package.json](package.json) lists the
-individual checks.
+individual checks. After updating dependencies, run `pnpm peers check`.
 
 While you iterate, `pnpm run check:affected` is faster. It runs the format check
 and lint on the whole workspace, then typechecks, builds, and tests only the
