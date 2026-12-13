@@ -99,11 +99,11 @@ export const record =
 
 /** An array of records, checked in one walk so that records the entries share are checked once. */
 export const Records = <T>(item: Schema.Schema<T>) => {
-	const is = Schema.is(item);
+	const is = Schema.is(Schema.Array(item));
 
 	return Schema.declare(
 		(value: unknown): value is ReadonlyArray<T> =>
-			Array.isArray(value) && walk(() => value.every((entry: unknown) => is(entry))),
+			Array.isArray(value) && walk(() => is(value)),
 		{ expected: "array" },
 	);
 };

@@ -302,7 +302,7 @@ describe("Executor error payloads", () => {
 			}),
 	);
 
-	it.effect("check a migration that several entries share once per array", () =>
+	it.effect("check every position of an array, and a migration its entries share once", () =>
 		Effect.gen(function* () {
 			const error = yield* executionFailed(plan);
 			const [entry] = error.report.occurrences;
@@ -340,6 +340,17 @@ describe("Executor error payloads", () => {
 			});
 			expect(unavailable.occurrences[0]).toBe(entries[0]?.occurrence);
 			expect(reads).toBe(1);
+
+			// oxlint-disable-next-line unicorn/no-new-array -- a sparse array is the input under test
+			for (const malformed of [new Array(1), Object.assign([null], { every: () => true })]) {
+				expect(
+					() =>
+						new Executor.ExecutionFailed({ failures: malformed, declined: [], report }),
+				).toThrow("Schema validation failed");
+				expect(
+					() => new Executor.InteractionUnavailable({ occurrences: malformed, report }),
+				).toThrow("Schema validation failed");
+			}
 		}),
 	);
 
