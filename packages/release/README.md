@@ -48,7 +48,7 @@ const retries = ProjectChange.make("add-retries", { bump: "minor" })`
 const group = ReleaseGroup.make("widgets", {
 	packages: [widgets, adapter],
 	change: ProjectChange,
-	version: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),
+	versioning: { strategy: SemVerStrategy.make({ bump: (change) => change.metadata.bump }) },
 });
 const result = group.plan({ packages: [{ package: widgets, changes: [retries] }] });
 ```
@@ -69,9 +69,86 @@ calculation for the initial target. To start with a prerelease, pass an exact
 
 Members releasing together must agree on a shared target. For a different
 first target, set `version` on the package selection to release it separately
-for that plan. With `unchanged: "drift"`, unchanged packages keep their
+for that plan. With `drift: "any"`, unchanged packages keep their
 current versions and new ones wait for their first change. Workspace
 preparation requires a previous version recorded in the package history.
+
+## Choose which packages move together
+
+By default, the group starts from the highest recorded version among its
+selected predecessors. It applies the strongest bump and aligns unchanged
+members to that target. Each package keeps its own predecessor.
+
+You can limit both the starting difference and how far unchanged packages
+can lag. For example, these settings require members to start on the same
+major. An unchanged member at `1.4.0` can skip `1.4.9` but joins `1.5.0`.
+
+```ts
+const strategy = SemVerStrategy.make<ReleaseChange.Metadata>({
+	bump: (change) => change.metadata.bump,
+});
+const shared = ReleaseGroup.make("widgets", {
+	change: ProjectChange,
+	packages: [widgets, adapter],
+	versioning: {
+		strategy,
+		baseline: { select: "highest", maxDrift: "minor" },
+		drift: "patch",
+	},
+});
+```
+
+| SemVer limit   | What may differ                                                    |
+| -------------- | ------------------------------------------------------------------ |
+| `"none"`       | Versions must match                                                |
+| `"counter"`    | Counter on the same prerelease line, such as `beta.1` and `beta.4` |
+| `"prerelease"` | Tag, counter or stable status at the same numeric version          |
+| `"patch"`      | Patch and prerelease within the same major and minor               |
+| `"minor"`      | Minor, patch and prerelease within the same major                  |
+| `"any"`        | Any component, including the major. `"major"` is an alias          |
+
+`baseline.maxDrift` defaults to `"any"` and `drift` defaults to `"none"`.
+Use `baseline: "require-matching"` to require identical starting versions or
+`baseline: { version: "2.0.0" }` to calculate from a specific version.
+Drift never allows downgrades, incompatible prerelease lines or skipping
+a required dependency update.
+
+Use `mode: "independent"` to calculate each package from its own history.
+In this example, a minor change takes `widgets` from `1.5.2` to `1.6.0`.
+The unchanged `adapter` stays at `1.4.0`. A one-off target applies to both
+bare members, even when you omit `adapter`.
+
+```ts
+const separate = ReleaseGroup.make("widgets", {
+	change: ProjectChange,
+	packages: [widgets, adapter, { package: tools, versioning: "independent" }],
+	versioning: { strategy, mode: "independent" },
+});
+const packages = [{ package: widgets, changes: [retries] }];
+separate.plan({ packages });
+separate.plan({ packages, version: "3.0.0" });
+```
+
+The explicit `"independent"` registration keeps `tools` on its own schedule
+in both plans. It uses the group strategy. A registration such as
+`{ package: tools, versioning: calendar }` uses its own strategy and input.
+A package selection's `version` takes precedence over the plan target.
+
+Custom schemes support `"none"` and `"any"` automatically. To add a level,
+give it a predicate in `withinDrift`. For example, this scheme groups
+build numbers by tens.
+
+```ts
+const batches = VersionScheme.make({
+	...buildNumber,
+	withinDrift: {
+		batch: (left, right) => Math.floor(left / 10) === Math.floor(right / 10),
+	},
+});
+```
+
+A strategy that replaces the group strategy for one plan supplies its own
+ordering and must support both configured limits.
 
 ## Configure a release group
 
@@ -103,7 +180,7 @@ export const group = ReleaseGroup.make("widgets", {
 		},
 	],
 	change: ProjectChange,
-	version: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),
+	versioning: { strategy: SemVerStrategy.make({ bump: (change) => change.metadata.bump }) },
 	dependents: DependentsPolicy.propose(),
 	replacements: [
 		{

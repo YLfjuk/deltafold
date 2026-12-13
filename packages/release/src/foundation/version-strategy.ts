@@ -27,6 +27,16 @@ export type Context<M extends object, V, I> = {
 	readonly participants: ReadonlyArray<Participant<M, V>>;
 	/** Per-plan options the strategy defines, such as SemVer's `{ pre }`. */
 	readonly input: I;
+	/**
+	 * The selected shared baseline. Each participant keeps its own ancestry.
+	 * @since @next
+	 */
+	readonly baseline?: V;
+	/**
+	 * Whether members can advance separately within the shared group.
+	 * @since @next
+	 */
+	readonly drift?: boolean;
 };
 
 /** @since 0.0.1 */
@@ -51,11 +61,17 @@ export type Calculation<V, D> = {
  *
  * @since 0.0.1
  */
-export type VersionStrategy<M extends object, V, I = undefined, D = undefined> = {
+export type VersionStrategy<
+	M extends object,
+	V,
+	I = undefined,
+	D = undefined,
+	Limit extends string = never,
+> = {
 	(context: Context<M, V, I>): Calculation<V, D>;
 	readonly [TypeId]: typeof TypeId;
 	readonly name: string;
-	readonly scheme: VersionScheme.VersionScheme<V>;
+	readonly scheme: VersionScheme.VersionScheme<V, Limit>;
 	/**
 	 * Run synchronously by the planner before calculating, with its output passed to the
 	 * strategy; asynchronous validation is refused.
@@ -64,7 +80,7 @@ export type VersionStrategy<M extends object, V, I = undefined, D = undefined> =
 };
 
 /** @since 0.0.1 */
-export type Any = VersionStrategy<any, any, any, any>;
+export type Any = VersionStrategy<any, any, any, any, string>;
 
 /** @since 0.0.1 */
 export type InputOf<S> = S extends VersionStrategy<any, any, infer I, any> ? I : never;
@@ -98,13 +114,19 @@ export type InputOption<I> = [I] extends [undefined]
  *
  * @since 0.0.1
  */
-export const make = <M extends object = object, V = never, I = undefined, D = undefined>(
+export const make = <
+	M extends object = object,
+	V = never,
+	I = undefined,
+	D = undefined,
+	Limit extends string = never,
+>(
 	options: {
 		readonly name: string;
-		readonly scheme: VersionScheme.VersionScheme<V>;
+		readonly scheme: VersionScheme.VersionScheme<V, Limit>;
 		readonly calculate: (context: Context<M, V, I>) => Calculation<V, D>;
 	} & InputOption<I>,
-): VersionStrategy<M, V, I, D> => {
+): VersionStrategy<M, V, I, D, Limit> => {
 	const strategy = (context: Context<M, V, I>) => options.calculate(context);
 	Object.defineProperty(strategy, "name", { value: options.name });
 

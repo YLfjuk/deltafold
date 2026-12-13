@@ -75,9 +75,10 @@ export type ResolveOptions<
 	D,
 	Rs extends ReadonlyArray<ReleaseGroup.Member<M>>,
 	Ps extends ReadonlyArray<unknown>,
+	Coordination extends ReleaseGroup.Mode = "shared",
 > = Location &
 	ReleaseGroup.Options<M, V, I, D> & {
-		readonly packages: ReleaseGroup.Packages<M, V, I, D, Rs, Ps>;
+		readonly packages: ReleaseGroup.Packages<M, V, I, D, Rs, Ps, Coordination>;
 		/**
 		 * Glob patterns of other manifests to scan for dependents outside the group. They are
 		 * reported as cross-group requirements, never added.
@@ -98,9 +99,11 @@ export const resolve = <
 	D,
 	Rs extends ReadonlyArray<ReleaseGroup.Member<M>>,
 	const Ps extends ReadonlyArray<ReleaseGroup.Entry<Rs>>,
+	Limit extends string,
+	Coordination extends ReleaseGroup.Mode,
 >(
-	group: ReleaseGroup.ReleaseGroup<M, V, I, D, Rs>,
-	options: ResolveOptions<M, V, I, D, Rs, Ps>,
+	group: ReleaseGroup.ReleaseGroup<M, V, I, D, Rs, Limit, Coordination>,
+	options: ResolveOptions<M, V, I, D, Rs, Ps, NoInfer<Coordination>>,
 ): Effect.Effect<
 	Resolved<M, V, I, D, Rs, Ps>,
 	PrepareError | PlatformError.PlatformError,

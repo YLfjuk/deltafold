@@ -50,15 +50,16 @@ const group = ReleaseGroup.make("widgets", {
 		},
 		{
 			package: tools,
-			version: toolsStrategy,
+			versioning: toolsStrategy,
 			files: { manifest: "packages/tools/package.json", versions: "packages/tools/history" },
 		},
 	],
 	change: ProjectChange,
-	version: SemVerStrategy.make({
-		baseline: "highest",
-		bump: (change) => change.metadata.bump,
-	}),
+	versioning: {
+		strategy: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),
+		baseline: { select: "highest", maxDrift: "minor" },
+		drift: "patch",
+	},
 	dependents: DependentsPolicy.propose(),
 	replacements: [
 		{
@@ -85,7 +86,7 @@ registered packages. Plan input assigns changes to packages, so several
 packages can share a change.
 
 For in-memory planning, register packages directly with `packages: [widgets,
-widgetsReact, { package: tools, version: toolsStrategy }]`. Omission from the
+widgetsReact, { package: tools, versioning: toolsStrategy }]`. Omission from the
 plan means no changes or overrides. Members still participate in registration
 order, including alignment and dependent releases. Only workspace operations
 require file locations.
@@ -111,7 +112,7 @@ every version in the history (`ExistingVersion`).
 Only established members supply predecessors to the strategy. A first
 release must match the shared target or use a one-off package `version`.
 When only new members have changes, their initial target sets the shared
-version. SemVer's `unchanged: "drift"` keeps unchanged members out of the
+version. The group's `drift: "any"` keeps unchanged members out of the
 release even when a first target sets the version. A drifting dependent
 released solely for a range edit gets its own patch. An inactive package
 awaiting its first release has `version: undefined`. Workspace preparation
@@ -122,27 +123,34 @@ is allowed for now: it can be intentional, or come from a stale manifest or a
 bad merge. The plan's explanations note each such fork and the later versions.
 A refusal with an explicit acknowledgement was considered and deferred.
 
-`ReleaseGroup.plan` builds a group and plans once. Root
-version settings supply a shared calculation; per-package overrides supply
-independent versions or strategies. Only inheriting packages influence the
-shared calculation. Literal target versions are plan input only, at the root or
-per package. `ReleaseGroup.make` takes strategies because a fixed version there
-would apply to every future release.
+`ReleaseGroup.plan` builds a group and plans once. Bare members inherit
+`versioning.strategy` and share one calculation by default. With
+`mode: "independent"`, each member uses its own history. Only shared groups
+accept `baseline` and `drift`. A member with `versioning: "independent"` uses
+the inherited strategy separately. A member with `versioning: calendar`
+uses that strategy separately. Neither participates in shared calculations.
+
+A literal plan `version` bypasses calculation for all inheriting members.
+In independent mode, `version: "3.0.0"` targets both a changed member at
+`1.5.2` and an omitted member at `1.4.0`. Without the literal the omitted
+member stays at `1.4.0` unless a dependency requires a release. Explicit
+independent registrations and member strategies keep their own calculations.
+A package's plan `version` wins.
 
 Per-run options override configured defaults at the same level; per-package
 options override root settings. Arrays replace arrays rather than concatenate.
 Omitted defaults inherit; an empty list explicitly disables that list. Strategy
 input, such as SemVer's `pre`, is an exception: it exists only on plan input and
-never on `ReleaseGroup.make`. The plan's `input` goes to the shared calculation; a
-package entry takes `input` only with its own `version` strategy, and the type
-of each is its strategy's input type.
+never on `ReleaseGroup.make`. The plan's `input` goes to the group strategy.
+Independent members can override it. A member with its own strategy takes
+that strategy's input on the selection.
 
 ## Version strategies and baselines
 
 The planner does not know any version format. A `VersionScheme<V>` names a
 format and gives `decode`, `encode`, and an `order`. A `VersionStrategy` is a
 callable built only by `VersionStrategy.make({ name, scheme, input?, calculate })`;
-plain functions are refused (`NotAStrategy`). It receives `{ participants, input }`,
+plain functions are refused (`NotAStrategy`). It receives `{ participants, input, baseline, drift }`,
 where each participant has its decoded `previous`, its `ancestry`, changes, and
 dependency updates, and returns `{ version, versions?, unchanged?, details? }`.
 `versions` gives individual participants another version or their own details.
@@ -169,18 +177,27 @@ against Effect's latest release. Its input is `{ pre?, target? }`, and each
 planned version's `details.line` is the prerelease line it lands on.
 `SemVerStrategy.encodeLine` turns a line into strings for output.
 
-The baseline policy supports highest (default), require-matching, and an explicit
-baseline version. A baseline is used for calculation, not assigned as ancestry.
-An explicit baseline ignores alignment checks. An explicit target bypasses
-calculation.
+The default `baseline: "highest"` selects one complete version by scheme
+order. `baseline: { select: "highest", maxDrift: "minor" }` checks all
+established shared predecessors before calculation. The limit defaults to
+`"any"`. `"require-matching"` requires equal predecessors.
+`baseline: { version: "1.9.0" }` supplies a calculation baseline directly.
+Every generated version still points to its actual predecessor.
 
-Baseline policy also controls alignment. Align unchanged participants to an
-advancing shared version by default; allow unchanged-package drift explicitly.
-Accept drift in major/minor/patch numbers, prerelease counters and identifiers,
-and mixed stable/prerelease versions. Highest selects one complete version by
-SemVer precedence, never components from different versions. Each generated
-version retains its package's actual previous-version reference. Reject targets
-that downgrade a participant.
+`drift` bounds the gap between an unchanged member and the shared target.
+With `"none"` (the default) the member aligns. With `"any"` it can stay put.
+The active scheme's `withinDrift` maps each additional level to a predicate.
+A replacement strategy supplies the order and predicates for both checks.
+An unsupported level fails with `InvalidInput` before calculation, even
+when every member has changes. A literal target skips those checks.
+SemVer levels name the highest component that may differ. `"counter"`
+requires one numeric version and tag. `"prerelease"` also admits different
+tags and stable status at that numeric version. `"patch"` requires the
+same major and minor, and `"minor"` requires the same major. Prefer `"any"`
+for unrestricted drift. Its alias `"major"` also allows `1.4.0` to lag behind
+`3.0.0`. Both preserve line compatibility, required dependency releases and
+downgrade checks. The strategy receives a boolean indicating whether the
+group permits drift.
 
 ## Prerelease behavior
 
@@ -439,8 +456,8 @@ version step replaces before publishing.
 
 Interface choices made by the prototype, open to revision:
 
-- Alignment is the strategy result's `unchanged: "align" | "drift"`, set by the
-  `unchanged` option of `SemVerStrategy.make`.
+- An explicit group drift setting takes precedence over a custom strategy's
+  `unchanged` result.
 - A strategy over another scheme (a build number) plans end to end, including
   downgrade checks with its order.
 - A shared calculation without changes produces no versions, whatever its input.

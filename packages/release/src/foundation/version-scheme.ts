@@ -5,16 +5,24 @@ import type { Order, Result } from "effect";
  *
  * @since 0.0.1
  */
-export type VersionScheme<V> = {
+export type VersionScheme<V, Limit extends string = never> = {
 	/** Shown in diagnostics, such as `"semver"`. */
 	readonly name: string;
 	/** Failure messages become `InvalidVersion` issues. */
 	readonly decode: (id: string) => Result.Result<V, string>;
 	/** The canonical id written to history, file names, and manifests. */
 	readonly encode: (version: V) => string;
-	/** Used by the planner only to refuse downgrades. */
+	/** Selects the highest baseline and detects downgrades. */
 	readonly order: Order.Order<V>;
+	/**
+	 * Each key names a drift level and its predicate compares two versions.
+	 * Every scheme supports `"none"` and `"any"`.
+	 * @since @next
+	 */
+	readonly withinDrift?: Readonly<Record<Limit, (left: V, right: V) => boolean>>;
 };
 
 /** @since 0.0.1 */
-export const make = <V>(scheme: VersionScheme<V>): VersionScheme<V> => scheme;
+export const make = <V, Limit extends string = never>(
+	scheme: VersionScheme<V, Limit>,
+): VersionScheme<V, Limit> => scheme;

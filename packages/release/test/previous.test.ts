@@ -61,7 +61,9 @@ oracleProperty({
 		const group = ReleaseGroup.make("widgets", {
 			packages: [pkg],
 			change: ProjectChange,
-			version: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),
+			versioning: {
+				strategy: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),
+			},
 		});
 		const result =
 			previous === null
