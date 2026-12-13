@@ -21,7 +21,7 @@ const releases = [
 		dependencies: [
 			{
 				dependency: "@acme/core",
-				field: "dependencies",
+				kind: "prod",
 				from: "^1.0.0",
 				to: "^1.1.0",
 				version: "1.1.0",

@@ -60,7 +60,7 @@ const group = ReleaseGroup.make("widgets", {
 		baseline: { select: "highest", maxDrift: "minor" },
 		drift: "patch",
 	},
-	dependents: DependentsPolicy.propose(),
+	dependents: DependentsPolicy.auto(),
 	replacements: [
 		{
 			files: ["packages/widgets/src/**/*.ts", "docs/**/*.md"],
@@ -270,40 +270,53 @@ as continuing a line does.
 
 ## Dependency policy
 
-DependentsPolicy.propose proposes required dependency edits and releases in the
-plan. DependentsPolicy.explicit reports missing selections. Custom synchronous
-policies are supported. Distinguish manifest edits from published releases,
-especially for private packages and different dependency types. Resolve
-propagation before review; apply never discovers new participants.
+`DependentsPolicy.auto` includes affected members in the release and edits their
+ranges. `DependentsPolicy.explicit` passes dependency reasons to already-releasing
+members and reports unselected members as missing selections. Custom synchronous
+policies are supported. Policies separate `release` intent from `edit` intent;
+consumers may omit either, and the planner normalizes both to `null` in
+`plan.dependents`. Resolve propagation before review; apply never discovers new
+participants.
 
-A dependent outside the group produces a cross-group requirement; it does not
-silently expand group membership. Cross-group orchestration is not initial scope.
+Dependency edges use ecosystem-neutral `kind` (`"prod"`, `"dev"`, `"peer"`,
+`"optional"`, `"build"`, or custom strings) and accept package references or
+package IDs, optional `range` (supporting rangeless edges), optional `manifest`,
+and optional `private`. Manual edges from group config, plan input, and
+`ReleaseFiles.resolve` merge with manifest-resolved edges. Omitted optional facts
+fill from known data before `private` normalizes to `false`; explicit conflicts
+fail together with `RequirementConflict`.
 
-Range edits keep the operator: `^1.5.0` becomes `^2.0.0`, `~` stays `~`, and an
-exact version is replaced. `workspace:` ranges are left to the package manager.
-Whether a range is satisfied follows npm range semantics for any range SemVer
-can parse: a prerelease satisfies only a range with a prerelease on the same
-version, and build metadata is ignored. A satisfied range is left alone whatever
-its form; other forms are refused only when they need an edit. Both built-in policies take
-`updateRanges`: `"out-of-range"` (the default) edits a range only when the new
-version falls outside it, and `"always"` edits it whenever the dependency is
-released.
+External dependents are reported with `external: true` and no edits by default.
+`external: "edit"` opts into rewriting external manifest ranges while never
+implicitly releasing non-members.
 
-A release caused only by dependency updates records no changes. It joins the
-version calculation as patch intent, so a group that aligns moves it to the
-shared version, and a drifting group gives it its own patch. Planning repeats
-until no new dependent release appears, so dependents of dependents are
-included. When there are range edits, the generated version module imports
-`Release` from `deltafold/release` and exports the annotation as
-`export const release = Release.make(version, { dependencies })`.
-`ReleaseChangelog.dependencies()`, from the `@deltafold/release/changelog`
-entry, renders them as "Updated Dependencies", one `name@version` entry each;
-`{ verbose: true }` adds the edited field and its range change.
-The same entry exports `ReleaseChangelog.bySignificance`, section definitions that
-group a release's changes under "Major Changes", "Minor Changes", and "Patch
-Changes" by their `bump` metadata, for `Changelog.make({ sections })`.
-Preparation refuses when a manifest's range no longer matches the edge the plan
-used, or when `explicit` reports a missing selection.
+Generic planning is range-free. Policies and range handlers resolve edits to
+concrete `{ to }` strings or `{ unsupported: true }`, and the planner aggregates
+all unsupported required rewrites into one `UnsupportedRange` error. Injectable
+npm range handling lives at `Npm.ranges` in `@deltafold/release/npm` and serves
+as the default for built-in policies. `Npm.ranges` preserves `workspace:` and
+`catalog:` text, checks npm SemVer range satisfaction, and rewrites `^`, `~`,
+and exact ranges. Both built-in policies take `updateRanges` (`"out-of-range"`,
+`"always"`, or `"never"`), `preservedRanges` (`"none"` or `"release"` for
+edit-free releases on `workspace:` and `catalog:` ranges), `rangeless`
+(`"release"` or `"none"`), `releaseKinds`, `external`, and `ranges`. Unchanged
+ranges never force a release.
+
+Every applicable dependency reason passes to the version strategy as a
+`VersionStrategy.DependencyReason`, including for already-selected and aligned
+members. `SemVerStrategy` takes the strongest bump across authored changes and
+dependency reasons, defaulting dependency intent to `"patch"` with configurable
+`dependencyBump`. Other schemes can respond differently. Planning recomputes
+from original versions on each pass until reasons settle, and fails with
+`NonConvergent` on oscillation or pass-limit overflow.
+
+Generated version modules attach `Release.make(version, { dependencies })` with
+`kind` and optional `from`/`to`. `ReleaseChangelog.dependencies()` renders them
+under "Updated Dependencies" as `name@version`; `{ verbose: true }` appends
+`(<kind>: <from> to <to>)` for range edits and `(<kind>)` for rangeless updates.
+Preparation refuses stale manifests (`StaleRequirement`), missing manifests for
+required edits (`MissingSource`), and unselected explicit dependents
+(`MissingSelection`).
 
 ## Files, pending inputs, and replacements
 
@@ -479,6 +492,5 @@ Product gaps that need a decision:
 - The release CLI: config discovery, plan and apply commands, the command that
   lists a line's changes for selection, and later `init`. It is a separate pull
   request.
-- A `workspace:` range never triggers a dependent release.
 - Packages on different prerelease lines cannot share a calculation; they need
   their own version settings.

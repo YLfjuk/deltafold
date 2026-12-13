@@ -38,12 +38,17 @@
 			"@deltafold/dev.src": "./src/changelog.ts",
 			"default": "./dist/changelog.js"
 		},
+		"./npm": {
+			"@deltafold/dev.src": "./src/npm.ts",
+			"default": "./dist/npm.js"
+		},
 		"./package.json": "./package.json"
 	},
 	"publishConfig": {
 		"exports": {
 			".": "./dist/index.js",
 			"./changelog": "./dist/changelog.js",
+			"./npm": "./dist/npm.js",
 			"./package.json": "./package.json"
 		},
 		"access": "public"

@@ -3,7 +3,7 @@ import type { PlatformError } from "effect";
 
 import { issue, PrepareError } from "../../foundation/error.ts";
 import type { Issue } from "../../foundation/error.ts";
-import { findRange, jsonContent, locate } from "../../foundation/npm/index.ts";
+import { findRange, jsonContent, locate, npmFieldForKind } from "../../foundation/npm/index.ts";
 import type { ReleaseGroup } from "../planning/index.ts";
 import type { Edit, Prepared, PrepareOptions, ReplacementReport } from "./files.ts";
 import { globAll } from "./glob.ts";
@@ -365,45 +365,58 @@ export const prepare = (
 
 		const checked = new Set<string>();
 
-		for (const proposal of plan.dependents) {
-			if (proposal.manifest === undefined) {
+		for (const decision of plan.dependents) {
+			if (decision.edit !== null && decision.manifest === undefined) {
 				issues.push(
 					issue(
 						"MissingSource",
-						`Supply the manifest for ${proposal.dependent} to check its dependency on ${proposal.dependency}.`,
-						[proposal.dependent, proposal.dependency],
+						`Supply the manifest for ${decision.dependent} to update its dependency on ${decision.dependency}.`,
+						[decision.dependent, decision.dependency],
 					),
 				);
-				continue;
+			} else if (decision.manifest !== undefined) {
+				const path = fromRoot(decision.manifest);
+
+				if (path !== undefined) {
+					const field = npmFieldForKind(decision.kind);
+
+					if (field === undefined) {
+						if (decision.edit !== null) {
+							issues.push(
+								issue(
+									"UnsupportedRange",
+									`${path}: kind "${decision.kind}" has no npm manifest field for "${decision.dependency}".`,
+									[path, decision.dependent, decision.dependency, decision.kind],
+								),
+							);
+						}
+					} else if (decision.range !== undefined) {
+						const text = yield* read(path);
+						const found =
+							text === null ? undefined : findRange(text, field, decision.dependency);
+						const edge = JSON.stringify([path, field, decision.dependency]);
+
+						if (found?.range !== decision.range && !checked.has(edge)) {
+							issues.push(
+								issue(
+									"StaleRequirement",
+									`${path}: ${field}["${decision.dependency}"] is ${found === undefined ? "missing" : `"${found.range}"`}, but the plan used "${decision.range}". Resolve requirements and plan again.`,
+									[path, decision.dependent, decision.dependency, decision.kind],
+								),
+							);
+						}
+
+						checked.add(edge);
+					}
+				}
 			}
 
-			const path = fromRoot(proposal.manifest);
-
-			if (path === undefined) continue;
-
-			const text = yield* read(path);
-			const found =
-				text === null ? undefined : findRange(text, proposal.field, proposal.dependency);
-			const edge = JSON.stringify([path, proposal.field, proposal.dependency]);
-
-			if (found?.range !== proposal.range && !checked.has(edge)) {
-				issues.push(
-					issue(
-						"StaleRequirement",
-						`${path}: ${proposal.field}["${proposal.dependency}"] is ${found === undefined ? "missing" : `"${found.range}"`}, but the plan used "${proposal.range}". Resolve requirements and plan again.`,
-						[path, proposal.dependent, proposal.dependency, proposal.field],
-					),
-				);
-			}
-
-			checked.add(edge);
-
-			if (proposal.action === "missing-selection") {
+			if (decision.release?.status === "missing-selection") {
 				issues.push(
 					issue(
 						"MissingSelection",
-						`${proposal.dependent} must release because ${proposal.dependency} changes outside its range; select it in the plan.`,
-						[proposal.dependent, proposal.dependency],
+						`${decision.dependent} must release because of ${decision.dependency}; select it in the plan.`,
+						[decision.dependent, decision.dependency],
 					),
 				);
 			}
@@ -413,12 +426,12 @@ export const prepare = (
 			if (update.manifest === undefined) continue;
 
 			const path = fromRoot(update.manifest);
+			const field = npmFieldForKind(update.kind);
 
-			if (path === undefined) continue;
+			if (path === undefined || field === undefined) continue;
 
 			const text = yield* current(path);
-			const found =
-				text === null ? undefined : findRange(text, update.field, update.dependency);
+			const found = text === null ? undefined : findRange(text, field, update.dependency);
 
 			if (text === null || found === undefined || found.range !== update.from) continue;
 

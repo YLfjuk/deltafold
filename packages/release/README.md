@@ -29,6 +29,7 @@ Its workspace file helpers use Effect's `FileSystem` service.
   and `ReleaseFiles` workspace helpers.
 - `@deltafold/release/changelog`: `bySignificance` sections and the
   `dependencies` plugin for `deltafold/changelog`.
+- `@deltafold/release/npm`: `Npm.ranges` for injectable npm SemVer range handling.
 
 ## Plan in memory
 
@@ -181,7 +182,7 @@ export const group = ReleaseGroup.make("widgets", {
 	],
 	change: ProjectChange,
 	versioning: { strategy: SemVerStrategy.make({ bump: (change) => change.metadata.bump }) },
-	dependents: DependentsPolicy.propose(),
+	dependents: DependentsPolicy.auto(),
 	replacements: [
 		{
 			files: ["packages/widgets/src/*.ts", "docs/*.md"],
@@ -198,9 +199,17 @@ export const group = ReleaseGroup.make("widgets", {
 - `ReleaseFiles.at` defaults the versions directory to `.deltafold/versions` and
   keeps an `index.ts` module unless `index: false` is set.
 - `SemVerStrategy.make` calculates stable and prerelease SemVer versions across
-  the shared group or per-package overrides.
-- `DependentsPolicy.propose()` rewrites internal dependency ranges when a new
-  version falls outside them and proposes releases for affected dependents.
+  the shared group or per-package overrides. Set `dependencyBump` (defaults to
+  `"patch"`) to configure how dependency updates bump SemVer versions.
+- `DependentsPolicy.auto()` separates release intent from manifest edits. It
+  rewrites out-of-range internal ranges, includes affected public members in the
+  release, preserves `workspace:` and `catalog:` text, and reports external
+  dependents without editing or releasing them. Use `DependentsPolicy.explicit()`
+  to require manual selection of affected members instead. Pass `preservedRanges:
+  "release"` to bump dependents on `workspace:` or `catalog:` ranges without
+  editing manifests, `external: "edit"` to rewrite external manifest ranges
+  without releasing them, or `ranges` with `Npm.ranges` from
+  `@deltafold/release/npm` (or a custom handler) to customize range handling.
 - `replacements` replaces literal tokens such as `@next` across matched files
   when the target package releases.
 
@@ -310,16 +319,19 @@ only the second version, pass `versions: [release.version]` and
 Upgrade `deltafold` and `@deltafold/release` together. Import `ReleaseGroup`
 and `heads` from `@deltafold/release`, and `Release` from `deltafold/release`.
 
-| Before                            | After                                            |
-| --------------------------------- | ------------------------------------------------ |
-| `Release.make(id, config)`        | `ReleaseGroup.make(id, config)`                  |
-| `Release.plan(id, config, input)` | `ReleaseGroup.plan(id, config, input)`           |
-| `Release.Release`, `Release.Plan` | `ReleaseGroup.ReleaseGroup`, `ReleaseGroup.Plan` |
-| `Release.heads(pkg)`              | `heads(pkg)`                                     |
-| `group.group`, `plan.release`     | `group.id`, `plan.group`                         |
-| `group._tag === "Release"`        | `group._tag === "ReleaseGroup"`                  |
-| `Version.withMetadata(v, data)`   | `Release.make(v, data)`                          |
-| `Version.Release<M>`              | `Release.Release<M>`                             |
+| Before                            | After                                                                          |
+| --------------------------------- | ------------------------------------------------------------------------------ |
+| `Release.make(id, config)`        | `ReleaseGroup.make(id, config)`                                                |
+| `Release.plan(id, config, input)` | `ReleaseGroup.plan(id, config, input)`                                         |
+| `Release.Release`, `Release.Plan` | `ReleaseGroup.ReleaseGroup`, `ReleaseGroup.Plan`                               |
+| `Release.heads(pkg)`              | `heads(pkg)`                                                                   |
+| `group.group`, `plan.release`     | `group.id`, `plan.group`                                                       |
+| `group._tag === "Release"`        | `group._tag === "ReleaseGroup"`                                                |
+| `Version.withMetadata(v, data)`   | `Release.make(v, data)`                                                        |
+| `Version.Release<M>`              | `Release.Release<M>`                                                           |
+| `DependentsPolicy.propose()`      | `DependentsPolicy.auto()`                                                      |
+| `requirement.field`               | `requirement.kind` (`"prod"`, `"peer"`, `"dev"`, `"optional"`, `"build"`)      |
+| `proposal.action`                 | `decision.release` and `decision.edit` (each normalized to `null` when absent) |
 
 Update existing generated modules that call `Version.withMetadata` too.
 Keep their `release` export. Annotations still have the tag `"Release"` and

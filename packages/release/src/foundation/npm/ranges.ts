@@ -1,8 +1,8 @@
 import { Result, SemVer, SemVerRange } from "effect";
 
 export type Form =
-	// Package managers resolve `workspace:` ranges at publish time.
-	| { readonly _tag: "Workspace" }
+	// Package managers resolve `workspace:` and `catalog:` ranges without manifest rewrites.
+	| { readonly _tag: "Preserved" }
 	| {
 			readonly _tag: "Rewritable";
 			readonly operator: "^" | "~" | "";
@@ -11,9 +11,13 @@ export type Form =
 	| { readonly _tag: "Unsupported" };
 
 export const form = (range: string): Form => {
-	if (range.startsWith("workspace:")) return { _tag: "Workspace" };
+	const trimmed = range.trim();
 
-	const match = /^([~^]?)(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(range.trim());
+	if (trimmed.startsWith("workspace:") || trimmed.startsWith("catalog:")) {
+		return { _tag: "Preserved" };
+	}
+
+	const match = /^([~^]?)(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(trimmed);
 	const parsed = match?.[2] === undefined ? undefined : SemVer.parse(match[2]);
 
 	if (match === null || parsed === undefined || Result.isFailure(parsed)) {

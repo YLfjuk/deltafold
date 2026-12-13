@@ -282,10 +282,10 @@ export const version = Version.make("1.6.0", {
 	});
 });
 
-const reactRequirement = (range: string) => ({
+const reactRequirement = (range: string): DependentsPolicy.Requirement => ({
 	dependency: "@acme/widgets",
 	dependent: "@acme/widgets-react",
-	field: "peerDependencies",
+	kind: "peer",
 	range,
 	manifest: "packages/react/package.json",
 	private: false,
@@ -324,7 +324,7 @@ const renderDependent = (
 ) => {
 	const planWithUpdates = planDependents({
 		range: "^1.5.0",
-		dependents: DependentsPolicy.propose({ updateRanges: "always" }),
+		dependents: DependentsPolicy.auto({ updateRanges: "always" }),
 		reactChanges: [headers],
 	});
 	const entry = planWithUpdates.versions.find((item) => item.package === react.name);
@@ -356,7 +356,7 @@ describe("dependency updates", () => {
 		});
 		const updated = planDependents({
 			range: "^1.5.0",
-			dependents: DependentsPolicy.propose({ updateRanges: "always" }),
+			dependents: DependentsPolicy.auto({ updateRanges: "always" }),
 			reactChanges: [headers],
 		});
 
@@ -369,7 +369,7 @@ describe("dependency updates", () => {
 					.replace("^1.5.0", "^1.6.0"),
 			);
 			expect(files.get("packages/react/versions/1.6.0.ts")).toContain(
-				`export const release = Release.make(version, {\n\tdependencies: [{"dependency":"@acme/widgets","field":"peerDependencies","from":"^1.5.0","to":"^1.6.0","version":"1.6.0"}],\n});`,
+				`export const release = Release.make(version, {\n\tdependencies: [{"dependency":"@acme/widgets","kind":"peer","from":"^1.5.0","to":"^1.6.0","version":"1.6.0"}],\n});`,
 			);
 			expect(files.get("packages/widgets/versions/1.6.0.ts")).not.toContain("Release");
 		}).pipe(provide);
@@ -421,7 +421,7 @@ describe("dependency updates", () => {
 		});
 		const stale = planDependents({
 			range: "^1.4.0",
-			dependents: DependentsPolicy.propose({ updateRanges: "always" }),
+			dependents: DependentsPolicy.auto({ updateRanges: "always" }),
 			reactChanges: [headers],
 		});
 		const unselected = planDependents({
@@ -457,7 +457,7 @@ const drifting = ReleaseGroup.make("widgets", {
 	versioning: { ...release.config.versioning, drift: "any" },
 });
 const resolveWidgets = ReleaseFiles.resolve(drifting, {
-	dependents: DependentsPolicy.propose(),
+	dependents: DependentsPolicy.auto(),
 	manifests: ["apps/*/package.json"],
 	packages: [
 		{ package: widgets, changes: [retries] },
@@ -519,13 +519,35 @@ describe("resolving input from manifests", () => {
 					),
 				).toEqual(["@acme/widgets@1.6.0"]);
 				expect(
-					resolvedPlan.dependents.map(
-						(proposal) => `${proposal.dependent}:${proposal.field}:${proposal.action}`,
-					),
+					resolvedPlan.dependents.map((decision) => ({
+						dependent: decision.dependent,
+						kind: decision.kind,
+						external: decision.external,
+						edit: decision.edit,
+						release: decision.release,
+					})),
 				).toEqual([
-					"@acme/docs-site:dependencies:cross-group",
-					"@acme/widgets-react:devDependencies:edit",
-					"@acme/widgets-react:peerDependencies:satisfied",
+					{
+						dependent: "@acme/docs-site",
+						kind: "prod",
+						external: true,
+						edit: null,
+						release: null,
+					},
+					{
+						dependent: "@acme/widgets-react",
+						kind: "dev",
+						external: false,
+						edit: { from: "1.5.2", to: "1.6.0" },
+						release: null,
+					},
+					{
+						dependent: "@acme/widgets-react",
+						kind: "peer",
+						external: false,
+						edit: null,
+						release: null,
+					},
 				]);
 			}).pipe(provide);
 		},
@@ -564,7 +586,7 @@ describe("resolving input from manifests", () => {
 				["StaleSource", ["apps/site/package.json"]],
 				[
 					"StaleRequirement",
-					["apps/docs/package.json", "@acme/docs-site", "@acme/widgets", "dependencies"],
+					["apps/docs/package.json", "@acme/docs-site", "@acme/widgets", "prod"],
 				],
 			]);
 		}).pipe(provide);

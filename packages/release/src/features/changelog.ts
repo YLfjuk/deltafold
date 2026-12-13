@@ -2,18 +2,21 @@ import { Predicate } from "effect";
 
 import { Changelog, Document } from "deltafold/changelog";
 import * as PackageConfig from "../configs/package.ts";
+import type { DependencyKind } from "../foundation/dependency.ts";
 import { Bump } from "./semver-strategy.ts";
 
 /**
- * One recorded range edit, as generated version modules write it.
+ * One recorded dependency update, as generated version modules write it.
+ * `from` and `to` are omitted when no manifest range changed.
  *
  * @since 0.0.1
  */
 export type DependencyRecord = {
 	readonly dependency: string;
-	readonly field: string;
-	readonly from: string;
-	readonly to: string;
+	/** @since @next */
+	readonly kind: DependencyKind;
+	readonly from?: string;
+	readonly to?: string;
 	readonly version: string;
 };
 
@@ -26,14 +29,19 @@ export type DependencyMetadata = { readonly dependencies?: ReadonlyArray<Depende
 
 /** @since 0.0.1 */
 export type DependenciesOptions = {
-	/** Also render each edited manifest field and its range change. Defaults to `false`. */
+	/** Also render each dependency kind and range change when present. Defaults to `false`. */
 	readonly verbose?: boolean;
 };
+
+const verboseDetail = (record: DependencyRecord): string =>
+	record.from !== undefined && record.to !== undefined
+		? ` (${record.kind}: ${record.from} to ${record.to})`
+		: ` (${record.kind})`;
 
 /**
  * Renders an "Updated Dependencies" section at the end of each release that recorded
  * dependency updates, one `name@version` entry per update. Releases without them get
- * nothing. With `verbose`, each entry also shows the edited field and its range change.
+ * nothing. With `verbose`, each entry also shows the dependency kind and range change when present.
  *
  * @example
  * ```ts
@@ -66,11 +74,7 @@ export const dependencies = (
 							Document.Paragraph([
 								Document.Code(`${record.dependency}@${record.version}`),
 								...(options.verbose === true
-									? [
-											Document.Text(
-												` (${record.field}: ${record.from} to ${record.to})`,
-											),
-										]
+									? [Document.Text(verboseDetail(record))]
 									: []),
 							]),
 						),

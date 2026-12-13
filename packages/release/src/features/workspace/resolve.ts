@@ -81,9 +81,14 @@ export type ResolveOptions<
 		readonly packages: ReleaseGroup.Packages<M, V, I, D, Rs, Ps, Coordination>;
 		/**
 		 * Glob patterns of other manifests to scan for dependents outside the group. They are
-		 * reported as cross-group requirements, never added.
+		 * reported as external requirements, never added.
 		 */
 		readonly manifests?: ReadonlyArray<string>;
+		/**
+		 * Additional manual dependency requirements merged with manifest-resolved edges.
+		 * @since @next
+		 */
+		readonly requirements?: ReadonlyArray<DependentsPolicy.Requirement>;
 	};
 
 /**
@@ -231,14 +236,14 @@ export const resolve = <
 
 		if (issues.length > 0) return yield* new PrepareError({ issues });
 
-		const requirements: Array<DependentsPolicy.Requirement> = manifests.flatMap(
+		const resolvedRequirements: Array<DependentsPolicy.Requirement> = manifests.flatMap(
 			({ path, manifest }) =>
-				manifest.ranges.flatMap(({ field, dependency, range }) =>
+				manifest.ranges.flatMap(({ kind, dependency, range }) =>
 					members.includes(dependency) && manifest.name !== undefined
 						? {
 								dependency,
 								dependent: manifest.name,
-								field,
+								kind,
 								range,
 								manifest: path,
 								private: manifest.private,
@@ -246,6 +251,10 @@ export const resolve = <
 						: [],
 				),
 		);
+		const requirements: ReadonlyArray<DependentsPolicy.Requirement> = [
+			...(options.requirements ?? []),
+			...resolvedRequirements,
+		];
 		const resolved = {
 			...Struct.omit(options, ["manifests", "root", "base"]),
 			packages,

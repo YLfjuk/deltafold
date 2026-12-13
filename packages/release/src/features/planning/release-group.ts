@@ -1,16 +1,22 @@
-import { Array as Arr, Order, Predicate, Result } from "effect";
+import { Order, Predicate, Result } from "effect";
 import type { Types } from "effect";
 import type { StandardSchemaV1 } from "effect/StandardSchema";
 
 import { Version } from "deltafold";
 import type { Change, Package } from "deltafold";
+import type { DependencyKind } from "../../foundation/dependency.ts";
 import { isDiagnostic } from "../../foundation/diagnostic.ts";
 import { issue, PlanError } from "../../foundation/error.ts";
 import { ValidateInitial } from "../../foundation/initial.ts";
-import { form, rewrite } from "../../foundation/npm/index.ts";
 import * as VersionStrategy from "../../foundation/version-strategy.ts";
 import { driftCheck, selectBaseline } from "./baseline.ts";
-import type { Policy, Proposal, Requirement } from "./dependents-policy.ts";
+import type { Decision, Policy, Requirement } from "./dependents-policy.ts";
+import {
+	evaluatePolicy,
+	failUnsupportedEdits,
+	normalizeRequirements,
+	serializeReasons,
+} from "./dependents.ts";
 import { registrationOf, selectMembers } from "./members.ts";
 import type { SelectionInput } from "./members.ts";
 
@@ -114,6 +120,11 @@ export type Config<
 	/** @since @next */
 	readonly versioning: Versioning<M, V, I, D, Limit> & { readonly mode?: Coordination };
 	readonly dependents?: Policy;
+	/**
+	 * Static dependency edges combined with per-plan and manifest-resolved requirements.
+	 * @since @next
+	 */
+	readonly requirements?: ReadonlyArray<Requirement>;
 	readonly replacements?: ReadonlyArray<Replacement>;
 	/** The export name of generated version modules. Defaults to `version`. */
 	readonly exportName?: string;
@@ -296,8 +307,8 @@ export type PlannedVersion<D = unknown> = {
 	readonly details: D | undefined;
 	readonly source: "shared" | "independent" | "override";
 	readonly reason: "changes" | "target" | "dependencies" | "alignment";
-	/** Range edits in this package's manifest. */
-	readonly dependencies: ReadonlyArray<DependencyUpdate>;
+	/** Dependency updates recorded for this version, including edit-free dependency releases. */
+	readonly dependencies: ReadonlyArray<PlannedDependency>;
 	readonly previousFrom: PreviousFrom;
 };
 
@@ -305,15 +316,33 @@ export type PlannedVersion<D = unknown> = {
 export type PreviousFrom = "stated" | "history-head" | "initial";
 
 /**
- * A range edit in a dependent's manifest. Generated version modules record these as
- * release metadata, which `ReleaseChangelog.dependencies()` renders.
+ * A dependency update recorded on a planned version. Generated version modules write
+ * these as release metadata, which `ReleaseChangelog.dependencies()` renders.
+ * `from` and `to` are omitted when the release did not edit a manifest range.
+ *
+ * @since @next
+ */
+export type PlannedDependency = {
+	readonly dependent: string;
+	readonly dependency: string;
+	readonly kind: DependencyKind;
+	readonly manifest?: string;
+	readonly from?: string;
+	readonly to?: string;
+	/** The dependency's new version. */
+	readonly version: string;
+};
+
+/**
+ * A range edit in a dependent's manifest.
  *
  * @since 0.0.1
  */
 export type DependencyUpdate = {
 	readonly dependent: string;
 	readonly dependency: string;
-	readonly field: string;
+	/** @since @next */
+	readonly kind: DependencyKind;
 	readonly manifest?: string;
 	readonly from: string;
 	readonly to: string;
@@ -337,9 +366,9 @@ export type Plan<M extends object = any, D = unknown> = {
 	readonly group: ReleaseGroup<M>;
 	readonly versions: ReadonlyArray<PlannedVersion<D>>;
 	readonly unchanged: ReadonlyArray<Unchanged>;
-	/** Every policy decision, sorted by dependent, field, dependency, and action. */
-	readonly dependents: ReadonlyArray<Proposal>;
-	/** Every range edit, including private dependents that do not release. */
+	/** Every policy decision, sorted by dependent, kind, and dependency. */
+	readonly dependents: ReadonlyArray<Decision>;
+	/** Every range edit, including private and opted-in external dependents that do not release. */
 	readonly dependencyUpdates: ReadonlyArray<DependencyUpdate>;
 	readonly replacements: ReadonlyArray<Replacement>;
 	/** File locations for members that registered them, copied when the plan was made. */
@@ -544,8 +573,6 @@ const run = (
 const versionsOf = (planned: ReadonlyArray<PlannedVersion>) =>
 	new Map(planned.map((entry) => [entry.package, entry.version.id]));
 
-const byText = (select: (proposal: Proposal) => string) => Order.mapInput(Order.String, select);
-
 const buildPlan = ({ id, config }: LooseGroup, input: LooseInput, owner: ReleaseGroup): Plan => {
 	const registrations = config.packages.map(registrationOf);
 	const members = registrations.map((registration) => registration.package.name);
@@ -608,13 +635,22 @@ const buildPlan = ({ id, config }: LooseGroup, input: LooseInput, owner: Release
 	});
 
 	const policy = input.dependents ?? config.dependents;
-	const requirements = input.requirements ?? [];
-	// Packages that must release because of dependency updates, with the dependencies
-	// responsible. Planning repeats until no new one appears.
-	const required = new Map<string, Array<string>>();
-	const dependenciesOf = (name: string): ReadonlyArray<string> => required.get(name) ?? [];
+	const requirements = normalizeRequirements([
+		...(config.requirements ?? []),
+		...(input.requirements ?? []),
+	]);
+	const previousByMember = new Map<string, string | undefined>(
+		entries.map((entry) => [
+			entry.selection.package.name,
+			entry.previous === undefined ? undefined : entry.previous.id,
+		]),
+	);
 
-	const calculateVersions = () => {
+	const calculateVersions = (
+		reasonsByMember: ReadonlyMap<string, ReadonlyArray<VersionStrategy.DependencyReason>>,
+	) => {
+		const dependenciesOf = (name: string): ReadonlyArray<VersionStrategy.DependencyReason> =>
+			reasonsByMember.get(name) ?? [];
 		const explanations: Array<string> = [];
 		const versions: Array<PlannedVersion> = [];
 		const unchanged: Array<Unchanged> = [];
@@ -845,108 +881,108 @@ const buildPlan = ({ id, config }: LooseGroup, input: LooseInput, owner: Release
 		return { versions, unchanged, explanations };
 	};
 
-	let calculated = calculateVersions();
-	let proposals: ReadonlyArray<Proposal> = [];
+	const maxRounds = Math.max(16, (members.length + 1) * 4);
+	let reasonsByMember: ReadonlyMap<
+		string,
+		ReadonlyArray<VersionStrategy.DependencyReason>
+	> = new Map();
+	let stateKey = serializeReasons(reasonsByMember);
+	const seenStates = new Set<string>([stateKey]);
+
+	let calculated = calculateVersions(reasonsByMember);
+	let evaluated = evaluatePolicy({
+		groupId: id,
+		policy,
+		requirements,
+		members,
+		released: versionsOf(calculated.versions),
+		previous: previousByMember,
+	});
 
 	for (let round = 0; ; round++) {
-		const released = versionsOf(calculated.versions);
-		const result: unknown =
-			policy?.({
-				requirements: requirements.filter((requirement) =>
-					released.has(requirement.dependency),
-				),
-				members,
-				versions: released,
-			}) ?? [];
+		const nextKey = serializeReasons(evaluated.reasonsByMember);
 
-		if (ignoreAsync(result) || !Array.isArray(result)) {
-			fail("InvalidPolicyResult", "A dependents policy must synchronously return proposals.");
-		}
+		if (nextKey === stateKey) break;
 
-		// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the array shape is checked above
-		proposals = result as ReadonlyArray<Proposal>;
-		let added = false;
-
-		for (const proposal of proposals) {
-			if (proposal.action !== "release" || released.has(proposal.dependent)) continue;
-
-			if (!members.includes(proposal.dependent)) {
-				fail(
-					"InvalidPolicyResult",
-					`A policy cannot release ${proposal.dependent}, which is outside group "${id}".`,
-					[proposal.dependent],
-				);
-			}
-
-			const dependencies = required.get(proposal.dependent) ?? [];
-
-			if (!dependencies.includes(proposal.dependency)) {
-				dependencies.push(proposal.dependency);
-				required.set(proposal.dependent, dependencies);
-				added = true;
-			}
-		}
-
-		if (!added) break;
-
-		if (round > members.length) {
+		if (seenStates.has(nextKey) || round >= maxRounds) {
 			fail(
-				"InvalidPolicyResult",
-				"Dependent releases did not settle; the dependents policy keeps proposing new work.",
+				"NonConvergent",
+				seenStates.has(nextKey)
+					? "Dependent propagation oscillated and did not converge."
+					: `Dependent propagation did not converge within ${maxRounds} passes.`,
+				[...evaluated.reasonsByMember.keys()],
 			);
 		}
 
-		calculated = calculateVersions();
-	}
-
-	const released = versionsOf(calculated.versions);
-	const sorted = Arr.sort(
-		proposals,
-		Order.combineAll([
-			byText((proposal) => proposal.dependent),
-			byText((proposal) => proposal.field),
-			byText((proposal) => proposal.dependency),
-			byText((proposal) => proposal.action),
-		]),
-	);
-	const updates: Array<DependencyUpdate> = [];
-
-	for (const proposal of sorted) {
-		if (proposal.action !== "edit") continue;
-
-		const range = form(proposal.range);
-		const version = released.get(proposal.dependency);
-
-		if (range._tag !== "Rewritable" || version === undefined) {
-			return fail(
-				"UnsupportedRange",
-				`${proposal.manifest ?? proposal.dependent}: ${proposal.field}["${proposal.dependency}"] is "${proposal.range}". Only ^x.y.z, ~x.y.z, exact, and workspace: ranges can be updated.`,
-				[
-					...(proposal.manifest === undefined ? [] : [proposal.manifest]),
-					proposal.dependent,
-					proposal.dependency,
-					proposal.field,
-				],
-			);
-		}
-
-		updates.push({
-			dependent: proposal.dependent,
-			dependency: proposal.dependency,
-			field: proposal.field,
-			manifest: proposal.manifest,
-			from: proposal.range,
-			to: rewrite(range, version),
-			version,
+		seenStates.add(nextKey);
+		reasonsByMember = evaluated.reasonsByMember;
+		stateKey = nextKey;
+		calculated = calculateVersions(reasonsByMember);
+		evaluated = evaluatePolicy({
+			groupId: id,
+			policy,
+			requirements,
+			members,
+			released: versionsOf(calculated.versions),
+			previous: previousByMember,
 		});
 	}
+
+	if (evaluated.unsupportedEdits.length > 0) failUnsupportedEdits(evaluated.unsupportedEdits);
+
+	const sorted = evaluated.decisions;
+	const updates: Array<DependencyUpdate> = sorted.flatMap((decision) =>
+		decision.edit === null
+			? []
+			: {
+					dependent: decision.dependent,
+					dependency: decision.dependency,
+					kind: decision.kind,
+					...(decision.manifest === undefined ? {} : { manifest: decision.manifest }),
+					from: decision.edit.from,
+					to: decision.edit.to,
+					version: decision.version,
+				},
+	);
+	const recordedFor = (pkg: string): ReadonlyArray<PlannedDependency> =>
+		sorted.flatMap((decision): ReadonlyArray<PlannedDependency> => {
+			if (decision.dependent !== pkg) return [];
+
+			if (decision.edit !== null) {
+				return [
+					{
+						dependent: decision.dependent,
+						dependency: decision.dependency,
+						kind: decision.kind,
+						...(decision.manifest === undefined ? {} : { manifest: decision.manifest }),
+						from: decision.edit.from,
+						to: decision.edit.to,
+						version: decision.version,
+					},
+				];
+			}
+
+			if (decision.release?.status === "included") {
+				return [
+					{
+						dependent: decision.dependent,
+						dependency: decision.dependency,
+						kind: decision.kind,
+						...(decision.manifest === undefined ? {} : { manifest: decision.manifest }),
+						version: decision.version,
+					},
+				];
+			}
+
+			return [];
+		});
 
 	return {
 		_tag: "ReleasePlan",
 		group: owner,
 		versions: calculated.versions.map((planned) => ({
 			...planned,
-			dependencies: updates.filter((update) => update.dependent === planned.package),
+			dependencies: recordedFor(planned.package),
 		})),
 		unchanged: calculated.unchanged,
 		dependents: sorted,

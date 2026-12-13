@@ -1,12 +1,17 @@
 import { Predicate } from "effect";
 
-/** The dependency fields that become requirements. */
+import { DependencyKind } from "../dependency.ts";
+import type { StandardDependencyKind } from "../dependency.ts";
+
 const fields = [
-	"dependencies",
-	"peerDependencies",
-	"optionalDependencies",
-	"devDependencies",
+	["dependencies", DependencyKind.Prod],
+	["peerDependencies", DependencyKind.Peer],
+	["optionalDependencies", DependencyKind.Optional],
+	["devDependencies", DependencyKind.Dev],
 ] as const;
+
+export const npmFieldForKind = (kind: DependencyKind): string | undefined =>
+	fields.find(([, candidate]) => candidate === kind)?.[0];
 
 export type Manifest = {
 	readonly name: string | undefined;
@@ -14,6 +19,7 @@ export type Manifest = {
 	readonly private: boolean;
 	readonly ranges: ReadonlyArray<{
 		readonly field: string;
+		readonly kind: StandardDependencyKind;
 		readonly dependency: string;
 		readonly range: string;
 	}>;
@@ -32,13 +38,13 @@ export const readManifest = (text: string): Manifest | undefined => {
 	if (!Predicate.isObject(parsed)) return undefined;
 
 	const record: { readonly [key: string]: unknown } = parsed;
-	const ranges = fields.flatMap((field) => {
+	const ranges = fields.flatMap(([field, kind]) => {
 		const value = record[field];
 
 		if (!Predicate.isObject(value)) return [];
 
 		return Object.entries(value).flatMap(([dependency, range]) =>
-			typeof range === "string" ? { field, dependency, range } : [],
+			typeof range === "string" ? { field, kind, dependency, range } : [],
 		);
 	});
 

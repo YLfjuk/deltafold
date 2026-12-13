@@ -166,6 +166,11 @@ export const lineOf = (version: Version, ancestry: ReadonlyArray<Version>): Line
 /** @since 0.0.1 */
 export type Options<M extends object> = {
 	readonly bump: (change: Change.Change<M>) => Bump;
+	/**
+	 * Bump intent for each applicable dependency reason. Defaults to `"patch"`.
+	 * @since @next
+	 */
+	readonly dependencyBump?: Bump | ((dependency: VersionStrategy.DependencyReason) => Bump);
 	/** The strategy name shown in diagnostics. Defaults to `"semver"`. */
 	readonly name?: string;
 };
@@ -291,10 +296,31 @@ const onLine = (target: Version, tag: string, counter: number): Version =>
 export const make = <M extends object>(
 	options: Options<M>,
 ): VersionStrategy.VersionStrategy<M, Version, Input | undefined, Details, Level> => {
+	const dependencyBumpFor = (dependency: VersionStrategy.DependencyReason): Bump => {
+		const configured = options.dependencyBump;
+		const bump: unknown =
+			configured === undefined
+				? Bump.Patch
+				: typeof configured === "function"
+					? configured(dependency)
+					: configured;
+
+		if (!isBump(bump)) {
+			return failWith(
+				"InvalidBump",
+				`Dependency "${dependency.dependency}" has bump ${String(bump)}; use major, minor, or patch.`,
+				[dependency.dependency],
+			);
+		}
+
+		return bump;
+	};
+
 	const calculate = (
 		participants: ReadonlyArray<Participant<M>>,
 		input: Input,
 		selected?: Version,
+		bumpParticipants: ReadonlyArray<Participant<M>> = participants,
 	): Version => {
 		const built = participants.filter((participant) => SemVer.hasBuild(participant.previous));
 
@@ -317,8 +343,8 @@ export const make = <M extends object>(
 			"The baseline",
 		);
 
-		const bumps: Array<Bump> = participants.flatMap((participant) =>
-			participant.changes.map((change) => {
+		const bumps: Array<Bump> = bumpParticipants.flatMap((participant) => [
+			...participant.changes.map((change) => {
 				const bump: unknown = options.bump(change);
 
 				if (!isBump(bump)) {
@@ -331,11 +357,8 @@ export const make = <M extends object>(
 
 				return bump;
 			}),
-		);
-
-		// A release required only by dependency updates is patch intent.
-		if (participants.some((participant) => participant.dependencies.length > 0))
-			bumps.push(Bump.Patch);
+			...participant.dependencies.map(dependencyBumpFor),
+		]);
 
 		const target =
 			input.target === undefined ? undefined : calculable(decode(input.target), "The target");
@@ -441,18 +464,20 @@ export const make = <M extends object>(
 		input: Schema.toStandardSchemaV1(Schema.UndefinedOr(InputSchema)),
 		calculate: ({ participants, input, baseline, drift }) => {
 			const settings = input ?? {};
+			const separateDependents =
+				drift && settings.pre === undefined && settings.target === undefined;
+			const nonDependentOnly = participants.filter(
+				(participant) => !dependencyOnly(participant),
+			);
+			const sharedBumpParticipants =
+				separateDependents && nonDependentOnly.length > 0 ? nonDependentOnly : participants;
 
-			// A dependency-only member can supply the shared line even when it gets its own patch.
-			const shared = calculate(participants, settings, baseline);
+			// A dependency-only member can supply the shared line even when it gets its own bump.
+			const shared = calculate(participants, settings, baseline, sharedBumpParticipants);
 			const sharedLineOfResult = lineOf(shared, []);
 
 			const versionFor = (participant: Participant<M>): Version => {
-				if (
-					drift &&
-					settings.pre === undefined &&
-					settings.target === undefined &&
-					dependencyOnly(participant)
-				)
+				if (separateDependents && dependencyOnly(participant))
 					return calculate([participant], settings);
 
 				// Drifting packages on a shared line keep their own counters.
