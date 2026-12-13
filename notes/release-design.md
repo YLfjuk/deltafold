@@ -70,12 +70,10 @@ const group = ReleaseGroup.make("widgets", {
 	],
 });
 
-// Previous versions and requirements come from manifests. A bare package stands for a
-// member with no changes and no overrides.
 const resolved = ReleaseFiles.resolve(group, {
 	root: workspaceRoot,
 	base: configDirectory,
-	packages: [{ package: widgets, changes: widgetChanges }, widgetsReact, tools],
+	packages: [{ package: widgets, changes: widgetChanges }],
 	input: { pre: { tag: "beta", continue: true } },
 });
 ```
@@ -86,15 +84,38 @@ group at `plan.group` and the tag `"ReleasePlan"`. The group can release only
 registered packages. Plan input assigns changes to packages, so several
 packages can share a change.
 
-`ReleaseFiles.resolve` reads each member's version from its manifest and passes
-it to the plan as `previous`. A direct `group.plan` call uses the stated
-`previous` or, if omitted, the only head of the package history. When a package
-has several heads and no stated `previous`, planning fails with
-`PreviousRequired`, naming every such package and its heads. An empty history
-fails with `NoPrevious`. Each planned and unchanged member
-reports `previousFrom: "stated" | "history-head"`, and an explanation names the head
-used. `heads(pkg)` lists the heads. A planned version must be new to the whole
-package history (`ExistingVersion`).
+For in-memory planning, register packages directly with `packages: [widgets,
+widgetsReact, { package: tools, version: toolsStrategy }]`. Omission from the
+plan means no changes or overrides. Members still participate in registration
+order, including alignment and dependent releases. Only workspace operations
+require file locations.
+
+### Previous versions
+
+The planner uses the selection's `previous`, then the plan's `previous` map,
+then the sole history head. `ReleaseFiles.resolve` reads every manifest.
+It uses the manifest version for `previous` unless the member has an empty
+history and an `initial` target. A stated version must exist in the history
+(`UnknownPrevious`). With several heads and no stated version,
+`PreviousRequired` names every ambiguous package and its heads. `heads(pkg)`
+lists the choices.
+
+An empty history needs an explicit `initial` on the registration
+(`NoPrevious`). This names the first target, with no ancestor. For example,
+`initial: manifest.version` at `4.7.2` produces `4.7.2` even for a minor
+change. Once the history records `4.7.2`, the planner ignores `initial` and
+a minor change produces `4.8.0`. Each member reports `previousFrom` as
+`stated`, `history-head`, or `initial`. A new version must differ from
+every version in the history (`ExistingVersion`).
+
+Only established members supply predecessors to the strategy. A first
+release must match the shared target or use a one-off package `version`.
+When only new members have changes, their initial target sets the shared
+version. SemVer's `unchanged: "drift"` keeps unchanged members out of the
+release even when a first target sets the version. A drifting dependent
+released solely for a range edit gets its own patch. An inactive package
+awaiting its first release has `version: undefined`. Workspace preparation
+requires a recorded predecessor before it can generate a version module.
 
 Releasing from a version that already has later versions forks beside them. It
 is allowed for now: it can be intentional, or come from a stale manifest or a
@@ -306,7 +327,7 @@ an index (`SharedVersionsDirectory`), and the version id `index`. When a stated
 previous version is missing from the history, `UnknownPrevious` names the index
 to spread.
 
-Every registration has `files`: a required `manifest` path and a `versions`
+Workspace registrations need `files` with a `manifest` path and a `versions`
 directory, written by hand or built by `ReleaseFiles.at(dir, { manifest,
 versions?, index? })`. `versions` defaults to `.deltafold/versions` inside `dir`.
 deltafold never assumes a manifest name. A registration has no separate `dir`,
@@ -373,7 +394,7 @@ is separate from version policy. A local manifest is not proof of remote registr
 freshness. Do not invent ancestry for an unknown resolved previous version.
 
 `ReleaseFiles.resolve(group, options)` is the manifest-backed source. It reads
-each member's `package.json`: `version` becomes the previous version, and the
+each member's `package.json` for previous versions and requirements. The
 `dependencies`, `peerDependencies`, `optionalDependencies`, and
 `devDependencies` fields become requirements. `devDependencies` can get range
 edits but never require a release, because they do not change what consumers
@@ -418,8 +439,6 @@ version step replaces before publishing.
 
 Interface choices made by the prototype, open to revision:
 
-- Plan input lists every member, so an aligned package always has a known
-  previous version. A stated `previous` must exist in the package history.
 - Alignment is the strategy result's `unchanged: "align" | "drift"`, set by the
   `unchanged` option of `SemVerStrategy.make`.
 - A strategy over another scheme (a build number) plans end to end, including

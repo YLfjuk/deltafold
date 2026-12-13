@@ -501,6 +501,9 @@ importers:
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1)(vitest@5.1.2)
+      '@tanstack/oracles':
+        specifier: 0.0.1
+        version: 0.0.1(fast-check@4.11.0)(vitest@5.1.2)
       '@types/node':
         specifier: 'catalog:'
         version: 22.18.0
@@ -510,6 +513,9 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.2.1
+      fast-check:
+        specifier: 4.11.0
+        version: 4.11.0
       publint:
         specifier: 'catalog:'
         version: 0.3.25
@@ -3389,6 +3395,14 @@ packages:
     resolution: {integrity: sha512-3drO7u93d6CNa77g+PWunGC+bWJ/XqzZtB8fZv/3iy6SAfY5qih4jTDh8mX/gYbysATxsQfY2Kzmf/m4AthmLA==}
     engines: {node: '>=20'}
 
+  '@tanstack/oracles@0.0.1':
+    resolution: {integrity: sha512-oXfwt6sh9jbdlacoOJQ0lEyvwuIGXparZ9YBwwvIjsAIu9eNpBImGb4TI/kO7MwEJaFrqwHgHuKiPtqRCNFXCw==}
+    engines: {node: '>=20'}
+    hasBin: true
+    peerDependencies:
+      fast-check: ^4.0.0
+      vitest: 5.1.2
+
   '@tanstack/react-devtools@0.10.15':
     resolution: {integrity: sha512-/PmIRlJfGDfkdgHIEUSw9Q8Eb+2o15MVhFzfujdbR9gj9DR/dDDctz7mWNp1bzy//WYaLFIisXC6SUGtcFPeZA==}
     engines: {node: '>=18'}
@@ -4590,6 +4604,10 @@ packages:
   extend@3.0.2:
     resolution: {integrity: sha512-fjquC59cD7CyW6urNXK0FBufkZcoiGG80wTuPujX590cB5Ttln20E2UB4S/WARVqhXffZl2LNgS+gQdPIIim/g==}
 
+  fast-check@4.11.0:
+    resolution: {integrity: sha512-V4Uc238rhQOdQlc+Gz7JG6SGBtrWnWL8d/6RyiBeCMcNKMhF6DZ0KkAVHJSyNV5r4lA0PmIpZ6iRpTVoz4qjoA==}
+    engines: {node: '>=12.17.0'}
+
   fast-deep-equal@3.1.3:
     resolution: {integrity: sha512-f3qQ9oQy9j2AhBe/H9VC91wLmKBCCU/gDOnKNAYG5hswO7BLKj09Hc5HYNz9cGI++xlpDCIgDaitVs03ATR84Q==}
 
@@ -5568,6 +5586,9 @@ packages:
   punycode@2.3.1:
     resolution: {integrity: sha512-vYt7UD1U9Wg6138shLtLOvdAu+8DsC/ilFtEVHcH+wydcSpNE20AfSOduf6MkRFahL5FY7X1oU7nKVZFtfq8Fg==}
     engines: {node: '>=6'}
+
+  pure-rand@8.4.2:
+    resolution: {integrity: sha512-vvuOGgcuPJAirlHvuQw1TrOiw7ptaIXXmIbNuiNOY6lNGJJH49PQ1Kj4nd783nPdQhQdicgOjVI2yI/9BD6/Ng==}
 
   qified@0.10.1:
     resolution: {integrity: sha512-+Owyggi9IxT1ePKGafcI87ubSmxol6smwJ+RAHDQlx9+9cPwFWDiKFFCPuWhr9ignlGpZ9vDQLw67N4dcTVFEA==}
@@ -8719,6 +8740,12 @@ snapshots:
 
   '@tanstack/hotkeys@0.45.0': {}
 
+  '@tanstack/oracles@0.0.1(fast-check@4.11.0)(vitest@5.1.2)':
+    dependencies:
+      fast-check: 4.11.0
+      typescript-for-tanstack-oracles: typescript@5.9.3
+      vitest: 5.1.2(@types/node@22.18.0)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@arethetypeswrong/core@0.18.5)(@types/node@22.18.0)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(typescript@7.0.2)(yaml@2.9.1))
+
   '@tanstack/react-devtools@0.10.15(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(csstype@3.2.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
       '@tanstack/devtools': 0.17.0(csstype@3.2.4)
@@ -9861,6 +9888,10 @@ snapshots:
   exsolve@1.2.0: {}
 
   extend@3.0.2: {}
+
+  fast-check@4.11.0:
+    dependencies:
+      pure-rand: 8.4.2
 
   fast-deep-equal@3.1.3: {}
 
@@ -11257,6 +11288,8 @@ snapshots:
   punycode.js@2.3.1: {}
 
   punycode@2.3.1: {}
+
+  pure-rand@8.4.2: {}
 
   qified@0.10.1:
     dependencies:

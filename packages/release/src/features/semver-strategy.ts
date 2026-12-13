@@ -3,6 +3,7 @@ import { Array as Arr, Result, Schema, SemVer } from "effect";
 import type { Change, Package, Version as DeltafoldVersion } from "deltafold";
 import { diagnose } from "../foundation/diagnostic.ts";
 import { PlanError } from "../foundation/error.ts";
+import { UnchangedOnInitial } from "../foundation/initial.ts";
 import * as VersionScheme from "../foundation/version-scheme.ts";
 import * as VersionStrategy from "../foundation/version-strategy.ts";
 import type { ValueOf } from "../types.ts";
@@ -445,7 +446,7 @@ export const make = <M extends object>(
 		line: lineOf(version, [version, ...participant.ancestry]),
 	});
 
-	return VersionStrategy.make<M, Version, Input | undefined, Details>({
+	const strategy = VersionStrategy.make<M, Version, Input | undefined, Details>({
 		name: options.name ?? "semver",
 		scheme,
 		input: Schema.toStandardSchemaV1(Schema.UndefinedOr(InputSchema)),
@@ -494,6 +495,20 @@ export const make = <M extends object>(
 					};
 				}),
 			};
+		},
+	});
+
+	return Object.assign(strategy, {
+		[UnchangedOnInitial]: (input: Input | undefined) => {
+			if (input?.pre !== undefined || input?.target !== undefined) {
+				diagnose(
+					"InvalidInput",
+					"A first release uses its initial target. Set version to the exact target for this plan instead of passing strategy input.",
+					[strategy.name],
+				);
+			}
+
+			return unchanged;
 		},
 	});
 };

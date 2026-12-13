@@ -69,6 +69,28 @@ export const prepare = (
 		const globs: Array<Prepared["globs"][number]> = [];
 		const exportName = plan.exportName;
 
+		for (const entry of plan.versions) {
+			if (!plan.files.has(entry.package)) {
+				issues.push(
+					issue(
+						"MissingSource",
+						`Register files for ${entry.package} before preparing its release.`,
+						[entry.package],
+					),
+				);
+			} else if (entry.previousFrom === "initial") {
+				issues.push(
+					issue(
+						"MissingPreviousSource",
+						`Workspace preparation requires a recorded previous version for ${entry.package}.`,
+						[entry.package],
+					),
+				);
+			}
+		}
+
+		if (issues.length > 0) return yield* new PrepareError({ issues });
+
 		// Resolved sources must be unchanged; apply checks them again.
 		for (const [path, before] of options.snapshot?.reads ?? []) {
 			if ((yield* read(path)) !== before) {
@@ -255,7 +277,9 @@ export const prepare = (
 			const previous =
 				(yield* read(generated)) !== null
 					? { specifier: relative(versionsDir, generated), exportName: previousExport }
-					: explicit !== undefined && explicitModule !== undefined
+					: explicit !== undefined &&
+						  explicitModule !== undefined &&
+						  (yield* read(explicitModule)) !== null
 						? {
 								specifier: relative(versionsDir, explicitModule),
 								exportName: explicit.exportName,
@@ -342,6 +366,17 @@ export const prepare = (
 		const checked = new Set<string>();
 
 		for (const proposal of plan.dependents) {
+			if (proposal.manifest === undefined) {
+				issues.push(
+					issue(
+						"MissingSource",
+						`Supply the manifest for ${proposal.dependent} to check its dependency on ${proposal.dependency}.`,
+						[proposal.dependent, proposal.dependency],
+					),
+				);
+				continue;
+			}
+
 			const path = fromRoot(proposal.manifest);
 
 			if (path === undefined) continue;
@@ -375,6 +410,8 @@ export const prepare = (
 		}
 
 		for (const update of plan.dependencyUpdates) {
+			if (update.manifest === undefined) continue;
+
 			const path = fromRoot(update.manifest);
 
 			if (path === undefined) continue;

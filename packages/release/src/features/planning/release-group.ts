@@ -1,14 +1,16 @@
 import { Array as Arr, Order, Predicate, Result } from "effect";
 import type { StandardSchemaV1 } from "effect/StandardSchema";
 
-import { Package, Version } from "deltafold";
-import type { Change } from "deltafold";
+import { Version } from "deltafold";
+import type { Change, Package } from "deltafold";
 import { isDiagnostic } from "../../foundation/diagnostic.ts";
 import { issue, PlanError } from "../../foundation/error.ts";
+import { UnchangedOnInitial } from "../../foundation/initial.ts";
 import { form, rewrite } from "../../foundation/npm/index.ts";
 import * as VersionStrategy from "../../foundation/version-strategy.ts";
 import type { Policy, Proposal, Requirement } from "./dependents-policy.ts";
-import { heads } from "./heads.ts";
+import { registrationOf, selectMembers } from "./members.ts";
+import type { SelectionInput } from "./members.ts";
 
 type AnyPackage = Package.Package<any>;
 
@@ -34,13 +36,22 @@ export type Files = {
 export type Registration<M extends object> = {
 	readonly package: AnyPackage;
 	/**
+	 * Exact first release target. Ignored once the package has a history.
+	 * @since @next
+	 */
+	readonly initial?: string;
+	/**
 	 * An independent strategy, possibly with another scheme. The package then leaves the
 	 * shared calculation. A group is reused across releases, so a fixed version is passed
 	 * to one plan instead.
 	 */
 	readonly version?: VersionStrategy.VersionStrategy<M, any, any, any>;
-	readonly files: Files;
+	/** Only workspace operations need file locations. */
+	readonly files?: Files;
 };
+
+/** @since @next */
+export type Member<M extends object> = AnyPackage | Registration<M>;
 
 /**
  * Replaces a literal token with the version a package receives in this release.
@@ -62,7 +73,7 @@ export type Config<
 	V,
 	I,
 	D,
-	Rs extends ReadonlyArray<Registration<M>> = ReadonlyArray<Registration<M>>,
+	Rs extends ReadonlyArray<Member<M>> = ReadonlyArray<Member<M>>,
 > = {
 	readonly packages: Rs;
 	/** The change factory whose metadata type policies and strategies receive. */
@@ -85,7 +96,7 @@ type StrategyOf<R, Shared> = [R] extends [never]
 		: Shared;
 type RegistrationFor<Rs extends ReadonlyArray<unknown>, P> = Extract<
 	Rs[number],
-	{ readonly package: P }
+	P | { readonly package: P }
 >;
 type PackageOf<E> = E extends { readonly package: infer P } ? P : E;
 type NameOf<P> = P extends Package.Package<any, infer N> ? N : string;
@@ -125,9 +136,8 @@ type SelectionFields<M extends object, R, Shared, E> = {
 	// Inference reads the whole entry, not its package.
 	readonly package: PackageOf<NoInfer<E>>;
 	/**
-	 * The released version this release descends from. It must be in the package history.
-	 * Omitted, it is the history's single head, the one version nothing descends from;
-	 * planning refuses when there are several.
+	 * Select a recorded version by id. If omitted, the planner uses the plan's
+	 * `previous` map or the sole head of the history.
 	 */
 	readonly previous?: Version.Version | string;
 	/** Omitted means no changes. */
@@ -147,13 +157,13 @@ type SelectionFields<M extends object, R, Shared, E> = {
 };
 
 /** @since 0.0.1 */
-export type Entry<Rs extends ReadonlyArray<Registration<any>>> =
-	| Rs[number]["package"]
-	| { readonly package: Rs[number]["package"] };
+export type Entry<Rs extends ReadonlyArray<Member<any>>> =
+	| PackageOf<Rs[number]>
+	| { readonly package: PackageOf<Rs[number]> };
 
 type Checked<
 	M extends object,
-	Rs extends ReadonlyArray<Registration<M>>,
+	Rs extends ReadonlyArray<Member<M>>,
 	Shared,
 	E,
 > = E extends AnyPackage
@@ -164,8 +174,8 @@ type Checked<
 	: Selection<M, RegistrationFor<Rs, PackageOf<E>>, Shared, E>;
 
 /**
- * Must list every registered package. A bare `Package` stands for a member with no
- * changes and no overrides, descending from the single head of its history.
+ * Omitting a member has the same effect as passing its bare package. It has no
+ * changes or overrides and still takes part in the group calculation.
  *
  * @since 0.0.1
  */
@@ -174,7 +184,7 @@ export type Packages<
 	V,
 	I,
 	D,
-	Rs extends ReadonlyArray<Registration<M>>,
+	Rs extends ReadonlyArray<Member<M>>,
 	Ps extends ReadonlyArray<unknown>,
 > = {
 	readonly [K in keyof Ps]: Checked<M, Rs, VersionStrategy.VersionStrategy<M, V, I, D>, Ps[K]>;
@@ -207,17 +217,22 @@ export type Input<
 	V,
 	I,
 	D,
-	Rs extends ReadonlyArray<Registration<M>>,
+	Rs extends ReadonlyArray<Member<M>>,
 	Ps extends ReadonlyArray<unknown>,
 > = Options<M, V, I, D> & {
 	readonly packages: Packages<M, V, I, D, Rs, Ps>;
+	/**
+	 * Previous versions by package name. A selection's `previous` takes precedence.
+	 * @since @next
+	 */
+	readonly previous?: ReadonlyMap<string, string>;
 	readonly requirements?: ReadonlyArray<Requirement>;
 };
 
 /** @since 0.0.1 */
 export type PlannedVersion<D = unknown> = {
 	readonly package: string;
-	/** Its `previous` is the package's own previous version, never a shared baseline. */
+	/** A first release has no predecessor. Other releases link to the package's own previous version. */
 	readonly version: Version.Version;
 	/** What the strategy reported about this version, such as SemVer's prerelease line. */
 	readonly details: D | undefined;
@@ -229,7 +244,7 @@ export type PlannedVersion<D = unknown> = {
 };
 
 /** @since 0.0.1 */
-export type PreviousFrom = "stated" | "history-head";
+export type PreviousFrom = "stated" | "history-head" | "initial";
 
 /**
  * A range edit in a dependent's manifest. Generated version modules record these as
@@ -241,7 +256,7 @@ export type DependencyUpdate = {
 	readonly dependent: string;
 	readonly dependency: string;
 	readonly field: string;
-	readonly manifest: string;
+	readonly manifest?: string;
 	readonly from: string;
 	readonly to: string;
 	/** The dependency's new version. */
@@ -251,10 +266,11 @@ export type DependencyUpdate = {
 /** @since 0.0.1 */
 export type Unchanged = {
 	readonly package: string;
-	readonly version: string;
 	readonly reason: "no-changes" | "drift";
-	readonly previousFrom: PreviousFrom;
-};
+} & (
+	| { readonly previousFrom: "initial"; readonly version: undefined }
+	| { readonly previousFrom: Exclude<PreviousFrom, "initial">; readonly version: string }
+);
 
 /** @since 0.0.1 */
 export type Plan<M extends object = any, D = unknown> = {
@@ -268,17 +284,20 @@ export type Plan<M extends object = any, D = unknown> = {
 	/** Every range edit, including private dependents that do not release. */
 	readonly dependencyUpdates: ReadonlyArray<DependencyUpdate>;
 	readonly replacements: ReadonlyArray<Replacement>;
-	/** Each member's file locations, copied when the plan was made. */
+	/** File locations for members that registered them, copied when the plan was made. */
 	readonly files: ReadonlyMap<string, Files>;
 	/** The export name of generated version modules. */
 	readonly exportName: string;
 	readonly explanations: ReadonlyArray<string>;
 };
 
+type RegisteredDetails<R> =
+	R extends Registration<any> ? VersionStrategy.DetailsOf<NonNullable<R["version"]>> : never;
+
 /** @since 0.0.1 */
-export type PlanDetails<D, Rs extends ReadonlyArray<Registration<any>>> =
+export type PlanDetails<D, Rs extends ReadonlyArray<Member<any>>> =
 	| D
-	| VersionStrategy.DetailsOf<NonNullable<Rs[number]["version"]>>;
+	| RegisteredDetails<Rs[number]>;
 
 /** @since @next */
 export type ReleaseGroup<
@@ -286,7 +305,7 @@ export type ReleaseGroup<
 	V = any,
 	I = any,
 	D = any,
-	Rs extends ReadonlyArray<Registration<M>> = ReadonlyArray<Registration<M>>,
+	Rs extends ReadonlyArray<Member<M>> = ReadonlyArray<Member<M>>,
 > = {
 	readonly _tag: "ReleaseGroup";
 	readonly id: string;
@@ -302,55 +321,20 @@ const fail = (...args: Parameters<typeof issue>): never => {
 };
 
 // The planner works on loosely typed values; the public types check them at the call site.
-type LooseStrategy = VersionStrategy.Any;
+type LooseStrategy = VersionStrategy.Any & {
+	readonly [UnchangedOnInitial]?: (input: unknown) => "align" | "drift";
+};
 type LooseSetting = string | LooseStrategy;
 type LooseGroup = {
 	readonly id: string;
 	readonly config: Config<object, unknown, unknown, unknown>;
 };
-type LooseInput = {
-	readonly packages: ReadonlyArray<unknown>;
+type LooseInput = SelectionInput & {
 	readonly version?: LooseSetting;
 	readonly input?: unknown;
 	readonly dependents?: Policy;
 	readonly replacements?: ReadonlyArray<Replacement>;
 	readonly requirements?: ReadonlyArray<Requirement>;
-};
-type Member = {
-	readonly package: AnyPackage;
-	readonly previous: Version.Version | string | undefined;
-	readonly changes: ReadonlyArray<Change.Any>;
-	readonly version: unknown;
-	readonly input: unknown;
-};
-
-const memberOf = (entry: unknown): Member => {
-	if (Package.isPackage(entry)) {
-		return {
-			package: entry,
-			previous: undefined,
-			changes: [],
-			version: undefined,
-			input: undefined,
-		};
-	}
-
-	// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- plan input elements are packages or selections, as the public types guarantee
-	const selection = entry as {
-		readonly package: AnyPackage;
-		readonly previous?: Version.Version | string;
-		readonly changes?: ReadonlyArray<Change.Any>;
-		readonly version?: unknown;
-		readonly input?: unknown;
-	};
-
-	return {
-		package: selection.package,
-		previous: selection.previous,
-		changes: selection.changes ?? [],
-		version: selection.version,
-		input: selection.input,
-	};
 };
 
 const strategyOrLiteral = (value: unknown, where: string): LooseSetting | undefined => {
@@ -363,74 +347,6 @@ const strategyOrLiteral = (value: unknown, where: string): LooseSetting | undefi
 		`${where} is not a version strategy. Build strategies with VersionStrategy.make.`,
 		[where],
 	);
-};
-
-const statedPrevious = (member: Member, id: string, index: string | undefined): Version.Version =>
-	member.package.history.versions.find((version) => version.id === id) ??
-	fail(
-		"UnknownPrevious",
-		`${member.package.name}@${id} is not in the package history${index === undefined ? ", so its ancestry is unknown." : `; spread the versions from ${index} into it.`}`,
-		[member.package.name, id],
-	);
-
-/** Reports all empty or ambiguous members at once. */
-const previousVersions = (
-	members: ReadonlyArray<Member>,
-	indexOf: (name: string) => string | undefined,
-) => {
-	const resolved = new Map<string, { previous: Version.Version; from: PreviousFrom }>();
-	const ambiguous: Array<string> = [];
-	const empty: Array<string> = [];
-
-	for (const member of members) {
-		const name = member.package.name;
-
-		if (member.previous !== undefined) {
-			const id = typeof member.previous === "string" ? member.previous : member.previous.id;
-			resolved.set(name, {
-				previous: statedPrevious(member, id, indexOf(name)),
-				from: "stated",
-			});
-			continue;
-		}
-
-		const found = heads(member.package);
-		const [only] = found;
-
-		if (only !== undefined && found.length === 1) {
-			resolved.set(name, { previous: only, from: "history-head" });
-		} else if (found.length === 0) empty.push(name);
-		else ambiguous.push(name, ...found.map((version) => version.id));
-	}
-
-	if (empty.length > 0) {
-		fail(
-			"NoPrevious",
-			`${empty.join(", ")} ${empty.length === 1 ? "has" : "have"} an empty history, so there is no previous version to descend from. Register an initial version in the package history first.`,
-			empty,
-		);
-	}
-
-	if (ambiguous.length > 0) {
-		const described = members.flatMap((member) => {
-			if (member.previous !== undefined) return [];
-
-			const memberHeads = heads(member.package);
-
-			if (memberHeads.length <= 1) return [];
-
-			return `${member.package.name} has several heads (${memberHeads
-				.map((version) => version.id)
-				.join(", ")})`;
-		});
-		fail(
-			"PreviousRequired",
-			`${described.join("; ")}. State { package, previous } to choose one.`,
-			ambiguous,
-		);
-	}
-
-	return resolved;
 };
 
 const decodeWith = (strategy: LooseStrategy, id: string, subject: string): unknown =>
@@ -564,63 +480,50 @@ const versionsOf = (planned: ReadonlyArray<PlannedVersion>) =>
 const byText = (select: (proposal: Proposal) => string) => Order.mapInput(Order.String, select);
 
 const buildPlan = ({ id, config }: LooseGroup, input: LooseInput, owner: ReleaseGroup): Plan => {
-	const members = config.packages.map((registration) => registration.package.name);
-	const selections = input.packages.map(memberOf);
-	const selected = selections.map((selection) => selection.package.name);
-	const duplicates = selected.filter((name, index) => selected.indexOf(name) !== index);
-
-	if (duplicates.length > 0) fail("DuplicatePackage", "Select each package once.", duplicates);
-
-	const outside = selected.filter((name) => !members.includes(name));
-
-	if (outside.length > 0)
-		fail("OutsideGroup", `Group "${id}" does not contain these packages.`, outside);
-
-	// Every member is supplied, so an aligned unchanged package has a known previous version.
-	const missing = members.filter((name) => !selected.includes(name));
-
-	if (missing.length > 0) {
-		fail(
-			"MissingMember",
-			"Supply every member of the group, with empty changes for unchanged packages.",
-			missing,
-		);
-	}
+	const registrations = config.packages.map(registrationOf);
+	const members = registrations.map((registration) => registration.package.name);
+	const selections = selectMembers(id, registrations, input, (name, version) => {
+		const files = registrations.find((candidate) => candidate.package.name === name)?.files;
+		const hint =
+			files === undefined || files.index === false
+				? ", so its ancestry is unknown."
+				: `; spread the versions from ${files.versions}/index.ts into it.`;
+		return fail("UnknownPrevious", `${name}@${version} is not in the package history${hint}`, [
+			name,
+			version,
+		]);
+	});
 
 	const planVersion = strategyOrLiteral(input.version, "The plan's version");
 	const sharedStrategy: LooseStrategy =
 		typeof planVersion === "function" ? planVersion : config.version;
 	const sharedLiteral = typeof planVersion === "string" ? planVersion : undefined;
-	const previousOf = previousVersions(selections, (name) => {
-		const files = config.packages.find((candidate) => candidate.package.name === name)?.files;
-		return files === undefined || files.index === false
-			? undefined
-			: `${files.versions}/index.ts`;
-	});
-	const entries = selections.map((selection) => {
+	const entries = selections.map((entry) => {
+		const { selection } = entry;
 		const name = selection.package.name;
-		const registration = config.packages.find((candidate) => candidate.package.name === name);
-		const resolved = previousOf.get(name);
-
-		if (resolved === undefined) {
-			return fail("UnknownPrevious", `${name} has no previous version.`, [name]);
-		}
-
 		const chosen = strategyOrLiteral(selection.version, `${name}'s version`);
-		const registered = strategyOrLiteral(registration?.version, `${name}'s registered version`);
+		const registered = strategyOrLiteral(entry.registered, `${name}'s registered version`);
 		const ownStrategy =
-			typeof chosen === "object" || typeof chosen === "function"
+			typeof chosen === "function"
 				? chosen
 				: typeof registered === "function"
 					? registered
 					: undefined;
 		const literal = typeof chosen === "string" ? chosen : undefined;
 
+		const strategy = ownStrategy ?? sharedStrategy;
+
+		if (
+			entry.previousFrom === "initial" &&
+			literal === undefined &&
+			(ownStrategy !== undefined || sharedLiteral === undefined)
+		) {
+			decodeWith(strategy, entry.initial, name);
+		}
+
 		return {
-			selection,
-			previous: resolved.previous,
-			previousFrom: resolved.from,
-			strategy: ownStrategy ?? sharedStrategy,
+			...entry,
+			strategy,
 			literal,
 			ownInput: selection.input,
 			override: ownStrategy !== undefined || literal !== undefined,
@@ -638,6 +541,19 @@ const buildPlan = ({ id, config }: LooseGroup, input: LooseInput, owner: Release
 		const explanations: Array<string> = [];
 		const versions: Array<PlannedVersion> = [];
 		const unchanged: Array<Unchanged> = [];
+		const keep = (entry: (typeof entries)[number], reason: Unchanged["reason"]) => {
+			const pkg = entry.selection.package.name;
+			unchanged.push(
+				entry.previousFrom === "initial"
+					? { package: pkg, reason, previousFrom: "initial", version: undefined }
+					: {
+							package: pkg,
+							reason,
+							previousFrom: entry.previousFrom,
+							version: entry.previous.id,
+						},
+			);
+		};
 
 		const place = (
 			group: ReadonlyArray<(typeof entries)[number]>,
@@ -648,9 +564,13 @@ const buildPlan = ({ id, config }: LooseGroup, input: LooseInput, owner: Release
 		) => {
 			if (group.length === 0) return;
 
-			// A literal is the exact version; no strategy runs, so its input is not read.
+			const wantsRelease = (entry: (typeof entries)[number]) =>
+				entry.selection.changes.length > 0 ||
+				dependenciesOf(entry.selection.package.name).length > 0;
+			const hasIntent = group.some(wantsRelease);
+			const omitted = source === "override" && group.every((entry) => entry.omitted);
 			const validated =
-				literal === undefined
+				literal === undefined && (hasIntent || !omitted)
 					? validateInput(
 							strategy,
 							strategyInput,
@@ -659,21 +579,9 @@ const buildPlan = ({ id, config }: LooseGroup, input: LooseInput, owner: Release
 								: `${group[0]?.selection.package.name}'s input`,
 						)
 					: undefined;
-			const hasIntent = group.some(
-				(entry) =>
-					entry.selection.changes.length > 0 ||
-					dependenciesOf(entry.selection.package.name).length > 0,
-			);
 
 			if (!hasIntent && literal === undefined) {
-				for (const entry of group) {
-					unchanged.push({
-						package: entry.selection.package.name,
-						version: entry.previous.id,
-						reason: "no-changes",
-						previousFrom: entry.previousFrom,
-					});
-				}
+				for (const entry of group) keep(entry, "no-changes");
 
 				explanations.push(
 					`No changes for ${group.map((entry) => entry.selection.package.name).join(", ")}; nothing to calculate.`,
@@ -683,14 +591,31 @@ const buildPlan = ({ id, config }: LooseGroup, input: LooseInput, owner: Release
 			}
 
 			const decoded = group.map((entry) => {
-				const ancestry = ancestryOf(strategy, entry.previous, entry.selection.package.name);
+				const ancestry =
+					entry.previous === undefined
+						? []
+						: ancestryOf(strategy, entry.previous, entry.selection.package.name);
 				return { entry, previous: ancestry[0], ancestry };
 			});
+			const established = decoded.filter(({ entry }) => entry.previous !== undefined);
+			// An initial target is already the first version. Only established members can
+			// supply a previous version to the strategy.
+			const initial =
+				literal === undefined &&
+				!established.some(({ entry }) => entry.selection.changes.length > 0)
+					? group.find((entry) => entry.initial !== undefined && wantsRelease(entry))
+							?.initial
+					: undefined;
+			const initialDrift =
+				initial !== undefined && strategy[UnchangedOnInitial]?.(validated) === "drift";
+			const exact =
+				literal ??
+				(established.some(({ entry }) => wantsRelease(entry)) ? undefined : initial);
 			const calculation: VersionStrategy.Calculation<unknown, unknown> =
-				literal !== undefined
-					? { version: decodeWith(strategy, literal, literal), unchanged: "align" }
+				exact !== undefined
+					? { version: decodeWith(strategy, exact, exact), unchanged: "align" }
 					: run(strategy, {
-							participants: decoded.map(({ entry, previous, ancestry }) => ({
+							participants: established.map(({ entry, previous, ancestry }) => ({
 								package: entry.selection.package.name,
 								previous,
 								ancestry,
@@ -699,7 +624,7 @@ const buildPlan = ({ id, config }: LooseGroup, input: LooseInput, owner: Release
 							})),
 							input: validated,
 						});
-			const names = new Set(group.map((entry) => entry.selection.package.name));
+			const names = new Set(established.map(({ entry }) => entry.selection.package.name));
 			const stray = (calculation.versions ?? []).filter((item) => !names.has(item.package));
 
 			if (stray.length > 0) {
@@ -717,12 +642,20 @@ const buildPlan = ({ id, config }: LooseGroup, input: LooseInput, owner: Release
 				const target = own === undefined ? calculation.version : own.version;
 				const details =
 					own === undefined ? calculation.details : (own.details ?? calculation.details);
-				// A literal keeps its spelling; calculated versions are encoded by the scheme.
-				const placement = literal ?? strategy.scheme.encode(target);
+				// A drifting dependent's patch belongs to that dependent alone.
+				const placement =
+					initialDrift && entry.initial !== undefined
+						? initial
+						: (exact ?? strategy.scheme.encode(target));
 				const fromDependencies = dependenciesOf(name).length > 0;
 				const intent = selection.changes.length > 0 || fromDependencies;
 
-				if (strategy.scheme.order(target, previous) < 0) {
+				if (!intent && initialDrift) {
+					keep(entry, "drift");
+					continue;
+				}
+
+				if (entry.previous !== undefined && strategy.scheme.order(target, previous) < 0) {
 					fail(
 						"Downgrade",
 						`${placement} would downgrade ${name} from ${entry.previous.id}.`,
@@ -732,15 +665,22 @@ const buildPlan = ({ id, config }: LooseGroup, input: LooseInput, owner: Release
 
 				if (
 					!intent &&
-					(calculation.unchanged === "drift" || placement === entry.previous.id)
+					(calculation.unchanged === "drift" || placement === entry.previous?.id)
 				) {
-					unchanged.push({
-						package: name,
-						version: entry.previous.id,
-						reason: calculation.unchanged === "drift" ? "drift" : "no-changes",
-						previousFrom: entry.previousFrom,
-					});
+					keep(entry, calculation.unchanged === "drift" ? "drift" : "no-changes");
 					continue;
+				}
+
+				if (
+					entry.initial !== undefined &&
+					literal === undefined &&
+					entry.initial !== placement
+				) {
+					fail(
+						"BaselineMismatch",
+						`${name} starts at ${entry.initial}, but the shared target is ${placement}. Set version on the package for this plan to release it separately.`,
+						[name, entry.initial, placement],
+					);
 				}
 
 				if (selection.package.history.versions.some((known) => known.id === placement)) {
@@ -758,7 +698,7 @@ const buildPlan = ({ id, config }: LooseGroup, input: LooseInput, owner: Release
 				versions.push({
 					package: name,
 					version,
-					details,
+					details: entry.previous === undefined ? undefined : details,
 					source,
 					reason:
 						literal !== undefined
@@ -871,8 +811,13 @@ const buildPlan = ({ id, config }: LooseGroup, input: LooseInput, owner: Release
 		if (range._tag !== "Rewritable" || version === undefined) {
 			return fail(
 				"UnsupportedRange",
-				`${proposal.manifest}: ${proposal.field}["${proposal.dependency}"] is "${proposal.range}"; only ^x.y.z, ~x.y.z, exact, and workspace: ranges can be updated.`,
-				[proposal.manifest, proposal.dependent, proposal.dependency, proposal.field],
+				`${proposal.manifest ?? proposal.dependent}: ${proposal.field}["${proposal.dependency}"] is "${proposal.range}". Only ^x.y.z, ~x.y.z, exact, and workspace: ranges can be updated.`,
+				[
+					...(proposal.manifest === undefined ? [] : [proposal.manifest]),
+					proposal.dependent,
+					proposal.dependency,
+					proposal.field,
+				],
 			);
 		}
 
@@ -905,14 +850,11 @@ const buildPlan = ({ id, config }: LooseGroup, input: LooseInput, owner: Release
 			versionOf: rule.versionOf,
 		})),
 		files: new Map(
-			config.packages.map((registration) => [
-				registration.package.name,
-				{
-					manifest: registration.files.manifest,
-					versions: registration.files.versions,
-					index: registration.files.index ?? true,
-				},
-			]),
+			registrations.flatMap(({ package: pkg, files }) =>
+				files === undefined
+					? []
+					: [[pkg.name, { ...files, index: files.index ?? true }] as const],
+			),
 		),
 		exportName: config.exportName ?? "version",
 		explanations: [
@@ -969,7 +911,7 @@ const planOrError = (try_: () => Plan): Result.Result<Plan, PlanError> =>
  * @example
  * ```ts
  * const group = ReleaseGroup.make("widgets", {
- * 	packages: [{ package: widgets, files: ReleaseFiles.at("packages/widgets", { manifest: "package.json" }) }],
+ * 	packages: [widgets],
  * 	change: ReleaseChange.define(),
  * 	version: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),
  * });
@@ -978,7 +920,7 @@ const planOrError = (try_: () => Plan): Result.Result<Plan, PlanError> =>
  *
  * @since 0.0.1
  */
-export const make = <M extends object, V, I, D, const Rs extends ReadonlyArray<Registration<M>>>(
+export const make = <M extends object, V, I, D, const Rs extends ReadonlyArray<Member<M>>>(
 	id: string,
 	config: Config<M, V, I, D, Rs>,
 ): ReleaseGroup<M, V, I, D, Rs> => {
@@ -1003,7 +945,7 @@ export const make = <M extends object, V, I, D, const Rs extends ReadonlyArray<R
 		);
 	}
 
-	const names = config.packages.map((registration) => registration.package.name);
+	const names = config.packages.map((member) => registrationOf(member).package.name);
 	const duplicates = names.filter((name, index) => names.indexOf(name) !== index);
 
 	if (duplicates.length > 0)
@@ -1033,7 +975,7 @@ export const plan = <
 	V,
 	I,
 	D,
-	const Rs extends ReadonlyArray<Registration<M>>,
+	const Rs extends ReadonlyArray<Member<M>>,
 	const Ps extends ReadonlyArray<Entry<Rs>>,
 >(
 	id: string,

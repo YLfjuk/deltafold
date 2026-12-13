@@ -1,15 +1,15 @@
 # @deltafold/release
 
 `@deltafold/release` plans and applies local releases for packages modeled with
-`deltafold`. You configure a release group once with your version strategy,
-dependent policy, and file locations. For each release, it reads manifests and
-pending change modules, calculates next versions and dependent range updates,
-writes generated version modules and edits, and removes consumed pending modules.
+`deltafold`. You can plan a release in memory from package histories and
+changes. With file locations configured, you can also read manifests, write
+version modules, update dependency ranges, and remove consumed pending changes.
 
 `@deltafold/release` edits local workspace files only. It never commits, tags,
 pushes, or publishes packages.
 
 - [Install](#install)
+- [Plan in memory](#plan-in-memory)
 - [Configure a release group](#configure-a-release-group)
 - [Resolve, plan, and apply](#resolve-plan-and-apply)
 - [Render changelogs](#render-changelogs)
@@ -29,6 +29,49 @@ Its workspace file helpers use Effect's `FileSystem` service.
   and `ReleaseFiles` workspace helpers.
 - `@deltafold/release/changelog`: `bySignificance` sections and the
   `dependencies` plugin for `deltafold/changelog`.
+
+## Plan in memory
+
+Register the whole group. Pass only the members with changes or overrides to
+`plan`. In this example, `adapter` still shares the version calculated for
+`widgets`.
+
+```ts
+import { ReleaseChange, ReleaseGroup, SemVerStrategy } from "@deltafold/release";
+import { adapter } from "./packages/adapter/.deltafold/package.ts";
+import { widgets } from "./packages/widgets/.deltafold/package.ts";
+
+const ProjectChange = ReleaseChange.define();
+const retries = ProjectChange.make("add-retries", { bump: "minor" })`
+	Add a retry limit.
+`;
+const group = ReleaseGroup.make("widgets", {
+	packages: [widgets, adapter],
+	change: ProjectChange,
+	version: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),
+});
+const result = group.plan({ packages: [{ package: widgets, changes: [retries] }] });
+```
+
+The planner uses the sole head of each history. If the history branches,
+`heads(pkg)` from `@deltafold/release` lists the choices. Pass a selection like
+`{ package: widgets, previous: "1.5.2", changes: [retries] }` to choose a
+recorded version. You can also pass a `previous` map keyed by package name.
+A selection's `previous` takes precedence.
+
+For an empty history, register `{ package: widgets, initial: "0.1.0" }`.
+The first release is `0.1.0` with no previous version, even for a minor change.
+You can also set `initial: manifest.version`. If that value is `4.7.2`, the
+first release is `4.7.2`. Once the history records `4.7.2`, a minor change
+produces `4.8.0`. The planner validates required strategy input but skips the
+calculation for the initial target. To start with a prerelease, pass an exact
+`version` such as `"0.1.0-beta.0"`.
+
+Members releasing together must agree on a shared target. For a different
+first target, set `version` on the package selection to release it separately
+for that plan. With `unchanged: "drift"`, unchanged packages keep their
+current versions and new ones wait for their first change. Workspace
+preparation requires a previous version recorded in the package history.
 
 ## Configure a release group
 
@@ -89,10 +132,6 @@ Call `group.plan(input)` to reuse the configuration, or
 `Result`. On success, the `ReleaseGroup.Plan` points back to the group. Here
 `plan.group.id` is `"widgets"`.
 
-A direct plan can omit `previous` when the package has one history head. Import
-`heads` from `@deltafold/release` and call `heads(pkg)` to see the choices when
-the history branches.
-
 ## Resolve, plan, and apply
 
 Pending change modules live on disk before a release assigns versions to them,
@@ -114,13 +153,12 @@ import { Effect, Result } from "effect";
 
 import { ReleaseFiles } from "@deltafold/release";
 import { group } from "./deltafold.config.ts";
-import { adapter } from "./packages/adapter/.deltafold/package.ts";
 import { timeout } from "./packages/widgets/.deltafold/changes/timeout.ts";
 import { widgets } from "./packages/widgets/.deltafold/package.ts";
 
 export const runRelease = Effect.gen(function* () {
 	const resolved = yield* ReleaseFiles.resolve(group, {
-		packages: [{ package: widgets, changes: [timeout] }, adapter],
+		packages: [{ package: widgets, changes: [timeout] }],
 	});
 
 	const planned = group.plan(resolved.input);
@@ -135,7 +173,8 @@ export const runRelease = Effect.gen(function* () {
 });
 ```
 
-`ReleaseFiles.resolve` and `ReleaseFiles.prepare` never write to disk.
+`ReleaseFiles.resolve` reads every registered manifest, including the one for
+`adapter`. Both `resolve` and `ReleaseFiles.prepare` leave the files untouched.
 `ReleaseFiles.apply` checks that no read file or glob match changed after
 preparation, writes generated version modules, manifests, and replacements, and
 removes consumed pending modules. If a write fails, it restores earlier writes

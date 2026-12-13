@@ -97,6 +97,76 @@ const group = ReleaseGroup.make("widgets", {
 });
 
 describe("plan input types", () => {
+	it("includes details from an optional registered strategy alongside bare members", () => {
+		type Build = { readonly build: number };
+		const custom = VersionStrategy.make<
+			ProjectMetadata,
+			SemVerStrategy.Version,
+			undefined,
+			Build
+		>({
+			name: "build",
+			scheme: SemVerStrategy.scheme,
+			calculate: () => ({ version: SemVer.parseUnsafe("2.0.0"), details: { build: 42 } }),
+		});
+		const registration: { readonly package: typeof widgets; readonly version?: typeof custom } =
+			{ package: widgets, version: custom };
+		const mixed = ReleaseGroup.make("widgets", {
+			change: ProjectChange,
+			version: semver,
+			packages: [react, { package: site }, registration],
+		});
+		const plan = success(mixed.plan({ packages: [{ package: widgets, changes: [retries] }] }));
+		expectTypeOf(plan.versions[0]?.details).toEqualTypeOf<
+			SemVerStrategy.Details | Build | undefined
+		>();
+		expect(plan.versions[0]?.details).toEqual({ build: 42 });
+	});
+
+	it("preserves the spelling of an initial target in a custom scheme", () => {
+		const app = Package.make("app", { history: historyOf([]) });
+		const build = VersionStrategy.make<ProjectMetadata, number>({
+			name: "build",
+			scheme: buildNumber,
+			calculate: ({ participants }) => ({ version: (participants[0]?.previous ?? 0) + 1 }),
+		});
+		const config = { change: ProjectChange, version: semver };
+		const start = ReleaseGroup.make("builds", {
+			...config,
+			packages: [{ package: app, version: build, initial: "007" }],
+		});
+		const selection = { package: app, changes: [retries] };
+		expect(ids(success(start.plan({ packages: [selection] })))).toEqual(["007"]);
+		ReleaseGroup.make("builds", {
+			...config,
+			// @ts-expect-error Even numeric schemes use a string version id.
+			packages: [{ package: app, version: build, initial: 7 }],
+		});
+	});
+
+	it("infers metadata and keeps the input types of bare and independent members", () => {
+		const mixed = ReleaseGroup.make("widgets", {
+			change: ProjectChange,
+			version: SemVerStrategy.make({
+				bump: (change) => {
+					expectTypeOf(change.metadata.area).toEqualTypeOf<"api" | "docs">();
+					return change.metadata.bump;
+				},
+			}),
+			packages: [widgets, react, { package: site, version: calendar }],
+		});
+		const plan = success(mixed.plan({ packages: [{ package: widgets, changes: [retries] }] }));
+		expectTypeOf(plan.versions[0]?.details).toEqualTypeOf<SemVerStrategy.Details | undefined>();
+		expect(ids(plan)).toEqual(["1.6.0", "1.6.0"]);
+		expect(plan.unchanged[0]?.package).toBe(site.name);
+		// @ts-expect-error Only registered packages can receive changes.
+		mixed.plan({ packages: [stranger] });
+		// @ts-expect-error A bare member inherits the shared strategy's input.
+		mixed.plan({ packages: [{ package: widgets, input: { target: "2.0.0" } }] });
+		// @ts-expect-error The calendar strategy accepts no input.
+		mixed.plan({ packages: [{ package: site, input: { target: "2.0.0" } }] });
+	});
+
 	it("types input per level and keeps per-package strategies to their registration", () => {
 		const plan = success(
 			group.plan({
@@ -345,6 +415,7 @@ const resolveTyped = () =>
 		});
 		const [first] = resolved.input.packages;
 		expectTypeOf(first.input).toEqualTypeOf<{ readonly target: "3.0.0" }>();
+		expectTypeOf(first.previous).toEqualTypeOf<string>();
 		expectTypeOf(first.changes).toEqualTypeOf<readonly [typeof retries]>();
 		return resolved;
 	});
@@ -470,6 +541,7 @@ describe("strategy input validation", () => {
 	});
 
 	it("requires input when the strategy's input type does not accept undefined", () => {
+		let calls = 0;
 		const required = VersionStrategy.make<ProjectMetadata, number, { readonly step: number }>({
 			name: "required",
 			scheme: VersionScheme.make<number>({
@@ -484,10 +556,25 @@ describe("strategy input validation", () => {
 					? { issues: [{ message: "step is required" }] }
 					: { value: { step } };
 			}),
-			calculate: ({ participants, input }) => ({
-				version: (participants[0]?.previous ?? 0) + input.step,
-			}),
+			calculate: ({ participants, input }) => {
+				calls++;
+				return { version: (participants[0]?.previous ?? 0) + input.step };
+			},
 		});
+		const fresh = Package.make("fresh", { history: historyOf([]) });
+		const initial = ReleaseGroup.make("app", {
+			change: ProjectChange,
+			version: required,
+			packages: [{ package: fresh, initial: "7" }],
+		});
+		const first = success(
+			initial.plan({
+				input: { step: 3 },
+				packages: [{ package: fresh, changes: [headers] }],
+			}),
+		);
+		expect(ids(first)).toEqual(["7"]);
+		expect(calls).toBe(0);
 		const sharedRequired = ReleaseGroup.make("app", {
 			change: ProjectChange,
 			version: required,
@@ -514,6 +601,7 @@ describe("strategy input validation", () => {
 			version: calendar,
 			packages: [{ package: app, files, version: required }],
 		});
+		expect(success(ownRequired.plan({ packages: [] })).unchanged[0]?.version).toBe("7");
 		// @ts-expect-error a bare package cannot carry the input its strategy requires.
 		expect(failure(ownRequired.plan({ packages: [app] })).reason).toBe("InvalidInput");
 		expect(

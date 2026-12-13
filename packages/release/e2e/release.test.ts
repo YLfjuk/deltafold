@@ -36,7 +36,7 @@ const compilerTimeout = 15_000;
 const prepareFirst = (input?: Parameters<typeof group.plan>[0]["input"]) =>
 	Effect.gen(function* () {
 		const resolved = yield* ReleaseFiles.resolve(group, {
-			packages: [{ package: widgets, changes: [timeout] }, adapter],
+			packages: [{ package: widgets, changes: [timeout] }],
 			input,
 		});
 		const result = group.plan(resolved.input);
@@ -66,6 +66,7 @@ describe("fixture workspace consumer", () => {
 			return Effect.gen(function* () {
 				const prepared = yield* prepare;
 				expect(files).toEqual(before);
+				expect(prepared.plan.versions[1]?.previousFrom).toBe("stated");
 				expect(
 					prepared.plan.versions.map((entry) => [
 						entry.package,
