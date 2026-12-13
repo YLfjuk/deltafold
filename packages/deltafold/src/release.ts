@@ -1,2 +1,2 @@
 /** @since @next */
-export * as Release from "./foundation/release.ts";
+export * as Release from "./features/release.ts";

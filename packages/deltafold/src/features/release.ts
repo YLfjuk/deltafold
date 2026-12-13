@@ -1,4 +1,4 @@
-import type { Version } from "./version.ts";
+import type { Version } from "../foundation/version.ts";
 
 /**
  * Metadata for a version, kept outside the history graph. An annotation does
