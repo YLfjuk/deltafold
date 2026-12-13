@@ -291,6 +291,22 @@ export type RenderInput = {
 	readonly consumed: ReadonlyArray<string>;
 };
 
+// Comments and side-effect imports can hide bindings from localsOf. Reserve every
+// candidate in the copied source, including identifiers written with Unicode escapes.
+const annotationName = (bound: ReadonlyMap<string, string>, copied: string): string => {
+	const decoded = copied.replace(
+		/\\u(?:([\da-fA-F]{4})|\{0*([\da-fA-F]{1,4})\})/g,
+		(_, fixed: string | undefined, braced: string) =>
+			String.fromCodePoint(Number.parseInt(fixed ?? braced, 16)),
+	);
+	const reserved = new Set(decoded.match(/\bRelease\d*\b/g));
+	let name = "Release";
+
+	for (let suffix = 2; bound.has(name) || reserved.has(name); suffix++) name = `Release${suffix}`;
+
+	return name;
+};
+
 /**
  * Re-points relative imports from the generated module's location without evaluating any
  * code.
@@ -361,11 +377,11 @@ export const render = (
 
 	if (issues.length > 0) return { issues };
 
-	let annotation = "Release";
-
-	for (let suffix = 2; bound.has(annotation); suffix++) annotation = `Release${suffix}`;
-
+	const declarations = input.declarations.flatMap((declaration) => [declaration.text, ""]);
 	const annotated = input.dependencies.length > 0;
+	const annotation = annotated
+		? annotationName(bound, [...imports, ...declarations].join("\n"))
+		: "Release";
 	const binding = annotation === "Release" ? annotation : `Release as ${annotation}`;
 	const names = input.declarations.map((declaration) => declaration.name);
 	const lines = [
@@ -374,7 +390,7 @@ export const render = (
 		previousImport,
 		...imports.filter((text) => text !== versionImport),
 		"",
-		...input.declarations.flatMap((declaration) => [declaration.text, ""]),
+		...declarations,
 		`export const ${input.exportName} = Version.make(${JSON.stringify(input.version.id)}, {`,
 		"\tprevious,",
 		`\tchanges: [${names.join(", ")}],`,

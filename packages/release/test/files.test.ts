@@ -284,6 +284,34 @@ const planDependents = (input: {
 	return result.success;
 };
 
+const renderDependent = (
+	exportName: string,
+	declarations: ReadonlyArray<ReleaseSource.Declaration>,
+) => {
+	const planWithUpdates = planDependents({
+		range: "^1.5.0",
+		dependents: DependentsPolicy.propose({ updateRanges: "always" }),
+		reactChanges: [headers],
+	});
+	const entry = planWithUpdates.versions.find((item) => item.package === react.name);
+
+	if (entry === undefined) throw new Error("Expected a release for the dependent");
+
+	const source = ReleaseSource.render({
+		path: "versions/1.6.0.ts",
+		version: entry.version,
+		previous: { specifier: "./1.5.2.ts", exportName },
+		exportName,
+		declarations,
+		consumed: [],
+		dependencies: entry.dependencies,
+	});
+
+	if ("issues" in source) throw new Error(JSON.stringify(source.issues));
+
+	return source.text;
+};
+
 describe("dependency updates", () => {
 	const reactManifest = `{\n\t"name": "@acme/widgets-react",\n\t"version": "1.5.2",\n\t"peerDependencies": {\n\t\t"@acme/widgets": "^1.5.0"\n\t}\n}\n`;
 
@@ -314,29 +342,42 @@ describe("dependency updates", () => {
 	});
 
 	it("aliases the annotation import when the version export is named Release", () => {
-		const planWithUpdates = planDependents({
-			range: "^1.5.0",
-			dependents: DependentsPolicy.propose({ updateRanges: "always" }),
-			reactChanges: [headers],
+		const text = renderDependent("Release", []);
+		expect(text).toContain('import { Release as Release2, Version } from "deltafold";');
+		expect(text).toContain("export const release = Release2.make(Release, {");
+	});
+
+	it.each([
+		{
+			name: "a comment after the alias",
+			imports: 'import { ProjectChange as Release /* factory */ } from "factory";',
+			alias: "Release2",
+		},
+		{
+			name: "a side-effect import before the factory",
+			imports: 'import "setup";\nimport Release from "factory";',
+			alias: "Release2",
+		},
+		{
+			name: "an escaped identifier that takes the next alias",
+			imports:
+				'import { ProjectChange as Release, helper as R\\u0065lease\\u{32} } from "factory";',
+			alias: "Release3",
+		},
+	])("keeps the factory and annotation distinct with $name", ({ imports, alias }) => {
+		const change = 'export const fix = Release.make("fix", { bump: "patch" });';
+		const declaration = ReleaseSource.scan({
+			path: "changes/fix.ts",
+			text: `${imports}\n${change}`,
 		});
-		const entry = planWithUpdates.versions.find((item) => item.package === react.name);
 
-		if (entry === undefined) throw new Error("Expected a release for the dependent");
+		if ("reason" in declaration) throw new Error(declaration.message);
 
-		const source = ReleaseSource.render({
-			path: "versions/1.6.0.ts",
-			version: entry.version,
-			previous: { specifier: "./1.5.2.ts", exportName: "Release" },
-			exportName: "Release",
-			declarations: [],
-			consumed: [],
-			dependencies: entry.dependencies,
-		});
-
-		if ("issues" in source) throw new Error(JSON.stringify(source.issues));
-
-		expect(source.text).toContain('import { Release as Release2, Version } from "deltafold";');
-		expect(source.text).toContain("export const release = Release2.make(Release, {");
+		const text = renderDependent("version", [declaration]);
+		expect(text).toContain(imports);
+		expect(text).toContain(change);
+		expect(text).toContain(`import { Release as ${alias}, Version } from "deltafold";`);
+		expect(text).toContain(`export const release = ${alias}.make(version, {`);
 	});
 
 	it.effect("refuses stale requirements and missing selections", () => {
