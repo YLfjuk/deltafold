@@ -1,5 +1,6 @@
 import type { ReleaseChangelog } from "@deltafold/release/changelog";
-import { History, Package, Release, Version } from "deltafold";
+import { History, Package, Version } from "deltafold";
+import { Release } from "deltafold/release";
 import { version as widgetsVersion, headers } from "./packages/widgets/.deltafold/versions/2.0.1.ts";
 import { release } from "./packages/adapter/.deltafold/versions/2.0.0.ts";
 import { version as adapterVersion } from "./packages/adapter/.deltafold/versions/2.0.1.ts";

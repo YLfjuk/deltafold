@@ -28,6 +28,7 @@ export default defineConfig({
 			delta: "src/delta.ts",
 			markdown: "src/features/documents/renderers/markdown.ts",
 			html: "src/features/documents/renderers/html.ts",
+			release: "src/release.ts",
 		},
 		format: ["esm"],
 		platform: "neutral",

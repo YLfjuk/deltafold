@@ -10,8 +10,9 @@ implementation findings are listed at the end.
 apply, optional version strategies, dependents policies, release authoring
 conveniences, and its release CLI. Composition with `@deltafold/cli` is later
 work. Core owns changes, versions, migrations, and release annotations.
-`Release.make(version, metadata)` from `deltafold` keeps the metadata outside the
-version graph. An annotation says nothing about publication.
+`deltafold` and `deltafold/release` export the same `Release` namespace.
+`Release.make(version, metadata)` keeps the metadata outside the version graph.
+An annotation says nothing about publication.
 
 Migrations are authored separately against assigned versions. Release tooling
 does not discover or rewrite their relationships. A future NextVersion helper is
@@ -255,7 +256,7 @@ version calculation as patch intent, so a group that aligns moves it to the
 shared version, and a drifting group gives it its own patch. Planning repeats
 until no new dependent release appears, so dependents of dependents are
 included. When there are range edits, the generated version module imports
-`Release` from `deltafold` and exports the annotation as
+`Release` from `deltafold/release` and exports the annotation as
 `export const release = Release.make(version, { dependencies })`.
 `ReleaseChangelog.dependencies()`, from the `@deltafold/release/changelog`
 entry, renders them as "Updated Dependencies", one `name@version` entry each;

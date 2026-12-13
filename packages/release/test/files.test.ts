@@ -343,7 +343,7 @@ describe("dependency updates", () => {
 
 	it("aliases the annotation import when the version export is named Release", () => {
 		const text = renderDependent("Release", []);
-		expect(text).toContain('import { Release as Release2, Version } from "deltafold";');
+		expect(text).toContain('import { Release as Release2 } from "deltafold/release";');
 		expect(text).toContain("export const release = Release2.make(Release, {");
 	});
 
@@ -376,7 +376,7 @@ describe("dependency updates", () => {
 		const text = renderDependent("version", [declaration]);
 		expect(text).toContain(imports);
 		expect(text).toContain(change);
-		expect(text).toContain(`import { Release as ${alias}, Version } from "deltafold";`);
+		expect(text).toContain(`import { Release as ${alias} } from "deltafold/release";`);
 		expect(text).toContain(`export const release = ${alias}.make(version, {`);
 	});
 

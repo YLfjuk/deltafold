@@ -164,9 +164,9 @@ Updated Dependencies sections from recorded range updates.
 
 ```ts
 import { ReleaseChangelog } from "@deltafold/release/changelog";
-import { Release } from "deltafold";
 import { Changelog } from "deltafold/changelog";
 import * as Markdown from "deltafold/markdown";
+import { Release } from "deltafold/release";
 import { adapter } from "./packages/adapter/.deltafold/package.ts";
 import { version as initial } from "./packages/adapter/.deltafold/versions/1.2.0.ts";
 import { release } from "./packages/adapter/.deltafold/versions/2.0.0.ts";
@@ -192,7 +192,7 @@ only the second version, pass `versions: [release.version]` and
 ## Update existing projects
 
 Upgrade `deltafold` and `@deltafold/release` together. Import `ReleaseGroup`
-and `heads` from `@deltafold/release`, and `Release` from `deltafold`.
+and `heads` from `@deltafold/release`, and `Release` from `deltafold/release`.
 
 | Before                            | After                                            |
 | --------------------------------- | ------------------------------------------------ |

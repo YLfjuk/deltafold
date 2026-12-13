@@ -35,6 +35,7 @@ checking needs DOM or Node.js types for `AbortSignal`.
 - `deltafold/cli`: `Command.make` and `Cli.run`, for a package's own migrator command.
 - `deltafold/delta`: deltafold's own version history.
 - `deltafold/markdown` and `deltafold/html`: renderers for those documents.
+- `deltafold/release`: version annotations.
 
 Obtain plans and execution reports through deltafold's APIs. Patch-version
 compatibility does not cover `Plan.Step` or `Executor.Report` objects built by
@@ -320,15 +321,10 @@ migrations and must replace every migration along those hops.
 
 ## Render changelogs and guides
 
-`Release.make(version, metadata)` pairs a version with metadata such as a date
-or commit. The resulting `Release.Release<M>` keeps both arguments by reference.
-The version stays in the history graph without the metadata. You can annotate
-a version before you publish it.
-
 ```ts
-import { Release } from "deltafold";
 import { Changelog } from "deltafold/changelog";
 import * as Markdown from "deltafold/markdown";
+import { Release } from "deltafold/release";
 
 const changelog = Changelog.make();
 

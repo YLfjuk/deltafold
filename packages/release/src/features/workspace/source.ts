@@ -386,7 +386,8 @@ export const render = (
 	const names = input.declarations.map((declaration) => declaration.name);
 	const lines = [
 		GenConfig.header,
-		annotated ? `import { ${binding}, Version } from "deltafold";` : versionImport,
+		versionImport,
+		...(annotated ? [`import { ${binding} } from "deltafold/release";`] : []),
 		previousImport,
 		...imports.filter((text) => text !== versionImport),
 		"",

@@ -14,12 +14,12 @@ import {
 	Observer,
 	Package,
 	Rule,
-	Release,
 	Version,
 } from "deltafold";
 import type { Plan } from "deltafold";
 import { Changelog } from "deltafold/changelog";
 import * as Markdown from "deltafold/markdown";
+import { Release } from "deltafold/release";
 
 const files = new Map<string, Record<string, unknown>>();
 

@@ -5,6 +5,7 @@ import { Change, History, Migration, Package, Plan, Rule, Release, Version } fro
 import { Changelog, Document } from "deltafold/changelog";
 import * as Html from "deltafold/html";
 import * as Markdown from "deltafold/markdown";
+import { Release as SubpathRelease } from "deltafold/release";
 import {
 	addRetryLimit,
 	renameTimeout,
@@ -167,6 +168,11 @@ const leveled = (level: number): Document.Document => ({
 });
 
 describe("scenario 12: drafts and annotated releases", () => {
+	it("exports the same annotation factory from deltafold and deltafold/release", () => {
+		expect(SubpathRelease.make).toBe(Release.make);
+		expectTypeOf(SubpathRelease.make).toEqualTypeOf(Release.make);
+	});
+
 	it("keeps release metadata outside the version history", () => {
 		const metadata = { commit: "aaa111" };
 		const annotation = Release.make(v0, metadata);
