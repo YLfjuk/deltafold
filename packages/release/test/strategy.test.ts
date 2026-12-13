@@ -213,6 +213,47 @@ describe("independent versions", () => {
 		expect(ids(success(independent.plan({ packages: inherited })))).toEqual(["1.5.3", "1.4.1"]);
 	});
 
+	it("checks a single selection against mapped calendar registrations", () => {
+		const mapped = ReleaseGroup.make("mapped", {
+			change: ProjectChange,
+			versioning: { strategy: semver, mode: "independent" },
+			packages: [site, widgets].map((pkg) => ({ package: pkg, versioning: clock })),
+		});
+		const packages = [{ package: site, changes: [headers] }];
+		// @ts-expect-error The mapped calendar requires a month.
+		expect(failure(mapped.plan({ packages })).reason).toBe("InvalidInput");
+		// @ts-expect-error A bare package cannot supply a month.
+		expect(failure(mapped.plan({ packages: [site] })).reason).toBe("InvalidInput");
+		// @ts-expect-error One-shot plans also require the month.
+		ReleaseGroup.plan("mapped", mapped.config, { packages });
+		// @ts-expect-error Resolving manifests still requires the month.
+		const resolution = ReleaseFiles.resolve(mapped, { packages });
+		expectTypeOf(resolution).not.toBeNever();
+
+		const plan = mapped.plan({
+			packages: [{ package: site, changes: [headers], input: { month: 12 } }],
+		});
+		expect(ids(success(plan))).toEqual(["2026.12.0"]);
+	});
+
+	it("checks every registration that can match a mapped selection", () => {
+		const mapped = ReleaseGroup.make("mapped", {
+			change: ProjectChange,
+			versioning: { strategy: semver, mode: "independent" },
+			packages: [
+				...[site, widgets].map((pkg) => ({ package: pkg, versioning: clock })),
+				...[adapter, react].map((pkg) => ({ package: pkg })),
+			],
+		});
+		const packages = [site, adapter].map((pkg) => ({ package: pkg, changes: [headers] }));
+		// @ts-expect-error One selected member needs a month.
+		expect(failure(mapped.plan({ packages })).reason).toBe("InvalidInput");
+		const plan = mapped.plan({
+			packages: [{ package: adapter, changes: [headers], input: { target: "1.4.5" } }],
+		});
+		expect(ids(success(plan))).toEqual(["1.4.5"]);
+	});
+
 	it("requires a month when one registration can use either strategy", () => {
 		const make = (versioning: typeof clock | typeof semver) =>
 			ReleaseGroup.make("mixed", {

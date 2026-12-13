@@ -125,12 +125,14 @@ type Setting<T, Key extends PropertyKey> = T extends unknown
 		: undefined
 	: never;
 type StrategyOf<S, Shared> = S extends VersionStrategy.Any ? S : Shared;
-type RegistrationFor<Rs extends ReadonlyArray<unknown>, P> = Extract<
-	Rs[number],
-	P | { readonly package: P }
->;
 type PackageOf<E> = E extends { readonly package: infer P } ? P : E;
 type NameOf<P> = P extends Package.Package<any, infer N> ? N : string;
+// Mapping registrations or selections can give either side a union of package names.
+type RegistrationFor<R, P> = R extends unknown
+	? [NameOf<PackageOf<R>> & NameOf<P>] extends [never]
+		? never
+		: R
+	: never;
 
 /** @since 0.0.1 */
 export type InputField<I> = undefined extends I ? { readonly input?: I } : { readonly input: I };
@@ -216,10 +218,10 @@ type Checked<
 	Coordination extends Mode,
 > = E extends AnyPackage
 	? // A bare package cannot carry the input its own strategy requires.
-		true extends RequiresInput<Setting<RegistrationFor<Rs, E>, "versioning">>
-		? Selection<M, RegistrationFor<Rs, E>, Shared, { readonly package: NoInfer<E> }>
+		true extends RequiresInput<Setting<RegistrationFor<Rs[number], E>, "versioning">>
+		? Selection<M, RegistrationFor<Rs[number], E>, Shared, { readonly package: NoInfer<E> }>
 		: E
-	: Selection<M, RegistrationFor<Rs, PackageOf<E>>, Shared, E, Coordination>;
+	: Selection<M, RegistrationFor<Rs[number], PackageOf<E>>, Shared, E, Coordination>;
 
 /**
  * Omitting a member has the same effect as passing its bare package. It has no
