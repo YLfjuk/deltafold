@@ -86,9 +86,11 @@ const parallelsOf = (steps: ReadonlyArray<Action.Step>): ReadonlyArray<Action.Pa
 		return [step, ...parallelsOf(step.branches)];
 	});
 
-// The cap keeps every route total finite, including a shortcut's inherited cost.
+// A cost from configuration can be a string, which the comparisons would coerce. The cap
+// keeps every route total finite, including a shortcut's inherited cost.
 const isValidCost = (cost: number | undefined) =>
-	cost === undefined || (cost >= 0 && cost <= Number.MAX_SAFE_INTEGER);
+	cost === undefined ||
+	(typeof cost === "number" && cost >= 0 && cost <= Number.MAX_SAFE_INTEGER);
 
 const isValidConcurrency = (concurrency: Action.Concurrency) =>
 	concurrency === "unbounded" || (Number.isInteger(concurrency) && concurrency > 0);

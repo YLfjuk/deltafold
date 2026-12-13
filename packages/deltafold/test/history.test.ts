@@ -1199,7 +1199,7 @@ describe("validation", () => {
 		]);
 	});
 
-	it("rejects costs below 0 or above Number.MAX_SAFE_INTEGER", () => {
+	it("rejects costs that are not numbers from 0 to Number.MAX_SAFE_INTEGER", () => {
 		const v3 = Version.make("3.0.0", { previous: v2, changes: [] });
 		const declared = (cost: number) =>
 			Migration.make(`cost-${cost}`, { from: v1, to: v2, cost })`${renameTimeout}`;
@@ -1212,6 +1212,9 @@ describe("validation", () => {
 		expect(issues(0)).toEqual([]);
 		expect(issues(2.5)).toEqual([]);
 		expect(issues(Number.MAX_SAFE_INTEGER)).toEqual([]);
+
+		// @ts-expect-error a cost read from configuration can be a string.
+		expect(issues("2")).toEqual([["InvalidCost", "cost-2"]]);
 
 		for (const cost of [
 			-1,
