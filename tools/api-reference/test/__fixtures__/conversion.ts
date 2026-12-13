@@ -13,6 +13,7 @@ export const emptyConversion = (entries: ReadonlyArray<Entry>): Conversion => ({
 		comment: undefined,
 	})),
 	declarationOf: () => undefined,
+	isTypeOnly: () => false,
 	warnings: [],
 });
 
