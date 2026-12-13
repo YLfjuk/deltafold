@@ -14,7 +14,7 @@ export type Shortcut<A extends Action.Any = Action.Any, C extends Change.Any = C
 	/** The canonical route this shortcut replaces, in order. */
 	readonly replaces: ReadonlyArray<Migration.Any>;
 	readonly migrations: ReadonlyArray<Migration.Migration<A, C>>;
-	/** Used only by the `lowest-cost` route policy. A finite number of at least 0. */
+	/** Used only by the `lowest-cost` route policy. A number from 0 to `Number.MAX_SAFE_INTEGER`. */
 	readonly cost: number | undefined;
 };
 

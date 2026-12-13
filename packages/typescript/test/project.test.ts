@@ -205,7 +205,7 @@ layer(NodeFileSystem.layer)("TypeScript.Project", (it) => {
 		}),
 	);
 
-	it.effect("rejects an outside edit with non-finite offsets without a range", () =>
+	it.effect("names non-finite offsets of an outside edit in the reason, without a range", () =>
 		Effect.gen(function* () {
 			const escaping = TypeScript.Project.promise(
 				renameA1,
@@ -226,7 +226,13 @@ layer(NodeFileSystem.layer)("TypeScript.Project", (it) => {
 			const outcome = yield* outcomeOf(root, escaping);
 
 			expect(transformFailed(outcome).failures).toMatchObject([
-				{ cause: { _tag: "@deltafold/typescript/EditRejected", ranges: [] } },
+				{
+					cause: {
+						_tag: "@deltafold/typescript/EditRejected",
+						reason: "The edit from NaN to Infinity names a file outside this project's matched files",
+						ranges: [],
+					},
+				},
 			]);
 		}),
 	);

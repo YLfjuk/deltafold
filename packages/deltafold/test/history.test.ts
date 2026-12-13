@@ -27,6 +27,11 @@ const failure = <A, E>(result: Result.Result<A, E>): E => {
 	return result.failure;
 };
 
+const candidateCosts = (error: History.ResolveError) =>
+	error._tag === "deltafold/UnknownRoute" || error._tag === "deltafold/AmbiguousRoute"
+		? error.candidates.map((candidate) => [candidate.id, candidate.cost])
+		: error._tag;
+
 const actionIds = (plan: Plan.Any) => plan.occurrences.map((occurrence) => occurrence.action.id);
 
 const rename = (from: string, to: string) =>
@@ -1194,7 +1199,7 @@ describe("validation", () => {
 		]);
 	});
 
-	it("rejects costs that are negative or not finite", () => {
+	it("rejects costs below 0 or above Number.MAX_SAFE_INTEGER", () => {
 		const v3 = Version.make("3.0.0", { previous: v2, changes: [] });
 		const declared = (cost: number) =>
 			Migration.make(`cost-${cost}`, { from: v1, to: v2, cost })`${renameTimeout}`;
@@ -1206,8 +1211,15 @@ describe("validation", () => {
 
 		expect(issues(0)).toEqual([]);
 		expect(issues(2.5)).toEqual([]);
+		expect(issues(Number.MAX_SAFE_INTEGER)).toEqual([]);
 
-		for (const cost of [-1, Number.NaN, Number.POSITIVE_INFINITY]) {
+		for (const cost of [
+			-1,
+			Number.MAX_SAFE_INTEGER + 1,
+			Number.MAX_VALUE,
+			Number.NaN,
+			Number.POSITIVE_INFINITY,
+		]) {
 			expect(issues(cost)).toEqual([["InvalidCost", `cost-${cost}`]]);
 		}
 
@@ -1230,11 +1242,54 @@ describe("validation", () => {
 			{
 				_tag: "InvalidCost",
 				subject: "fast",
-				message: 'Shortcut "fast" has cost Infinity. Use a finite number of at least 0.',
+				message:
+					'Shortcut "fast" has cost Infinity. Use a number from 0 to 9007199254740991.',
 			},
 		]);
 		expect(failure(History.resolve(withShortcut, { from: "1.0.0", to: "3.0.0" }))._tag).toBe(
 			"deltafold/InvalidHistory",
+		);
+	});
+
+	it("summarizes candidates whose total cost exceeds the cap on a single cost", () => {
+		const v3 = Version.make("3.0.0", { previous: v2, changes: [] });
+		const max = Number.MAX_SAFE_INTEGER;
+		const first = Migration.make("1-to-2", { from: v1, to: v2, cost: max })`${addRetryLimit}`;
+		const second = Migration.make("2-to-3", { from: v2, to: v3, cost: max })`${addRetryLimit}`;
+		const direct = Migration.make("1-to-3", { from: v1, to: v3, cost: max })`${addRetryLimit}`;
+		const inherited = Shortcut.make("fast", {
+			from: v1,
+			to: v3,
+			replaces: [first, second],
+			migrations: [first, second],
+		});
+		const unknown = failure(
+			History.resolve(History.make({ versions: [v1, v2, v3], migrations: [first, second] }), {
+				from: "1.0.0",
+				to: "3.0.0",
+				route: "missing",
+			}),
+		);
+		const ambiguous = failure(
+			History.resolve(
+				History.make({
+					versions: [v1, v2, v3],
+					migrations: [first, second, direct],
+					shortcuts: [inherited],
+				}),
+				{ from: "1.0.0", to: "3.0.0" },
+			),
+		);
+
+		expect(unknown._tag).toBe("deltafold/UnknownRoute");
+		expect(candidateCosts(unknown)).toEqual([["1.0.0>2.0.0>3.0.0", 2 * max]]);
+		expect(ambiguous._tag).toBe("deltafold/AmbiguousRoute");
+		expect(candidateCosts(ambiguous)).toEqual(
+			expect.arrayContaining([
+				["1.0.0>2.0.0>3.0.0", 2 * max],
+				["1.0.0>3.0.0", max],
+				["1.0.0>[fast]>3.0.0", 2 * max],
+			]),
 		);
 	});
 

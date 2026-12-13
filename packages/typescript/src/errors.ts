@@ -16,6 +16,7 @@ export class EditRejected extends Schema.TaggedError<
 >()("@deltafold/typescript/EditRejected", {
 	path: Schema.String,
 	reason: Schema.String,
+	/** Empty when an offset is not finite. The reason then names the offsets. */
 	ranges: Schema.Array(Schema.Struct({ pos: Schema.Finite, end: Schema.Finite })),
 }) {
 	override get message() {

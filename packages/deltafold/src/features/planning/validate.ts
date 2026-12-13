@@ -86,8 +86,9 @@ const parallelsOf = (steps: ReadonlyArray<Action.Step>): ReadonlyArray<Action.Pa
 		return [step, ...parallelsOf(step.branches)];
 	});
 
+// The cap keeps every route total finite, including a shortcut's inherited cost.
 const isValidCost = (cost: number | undefined) =>
-	cost === undefined || (Number.isFinite(cost) && cost >= 0);
+	cost === undefined || (cost >= 0 && cost <= Number.MAX_SAFE_INTEGER);
 
 const isValidConcurrency = (concurrency: Action.Concurrency) =>
 	concurrency === "unbounded" || (Number.isInteger(concurrency) && concurrency > 0);
@@ -314,7 +315,7 @@ export const validate = (declarations: Declarations): ReadonlyArray<Issue> => {
 			issue(
 				"InvalidCost",
 				migration.id,
-				`Migration "${migration.id}" has cost ${String(migration.cost)}. Use a finite number of at least 0.`,
+				`Migration "${migration.id}" has cost ${String(migration.cost)}. Use a number from 0 to ${Number.MAX_SAFE_INTEGER}.`,
 			);
 		}
 
@@ -446,7 +447,7 @@ export const validate = (declarations: Declarations): ReadonlyArray<Issue> => {
 			issue(
 				"InvalidCost",
 				shortcut.id,
-				`Shortcut "${shortcut.id}" has cost ${String(shortcut.cost)}. Use a finite number of at least 0.`,
+				`Shortcut "${shortcut.id}" has cost ${String(shortcut.cost)}. Use a number from 0 to ${Number.MAX_SAFE_INTEGER}.`,
 			);
 		}
 

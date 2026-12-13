@@ -52,8 +52,8 @@ export type Sequence<A extends Any = Any> = {
 };
 
 /**
- * How many branches of a parallel group may run at the same time: a positive integer, or
- * `"unbounded"`.
+ * How many branches of a parallel group may run at the same time. A number must be a
+ * positive integer.
  *
  * @since 0.0.1
  */
