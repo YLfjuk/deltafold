@@ -843,7 +843,7 @@ describe("Executor admission, cancellation, and settlement", () => {
 	it.effect("waits for an interrupted Promise within the settlement grace period", () => {
 		const ignoresAbort = touch("ignores-abort");
 		// The action times out at 1 second. Its Promise ignores the abort and settles
-		// 500 ms later: within a 1 second grace period, after a 100 ms one.
+		// 500 ms later, inside a 1 second grace period and after a 100 ms one.
 		const outcome = (settleTimeout: Duration.Input) =>
 			Effect.gen(function* () {
 				const started = yield* Deferred.make<void>();
@@ -894,11 +894,11 @@ describe("Executor admission, cancellation, and settlement", () => {
 		});
 	});
 
-	it("passes its settlement grace period through runPromise", async () => {
+	it("applies the settlement grace period passed to runPromise", async () => {
 		const ignoresAbort = touch("ignores-abort");
-		// The callback aborts the run and ignores its own signal. With `settlesAfterAbort`,
-		// its Promise settles 200 ms after the abort. Otherwise it settles only once the
-		// run has ended.
+		// The callback aborts the run, and its Promise does not reject on abort. With
+		// `settlesAfterAbort`, it settles 200 ms after the abort. Otherwise it stays
+		// pending until the run ends.
 		const run = async (settleTimeout: Duration.Input, settlesAfterAbort: boolean) => {
 			const controller = new AbortController();
 			const settlement = Deferred.makeUnsafe<void>();
