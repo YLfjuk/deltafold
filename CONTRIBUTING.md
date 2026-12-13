@@ -92,7 +92,9 @@ and restart the editor. For TypeScript language service setup, see the
 [Effect language service documentation](https://github.com/Effect-TS/tsgo#readme).
 
 CI runs the same scripts on Ubuntu and Windows, and builds and tests on the
-minimum and newest supported Node.js lines.
+minimum and newest supported Node.js lines. It also runs `pnpm peers check`,
+which fails when an installed version does not satisfy a peer dependency range.
+Run it after a dependency update.
 
 ## Changesets
 
