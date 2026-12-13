@@ -17,6 +17,7 @@ const Frontmatter = Schema.Struct({
 const posts = defineCollections({
 	type: "doc",
 	dir: "content/blog",
+	postprocess: { includeProcessedMarkdown: false },
 	schema: Schema.toStandardSchemaV1(Frontmatter),
 });
 

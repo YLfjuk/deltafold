@@ -1,6 +1,18 @@
 import { describe, expect, expectTypeOf, it, vi } from "@effect/vitest";
 import type { Duration } from "effect";
-import { Cause, Context, Effect, Exit, Fiber, Layer, Option, Result, Schema, Tracer } from "effect";
+import {
+	Cause,
+	Context,
+	Deferred,
+	Effect,
+	Exit,
+	Fiber,
+	Layer,
+	Option,
+	Result,
+	Schema,
+	Tracer,
+} from "effect";
 import { TestClock } from "effect/testing";
 
 import { Action, Executor, Handler, History, Migration, Plan, Rule, Version } from "deltafold";
@@ -828,43 +840,102 @@ describe("Executor admission, cancellation, and settlement", () => {
 		);
 	});
 
-	it("waits for an interrupted Promise within the settlement grace period", async () => {
-		const settlesSoon = touch("settles-soon");
-		const run = async (settleTimeout: Duration.Input) => {
+	it.effect("waits for an interrupted Promise within the settlement grace period", () => {
+		const ignoresAbort = touch("ignores-abort");
+		// The action times out at 1 second. Its Promise ignores the abort and settles
+		// 500 ms later, inside a 1 second grace period and after a 100 ms one.
+		const outcome = (settleTimeout: Duration.Input) =>
+			Effect.gen(function* () {
+				const started = yield* Deferred.make<void>();
+				let settle: (() => void) | undefined;
+				const settlement = new Promise<void>((resolve) => {
+					settle = resolve;
+				});
+				const fiber = yield* Effect.forkChild(
+					Effect.flip(
+						Executor.effect(planOf(single(ignoresAbort), "2.0.0"), {
+							timeout: "1 second",
+							settleTimeout,
+							handlers: [
+								Handler.promise(ignoresAbort, () => {
+									Deferred.doneUnsafe(started, Exit.void);
+
+									return settlement;
+								}),
+							],
+						}),
+					),
+				);
+				// A run that fails before the callback starts also ends the wait.
+				yield* Effect.raceFirst(Deferred.await(started), Fiber.await(fiber));
+				yield* TestClock.adjust("1 second");
+				yield* TestClock.adjust("500 millis");
+				settle?.();
+				const error = yield* Fiber.join(fiber);
+
+				return error._tag === "deltafold/ExecutionInterrupted"
+					? error.report.occurrences[0]?.outcome
+					: error;
+			});
+
+		return Effect.gen(function* () {
+			expect(yield* outcome("1 second")).toEqual({
+				_tag: "Interrupted",
+				phase: "apply",
+				reason: "timeout",
+				settled: true,
+			});
+			expect(yield* outcome("100 millis")).toEqual({
+				_tag: "Interrupted",
+				phase: "apply",
+				reason: "timeout",
+				settled: false,
+			});
+		});
+	});
+
+	it("applies the settlement grace period passed to runPromise", async () => {
+		const ignoresAbort = touch("ignores-abort");
+		// The callback aborts the run, and its Promise does not reject on abort. With
+		// `settlesAfterAbort`, it settles 200 ms after the abort. Otherwise it stays
+		// pending until the run ends.
+		const run = async (settleTimeout: Duration.Input, settlesAfterAbort: boolean) => {
 			const controller = new AbortController();
+			const settlement = Deferred.makeUnsafe<void>();
+			const settle = () => Deferred.doneUnsafe(settlement, Exit.void);
 			const error: unknown = await Executor.runPromise(
-				Plan.withRuntimeCoverage(planOf(single(settlesSoon), "2.0.0")),
+				Plan.withRuntimeCoverage(planOf(single(ignoresAbort), "2.0.0")),
 				{
 					signal: controller.signal,
 					settleTimeout,
 					handlers: [
-						Handler.promise(
-							settlesSoon,
-							(_payload, { signal }) =>
-								new Promise<void>((resolve) => {
-									// Settles 20 ms after the abort, ignoring the abort reason.
-									signal.addEventListener("abort", () => {
-										void Effect.runPromise(Effect.sleep("20 millis")).then(
-											resolve,
-										);
-									});
-									controller.abort();
-								}),
-						),
+						Handler.promise(ignoresAbort, (_payload, { signal }) => {
+							if (settlesAfterAbort) {
+								signal.addEventListener("abort", () => {
+									void Effect.runPromise(Effect.sleep("200 millis")).then(settle);
+								});
+							}
+
+							controller.abort();
+
+							return Effect.runPromise(Deferred.await(settlement));
+						}),
 					],
 				},
 			).then(
 				() => undefined,
 				(cause: unknown) => cause,
 			);
+			// Releases the occurrence scope that an unsettled Promise keeps open.
+			settle();
 
 			return error instanceof Executor.ExecutionInterrupted
 				? error.report.occurrences[0]?.outcome
-				: undefined;
+				: error;
 		};
 
-		expect(await run("1 second")).toMatchObject({ _tag: "Interrupted", settled: true });
-		expect(await run("1 millis")).toMatchObject({ _tag: "Interrupted", settled: false });
+		expect(await run("1 minute", true)).toMatchObject({ _tag: "Interrupted", settled: true });
+		expect(await run("1 millis", false)).toMatchObject({ _tag: "Interrupted", settled: false });
 	});
 
 	it("removes its abort listener when the run ends", async () => {
@@ -884,6 +955,7 @@ describe("Executor admission, cancellation, and settlement", () => {
 	it("cancels while the services layer is acquired, or before it starts", async () => {
 		const edit = touch("edit");
 		const events: Array<string> = [];
+		const acquiring = Deferred.makeUnsafe<void>();
 		const handlers = [
 			Handler.promise(
 				edit,
@@ -894,7 +966,10 @@ describe("Executor admission, cancellation, and settlement", () => {
 		const pending = Layer.effect(
 			ConfigEditor,
 			Effect.andThen(
-				Effect.sync(() => events.push("acquiring")),
+				Effect.sync(() => {
+					events.push("acquiring");
+					Deferred.doneUnsafe(acquiring, Exit.void);
+				}),
 				Effect.onInterrupt(Effect.never, () => Effect.sync(() => events.push("released"))),
 			),
 		);
@@ -907,7 +982,9 @@ describe("Executor admission, cancellation, and settlement", () => {
 
 		const during = new AbortController();
 		const running = rejection(during.signal);
-		await Effect.runPromise(Effect.sleep("20 millis"));
+		// A run that ends before acquisition starts also ends the wait, so the
+		// assertions below report its result.
+		await Promise.race([Effect.runPromise(Deferred.await(acquiring)), running]);
 		during.abort();
 		const interrupted = await running;
 

@@ -13,6 +13,8 @@ import * as TypeDoc from "../src/typedoc.ts";
 const fixture = fileURLToPath(new URL("__fixtures__/widgets", import.meta.url));
 const aliased = fileURLToPath(new URL("__fixtures__/aliased", import.meta.url));
 const solution = fileURLToPath(new URL("__fixtures__/solution", import.meta.url));
+const starred = fileURLToPath(new URL("__fixtures__/starred", import.meta.url));
+const referenced = fileURLToPath(new URL("__fixtures__/referenced", import.meta.url));
 
 const render = (dir: string) =>
 	Effect.gen(function* () {
@@ -32,6 +34,13 @@ beforeAll(async () => {
 });
 
 const count = (text: string, part: string) => text.split(part).length - 1;
+
+/** The import block at the top of a page. */
+const importsOf = (contents: string | undefined) =>
+	/```ts\n((?:.+\n)+?)```/.exec(contents ?? "")?.[1];
+
+const renderedPages = async (dir: string) =>
+	new Map((await render(dir)).map((file) => [file.path, file.contents]));
 
 const page = (path: string) => {
 	const contents = files.get(path);
@@ -88,8 +97,8 @@ describe("pages", () => {
 				description: "API reference for @acme/widgets/values.",
 			},
 		});
-		expect(page("index.mdx")).toContain(
-			'import { Gadget, Shapes, Widget, WidgetError } from "@acme/widgets";',
+		expect(importsOf(page("index.mdx"))).toBe(
+			'import { Gadget, Widget, WidgetError } from "@acme/widgets";\nimport type { Shapes, Color } from "@acme/widgets";\n',
 		);
 	});
 
@@ -178,6 +187,70 @@ describe("pages", () => {
 
 		expect(rendered.get("index.mdx")).toContain("const add: (a: number, b: number) => number;");
 		expect(rendered.get("extra.mdx")).toContain("const double: (n: number) => number;");
+	});
+
+	it("imports a type-only name from `export *` or `export type *` as a type", async () => {
+		const rendered = await renderedPages(starred);
+
+		expect(
+			Object.fromEntries(
+				["index.mdx", "types.mdx", "cycle.mdx", "loop.mdx"].map((path) => [
+					path,
+					importsOf(rendered.get(path)),
+				]),
+			),
+		).toStrictEqual({
+			"index.mdx":
+				'import { paint } from "@acme/starred";\nimport type { Color } from "@acme/starred";\n',
+			"types.mdx":
+				'import { paint } from "@acme/starred/types";\nimport type { Color, brush } from "@acme/starred/types";\n',
+			"cycle.mdx": 'import type { Color } from "@acme/starred/cycle";\n',
+			"loop.mdx": 'import type { Color } from "@acme/starred/loop";\n',
+		});
+
+		for (const path of ["index.mdx", "types.mdx", "cycle.mdx", "loop.mdx"]) {
+			expect(rendered.get(path)).toContain('type Color = "red" | "green";');
+			expect(rendered.get(path)).not.toContain("const Color");
+		}
+
+		expect(rendered.get("types.mdx")).toContain("const brush: (size: number) => number;");
+
+		const values = rendered.get("values.mdx");
+
+		expect(importsOf(values)).toBe('import { Color } from "@acme/starred/values";\n');
+		expect(values).toContain("const Color: {");
+		expect(values).toContain('type Color = "red" | "green";');
+	});
+
+	it("imports a type-only export of another entry point's value as a type", async () => {
+		const rendered = await renderedPages(referenced);
+		const types = rendered.get("types.mdx");
+
+		expect(importsOf(rendered.get("index.mdx"))).toBe(
+			'import { Color } from "@acme/referenced";\n',
+		);
+		expect(importsOf(types)).toBe(
+			'import type { Color, Cool, paint, Warm } from "@acme/referenced/types";\n',
+		);
+		expect(types).toContain('type Color = "red" | "green";');
+		expect(types).not.toContain("const Color");
+		expect(types).toContain("const paint: (color: string) => string;");
+	});
+
+	it("keeps each type-only alias of the same type", async () => {
+		const rendered = await renderedPages(referenced);
+
+		expect(importsOf(rendered.get("tones.mdx"))).toBe(
+			'import type { Cool, Warm } from "@acme/referenced/tones";\n',
+		);
+
+		for (const path of ["types.mdx", "tones.mdx"]) {
+			for (const alias of ["Cool", "Warm"]) {
+				expect(rendered.get(path)).toContain(
+					`## ${alias}\n\n\`\`\`ts\ntype Color = "red" | "green";\n\`\`\``,
+				);
+			}
+		}
 	});
 
 	it("keeps @since versions, including @next on a re-exported namespace", () => {
