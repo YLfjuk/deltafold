@@ -213,6 +213,58 @@ describe("independent versions", () => {
 		expect(ids(success(independent.plan({ packages: inherited })))).toEqual(["1.5.3", "1.4.1"]);
 	});
 
+	it("requires a month when one registration can use either strategy", () => {
+		const make = (versioning: typeof clock | typeof semver) =>
+			ReleaseGroup.make("mixed", {
+				change: ProjectChange,
+				versioning: { strategy: semver, mode: "independent" },
+				packages: [{ package: site, versioning }],
+			});
+		const mixed = make(clock);
+		const packages = [{ package: site, changes: [headers] }];
+		// @ts-expect-error SemVer's optional input cannot waive the calendar's month.
+		expect(failure(mixed.plan({ packages })).reason).toBe("InvalidInput");
+		// @ts-expect-error A bare package has no month.
+		expect(failure(mixed.plan({ packages: [site] })).reason).toBe("InvalidInput");
+		// @ts-expect-error One-shot plans need the same month.
+		ReleaseGroup.plan("mixed", mixed.config, { packages });
+		// @ts-expect-error Resolving a manifest cannot supply the calendar input.
+		const resolution = ReleaseFiles.resolve(mixed, { packages: [site] });
+		expectTypeOf(resolution).not.toBeNever();
+		expect(success(mixed.plan({ packages: [] })).unchanged[0]?.package).toBe(site.name);
+	});
+
+	it("checks required inputs on optional registrations and plan overrides", () => {
+		const registration: { readonly package: typeof site; readonly versioning?: typeof clock } =
+			{ package: site, versioning: clock };
+		const optional = ReleaseGroup.make("optional", {
+			change: ProjectChange,
+			versioning: { strategy: semver },
+			packages: [registration],
+		});
+		const selection = { package: site, changes: [headers] };
+		// @ts-expect-error The registration may require a month.
+		expect(failure(optional.plan({ packages: [selection] })).reason).toBe("InvalidInput");
+		// @ts-expect-error A bare selection cannot supply the required input.
+		expect(failure(optional.plan({ packages: [site] })).reason).toBe("InvalidInput");
+
+		const monthly = ReleaseGroup.make("monthly", {
+			change: ProjectChange,
+			versioning: { strategy: clock },
+			packages: [site],
+		});
+		const input = { month: 11 };
+		const override = (version: typeof clock | string) =>
+			// @ts-expect-error A package strategy needs its own input even with a plan input.
+			monthly.plan({ input, packages: [{ ...selection, version }] });
+		expect(failure(override(clock)).reason).toBe("InvalidInput");
+		expect(ids(success(monthly.plan({ input, packages: [selection] })))).toEqual(["2026.11.0"]);
+		const selected = (version: typeof clock | string) =>
+			monthly.plan({ input, packages: [{ ...selection, version, input: { month: 12 } }] });
+		expect(ids(success(selected(clock)))).toEqual(["2026.12.0"]);
+		expect(ids(success(selected("2027.1.0")))).toEqual(["2027.1.0"]);
+	});
+
 	it("keeps independent members out of shared baseline checks and alignment", () => {
 		const mixed = ReleaseGroup.make("mixed", {
 			change: ProjectChange,

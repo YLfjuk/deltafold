@@ -119,43 +119,31 @@ export type Config<
 	readonly exportName?: string;
 };
 
-type StrategyOf<R, Shared> = [R] extends [never]
-	? Shared
-	: R extends { readonly versioning: infer S extends VersionStrategy.Any }
-		? S
-		: Shared;
+type Setting<T, Key extends PropertyKey> = T extends unknown
+	? Key extends keyof T
+		? T[Key]
+		: undefined
+	: never;
+type StrategyOf<S, Shared> = S extends VersionStrategy.Any ? S : Shared;
 type RegistrationFor<Rs extends ReadonlyArray<unknown>, P> = Extract<
 	Rs[number],
 	P | { readonly package: P }
 >;
 type PackageOf<E> = E extends { readonly package: infer P } ? P : E;
 type NameOf<P> = P extends Package.Package<any, infer N> ? N : string;
-type OwnsStrategy<R, E> = [E] extends [{ readonly version: VersionStrategy.Any }]
-	? true
-	: [R] extends [never]
-		? false
-		: [R] extends [{ readonly versioning: VersionStrategy.Any }]
-			? true
-			: false;
 
 /** @since 0.0.1 */
 export type InputField<I> = undefined extends I ? { readonly input?: I } : { readonly input: I };
 
-type RequiresInput<S> = [S] extends [never]
-	? false
-	: S extends VersionStrategy.Any
-		? undefined extends VersionStrategy.InputOf<S>
-			? false
-			: true
-		: false;
+type RequiresInput<S> = S extends VersionStrategy.Any
+	? undefined extends VersionStrategy.InputOf<S>
+		? false
+		: true
+	: false;
 
 /** @since 0.0.1 */
 export type SharedInputError<N extends string> =
 	`${N} shares the group calculation; add version: <strategy> to calculate it with its own input`;
-
-type IndependentMember<Coordination extends Mode> = [Coordination] extends ["independent"]
-	? AnyPackage | { readonly package: AnyPackage; readonly versioning?: "independent" }
-	: { readonly versioning: "independent" };
 
 /** @since 0.0.1 */
 export type Selection<
@@ -164,21 +152,34 @@ export type Selection<
 	Shared,
 	E,
 	Coordination extends Mode = "shared",
-> = SelectionFields<M, R, Shared, E> &
-	// A union-valued package must satisfy every possible registration.
-	Types.UnionToIntersection<R extends unknown ? MemberInput<R, Shared, E, Coordination> : never>;
+> = SelectionFields<M, StrategyOf<Setting<R, "versioning">, Shared>, E> &
+	// Check each possible strategy before combining its input with the others.
+	Types.UnionToIntersection<
+		MemberInput<Setting<R, "versioning">, Setting<E, "version">, Shared, E, Coordination>
+	>;
 
-type MemberInput<R, Shared, E, Coordination extends Mode> =
-	OwnsStrategy<R, E> extends true
-		? InputField<VersionStrategy.InputOf<StrategyOf<R, Shared>>>
-		: [R] extends [IndependentMember<Coordination>]
-			? { readonly input?: VersionStrategy.InputOf<Shared> }
-			: {
-					/** Shared packages take the plan's `input`. */
-					readonly input?: SharedInputError<NameOf<PackageOf<E>>>;
-				};
+type MemberInput<
+	S,
+	Override,
+	Shared,
+	E,
+	Coordination extends Mode,
+> = Override extends VersionStrategy.Any
+	? InputField<VersionStrategy.InputOf<Override>>
+	: Override extends string
+		? { readonly input?: VersionStrategy.InputOf<StrategyOf<S, Shared>> }
+		: RegisteredInput<S, Shared, E, Coordination>;
 
-type SelectionFields<M extends object, R, Shared, E> = {
+type RegisteredInput<S, Shared, E, Coordination extends Mode> = S extends VersionStrategy.Any
+	? InputField<VersionStrategy.InputOf<S>>
+	: S extends "independent" | ([Coordination] extends ["independent"] ? undefined : never)
+		? { readonly input?: VersionStrategy.InputOf<Shared> }
+		: {
+				/** Shared packages take the plan's `input`. */
+				readonly input?: SharedInputError<NameOf<PackageOf<E>>>;
+			};
+
+type SelectionFields<M extends object, Strategy, E> = {
 	// Inference reads the whole entry, not its package.
 	readonly package: PackageOf<NoInfer<E>>;
 	/**
@@ -196,9 +197,9 @@ type SelectionFields<M extends object, R, Shared, E> = {
 		| string
 		| VersionStrategy.VersionStrategy<
 				M,
-				VersionStrategy.VersionOf<StrategyOf<R, Shared>>,
-				VersionStrategy.InputOf<StrategyOf<R, Shared>>,
-				VersionStrategy.DetailsOf<StrategyOf<R, Shared>>
+				VersionStrategy.VersionOf<Strategy>,
+				VersionStrategy.InputOf<Strategy>,
+				VersionStrategy.DetailsOf<Strategy>
 		  >;
 };
 
@@ -215,7 +216,7 @@ type Checked<
 	Coordination extends Mode,
 > = E extends AnyPackage
 	? // A bare package cannot carry the input its own strategy requires.
-		RequiresInput<StrategyOf<RegistrationFor<Rs, E>, undefined>> extends true
+		true extends RequiresInput<Setting<RegistrationFor<Rs, E>, "versioning">>
 		? Selection<M, RegistrationFor<Rs, E>, Shared, { readonly package: NoInfer<E> }>
 		: E
 	: Selection<M, RegistrationFor<Rs, PackageOf<E>>, Shared, E, Coordination>;
@@ -1105,12 +1106,10 @@ export const make = <
 		_tag: "ReleaseGroup" as const,
 		id,
 		config,
-		plan: (input: LooseInput) => planOrError(() => buildPlan(loose, input, owner)),
+		plan: (input: LooseInput) => planOrError(() => buildPlan(loose, input, group)),
 	};
 	// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the plan method's generic signature is enforced at the call site
-	const owner = group as unknown as ReleaseGroup<M, V, I, D, Rs, Limit, Coordination>;
-
-	return owner;
+	return group as unknown as ReleaseGroup<M, V, I, D, Rs, Limit, Coordination>;
 };
 
 /**
