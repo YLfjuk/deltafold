@@ -14,6 +14,7 @@ import {
 	Observer,
 	Package,
 	Rule,
+	Release,
 	Version,
 } from "deltafold";
 import type { Plan } from "deltafold";
@@ -263,7 +264,7 @@ describe("README examples", () => {
 		expect(
 			Markdown.render(
 				changelog.history(widgets, {
-					releases: [Version.withMetadata(v1, {}), Version.withMetadata(v2, {})],
+					releases: [Release.make(v1, {}), Release.make(v2, {})],
 				}),
 			),
 		).toBe(
@@ -285,8 +286,8 @@ describe("README examples", () => {
 			Markdown.render(
 				sectioned.history(widgets, {
 					releases: [
-						Version.withMetadata(v1, { date: "2026-10-01" }),
-						Version.withMetadata(v2, { date: "2026-11-06" }),
+						Release.make(v1, { date: "2026-10-01" }),
+						Release.make(v2, { date: "2026-11-06" }),
 					],
 				}),
 			),

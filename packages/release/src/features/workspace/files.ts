@@ -1,4 +1,4 @@
-import type { Release } from "../planning/index.ts";
+import type { ReleaseGroup } from "../planning/index.ts";
 import { join } from "./paths.ts";
 import type { Location } from "./paths.ts";
 import type { Snapshot } from "./resolve.ts";
@@ -31,7 +31,7 @@ export type PreviousSource = {
  *
  * @example
  * ```ts
- * Release.make("widgets", {
+ * ReleaseGroup.make("widgets", {
  * 	packages: [{ package: widgets, files: ReleaseFiles.at("packages/widgets", { manifest: "package.json" }) }],
  * 	// ...
  * });
@@ -50,7 +50,7 @@ export type PreviousSource = {
 export const at = (
 	dir: string,
 	options: { readonly manifest: string; readonly versions?: string; readonly index?: boolean },
-): Release.Files => ({
+): ReleaseGroup.Files => ({
 	manifest: join(dir, options.manifest),
 	versions: join(dir, options.versions ?? ".deltafold/versions"),
 	...(options.index === undefined ? {} : { index: options.index }),
@@ -94,7 +94,7 @@ export type ReplacementReport = {
  */
 export type Prepared = {
 	readonly _tag: "PreparedRelease";
-	readonly plan: Release.Plan;
+	readonly plan: ReleaseGroup.Plan;
 	readonly edits: ReadonlyArray<Edit>;
 	readonly replacements: ReadonlyArray<ReplacementReport>;
 	/** Reused by `apply`. */

@@ -2,7 +2,7 @@ import { Command } from "effect/cli";
 import type { GlobalFlag } from "effect/cli";
 
 import type * as Action from "../../foundation/action.ts";
-import type { Release } from "../../foundation/version.ts";
+import type { Release } from "../../foundation/release.ts";
 import { Changelog } from "../documents/index.ts";
 import type { Handler, Observer } from "../execution/index.ts";
 import type { Package } from "../package.ts";

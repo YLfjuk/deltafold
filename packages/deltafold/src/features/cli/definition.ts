@@ -1,4 +1,4 @@
-import type { Release } from "../../foundation/version.ts";
+import type { Release } from "../../foundation/release.ts";
 import type { Changelog } from "../documents/index.ts";
 import type { Handler, Observer } from "../execution/index.ts";
 import type { Package } from "../package.ts";

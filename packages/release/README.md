@@ -13,6 +13,7 @@ pushes, or publishes packages.
 - [Configure a release group](#configure-a-release-group)
 - [Resolve, plan, and apply](#resolve-plan-and-apply)
 - [Render changelogs](#render-changelogs)
+- [Update existing projects](#update-existing-projects)
 - [License](#license)
 
 ## Install
@@ -32,14 +33,14 @@ Its workspace file helpers use Effect's `FileSystem` service.
 ## Configure a release group
 
 Define a release change factory with `ReleaseChange.define`, then register each
-package in `Release.make`.
+package in `ReleaseGroup.make`.
 
 ```ts
 import {
 	DependentsPolicy,
-	Release,
 	ReleaseChange,
 	ReleaseFiles,
+	ReleaseGroup,
 	SemVerStrategy,
 } from "@deltafold/release";
 import { adapter } from "./packages/adapter/.deltafold/package.ts";
@@ -47,7 +48,7 @@ import { widgets } from "./packages/widgets/.deltafold/package.ts";
 
 export const ProjectChange = ReleaseChange.define<{ readonly area: "api" | "docs" }>();
 
-export const release = Release.make("widgets", {
+export const group = ReleaseGroup.make("widgets", {
 	packages: [
 		{
 			package: widgets,
@@ -83,6 +84,15 @@ export const release = Release.make("widgets", {
 - `replacements` replaces literal tokens such as `@next` across matched files
   when the target package releases.
 
+Call `group.plan(input)` to reuse the configuration, or
+`ReleaseGroup.plan("widgets", config, input)` to plan once. Both return a
+`Result`. On success, the `ReleaseGroup.Plan` points back to the group. Here
+`plan.group.id` is `"widgets"`.
+
+A direct plan can omit `previous` when the package has one history head. Import
+`heads` from `@deltafold/release` and call `heads(pkg)` to see the choices when
+the history branches.
+
 ## Resolve, plan, and apply
 
 Pending change modules live on disk before a release assigns versions to them,
@@ -96,24 +106,24 @@ export const timeout = ProjectChange.make("rename-timeout", { bump: "major", are
 `;
 ```
 
-Use `ReleaseFiles.resolve`, `release.plan`, `ReleaseFiles.prepare`, and
+Use `ReleaseFiles.resolve`, `group.plan`, `ReleaseFiles.prepare`, and
 `ReleaseFiles.apply` to inspect and apply edits:
 
 ```ts
 import { Effect, Result } from "effect";
 
 import { ReleaseFiles } from "@deltafold/release";
-import { release } from "./deltafold.config.ts";
+import { group } from "./deltafold.config.ts";
 import { adapter } from "./packages/adapter/.deltafold/package.ts";
 import { timeout } from "./packages/widgets/.deltafold/changes/timeout.ts";
 import { widgets } from "./packages/widgets/.deltafold/package.ts";
 
 export const runRelease = Effect.gen(function* () {
-	const resolved = yield* ReleaseFiles.resolve(release, {
+	const resolved = yield* ReleaseFiles.resolve(group, {
 		packages: [{ package: widgets, changes: [timeout] }, adapter],
 	});
 
-	const planned = release.plan(resolved.input);
+	const planned = group.plan(resolved.input);
 	if (Result.isFailure(planned)) return yield* Effect.fail(planned.failure);
 
 	const prepared = yield* ReleaseFiles.prepare(planned.success, {
@@ -154,11 +164,12 @@ Updated Dependencies sections from recorded range updates.
 
 ```ts
 import { ReleaseChangelog } from "@deltafold/release/changelog";
-import { Version } from "deltafold";
+import { Release } from "deltafold";
 import { Changelog } from "deltafold/changelog";
 import * as Markdown from "deltafold/markdown";
 import { adapter } from "./packages/adapter/.deltafold/package.ts";
-import { version as v2 } from "./packages/adapter/.deltafold/versions/2.0.0.ts";
+import { version as initial } from "./packages/adapter/.deltafold/versions/1.2.0.ts";
+import { release } from "./packages/adapter/.deltafold/versions/2.0.0.ts";
 
 const changelog = Changelog.make<ReleaseChangelog.DependencyMetadata>({
 	sections: ReleaseChangelog.bySignificance,
@@ -167,25 +178,36 @@ const changelog = Changelog.make<ReleaseChangelog.DependencyMetadata>({
 
 Markdown.render(
 	changelog.history(adapter, {
-		releases: [
-			Version.withMetadata(v2, {
-				dependencies: [
-					{
-						dependency: "@acme/widgets",
-						field: "peerDependencies",
-						from: "^1.2.0",
-						to: "^2.0.0",
-						version: "2.0.0",
-					},
-				],
-			}),
-		],
+		releases: [Release.make(initial, {}), release],
 	}),
 );
 ```
 
-Generated version modules also export a pre-annotated `release` value with recorded
-`dependencies`.
+A generated module exports `release` when the version records dependency
+updates. For versions without that export, supply an annotation yourself.
+The example assumes the adapter history contains both versions. To include
+only the second version, pass `versions: [release.version]` and
+`releases: [release]`.
+
+## Update existing projects
+
+Upgrade `deltafold` and `@deltafold/release` together. Import `ReleaseGroup`
+and `heads` from `@deltafold/release`, and `Release` from `deltafold`.
+
+| Before                            | After                                            |
+| --------------------------------- | ------------------------------------------------ |
+| `Release.make(id, config)`        | `ReleaseGroup.make(id, config)`                  |
+| `Release.plan(id, config, input)` | `ReleaseGroup.plan(id, config, input)`           |
+| `Release.Release`, `Release.Plan` | `ReleaseGroup.ReleaseGroup`, `ReleaseGroup.Plan` |
+| `Release.heads(pkg)`              | `heads(pkg)`                                     |
+| `group.group`, `plan.release`     | `group.id`, `plan.group`                         |
+| `group._tag === "Release"`        | `group._tag === "ReleaseGroup"`                  |
+| `Version.withMetadata(v, data)`   | `Release.make(v, data)`                          |
+| `Version.Release<M>`              | `Release.Release<M>`                             |
+
+Update existing generated modules that call `Version.withMetadata` too.
+Keep their `release` export. Annotations still have the tag `"Release"` and
+plans still have the tag `"ReleasePlan"`.
 
 ## License
 

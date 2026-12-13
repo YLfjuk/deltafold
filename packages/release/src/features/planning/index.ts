@@ -1,4 +1,5 @@
 /** @since 0.0.1 */
 export * as DependentsPolicy from "./dependents-policy.ts";
-/** @since 0.0.1 */
-export * as Release from "./release.ts";
+export { heads } from "./heads.ts";
+/** @since @next */
+export * as ReleaseGroup from "./release-group.ts";

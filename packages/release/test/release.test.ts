@@ -1,7 +1,13 @@
 import { describe, expect, expectTypeOf, it } from "@effect/vitest";
 import { Effect, Result, SemVer } from "effect";
 
-import { DependentsPolicy, Release, VersionStrategy, SemVerStrategy } from "@deltafold/release";
+import {
+	DependentsPolicy,
+	heads,
+	ReleaseGroup,
+	VersionStrategy,
+	SemVerStrategy,
+} from "@deltafold/release";
 import type { PlanError } from "@deltafold/release";
 import { Change, History, Package, Version } from "deltafold";
 import {
@@ -24,7 +30,7 @@ const semver = SemVerStrategy.make({
 		change.metadata.bump,
 });
 
-const group = Release.make("widgets", {
+const group = ReleaseGroup.make("widgets", {
 	packages: [member(widgets), member(react), { ...member(tools), version: semver }],
 	change: ProjectChange,
 	version: semver,
@@ -43,7 +49,7 @@ const failure = <A>(result: Result.Result<A, PlanError>): PlanError => {
 	return result.failure;
 };
 
-const summary = (plan: Release.Plan) =>
+const summary = (plan: ReleaseGroup.Plan) =>
 	plan.versions.map(
 		(planned) => `${planned.package}@${planned.version.id}<${planned.version.previous?.id}`,
 	);
@@ -210,11 +216,11 @@ describe("group planning", () => {
 			),
 		).toMatchObject({ reason: "UnknownPrevious", subjects: ["@acme/widgets", "1.5.1"] });
 		expect(() =>
-			Release.make(" ", { packages: [], change: ProjectChange, version: semver }),
+			ReleaseGroup.make(" ", { packages: [], change: ProjectChange, version: semver }),
 		).toThrow("stable identifier");
 	});
 
-	it("plans once with the same contract", () => {
+	it("keeps the group on the plan and accepts the same input for a one-off plan", () => {
 		const input = {
 			packages: [
 				{ package: widgets, previous: "1.5.2", changes: [retries] },
@@ -223,9 +229,14 @@ describe("group planning", () => {
 			],
 		};
 
-		expect(summary(success(Release.plan("widgets", group.config, input)))).toEqual(
-			summary(success(group.plan(input))),
-		);
+		const plan = success(group.plan(input));
+		expect(group._tag).toBe("ReleaseGroup");
+		expect(plan._tag).toBe("ReleasePlan");
+		expect(plan.group).toBe(group);
+		expect(plan.group.id).toBe("widgets");
+		const once = success(ReleaseGroup.plan("widgets", group.config, input));
+		expect(once.group.id).toBe(group.id);
+		expect(summary(once)).toEqual(summary(plan));
 	});
 
 	it("reports no work when no package has changes", () => {
@@ -264,7 +275,7 @@ const asynchronous = VersionStrategy.make<Impact, SemVerStrategy.Version>({
 
 const plain = () => ({ version: SemVer.parseUnsafe("5.0.0") });
 const strategyThat = (calculate: () => never) =>
-	Release.make("app", {
+	ReleaseGroup.make("app", {
 		packages: [member(app)],
 		change: TeamChange,
 		version: VersionStrategy.make<Impact, SemVerStrategy.Version>({
@@ -276,7 +287,7 @@ const strategyThat = (calculate: () => never) =>
 
 describe("custom factories and strategies", () => {
 	it("passes the factory's metadata type to strategies", () => {
-		const custom = Release.make("app", {
+		const custom = ReleaseGroup.make("app", {
 			packages: [member(app)],
 			change: TeamChange,
 			version: SemVerStrategy.make({
@@ -306,7 +317,7 @@ describe("custom factories and strategies", () => {
 	});
 
 	it("accepts any synchronous strategy and rejects asynchronous results", () => {
-		const custom = Release.make("app", {
+		const custom = ReleaseGroup.make("app", {
 			packages: [member(app)],
 			change: TeamChange,
 			version: calendar,
@@ -321,7 +332,7 @@ describe("custom factories and strategies", () => {
 			),
 		).toEqual(["@acme/app@2026.1.0<4.1.0"]);
 
-		const rejected = Release.make("app", {
+		const rejected = ReleaseGroup.make("app", {
 			packages: [member(app)],
 			change: TeamChange,
 			version: asynchronous,
@@ -342,14 +353,14 @@ describe("custom factories and strategies", () => {
 			// @ts-expect-error strategies are synchronous.
 			calculate: () => Promise.reject(new Error("strategy failed")),
 		});
-		const byStrategy = Release.make("app", {
+		const byStrategy = ReleaseGroup.make("app", {
 			packages: [member(app)],
 			change: TeamChange,
 			version: rejecting,
 		}).plan({ packages: [{ package: app, previous: "4.1.0", changes: [breaking] }] });
 		expect(failure(byStrategy).reason).toBe("InvalidStrategyResult");
 
-		const byPolicy = Release.make("app", {
+		const byPolicy = ReleaseGroup.make("app", {
 			packages: [member(app)],
 			change: TeamChange,
 			version: calendar,
@@ -364,7 +375,7 @@ describe("custom factories and strategies", () => {
 
 	it("refuses plain functions, reports refusals, and wraps foreign throws", () => {
 		expect(() =>
-			Release.make("app", {
+			ReleaseGroup.make("app", {
 				packages: [member(app)],
 				change: TeamChange,
 				// @ts-expect-error a plain function is not a strategy.
@@ -390,7 +401,7 @@ describe("custom factories and strategies", () => {
 
 	it("does not accept a prerelease choice on the group", () => {
 		expect(() =>
-			Release.make("app", {
+			ReleaseGroup.make("app", {
 				packages: [member(app)],
 				change: TeamChange,
 				version: calendar,
@@ -402,14 +413,14 @@ describe("custom factories and strategies", () => {
 
 	it("takes literal targets only as plan input", () => {
 		expect(() =>
-			Release.make("app", {
+			ReleaseGroup.make("app", {
 				packages: [member(app)],
 				change: TeamChange,
 				// @ts-expect-error a fixed version would apply to every release of the group.
 				version: "5.0.0",
 			}),
 		).toThrow("not a version strategy");
-		const custom = Release.make("app", {
+		const custom = ReleaseGroup.make("app", {
 			packages: [
 				{
 					...member(app),
@@ -445,7 +456,7 @@ describe("prerelease lines", () => {
 			change.metadata.bump,
 	});
 	const lineGroup = (pkg: ReturnType<typeof packageWith>) =>
-		Release.make("solo", {
+		ReleaseGroup.make("solo", {
 			packages: [member(pkg)],
 			change: ProjectChange,
 			version: strategy,
@@ -604,7 +615,7 @@ const requirement = (
 	private: options.private ?? false,
 });
 
-const actions = (plan: Release.Plan) =>
+const actions = (plan: ReleaseGroup.Plan) =>
 	plan.dependents.map(
 		(proposal) => `${proposal.dependent}<${proposal.dependency}:${proposal.action}`,
 	);
@@ -773,7 +784,7 @@ describe("dependents", () => {
 
 		const prerelease = packageWith("@acme/pre-dep", ["2.0.0-beta.0"]);
 		const dependent = packageWith("@acme/pre-user", ["1.0.0"]);
-		const lines = Release.make("pre-dep", {
+		const lines = ReleaseGroup.make("pre-dep", {
 			packages: [member(prerelease), member(dependent)],
 			change: ProjectChange,
 			version: SemVerStrategy.make({
@@ -828,7 +839,7 @@ describe("stable promotion", () => {
 		history: History.make({ versions: [v152, beta0, beta1], migrations: [] }),
 	});
 	const promote = (changes: ReadonlyArray<Change.Change<ProjectMetadata>>) =>
-		Release.make("solo", {
+		ReleaseGroup.make("solo", {
 			packages: [member(solo)],
 			change: ProjectChange,
 			version: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),
@@ -889,7 +900,7 @@ describe("stable promotion", () => {
 
 	it("raises the target for stronger selected changes and needs a line-shaped prerelease", () => {
 		const patchOnly = packageWith("@acme/patch", ["1.5.2", "1.5.3-beta.0"]);
-		const raised = Release.make("patch", {
+		const raised = ReleaseGroup.make("patch", {
 			packages: [member(patchOnly)],
 			change: ProjectChange,
 			version: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),
@@ -907,7 +918,7 @@ describe("stable promotion", () => {
 		const unshaped = packageWith("@acme/unshaped", ["1.5.2", "2.0.0-alpha"]);
 		expect(
 			failure(
-				Release.make("unshaped", {
+				ReleaseGroup.make("unshaped", {
 					packages: [member(unshaped)],
 					change: ProjectChange,
 					version: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),
@@ -937,7 +948,7 @@ const planLines = (input: {
 		upTo(["1.5.2", "2.0.0-beta.0", "1.6.0-beta.0"], input.b.previous),
 	);
 
-	return Release.make("lines", {
+	return ReleaseGroup.make("lines", {
 		packages: [member(a), member(b)],
 		change: ProjectChange,
 		version: SemVerStrategy.make({
@@ -952,7 +963,7 @@ const planLines = (input: {
 		],
 	});
 };
-const placed = (plan: Release.Plan<any, SemVerStrategy.Details>) =>
+const placed = (plan: ReleaseGroup.Plan<any, SemVerStrategy.Details>) =>
 	plan.versions.map(
 		(planned) => `${planned.package}@${planned.version.id}#${planned.details?.line?.counter}`,
 	);
@@ -1015,7 +1026,7 @@ describe("prerelease lines across a group", () => {
 describe("build metadata", () => {
 	it("is refused by the SemVer strategy only", () => {
 		const built = packageWith("@acme/built", ["1.5.2+build.3"]);
-		const strategy = Release.make("built", {
+		const strategy = ReleaseGroup.make("built", {
 			packages: [member(built)],
 			change: ProjectChange,
 			version: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),
@@ -1041,7 +1052,7 @@ describe("build metadata", () => {
 });
 
 const groupOf = (...packages: ReadonlyArray<Package.Package>) =>
-	Release.make("previous", {
+	ReleaseGroup.make("previous", {
 		packages: packages.map(member),
 		change: ProjectChange,
 		version: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),
@@ -1081,7 +1092,7 @@ describe("previous versions in plan input", () => {
 				previousFrom: "history-head",
 			},
 		]);
-		expect(Release.heads(branched).map((version) => version.id)).toEqual(["2.0.0", "1.5.3"]);
+		expect(heads(branched).map((version) => version.id)).toEqual(["2.0.0", "1.5.3"]);
 	});
 
 	it("refuses several heads and empty histories, naming every package at once", () => {
@@ -1148,7 +1159,7 @@ describe("custom strategies and forks", () => {
 	it("keeps a custom strategy's version verbatim", () => {
 		const solo = packageWith("@acme/custom", ["1.5.2"]);
 		const custom = (version: string) =>
-			Release.make("custom", {
+			ReleaseGroup.make("custom", {
 				packages: [member(solo)],
 				change: ProjectChange,
 				version: VersionStrategy.make<ProjectMetadata, SemVerStrategy.Version>({

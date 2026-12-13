@@ -3,9 +3,9 @@ import { Result } from "effect";
 
 import {
 	DependentsPolicy,
-	Release,
 	ReleaseChange,
 	ReleaseFiles,
+	ReleaseGroup,
 	SemVerStrategy,
 } from "@deltafold/release";
 import { History, Package, Version } from "deltafold";
@@ -19,7 +19,7 @@ const packageAt = (name: string, id: string) =>
 
 const widgets = packageAt("@acme/widgets", "1.2.0");
 const adapter = packageAt("@acme/adapter", "1.2.0");
-const release = Release.make("widgets", {
+const group = ReleaseGroup.make("widgets", {
 	packages: [
 		{
 			package: widgets,
@@ -42,7 +42,7 @@ const timeout = ProjectChange.make("rename-timeout", {
 	area: "api",
 })`Rename timeout to requestTimeout.`;
 
-const planned = release.plan({
+const planned = group.plan({
 	packages: [{ package: widgets, changes: [timeout] }, adapter],
 });
 // #endregion change

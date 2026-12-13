@@ -1,5 +1,5 @@
 import { ReleaseChange, ReleaseFiles } from "@deltafold/release";
-import type { Release } from "@deltafold/release";
+import type { ReleaseGroup } from "@deltafold/release";
 import { History, Package, Version } from "deltafold";
 import type { Change } from "deltafold";
 
@@ -19,7 +19,10 @@ export const packageWith = (name: string, ids: ReadonlyArray<string>): Package.P
 };
 
 /** Returns the package with a planned version appended to its history. */
-export const advance = (pkg: Package.Package, planned: Release.PlannedVersion): Package.Package =>
+export const advance = (
+	pkg: Package.Package,
+	planned: ReleaseGroup.PlannedVersion,
+): Package.Package =>
 	Package.make(pkg.name, {
 		history: History.make({
 			versions: [...pkg.history.versions, planned.version],
@@ -49,7 +52,7 @@ export const timeout: Change.Change<ProjectMetadata> = ProjectChange.make("renam
 /** Registers a package with files under `packages/<name>`. */
 export const member = (
 	pkg: Package.Package,
-): { readonly package: Package.Package; readonly files: Release.Files } => ({
+): { readonly package: Package.Package; readonly files: ReleaseGroup.Files } => ({
 	package: pkg,
 	files: ReleaseFiles.at(`packages/${pkg.name.replace(/^@[^/]+\//, "")}`, {
 		manifest: "package.json",

@@ -2,7 +2,7 @@ import type { Version } from "deltafold";
 import * as GenConfig from "../../configs/gen.ts";
 import { issue } from "../../foundation/error.ts";
 import type { Issue } from "../../foundation/error.ts";
-import type { Release } from "../planning/index.ts";
+import type { ReleaseGroup } from "../planning/index.ts";
 import * as paths from "./paths.ts";
 
 /**
@@ -286,7 +286,7 @@ export type RenderInput = {
 	readonly declarations: ReadonlyArray<Declaration>;
 	readonly exportName: string;
 	/** Range edits in the package's manifest, recorded as release metadata. */
-	readonly dependencies: ReadonlyArray<Release.DependencyUpdate>;
+	readonly dependencies: ReadonlyArray<ReleaseGroup.DependencyUpdate>;
 	/** Pending modules this release removes. Imports between them cannot be relocated. */
 	readonly consumed: ReadonlyArray<string>;
 };
@@ -319,9 +319,9 @@ export const render = (
 		bound.set(local, origin);
 	};
 
-	const deltafoldImport = `import { Version } from "deltafold";`;
+	const versionImport = `import { Version } from "deltafold";`;
 	const previousImport = `import { ${input.previous.exportName} as previous } from "${input.previous.specifier}";`;
-	bind("Version", deltafoldImport);
+	bind("Version", versionImport);
 	bind("previous", previousImport);
 	bind(input.exportName, "the version export");
 	bind("release", "the release metadata export");
@@ -361,12 +361,18 @@ export const render = (
 
 	if (issues.length > 0) return { issues };
 
+	let annotation = "Release";
+
+	for (let suffix = 2; bound.has(annotation); suffix++) annotation = `Release${suffix}`;
+
+	const annotated = input.dependencies.length > 0;
+	const binding = annotation === "Release" ? annotation : `Release as ${annotation}`;
 	const names = input.declarations.map((declaration) => declaration.name);
 	const lines = [
 		GenConfig.header,
-		deltafoldImport,
+		annotated ? `import { ${binding}, Version } from "deltafold";` : versionImport,
 		previousImport,
-		...imports.filter((text) => text !== deltafoldImport),
+		...imports.filter((text) => text !== versionImport),
 		"",
 		...input.declarations.flatMap((declaration) => [declaration.text, ""]),
 		`export const ${input.exportName} = Version.make(${JSON.stringify(input.version.id)}, {`,
@@ -375,7 +381,7 @@ export const render = (
 		"});",
 	];
 
-	if (input.dependencies.length > 0) {
+	if (annotated) {
 		const records = input.dependencies.map(({ dependency, field, from, to, version }) => ({
 			dependency,
 			field,
@@ -385,7 +391,7 @@ export const render = (
 		}));
 		lines.push(
 			"",
-			`export const release = Version.withMetadata(${input.exportName}, {`,
+			`export const release = ${annotation}.make(${input.exportName}, {`,
 			`\tdependencies: ${JSON.stringify(records)},`,
 			"});",
 		);

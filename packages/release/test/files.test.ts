@@ -3,8 +3,9 @@ import { Effect, Order, Result } from "effect";
 
 import {
 	DependentsPolicy,
-	Release,
 	ReleaseFiles,
+	ReleaseGroup,
+	ReleaseSource,
 	SemVerStrategy,
 	VersionScheme,
 	VersionStrategy,
@@ -16,7 +17,7 @@ import { advance, headers, packageWith, ProjectChange, retries } from "./__fixtu
 const widgets = packageWith("@acme/widgets", ["1.5.2"]);
 const react = packageWith("@acme/widgets-react", ["1.5.2"]);
 
-const release = Release.make("widgets", {
+const release = ReleaseGroup.make("widgets", {
 	packages: [
 		{
 			package: widgets,
@@ -217,7 +218,7 @@ export const version = Version.make("1.6.0", {
 		// Without a generated 1.5.2 module, the widgets version has no previous source.
 		delete initial["packages/widgets/versions/1.5.2.ts"];
 		const { provide } = memoryFs(initial);
-		const overlapping = Release.make("widgets", {
+		const overlapping = ReleaseGroup.make("widgets", {
 			...release.config,
 			replacements: [
 				{ files: ["docs/overlap.md"], match: "@next", versionOf: widgets },
@@ -306,10 +307,36 @@ describe("dependency updates", () => {
 					.replace("^1.5.0", "^1.6.0"),
 			);
 			expect(files.get("packages/react/versions/1.6.0.ts")).toContain(
-				`export const release = Version.withMetadata(version, {\n\tdependencies: [{"dependency":"@acme/widgets","field":"peerDependencies","from":"^1.5.0","to":"^1.6.0","version":"1.6.0"}],\n});`,
+				`export const release = Release.make(version, {\n\tdependencies: [{"dependency":"@acme/widgets","field":"peerDependencies","from":"^1.5.0","to":"^1.6.0","version":"1.6.0"}],\n});`,
 			);
-			expect(files.get("packages/widgets/versions/1.6.0.ts")).not.toContain("withMetadata");
+			expect(files.get("packages/widgets/versions/1.6.0.ts")).not.toContain("Release");
 		}).pipe(provide);
+	});
+
+	it("aliases the annotation import when the version export is named Release", () => {
+		const planWithUpdates = planDependents({
+			range: "^1.5.0",
+			dependents: DependentsPolicy.propose({ updateRanges: "always" }),
+			reactChanges: [headers],
+		});
+		const entry = planWithUpdates.versions.find((item) => item.package === react.name);
+
+		if (entry === undefined) throw new Error("Expected a release for the dependent");
+
+		const source = ReleaseSource.render({
+			path: "versions/1.6.0.ts",
+			version: entry.version,
+			previous: { specifier: "./1.5.2.ts", exportName: "Release" },
+			exportName: "Release",
+			declarations: [],
+			consumed: [],
+			dependencies: entry.dependencies,
+		});
+
+		if ("issues" in source) throw new Error(JSON.stringify(source.issues));
+
+		expect(source.text).toContain('import { Release as Release2, Version } from "deltafold";');
+		expect(source.text).toContain("export const release = Release2.make(Release, {");
 	});
 
 	it.effect("refuses stale requirements and missing selections", () => {
@@ -467,7 +494,7 @@ describe("generated version files", () => {
 			order: Order.String,
 		});
 		const odd = packageWith("@acme/odd", ["../up"]);
-		const group = Release.make("odd", {
+		const group = ReleaseGroup.make("odd", {
 			packages: [
 				{
 					package: widgets,
@@ -717,7 +744,7 @@ const reasons = (body: string) =>
 
 describe("preparation details", () => {
 	it.effect("applies at once when a broad replacement glob also matches pending modules", () => {
-		const broad = Release.make("widgets", {
+		const broad = ReleaseGroup.make("widgets", {
 			...release.config,
 			replacements: [
 				{ files: ["**/*.ts", "docs/**/*.md"], match: "@next", versionOf: widgets },
@@ -743,7 +770,7 @@ describe("preparation details", () => {
 	});
 
 	it.effect("applies hidden-name, exclusion, and leading `!` rules to replacement globs", () => {
-		const selective = Release.make("widgets", {
+		const selective = ReleaseGroup.make("widgets", {
 			...release.config,
 			replacements: [
 				{
@@ -807,7 +834,7 @@ describe("preparation details", () => {
 			manifest: "packages/widgets/package.json",
 			versions: "packages/widgets/versions",
 		};
-		const mutable = Release.make("widgets", {
+		const mutable = ReleaseGroup.make("widgets", {
 			...release.config,
 			packages: [
 				{ package: widgets, files: widgetFiles },
@@ -916,7 +943,7 @@ describe("manifest edits", () => {
 			encode: (id) => id,
 			order: Order.String,
 		});
-		const group = Release.make("widgets", {
+		const group = ReleaseGroup.make("widgets", {
 			packages: [
 				{
 					package: widgets,
@@ -963,8 +990,8 @@ describe("version index", () => {
 		manifest: "packages/widgets/package.json",
 		versions: "packages/widgets/versions",
 	};
-	const single = (pkg: typeof widgets, configured: Release.Files = files) =>
-		Release.make("widgets", {
+	const single = (pkg: typeof widgets, configured: ReleaseGroup.Files = files) =>
+		ReleaseGroup.make("widgets", {
 			packages: [{ package: pkg, files: configured }],
 			change: ProjectChange,
 			version: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),
@@ -973,7 +1000,7 @@ describe("version index", () => {
 		pkg: typeof widgets,
 		previous: string,
 		changes: ReadonlyArray<typeof retries>,
-		configured?: Release.Files,
+		configured?: ReleaseGroup.Files,
 	) => {
 		const result = single(pkg, configured).plan({
 			packages: [{ package: pkg, previous, changes }],
@@ -984,7 +1011,7 @@ describe("version index", () => {
 		return result.success;
 	};
 	const pending = { pending: [".changes/*.ts"] };
-	const refusal = (configured: Release.Files) => {
+	const refusal = (configured: ReleaseGroup.Files) => {
 		const result = single(widgets, configured).plan({
 			packages: [{ package: widgets, previous: "1.6.0", changes: [retries] }],
 		});
@@ -1094,7 +1121,7 @@ export const versions = [v1_6_0, v1_7_0] as const;
 			...start(),
 			"packages/react/package.json": `{\n\t"name": "@acme/widgets-react",\n\t"version": "1.5.2"\n}\n`,
 		});
-		const shared = Release.make("widgets", {
+		const shared = ReleaseGroup.make("widgets", {
 			packages: [
 				{ package: widgets, files },
 				{ package: react, files: { ...files, manifest: "packages/react/package.json" } },
@@ -1181,7 +1208,7 @@ export const versions = [v1_6_0, v1_7_0] as const;
 			[index]: `${header}\nimport { révision as v1_6_0 } from "./1.6.0.ts";\n\nexport const versions = [v1_6_0] as const;\n`,
 		});
 		const history = packageWith("@acme/widgets", ["1.5.2", "1.6.0"]);
-		const result = Release.make("widgets", {
+		const result = ReleaseGroup.make("widgets", {
 			packages: [{ package: history, files }],
 			change: ProjectChange,
 			version: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),

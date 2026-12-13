@@ -320,7 +320,13 @@ migrations and must replace every migration along those hops.
 
 ## Render changelogs and guides
 
+`Release.make(version, metadata)` pairs a version with metadata such as a date
+or commit. The resulting `Release.Release<M>` keeps both arguments by reference.
+The version stays in the history graph without the metadata. You can annotate
+a version before you publish it.
+
 ```ts
+import { Release } from "deltafold";
 import { Changelog } from "deltafold/changelog";
 import * as Markdown from "deltafold/markdown";
 
@@ -329,15 +335,17 @@ const changelog = Changelog.make();
 Markdown.render(changelog.upgrade(plan, { package: widgets }));
 Markdown.render(
 	changelog.history(widgets, {
-		releases: [Version.withMetadata(v1, {}), Version.withMetadata(v2, {})],
+		releases: [Release.make(v1, {}), Release.make(v2, {})],
 	}),
 );
 ```
 
 `changelog.upgrade` renders a plan's resolved instructions; pass
 `explain: true` to include rule omissions. `changelog.history` includes every
-historical change, including reverted ones, using one `Version.withMetadata`
-annotation per release. `Html.render` from `deltafold/html` renders HTML.
+historical change, including reverted ones. Supply one annotation per included
+version. The changelog rejects missing or duplicate annotations and annotations
+for versions outside the package history. `Html.render` from `deltafold/html`
+renders HTML.
 
 Without configured sections, a release places all changes under "Changes".
 `Changelog.section` groups changes by metadata, leaving unmatched changes under

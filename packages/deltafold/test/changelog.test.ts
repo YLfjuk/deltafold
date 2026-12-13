@@ -1,7 +1,7 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, expectTypeOf, it } from "@effect/vitest";
 import { Result } from "effect";
 
-import { Change, History, Migration, Package, Plan, Rule, Version } from "deltafold";
+import { Change, History, Migration, Package, Plan, Rule, Release, Version } from "deltafold";
 import { Changelog, Document } from "deltafold/changelog";
 import * as Html from "deltafold/html";
 import * as Markdown from "deltafold/markdown";
@@ -64,14 +64,14 @@ const history = History.make({
 });
 const widgets = Package.make("@acme/widgets", { history });
 
-const release0 = Version.withMetadata(v0, { releasedAt: "2026-01-01", commit: "aaa111" });
-const release100 = Version.withMetadata(v100, {
+const release0 = Release.make(v0, { releasedAt: "2026-01-01", commit: "aaa111" });
+const release100 = Release.make(v100, {
 	releasedAt: "2026-06-01",
 	commit: "bbb222",
 	contributors: [{ name: "Alice", url: "https://example.com/alice" }, { name: "Bob" }],
 });
-const release101 = Version.withMetadata(v101, { releasedAt: "2026-07-01", commit: "ccc333" });
-const release200 = Version.withMetadata(v200, { releasedAt: "2026-11-06", commit: "ddd444" });
+const release101 = Release.make(v101, { releasedAt: "2026-07-01", commit: "ccc333" });
+const release200 = Release.make(v200, { releasedAt: "2026-11-06", commit: "ddd444" });
 const releases = [release100, release0, release200, release101];
 
 const calls: Array<string> = [];
@@ -167,10 +167,22 @@ const leveled = (level: number): Document.Document => ({
 });
 
 describe("scenario 12: drafts and annotated releases", () => {
+	it("keeps release metadata outside the version history", () => {
+		const metadata = { commit: "aaa111" };
+		const annotation = Release.make(v0, metadata);
+		expect(annotation._tag).toBe("Release");
+		expect(annotation.version).toBe(v0);
+		expect(annotation.metadata).toBe(metadata);
+		expect(v0).not.toHaveProperty("metadata");
+		expectTypeOf(Release.make(v0, { channel: "beta" })).toEqualTypeOf<
+			Release.Release<{ readonly channel: "beta" }>
+		>();
+	});
+
 	it("renders releases without a metadata type when no plugin reads metadata", () => {
 		const plain = Changelog.make();
 
-		expect(Markdown.render(plain.release(widgets, Version.withMetadata(v101, {})))).toBe(
+		expect(Markdown.render(plain.release(widgets, Release.make(v101, {})))).toBe(
 			"# 1.0.1\n\n## Changes\n\n- Escape header values.\n",
 		);
 	});
@@ -178,7 +190,7 @@ describe("scenario 12: drafts and annotated releases", () => {
 	it("keeps the metadata type that configured plugins read", () => {
 		expect.assertions(0);
 		// @ts-expect-error the plugins read ReleaseMetadata, which needs releasedAt and commit.
-		changelog.release(widgets, Version.withMetadata(v101, {}));
+		changelog.release(widgets, Release.make(v101, {}));
 	});
 
 	it("renders a change that is not released yet", () => {
@@ -257,10 +269,7 @@ describe("scenarios 13 and 15: release history", () => {
 	});
 
 	it("reports missing, duplicate, and unrelated release metadata", () => {
-		const unrelated = Version.withMetadata(
-			Version.make("9.9.9", { changes: [] }),
-			release0.metadata,
-		);
+		const unrelated = Release.make(Version.make("9.9.9", { changes: [] }), release0.metadata);
 
 		expect(thrown(() => changelog.history(widgets, { releases: [release100] }))).toMatchObject({
 			_tag: "deltafold/ReleaseMetadataError",
@@ -520,7 +529,7 @@ describe("scenario 14: document structure and escaping", () => {
 		expect(() =>
 			Markdown.render(
 				changelog.history(pkg, {
-					releases: [Version.withMetadata(named, release101.metadata)],
+					releases: [Release.make(named, release101.metadata)],
 				}),
 			),
 		).not.toThrow();
@@ -537,9 +546,9 @@ describe("scenario 14: document structure and escaping", () => {
 			history: History.make({ versions: [prefixed], migrations: [] }),
 		});
 
-		expect(
-			Markdown.render(Changelog.make().release(pkg, Version.withMetadata(prefixed, {}))),
-		).toBe("# deltafold/v1\n\n## Changes\n\n- Escape header values.\n");
+		expect(Markdown.render(Changelog.make().release(pkg, Release.make(prefixed, {})))).toBe(
+			"# deltafold/v1\n\n## Changes\n\n- Escape header values.\n",
+		);
 	});
 
 	it("keeps a reverted step apart from a migration named like its revert", () => {

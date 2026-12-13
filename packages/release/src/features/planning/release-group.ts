@@ -8,6 +8,7 @@ import { issue, PlanError } from "../../foundation/error.ts";
 import { form, rewrite } from "../../foundation/npm/index.ts";
 import * as VersionStrategy from "../../foundation/version-strategy.ts";
 import type { Policy, Proposal, Requirement } from "./dependents-policy.ts";
+import { heads } from "./heads.ts";
 
 type AnyPackage = Package.Package<any>;
 
@@ -258,7 +259,8 @@ export type Unchanged = {
 /** @since 0.0.1 */
 export type Plan<M extends object = any, D = unknown> = {
 	readonly _tag: "ReleasePlan";
-	readonly release: Release<M>;
+	/** @since @next */
+	readonly group: ReleaseGroup<M>;
 	readonly versions: ReadonlyArray<PlannedVersion<D>>;
 	readonly unchanged: ReadonlyArray<Unchanged>;
 	/** Every policy decision, sorted by dependent, field, dependency, and action. */
@@ -278,16 +280,16 @@ export type PlanDetails<D, Rs extends ReadonlyArray<Registration<any>>> =
 	| D
 	| VersionStrategy.DetailsOf<NonNullable<Rs[number]["version"]>>;
 
-/** @since 0.0.1 */
-export type Release<
+/** @since @next */
+export type ReleaseGroup<
 	M extends object = any,
 	V = any,
 	I = any,
 	D = any,
 	Rs extends ReadonlyArray<Registration<M>> = ReadonlyArray<Registration<M>>,
 > = {
-	readonly _tag: "Release";
-	readonly group: string;
+	readonly _tag: "ReleaseGroup";
+	readonly id: string;
 	readonly config: Config<M, V, I, D, Rs>;
 	/** Reads and writes nothing. */
 	readonly plan: <const Ps extends ReadonlyArray<Entry<Rs>>>(
@@ -299,27 +301,11 @@ const fail = (...args: Parameters<typeof issue>): never => {
 	throw new PlanError(issue(...args));
 };
 
-/**
- * The versions of a package's history that no other version descends from.
- *
- * @example
- * ```ts
- * Release.heads(widgets).map((version) => version.id); // ["2.0.0", "1.5.3"]
- * ```
- *
- * @since 0.0.1
- */
-export const heads = (pkg: AnyPackage): ReadonlyArray<Version.Version> => {
-	const parents = new Set(pkg.history.versions.flatMap((version) => version.previous?.id ?? []));
-
-	return pkg.history.versions.filter((version) => !parents.has(version.id));
-};
-
 // The planner works on loosely typed values; the public types check them at the call site.
 type LooseStrategy = VersionStrategy.Any;
 type LooseSetting = string | LooseStrategy;
-type LooseRelease = {
-	readonly group: string;
+type LooseGroup = {
+	readonly id: string;
 	readonly config: Config<object, unknown, unknown, unknown>;
 };
 type LooseInput = {
@@ -577,8 +563,7 @@ const versionsOf = (planned: ReadonlyArray<PlannedVersion>) =>
 
 const byText = (select: (proposal: Proposal) => string) => Order.mapInput(Order.String, select);
 
-const buildPlan = (release: LooseRelease, input: LooseInput, owner: Release): Plan => {
-	const { config } = release;
+const buildPlan = ({ id, config }: LooseGroup, input: LooseInput, owner: ReleaseGroup): Plan => {
 	const members = config.packages.map((registration) => registration.package.name);
 	const selections = input.packages.map(memberOf);
 	const selected = selections.map((selection) => selection.package.name);
@@ -589,7 +574,7 @@ const buildPlan = (release: LooseRelease, input: LooseInput, owner: Release): Pl
 	const outside = selected.filter((name) => !members.includes(name));
 
 	if (outside.length > 0)
-		fail("OutsideGroup", `Group "${release.group}" does not contain these packages.`, outside);
+		fail("OutsideGroup", `Group "${id}" does not contain these packages.`, outside);
 
 	// Every member is supplied, so an aligned unchanged package has a known previous version.
 	const missing = members.filter((name) => !selected.includes(name));
@@ -839,7 +824,7 @@ const buildPlan = (release: LooseRelease, input: LooseInput, owner: Release): Pl
 			if (!members.includes(proposal.dependent)) {
 				fail(
 					"InvalidPolicyResult",
-					`A policy cannot release ${proposal.dependent}, which is outside group "${release.group}".`,
+					`A policy cannot release ${proposal.dependent}, which is outside group "${id}".`,
 					[proposal.dependent],
 				);
 			}
@@ -904,7 +889,7 @@ const buildPlan = (release: LooseRelease, input: LooseInput, owner: Release): Pl
 
 	return {
 		_tag: "ReleasePlan",
-		release: owner,
+		group: owner,
 		versions: calculated.versions.map((planned) => ({
 			...planned,
 			dependencies: updates.filter((update) => update.dependent === planned.package),
@@ -983,21 +968,21 @@ const planOrError = (try_: () => Plan): Result.Result<Plan, PlanError> =>
  *
  * @example
  * ```ts
- * const release = Release.make("widgets", {
+ * const group = ReleaseGroup.make("widgets", {
  * 	packages: [{ package: widgets, files: ReleaseFiles.at("packages/widgets", { manifest: "package.json" }) }],
  * 	change: ReleaseChange.define(),
  * 	version: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),
  * });
- * const plan = release.plan({ packages: [{ package: widgets, changes: [retries] }] });
+ * const plan = group.plan({ packages: [{ package: widgets, changes: [retries] }] });
  * ```
  *
  * @since 0.0.1
  */
 export const make = <M extends object, V, I, D, const Rs extends ReadonlyArray<Registration<M>>>(
-	group: string,
+	id: string,
 	config: Config<M, V, I, D, Rs>,
-): Release<M, V, I, D, Rs> => {
-	if (group.trim() === "")
+): ReleaseGroup<M, V, I, D, Rs> => {
+	if (id.trim() === "")
 		throw new PlanError(issue("GroupId", "A release group needs a stable identifier."));
 
 	if ("pre" in config || "input" in config) {
@@ -1025,15 +1010,15 @@ export const make = <M extends object, V, I, D, const Rs extends ReadonlyArray<R
 		throw new PlanError(issue("DuplicatePackage", "Register each package once.", duplicates));
 
 	// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the loose planner checks values the public types already constrain
-	const loose = { group, config } as unknown as LooseRelease;
-	const release = {
-		_tag: "Release" as const,
-		group,
+	const loose = { id, config } as unknown as LooseGroup;
+	const group = {
+		_tag: "ReleaseGroup" as const,
+		id,
 		config,
 		plan: (input: LooseInput) => planOrError(() => buildPlan(loose, input, owner)),
 	};
 	// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the plan method's generic signature is enforced at the call site
-	const owner = release as unknown as Release<M, V, I, D, Rs>;
+	const owner = group as unknown as ReleaseGroup<M, V, I, D, Rs>;
 
 	return owner;
 };
@@ -1051,18 +1036,18 @@ export const plan = <
 	const Rs extends ReadonlyArray<Registration<M>>,
 	const Ps extends ReadonlyArray<Entry<Rs>>,
 >(
-	group: string,
+	id: string,
 	config: Config<M, V, I, D, Rs>,
 	input: Input<M, V, I, D, Rs, Ps>,
 ): Result.Result<Plan<M, PlanDetails<D, Rs>>, PlanError> =>
 	Result.flatMap(
 		Result.try({
-			try: () => make(group, config),
+			try: () => make(id, config),
 			catch: (error) => {
 				if (error instanceof PlanError) return error;
 
 				throw error;
 			},
 		}),
-		(release) => release.plan<Ps>(input),
+		(group) => group.plan<Ps>(input),
 	);

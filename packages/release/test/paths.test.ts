@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Result } from "effect";
 
-import { Release, ReleaseFiles, ReleaseSource, SemVerStrategy } from "@deltafold/release";
+import { ReleaseGroup, ReleaseFiles, ReleaseSource, SemVerStrategy } from "@deltafold/release";
 import { memoryFs } from "./__fixtures__/memory-fs.ts";
 import { packageWith, ProjectChange, retries } from "./__fixtures__/packages.ts";
 
@@ -38,7 +38,7 @@ describe("ReleaseFiles.at", () => {
 describe("locations", () => {
 	const widgets = packageWith("@acme/widgets", ["1.5.2"]);
 	const configured = (manifest: string, versions = "../packages/widgets/.deltafold/versions") =>
-		Release.make("widgets", {
+		ReleaseGroup.make("widgets", {
 			packages: [{ package: widgets, files: { manifest, versions } }],
 			change: ProjectChange,
 			version: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),
@@ -175,7 +175,7 @@ describe("locations", () => {
 describe("drive-relative paths", () => {
 	const widgets = packageWith("@acme/widgets", ["1.5.2"]);
 	const planned = (manifest: string) => {
-		const result = Release.make("widgets", {
+		const result = ReleaseGroup.make("widgets", {
 			packages: [{ package: widgets, files: { manifest, versions: "versions" } }],
 			change: ProjectChange,
 			version: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),
