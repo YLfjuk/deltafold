@@ -1,7 +1,7 @@
 import { Effect, FileSystem, Struct } from "effect";
 import type { PlatformError } from "effect";
 
-import type { Package } from "deltafold";
+import type { Package, Version } from "deltafold";
 import { issue, PrepareError } from "../../foundation/error.ts";
 import type { Issue } from "../../foundation/error.ts";
 import { readManifest } from "../../foundation/npm/index.ts";
@@ -32,18 +32,30 @@ export type WithPrevious<E> =
 		? { readonly package: E; readonly previous: string; readonly changes: ReadonlyArray<never> }
 		: Omit<E, "previous"> & { readonly previous: string };
 
+type InitialPackage<R> = R extends { readonly package: infer P }
+	? "initial" extends keyof R
+		? P
+		: never
+	: never;
+
+type ResolvedEntry<E, First> = E extends First | { readonly package: First }
+	? Omit<WithPrevious<E>, "previous"> & { readonly previous?: string }
+	: WithPrevious<E>;
+
 /** @since 0.0.1 */
 export type Resolved<
 	M extends object,
 	V,
 	I,
 	D,
-	_Rs extends ReadonlyArray<ReleaseGroup.Member<M>>,
+	Rs extends ReadonlyArray<ReleaseGroup.Member<M>>,
 	Ps extends ReadonlyArray<unknown>,
 > = {
 	/** Selections keep their fields. Omitted members use the versions in `previous`. */
 	readonly input: ReleaseGroup.Options<M, V, I, D> & {
-		readonly packages: { readonly [K in keyof Ps]: WithPrevious<Ps[K]> };
+		readonly packages: {
+			readonly [K in keyof Ps]: ResolvedEntry<Ps[K], InitialPackage<Rs[number]>>;
+		};
 		/** @since @next */
 		readonly previous: ReadonlyMap<string, string>;
 		readonly requirements: ReadonlyArray<DependentsPolicy.Requirement>;
@@ -70,9 +82,8 @@ export type ResolveOptions<
 	};
 
 /**
- * Sets each member's `previous` from its manifest's `version` and collects manifest
- * dependency fields as requirements (`devDependencies` can get range edits but never
- * require a release). Nothing is written.
+ * Reads each manifest for dependencies and the previous version. A first
+ * release has no predecessor. Edits to `devDependencies` never require a release.
  *
  * @since 0.0.1
  */
@@ -118,15 +129,26 @@ export const resolve = <
 				return { path: key, manifest: readManifest(text) };
 			});
 
+		const selections: ReadonlyArray<
+			| Package.Package<any>
+			| {
+					readonly package: Package.Package<any>;
+					readonly previous?: Version.Version | string;
+			  }
+		> = options.packages;
+		const supplied = selections.map((member) =>
+			"package" in member ? member : { package: member, previous: undefined, changes: [] },
+		);
+		const selected = new Map(supplied.map(({ package: pkg }) => [pkg.name, pkg]));
 		const packages: Array<{
 			readonly package: Package.Package<any>;
-			readonly previous: string;
+			readonly previous?: string;
 		}> = [];
 		const manifests: Array<{ readonly path: string; readonly manifest: Manifest }> = [];
 
 		const previous = new Map<string, string>();
 
-		for (const { package: pkg, files } of registrations) {
+		for (const { package: pkg, files, initial } of registrations) {
 			const name = pkg.name;
 
 			if (files === undefined) {
@@ -160,24 +182,26 @@ export const resolve = <
 				continue;
 			}
 
-			previous.set(name, manifest.version);
+			const member = selected.get(name) ?? pkg;
+
+			if (initial === undefined || member.history.versions.length > 0)
+				previous.set(name, manifest.version);
+
 			manifests.push({ path: loaded.path, manifest });
 		}
 
-		const selections: ReadonlyArray<
-			Package.Package<any> | { readonly package: Package.Package<any> }
-		> = options.packages;
-
-		for (const member of selections) {
-			const selection = "package" in member ? member : { package: member, changes: [] };
+		for (const selection of supplied) {
 			const name = selection.package.name;
-			const version = previous.get(name);
+			const stated = selection.previous;
+			const version =
+				previous.get(name) ?? (typeof stated === "string" ? stated : stated?.id);
 
-			if (version !== undefined) packages.push({ ...selection, previous: version });
-			else if (!members.includes(name))
+			if (!members.includes(name))
 				issues.push(
 					issue("OutsideGroup", `Group "${group.id}" does not contain ${name}.`, [name]),
 				);
+			else if (version !== undefined) packages.push({ ...selection, previous: version });
+			else packages.push(Struct.omit(selection, ["previous"]));
 		}
 
 		const globs: Array<Snapshot["globs"][number]> = [];
@@ -221,7 +245,7 @@ export const resolve = <
 			previous,
 			requirements,
 		};
-		// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- each entry keeps its own fields, with the manifest's version as `previous`
+		// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- each entry keeps its fields and only first releases can lack a predecessor
 		const input = resolved as unknown as Resolved<M, V, I, D, Rs, Ps>["input"];
 
 		return { input, snapshot: { reads, globs } };

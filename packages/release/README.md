@@ -63,8 +63,9 @@ For an empty history, register `{ package: widgets, initial: "0.1.0" }`.
 The first release is `0.1.0` with no previous version, even for a minor change.
 You can also set `initial: manifest.version`. If that value is `4.7.2`, the
 first release is `4.7.2`. Once the history records `4.7.2`, a minor change
-produces `4.8.0`. The initial target skips the strategy calculation. To
-start with a prerelease, pass an exact `version` such as `"0.1.0-beta.0"`.
+produces `4.8.0`. The planner validates required strategy input but skips the
+calculation for the initial target. To start with a prerelease, pass an exact
+`version` such as `"0.1.0-beta.0"`.
 
 Members releasing together must agree on a shared target. For a different
 first target, set `version` on the package selection to release it separately

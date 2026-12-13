@@ -291,10 +291,13 @@ export type Plan<M extends object = any, D = unknown> = {
 	readonly explanations: ReadonlyArray<string>;
 };
 
+type RegisteredDetails<R> =
+	R extends Registration<any> ? VersionStrategy.DetailsOf<NonNullable<R["version"]>> : never;
+
 /** @since 0.0.1 */
 export type PlanDetails<D, Rs extends ReadonlyArray<Member<any>>> =
 	| D
-	| VersionStrategy.DetailsOf<StrategyOf<Rs[number], never>>;
+	| RegisteredDetails<Rs[number]>;
 
 /** @since @next */
 export type ReleaseGroup<
@@ -318,7 +321,9 @@ const fail = (...args: Parameters<typeof issue>): never => {
 };
 
 // The planner works on loosely typed values; the public types check them at the call site.
-type LooseStrategy = VersionStrategy.Any;
+type LooseStrategy = VersionStrategy.Any & {
+	readonly [UnchangedOnInitial]?: (input: unknown) => "align" | "drift";
+};
 type LooseSetting = string | LooseStrategy;
 type LooseGroup = {
 	readonly id: string;
@@ -595,24 +600,17 @@ const buildPlan = ({ id, config }: LooseGroup, input: LooseInput, owner: Release
 			const established = decoded.filter(({ entry }) => entry.previous !== undefined);
 			// An initial target is already the first version. Only established members can
 			// supply a previous version to the strategy.
-			const first = group.find((entry) => entry.initial !== undefined && wantsRelease(entry));
+			const initial =
+				literal === undefined &&
+				!established.some(({ entry }) => entry.selection.changes.length > 0)
+					? group.find((entry) => entry.initial !== undefined && wantsRelease(entry))
+							?.initial
+					: undefined;
+			const initialDrift =
+				initial !== undefined && strategy[UnchangedOnInitial]?.(validated) === "drift";
 			const exact =
 				literal ??
-				(established.some(({ entry }) => wantsRelease(entry)) ? undefined : first?.initial);
-
-			if (literal === undefined && exact !== undefined && strategyInput !== undefined) {
-				fail(
-					"InvalidInput",
-					"A first release uses its initial target. Set version to the exact target for this plan instead of passing strategy input.",
-					[strategy.name],
-				);
-			}
-
-			const initialDrift =
-				exact !== undefined &&
-				literal === undefined &&
-				UnchangedOnInitial in strategy &&
-				strategy[UnchangedOnInitial] === "drift";
+				(established.some(({ entry }) => wantsRelease(entry)) ? undefined : initial);
 			const calculation: VersionStrategy.Calculation<unknown, unknown> =
 				exact !== undefined
 					? { version: decodeWith(strategy, exact, exact), unchanged: "align" }
@@ -644,8 +642,11 @@ const buildPlan = ({ id, config }: LooseGroup, input: LooseInput, owner: Release
 				const target = own === undefined ? calculation.version : own.version;
 				const details =
 					own === undefined ? calculation.details : (own.details ?? calculation.details);
-				// A literal keeps its spelling; calculated versions are encoded by the scheme.
-				const placement = exact ?? strategy.scheme.encode(target);
+				// A drifting dependent's patch belongs to that dependent alone.
+				const placement =
+					initialDrift && entry.initial !== undefined
+						? initial
+						: (exact ?? strategy.scheme.encode(target));
 				const fromDependencies = dependenciesOf(name).length > 0;
 				const intent = selection.changes.length > 0 || fromDependencies;
 

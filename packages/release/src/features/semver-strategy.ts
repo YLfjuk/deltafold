@@ -498,7 +498,19 @@ export const make = <M extends object>(
 		},
 	});
 
-	return Object.assign(strategy, { [UnchangedOnInitial]: unchanged });
+	return Object.assign(strategy, {
+		[UnchangedOnInitial]: (input: Input | undefined) => {
+			if (input?.pre !== undefined || input?.target !== undefined) {
+				diagnose(
+					"InvalidInput",
+					"A first release uses its initial target. Set version to the exact target for this plan instead of passing strategy input.",
+					[strategy.name],
+				);
+			}
+
+			return unchanged;
+		},
+	});
 };
 
 /** @since 0.0.1 */

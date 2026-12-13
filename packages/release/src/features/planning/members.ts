@@ -64,9 +64,6 @@ export const selectMembers = (
 		const previous = selection.previous ?? input.previous?.get(pkg.name);
 		const versions = pkg.history.versions;
 
-		if (versions.length === 0 && initial !== undefined)
-			return { previousFrom: "initial", initial };
-
 		if (previous !== undefined) {
 			const stated = typeof previous === "string" ? previous : previous.id;
 			const known = versions.find((version) => version.id === stated);
@@ -74,6 +71,8 @@ export const selectMembers = (
 		}
 
 		if (versions.length === 0) {
+			if (initial !== undefined) return { previousFrom: "initial", initial };
+
 			empty.push(pkg.name);
 			return undefined;
 		}

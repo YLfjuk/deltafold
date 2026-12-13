@@ -93,11 +93,12 @@ require file locations.
 ### Previous versions
 
 The planner uses the selection's `previous`, then the plan's `previous` map,
-then the sole history head. `ReleaseFiles.resolve` fills the map from every
-member's manifest and sets `previous` on the supplied selections. A stated
-version must exist in the history (`UnknownPrevious`). With several heads and
-no stated version, `PreviousRequired` names every ambiguous package and its
-heads. `heads(pkg)` lists the choices.
+then the sole history head. `ReleaseFiles.resolve` reads every manifest.
+It uses the manifest version for `previous` unless the member has an empty
+history and an `initial` target. A stated version must exist in the history
+(`UnknownPrevious`). With several heads and no stated version,
+`PreviousRequired` names every ambiguous package and its heads. `heads(pkg)`
+lists the choices.
 
 An empty history needs an explicit `initial` on the registration
 (`NoPrevious`). This names the first target, with no ancestor. For example,
@@ -111,9 +112,10 @@ Only established members supply predecessors to the strategy. A first
 release must match the shared target or use a one-off package `version`.
 When only new members have changes, their initial target sets the shared
 version. SemVer's `unchanged: "drift"` keeps unchanged members out of the
-release even when a first target sets the version. An inactive package
-awaiting its first release has `version: undefined`. Workspace preparation requires a recorded
-predecessor before it can generate a version module.
+release even when a first target sets the version. A drifting dependent
+released solely for a range edit gets its own patch. An inactive package
+awaiting its first release has `version: undefined`. Workspace preparation
+requires a recorded predecessor before it can generate a version module.
 
 Releasing from a version that already has later versions forks beside them. It
 is allowed for now: it can be intentional, or come from a stale manifest or a
@@ -325,7 +327,7 @@ an index (`SharedVersionsDirectory`), and the version id `index`. When a stated
 previous version is missing from the history, `UnknownPrevious` names the index
 to spread.
 
-Every registration has `files`: a required `manifest` path and a `versions`
+Workspace registrations need `files` with a `manifest` path and a `versions`
 directory, written by hand or built by `ReleaseFiles.at(dir, { manifest,
 versions?, index? })`. `versions` defaults to `.deltafold/versions` inside `dir`.
 deltafold never assumes a manifest name. A registration has no separate `dir`,
@@ -392,7 +394,7 @@ is separate from version policy. A local manifest is not proof of remote registr
 freshness. Do not invent ancestry for an unknown resolved previous version.
 
 `ReleaseFiles.resolve(group, options)` is the manifest-backed source. It reads
-each member's `package.json`: `version` becomes the previous version, and the
+each member's `package.json` for previous versions and requirements. The
 `dependencies`, `peerDependencies`, `optionalDependencies`, and
 `devDependencies` fields become requirements. `devDependencies` can get range
 edits but never require a release, because they do not change what consumers

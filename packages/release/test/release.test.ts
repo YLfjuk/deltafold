@@ -1174,6 +1174,20 @@ describe("empty histories", () => {
 
 	it("rejects invalid starting versions and gaps in recorded history", () => {
 		expect(
+			failure(first.plan({ packages: [{ ...selection, previous: "9.9.9" }] })),
+		).toMatchObject({
+			reason: "UnknownPrevious",
+			subjects: [pkg.name, "9.9.9"],
+		});
+		expect(
+			failure(
+				first.plan({ previous: new Map([[pkg.name, "9.9.9"]]), packages: [selection] }),
+			),
+		).toMatchObject({
+			reason: "UnknownPrevious",
+			subjects: [pkg.name, "9.9.9"],
+		});
+		expect(
 			failure(
 				ReleaseGroup.plan(
 					"widgets",
@@ -1242,6 +1256,51 @@ describe("empty histories", () => {
 		);
 	});
 
+	it("keeps the first target when a drifting dependent needs a patch", () => {
+		const dep = packageWith("dep", ["1.0.0"]);
+		const result = success(
+			ReleaseGroup.plan(
+				"widgets",
+				{
+					packages: [{ package: pkg, initial: "2.0.0" }, dep],
+					change: ProjectChange,
+					version: SemVerStrategy.make({
+						bump: (change) => change.metadata.bump,
+						unchanged: "drift",
+					}),
+					dependents: DependentsPolicy.propose(),
+				},
+				{
+					packages: [selection],
+					requirements: [
+						{
+							dependent: dep.name,
+							dependency: pkg.name,
+							field: "dependencies",
+							range: "^1.0.0",
+							private: false,
+						},
+					],
+				},
+			),
+		);
+		expect(result.versions).toMatchObject([
+			{
+				package: pkg.name,
+				version: { id: "2.0.0", previous: undefined },
+				previousFrom: "initial",
+			},
+			{
+				package: dep.name,
+				version: { id: "1.0.1", previous: { id: "1.0.0" } },
+				reason: "dependencies",
+			},
+		]);
+		expect(result.dependencyUpdates).toMatchObject([
+			{ dependent: dep.name, dependency: pkg.name, from: "^1.0.0", to: "^2.0.0" },
+		]);
+	});
+
 	it("aligns a new member when the shared calculation matches its first target", () => {
 		const shared = ReleaseGroup.make("widgets", {
 			...first.config,
@@ -1299,7 +1358,7 @@ describe("previous versions in plan input", () => {
 		const result = success(
 			groupOf(chain, branched).plan({
 				previous: new Map([
-					[chain.name, "1.5.2"],
+					[chain.name, "9.9.9"],
 					[branched.name, "1.5.3"],
 				]),
 				packages: [{ package: chain, previous: "1.5.0" }],

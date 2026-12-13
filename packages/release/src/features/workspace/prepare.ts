@@ -277,7 +277,9 @@ export const prepare = (
 			const previous =
 				(yield* read(generated)) !== null
 					? { specifier: relative(versionsDir, generated), exportName: previousExport }
-					: explicit !== undefined && explicitModule !== undefined
+					: explicit !== undefined &&
+						  explicitModule !== undefined &&
+						  (yield* read(explicitModule)) !== null
 						? {
 								specifier: relative(versionsDir, explicitModule),
 								exportName: explicit.exportName,

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, expectTypeOf, it } from "@effect/vitest";
 import { Effect, Order, Result } from "effect";
 
 import {
@@ -79,6 +79,7 @@ const workspace = () => ({
 	"packages/widgets/package.json": `{\n\t"name": "@acme/widgets",\n\t"version": "1.5.2"\n}\n`,
 	"packages/react/package.json": `{\n\t"name": "@acme/widgets-react",\n\t"version": "1.5.2"\n}\n`,
 	"packages/widgets/versions/1.5.2.ts": "export const version = undefined;\n",
+	"packages/react/src/history.ts": "export const v1_5_2 = undefined;\n",
 	"packages/widgets/src/index.ts": "/** @since @next */\nexport const retryLimit = 3;\n",
 	"packages/widgets/src/generated/schema.ts": "// @next is reserved here.\n",
 	"docs/guide.md": "Available since @next.\n",
@@ -161,6 +162,35 @@ export const version = Version.make("1.6.0", {
 				expect(files.get("docs/guide.md")).toBe("Available since 1.6.0.\n");
 				expect(files.get("packages/widgets/src/index.ts")).toContain("@since 1.6.0");
 				expect(files.get("packages/widgets/src/generated/schema.ts")).toContain("@next");
+			}).pipe(provide);
+		},
+	);
+
+	it.effect(
+		"checks an omitted member's explicit predecessor before preparing and applying",
+		() => {
+			const { files, provide } = memoryFs(workspace());
+			const result = release.plan({
+				packages: [{ package: widgets, changes: [retries, headers] }],
+			});
+
+			if (Result.isFailure(result)) throw result.failure;
+
+			const path = "packages/react/src/history.ts";
+			return Effect.gen(function* () {
+				const prepared = yield* ReleaseFiles.prepare(result.success, options);
+				files.delete(path);
+				const before = new Map(files);
+				expect(yield* Effect.flip(ReleaseFiles.apply(prepared))).toMatchObject({
+					_tag: "@deltafold/release/StalePlan",
+					paths: [path],
+				});
+				expect(
+					yield* Effect.flip(ReleaseFiles.prepare(result.success, options)),
+				).toMatchObject({
+					issues: [{ reason: "MissingPreviousSource", subjects: [react.name, "1.5.2"] }],
+				});
+				expect(files).toEqual(before);
 			}).pipe(provide);
 		},
 	);
@@ -597,6 +627,10 @@ describe("bare packages in resolve input", () => {
 			const resolved = yield* ReleaseFiles.resolve(group, {
 				packages: [{ package: empty, changes: [retries] }],
 			});
+			expect(resolved.snapshot.reads.has("packages/widgets/package.json")).toBe(true);
+			expect(resolved.input.previous.has(empty.name)).toBe(false);
+			expectTypeOf(resolved.input.packages[0].previous).toEqualTypeOf<string | undefined>();
+			expect(resolved.input.packages[0].previous).toBeUndefined();
 			const result = group.plan(resolved.input);
 
 			if (Result.isFailure(result)) throw result.failure;
@@ -610,6 +644,30 @@ describe("bare packages in resolve input", () => {
 			);
 		}).pipe(memoryFs(workspace()).provide);
 	});
+
+	it.effect(
+		"uses the selected history to decide whether a manifest supplies a predecessor",
+		() => {
+			const empty = packageWith(widgets.name, []);
+			const group = ReleaseGroup.make("widgets", {
+				...release.config,
+				packages: [{ ...release.config.packages[0], package: empty, initial: "1.5.2" }],
+			});
+			return Effect.gen(function* () {
+				const stale = yield* ReleaseFiles.resolve(group, {
+					packages: [{ package: empty, previous: "9.9.9", changes: [retries] }],
+				});
+				expect(group.plan(stale.input)).toMatchObject({
+					failure: { reason: "UnknownPrevious", subjects: [widgets.name, "9.9.9"] },
+				});
+				const next = yield* ReleaseFiles.resolve(group, {
+					packages: [{ package: widgets, changes: [retries] }],
+				});
+				expect(next.input.previous.get(widgets.name)).toBe("1.5.2");
+				expect(next.input.packages[0].previous).toBe("1.5.2");
+			}).pipe(memoryFs(workspace()).provide);
+		},
+	);
 
 	it.effect("uses the omitted member's manifest even when its history has advanced", () => {
 		const newer = packageWith(react.name, ["1.5.2", "2.0.0"]);

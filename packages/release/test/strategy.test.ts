@@ -97,6 +97,32 @@ const group = ReleaseGroup.make("widgets", {
 });
 
 describe("plan input types", () => {
+	it("includes details from an optional registered strategy alongside bare members", () => {
+		type Build = { readonly build: number };
+		const custom = VersionStrategy.make<
+			ProjectMetadata,
+			SemVerStrategy.Version,
+			undefined,
+			Build
+		>({
+			name: "build",
+			scheme: SemVerStrategy.scheme,
+			calculate: () => ({ version: SemVer.parseUnsafe("2.0.0"), details: { build: 42 } }),
+		});
+		const registration: { readonly package: typeof widgets; readonly version?: typeof custom } =
+			{ package: widgets, version: custom };
+		const mixed = ReleaseGroup.make("widgets", {
+			change: ProjectChange,
+			version: semver,
+			packages: [react, { package: site }, registration],
+		});
+		const plan = success(mixed.plan({ packages: [{ package: widgets, changes: [retries] }] }));
+		expectTypeOf(plan.versions[0]?.details).toEqualTypeOf<
+			SemVerStrategy.Details | Build | undefined
+		>();
+		expect(plan.versions[0]?.details).toEqual({ build: 42 });
+	});
+
 	it("preserves the spelling of an initial target in a custom scheme", () => {
 		const app = Package.make("app", { history: historyOf([]) });
 		const build = VersionStrategy.make<ProjectMetadata, number>({
@@ -389,6 +415,7 @@ const resolveTyped = () =>
 		});
 		const [first] = resolved.input.packages;
 		expectTypeOf(first.input).toEqualTypeOf<{ readonly target: "3.0.0" }>();
+		expectTypeOf(first.previous).toEqualTypeOf<string>();
 		expectTypeOf(first.changes).toEqualTypeOf<readonly [typeof retries]>();
 		return resolved;
 	});
@@ -514,6 +541,7 @@ describe("strategy input validation", () => {
 	});
 
 	it("requires input when the strategy's input type does not accept undefined", () => {
+		let calls = 0;
 		const required = VersionStrategy.make<ProjectMetadata, number, { readonly step: number }>({
 			name: "required",
 			scheme: VersionScheme.make<number>({
@@ -528,10 +556,25 @@ describe("strategy input validation", () => {
 					? { issues: [{ message: "step is required" }] }
 					: { value: { step } };
 			}),
-			calculate: ({ participants, input }) => ({
-				version: (participants[0]?.previous ?? 0) + input.step,
-			}),
+			calculate: ({ participants, input }) => {
+				calls++;
+				return { version: (participants[0]?.previous ?? 0) + input.step };
+			},
 		});
+		const fresh = Package.make("fresh", { history: historyOf([]) });
+		const initial = ReleaseGroup.make("app", {
+			change: ProjectChange,
+			version: required,
+			packages: [{ package: fresh, initial: "7" }],
+		});
+		const first = success(
+			initial.plan({
+				input: { step: 3 },
+				packages: [{ package: fresh, changes: [headers] }],
+			}),
+		);
+		expect(ids(first)).toEqual(["7"]);
+		expect(calls).toBe(0);
 		const sharedRequired = ReleaseGroup.make("app", {
 			change: ProjectChange,
 			version: required,
