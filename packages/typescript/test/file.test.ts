@@ -576,6 +576,34 @@ layer(NodeFileSystem.layer)("TypeScript.File", (it) => {
 		}),
 	);
 
+	it.effect("names non-finite offsets of an edit for another file in the reason", () =>
+		Effect.gen(function* () {
+			const root = yield* fixture({
+				"tsconfig.json": tsconfig,
+				"src/a.ts": "export const a = 1;\n",
+				"src/b.ts": "export const b = 2;\n",
+			});
+			const escaping = TypeScript.File.promise(
+				renameCreateClient,
+				async ({ path }) =>
+					path === "src/a.ts"
+						? [{ path: "src/b.ts", pos: Number.NaN, end: 0, newText: "" }]
+						: [],
+				{ include: () => ["src/a.ts"] },
+			);
+
+			expect(transformFailed(yield* outcomeOf(root, escaping)).failures).toMatchObject([
+				{
+					cause: {
+						_tag: "@deltafold/typescript/EditRejected",
+						reason: "A file transform returned an edit from NaN to 0 for src/b.ts",
+						ranges: [],
+					},
+				},
+			]);
+		}),
+	);
+
 	it.effect("renames shorthand properties and element access keys, and refuses other names", () =>
 		Effect.gen(function* () {
 			const source =

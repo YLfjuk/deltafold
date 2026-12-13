@@ -205,6 +205,38 @@ layer(NodeFileSystem.layer)("TypeScript.Project", (it) => {
 		}),
 	);
 
+	it.effect("names non-finite offsets of an outside edit in the reason, without a range", () =>
+		Effect.gen(function* () {
+			const escaping = TypeScript.Project.promise(
+				renameA1,
+				async (context) =>
+					context.files.includes("packages/cli/src/main.ts")
+						? [
+								{
+									path: "packages/app/src/config.ts",
+									pos: Number.NaN,
+									end: Number.POSITIVE_INFINITY,
+									newText: "",
+								},
+							]
+						: [],
+				{ include: ({ include }) => include },
+			);
+			const root = yield* fixture(files);
+			const outcome = yield* outcomeOf(root, escaping);
+
+			expect(transformFailed(outcome).failures).toMatchObject([
+				{
+					cause: {
+						_tag: "@deltafold/typescript/EditRejected",
+						reason: "The edit from NaN to Infinity names a file outside this project's matched files",
+						ranges: [],
+					},
+				},
+			]);
+		}),
+	);
+
 	it.effect("reports a thrown error with its project", () =>
 		Effect.gen(function* () {
 			const throwing = TypeScript.Project.promise(

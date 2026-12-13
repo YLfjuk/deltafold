@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { Result } from "effect";
+import { Result, Schema } from "effect";
 
 import { Action, Change, History, Migration, Plan, Rule, Shortcut, Version } from "deltafold";
 import {
@@ -26,6 +26,11 @@ const failure = <A, E>(result: Result.Result<A, E>): E => {
 
 	return result.failure;
 };
+
+const candidateCosts = (error: History.ResolveError) =>
+	error._tag === "deltafold/UnknownRoute" || error._tag === "deltafold/AmbiguousRoute"
+		? error.candidates.map((candidate) => [candidate.id, candidate.cost])
+		: error._tag;
 
 const actionIds = (plan: Plan.Any) => plan.occurrences.map((occurrence) => occurrence.action.id);
 
@@ -1192,6 +1197,147 @@ describe("validation", () => {
 			["EmptyMigration", "empty-group"],
 			["UnregisteredVersion", "2.0.0"],
 		]);
+	});
+
+	it("rejects costs that are not numbers from 0 to Number.MAX_SAFE_INTEGER", () => {
+		const v3 = Version.make("3.0.0", { previous: v2, changes: [] });
+		const declared = (cost: number) =>
+			Migration.make(`cost-${cost}`, { from: v1, to: v2, cost })`${renameTimeout}`;
+		const second = Migration.make("2-to-3", { from: v2, to: v3, cost: 0 })`${addRetryLimit}`;
+		const issues = (cost: number) =>
+			History.validate(
+				History.make({ versions: [v1, v2, v3], migrations: [declared(cost), second] }),
+			).map((issue) => [issue._tag, issue.subject]);
+
+		expect(issues(0)).toEqual([]);
+		expect(issues(2.5)).toEqual([]);
+		expect(issues(Number.MAX_SAFE_INTEGER)).toEqual([]);
+
+		// @ts-expect-error a cost read from configuration can be a string.
+		expect(issues("2")).toEqual([["InvalidCost", "cost-2"]]);
+
+		for (const cost of [
+			-1,
+			Number.MAX_SAFE_INTEGER + 1,
+			Number.MAX_VALUE,
+			Number.NaN,
+			Number.POSITIVE_INFINITY,
+		]) {
+			expect(issues(cost)).toEqual([["InvalidCost", `cost-${cost}`]]);
+		}
+
+		const first = declared(1);
+		const withShortcut = History.make({
+			versions: [v1, v2, v3],
+			migrations: [first, second],
+			shortcuts: [
+				Shortcut.make("fast", {
+					from: v1,
+					to: v3,
+					replaces: [first, second],
+					migrations: [Migration.make("1-to-3", { from: v1, to: v3 })`${addRetryLimit}`],
+					cost: Number.POSITIVE_INFINITY,
+				}),
+			],
+		});
+
+		expect(History.validate(withShortcut)).toMatchObject([
+			{
+				_tag: "InvalidCost",
+				subject: "fast",
+				message:
+					'Shortcut "fast" has cost Infinity. Use a number from 0 to 9007199254740991.',
+			},
+		]);
+		expect(failure(History.resolve(withShortcut, { from: "1.0.0", to: "3.0.0" }))._tag).toBe(
+			"deltafold/InvalidHistory",
+		);
+	});
+
+	it("summarizes candidates whose total cost exceeds the cap on a single cost", () => {
+		const v3 = Version.make("3.0.0", { previous: v2, changes: [] });
+		const max = Number.MAX_SAFE_INTEGER;
+		const first = Migration.make("1-to-2", { from: v1, to: v2, cost: max })`${addRetryLimit}`;
+		const second = Migration.make("2-to-3", { from: v2, to: v3, cost: max })`${addRetryLimit}`;
+		const direct = Migration.make("1-to-3", { from: v1, to: v3, cost: max })`${addRetryLimit}`;
+		const inherited = Shortcut.make("fast", {
+			from: v1,
+			to: v3,
+			replaces: [first, second],
+			migrations: [first, second],
+		});
+		const unknown = failure(
+			History.resolve(History.make({ versions: [v1, v2, v3], migrations: [first, second] }), {
+				from: "1.0.0",
+				to: "3.0.0",
+				route: "missing",
+			}),
+		);
+		const ambiguous = failure(
+			History.resolve(
+				History.make({
+					versions: [v1, v2, v3],
+					migrations: [first, second, direct],
+					shortcuts: [inherited],
+				}),
+				{ from: "1.0.0", to: "3.0.0" },
+			),
+		);
+
+		expect(unknown._tag).toBe("deltafold/UnknownRoute");
+		expect(candidateCosts(unknown)).toEqual([["1.0.0>2.0.0>3.0.0", 2 * max]]);
+		expect(ambiguous._tag).toBe("deltafold/AmbiguousRoute");
+		expect(candidateCosts(ambiguous)).toEqual(
+			expect.arrayContaining([
+				["1.0.0>2.0.0>3.0.0", 2 * max],
+				["1.0.0>3.0.0", max],
+				["1.0.0>[fast]>3.0.0", 2 * max],
+			]),
+		);
+	});
+
+	it("describes route candidates with a finite cost and an integer action count", () => {
+		const summary = {
+			id: "1.0.0>2.0.0",
+			migrations: ["1-to-2"],
+			shortcuts: [],
+			actions: 1,
+			cost: 1,
+			failure: undefined,
+		};
+		const isSummary = Schema.is(History.RouteSummary);
+
+		expect(isSummary(summary)).toBe(true);
+		expect(isSummary({ ...summary, actions: undefined })).toBe(true);
+		expect(isSummary({ ...summary, cost: Number.NaN })).toBe(false);
+		expect(isSummary({ ...summary, cost: Number.POSITIVE_INFINITY })).toBe(false);
+		expect(isSummary({ ...summary, actions: 1.5 })).toBe(false);
+	});
+
+	it("rejects parallel concurrency that is not a positive integer", () => {
+		const a = key("a");
+		const b = key("b");
+		const issues = (concurrency: number) => {
+			const group = Action.parallel([a, b], { concurrency });
+			const declared = Migration.make("1-to-2", { from: v1, to: v2 })`${group}`;
+			const rule = Rule.replace("nested", {
+				match: [key("c")],
+				replacement: [Action.sequence([Action.parallel([key("d")], { concurrency })])],
+			});
+
+			return History.validate(
+				History.make({ versions: [v1, v2], migrations: [declared], rules: [rule] }),
+			).map((issue) => [issue._tag, issue.subject]);
+		};
+
+		expect(issues(1)).toEqual([]);
+
+		for (const concurrency of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+			expect(issues(concurrency)).toEqual([
+				["InvalidConcurrency", "1-to-2"],
+				["InvalidConcurrency", "nested"],
+			]);
+		}
 	});
 
 	it("preserves array-backed action groups in Migration.make", () => {

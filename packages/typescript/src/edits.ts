@@ -193,6 +193,16 @@ export const makeEdits = (pathOf: (sourceFile: SourceFile) => string): Edits => 
 
 const isInsertion = (edit: TextEdit) => edit.pos === edit.end;
 
+type Offsets = { readonly pos: number; readonly end: number };
+
+export const rangesOf = (edit: Offsets) =>
+	Number.isFinite(edit.pos) && Number.isFinite(edit.end)
+		? [{ pos: edit.pos, end: edit.end }]
+		: [];
+
+export const unrangedOffsets = (edit: Offsets) =>
+	rangesOf(edit).length === 0 ? ` from ${edit.pos} to ${edit.end}` : "";
+
 const byOffset = Order.combine(
 	Order.mapInput(Order.Number, (edit: TextEdit) => edit.pos),
 	Order.mapInput(Order.Number, (edit: TextEdit) => (isInsertion(edit) ? 0 : 1)),
@@ -226,7 +236,7 @@ export const applyEdits = (
 			return new EditRejected({
 				path,
 				reason: `The edit from ${edit.pos} to ${edit.end} is outside the text of length ${text.length}`,
-				ranges: [{ pos: edit.pos, end: edit.end }],
+				ranges: rangesOf(edit),
 			});
 		}
 

@@ -25,6 +25,8 @@ export const Issue = Schema.Struct({
 		"InvalidRule",
 		"DuplicateShortcut",
 		"InvalidShortcut",
+		"InvalidCost",
+		"InvalidConcurrency",
 	]),
 	/** The identifier of the declaration the issue is about. */
 	subject: Schema.String,
@@ -68,6 +70,30 @@ export const actionsOfSteps = (steps: ReadonlyArray<Action.Step>): ReadonlyArray
 
 export const stepsOf = (content: Migration.Content): ReadonlyArray<Action.Step> =>
 	content.filter((fragment) => fragment._tag !== "Text" && fragment._tag !== "ActionRef");
+
+const parallelsOf = (steps: ReadonlyArray<Action.Step>): ReadonlyArray<Action.Parallel> =>
+	steps.flatMap((step): ReadonlyArray<Action.Parallel> => {
+		switch (step._tag) {
+			case "Action":
+			case "Instruction": {
+				return [];
+			}
+			case "Sequence": {
+				return parallelsOf(step.children);
+			}
+		}
+
+		return [step, ...parallelsOf(step.branches)];
+	});
+
+// A cost from configuration can be a string, which the comparisons would coerce. The cap
+// keeps every route total finite, including a shortcut's inherited cost.
+const isValidCost = (cost: number | undefined) =>
+	cost === undefined ||
+	(typeof cost === "number" && cost >= 0 && cost <= Number.MAX_SAFE_INTEGER);
+
+const isValidConcurrency = (concurrency: Action.Concurrency) =>
+	concurrency === "unbounded" || (Number.isInteger(concurrency) && concurrency > 0);
 
 const sameDefinition = (self: Change.Any, that: Change.Any): boolean =>
 	self === that ||
@@ -120,6 +146,22 @@ export const validate = (declarations: Declarations): ReadonlyArray<Issue> => {
 	const issues: Array<Issue> = [];
 	const issue = (tag: Issue["_tag"], subject: string, message: string) =>
 		issues.push({ _tag: tag, subject, message });
+
+	const checkConcurrency = (
+		steps: ReadonlyArray<Action.Step>,
+		subject: string,
+		owner: string,
+	) => {
+		for (const parallel of parallelsOf(steps)) {
+			if (isValidConcurrency(parallel.concurrency)) continue;
+
+			issue(
+				"InvalidConcurrency",
+				subject,
+				`A parallel group in ${owner} has concurrency ${String(parallel.concurrency)}. Use a positive integer or "unbounded".`,
+			);
+		}
+	};
 
 	const versions = new Map<string, Version>();
 
@@ -271,6 +313,14 @@ export const validate = (declarations: Declarations): ReadonlyArray<Issue> => {
 			);
 		}
 
+		if (!isValidCost(migration.cost)) {
+			issue(
+				"InvalidCost",
+				migration.id,
+				`Migration "${migration.id}" has cost ${String(migration.cost)}. Use a number from 0 to ${Number.MAX_SAFE_INTEGER}.`,
+			);
+		}
+
 		for (const change of migration.addresses) visitChange(change);
 
 		const sides: ReadonlyArray<[string, Migration.Content | undefined]> = [
@@ -289,6 +339,11 @@ export const validate = (declarations: Declarations): ReadonlyArray<Issue> => {
 				);
 			}
 
+			checkConcurrency(
+				stepsOf(content),
+				migration.id,
+				`the ${direction} side of migration "${migration.id}"`,
+			);
 			const counts = new Map<string, number>();
 
 			for (const action of actionsOfSteps(stepsOf(content))) {
@@ -354,6 +409,7 @@ export const validate = (declarations: Declarations): ReadonlyArray<Issue> => {
 			issue("InvalidRule", rule.id, `Rule "${rule.id}" matches nothing.`);
 		}
 
+		checkConcurrency([...rule.match, ...rule.replacement], rule.id, `rule "${rule.id}"`);
 		const patternActions = actionsOfSteps(rule.match);
 		const replacementActions = actionsOfSteps(rule.replacement);
 
@@ -388,6 +444,15 @@ export const validate = (declarations: Declarations): ReadonlyArray<Issue> => {
 		}
 
 		shortcuts.add(shortcut.id);
+
+		if (!isValidCost(shortcut.cost)) {
+			issue(
+				"InvalidCost",
+				shortcut.id,
+				`Shortcut "${shortcut.id}" has cost ${String(shortcut.cost)}. Use a number from 0 to ${Number.MAX_SAFE_INTEGER}.`,
+			);
+		}
+
 		requireVersion(shortcut.from, `shortcut "${shortcut.id}"`);
 		requireVersion(shortcut.to, `shortcut "${shortcut.id}"`);
 		const unknown = shortcut.replaces.filter((migration) => !registered.has(migration));

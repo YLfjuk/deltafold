@@ -10,8 +10,8 @@ export const RouteSummary = Schema.Struct({
 	migrations: Schema.Array(Schema.String),
 	shortcuts: Schema.Array(Schema.String),
 	/** Optimized action count, or `undefined` when the route failed to optimize. */
-	actions: Schema.UndefinedOr(Schema.Number),
-	cost: Schema.Number,
+	actions: Schema.UndefinedOr(Schema.Int),
+	cost: Schema.Finite,
 	failure: Schema.UndefinedOr(Schema.String),
 });
 
