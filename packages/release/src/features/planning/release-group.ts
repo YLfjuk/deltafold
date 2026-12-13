@@ -1,4 +1,5 @@
 import { Array as Arr, Order, Predicate, Result } from "effect";
+import type { Types } from "effect";
 import type { StandardSchemaV1 } from "effect/StandardSchema";
 
 import { Version } from "deltafold";
@@ -8,7 +9,7 @@ import { issue, PlanError } from "../../foundation/error.ts";
 import { ValidateInitial } from "../../foundation/initial.ts";
 import { form, rewrite } from "../../foundation/npm/index.ts";
 import * as VersionStrategy from "../../foundation/version-strategy.ts";
-import { selectBaseline, withinDrift } from "./baseline.ts";
+import { driftCheck, selectBaseline } from "./baseline.ts";
 import type { Policy, Proposal, Requirement } from "./dependents-policy.ts";
 import { registrationOf, selectMembers } from "./members.ts";
 import type { SelectionInput } from "./members.ts";
@@ -164,14 +165,18 @@ export type Selection<
 	E,
 	Coordination extends Mode = "shared",
 > = SelectionFields<M, R, Shared, E> &
-	(OwnsStrategy<R, E> extends true
+	// A union-valued package must satisfy every possible registration.
+	Types.UnionToIntersection<R extends unknown ? MemberInput<R, Shared, E, Coordination> : never>;
+
+type MemberInput<R, Shared, E, Coordination extends Mode> =
+	OwnsStrategy<R, E> extends true
 		? InputField<VersionStrategy.InputOf<StrategyOf<R, Shared>>>
 		: [R] extends [IndependentMember<Coordination>]
 			? { readonly input?: VersionStrategy.InputOf<Shared> }
 			: {
 					/** Shared packages take the plan's `input`. */
 					readonly input?: SharedInputError<NameOf<PackageOf<E>>>;
-				});
+				};
 
 type SelectionFields<M extends object, R, Shared, E> = {
 	// Inference reads the whole entry, not its package.
@@ -678,7 +683,8 @@ const buildPlan = ({ id, config }: LooseGroup, input: LooseInput, owner: Release
 			const selectionPolicy = shared ? versioning.baseline : undefined;
 			const drift = shared ? versioning.drift : undefined;
 			const drifting = drift !== undefined && drift !== "none";
-			const scheme = versioning.strategy.scheme;
+			const scheme = strategy.scheme;
+			const withinDrift = drifting ? driftCheck(scheme, drift) : undefined;
 			const baseline = !shared
 				? undefined
 				: typeof selectionPolicy === "object" && selectionPolicy.version !== undefined
@@ -738,9 +744,8 @@ const buildPlan = ({ id, config }: LooseGroup, input: LooseInput, owner: Release
 						: (exact ?? strategy.scheme.encode(target));
 				const canLag =
 					!intent &&
-					drifting &&
-					(entry.previous === undefined ||
-						withinDrift(scheme, previous, sharedTarget, drift));
+					withinDrift !== undefined &&
+					(entry.previous === undefined || withinDrift(previous, sharedTarget));
 
 				if (initialDrift && canLag) {
 					keep(entry, "drift");

@@ -186,7 +186,10 @@ Every generated version still points to its actual predecessor.
 
 `drift` bounds the gap between an unchanged member and the shared target.
 With `"none"` (the default) the member aligns. With `"any"` it can stay put.
-The scheme's `withinDrift` defines additional levels for both checks.
+The active scheme's `withinDrift` maps each additional level to a predicate.
+A replacement strategy supplies the order and predicates for both checks.
+An unsupported level fails with `InvalidInput` before calculation, even
+when every member has changes. A literal target skips those checks.
 SemVer levels name the highest component that may differ. `"counter"`
 requires one numeric version and tag. `"prerelease"` also admits different
 tags and stable status at that numeric version. `"patch"` requires the

@@ -38,13 +38,18 @@ export type Version = SemVer.SemVer;
  */
 export type Drift = "none" | "counter" | "prerelease" | Bump | "any";
 
+type Level = Exclude<Drift, "none" | "any">;
+
+const sameTarget = (a: Version, b: Version) =>
+	a.major === b.major && a.minor === b.minor && a.patch === b.patch;
+
 /**
  * Canonical SemVer ids. Build metadata is accepted by the scheme, so literal targets such
  * as `1.6.0+build.4` pass through; the strategy refuses to calculate from it.
  *
  * @since 0.0.1
  */
-export const scheme = VersionScheme.make<Version, Drift>({
+export const scheme = VersionScheme.make<Version, Level>({
 	name: "semver",
 	decode: (id) => {
 		const parsed = SemVer.parse(id);
@@ -57,29 +62,19 @@ export const scheme = VersionScheme.make<Version, Drift>({
 	},
 	encode: SemVer.format,
 	order: SemVer.Order,
-	withinDrift: (a, b, limit) => {
-		if (limit === "any" || limit === "major" || SemVer.equals(a, b)) return true;
+	withinDrift: {
+		major: () => true,
+		minor: (a, b) => a.major === b.major,
+		patch: (a, b) => a.major === b.major && a.minor === b.minor,
+		prerelease: sameTarget,
+		counter: (a, b) => {
+			if (SemVer.equals(a, b)) return true;
 
-		if (a.major !== b.major) return false;
+			const left = lineOf(a, []);
+			const right = lineOf(b, []);
 
-		if (limit === "minor") return true;
-
-		if (a.minor !== b.minor) return false;
-
-		if (limit === "patch") return true;
-
-		if (a.patch !== b.patch) return false;
-
-		if (limit === "prerelease") return true;
-
-		const left = lineOf(a, []);
-		const right = lineOf(b, []);
-		return (
-			limit === "counter" &&
-			left !== undefined &&
-			right !== undefined &&
-			left.tag === right.tag
-		);
+			return left !== undefined && right !== undefined && sameLine(left, right);
+		},
 	},
 });
 
@@ -295,7 +290,7 @@ const onLine = (target: Version, tag: string, counter: number): Version =>
  */
 export const make = <M extends object>(
 	options: Options<M>,
-): VersionStrategy.VersionStrategy<M, Version, Input | undefined, Details, Drift> => {
+): VersionStrategy.VersionStrategy<M, Version, Input | undefined, Details, Level> => {
 	const calculate = (
 		participants: ReadonlyArray<Participant<M>>,
 		input: Input,
@@ -440,24 +435,25 @@ export const make = <M extends object>(
 		line: lineOf(version, [version, ...participant.ancestry]),
 	});
 
-	const strategy = VersionStrategy.make<M, Version, Input | undefined, Details, Drift>({
+	const strategy = VersionStrategy.make<M, Version, Input | undefined, Details, Level>({
 		name: options.name ?? "semver",
 		scheme,
 		input: Schema.toStandardSchemaV1(Schema.UndefinedOr(InputSchema)),
 		calculate: ({ participants, input, baseline, drift }) => {
 			const settings = input ?? {};
 
-			// Stable drifting releases give dependency-only packages their own patch.
-			const own =
-				drift && settings.pre === undefined && settings.target === undefined
-					? participants.filter(dependencyOnly)
-					: [];
-			const core = participants.filter((participant) => !own.includes(participant));
-			const shared = calculate(core.length > 0 ? core : participants, settings, baseline);
+			// A dependency-only member can supply the shared line even when it gets its own patch.
+			const shared = calculate(participants, settings, baseline);
 			const sharedLineOfResult = lineOf(shared, []);
 
 			const versionFor = (participant: Participant<M>): Version => {
-				if (own.includes(participant)) return calculate([participant], settings);
+				if (
+					drift &&
+					settings.pre === undefined &&
+					settings.target === undefined &&
+					dependencyOnly(participant)
+				)
+					return calculate([participant], settings);
 
 				// Drifting packages on a shared line keep their own counters.
 				if (

@@ -199,6 +199,20 @@ describe("independent versions", () => {
 		expect(failure(mixed(site)).reason).toBe("InvalidInput");
 	});
 
+	it("requires selections to satisfy every possible member's input contract", () => {
+		const packages = [widgets, site].map((pkg) => ({ package: pkg, changes: [headers] }));
+		// @ts-expect-error The calendar member needs a month.
+		expect(failure(independent.plan({ packages })).reason).toBe("InvalidInput");
+		// @ts-expect-error One-shot plans check the same mixed selection.
+		ReleaseGroup.plan("independent", independent.config, { packages });
+		// @ts-expect-error Resolving manifests cannot supply a missing month.
+		const resolution = ReleaseFiles.resolve(independent, { packages });
+		expectTypeOf(resolution).not.toBeNever();
+
+		const inherited = [widgets, adapter].map((pkg) => ({ package: pkg, changes: [headers] }));
+		expect(ids(success(independent.plan({ packages: inherited })))).toEqual(["1.5.3", "1.4.1"]);
+	});
+
 	it("keeps independent members out of shared baseline checks and alignment", () => {
 		const mixed = ReleaseGroup.make("mixed", {
 			change: ProjectChange,
@@ -440,11 +454,85 @@ describe("plan input types", () => {
 	});
 });
 
+const nextStringId = (order: Order.Order<string>) =>
+	VersionStrategy.make({
+		name: "next",
+		scheme: VersionScheme.make<string>({
+			name: "id",
+			decode: Result.succeed,
+			encode: String,
+			order,
+		}),
+		calculate: ({ baseline }) => ({ version: String(Number(baseline) + 1) }),
+	});
+
 describe("schemes beyond SemVer", () => {
+	it("uses the replacement scheme to select and compare predecessors", () => {
+		const a = Package.make("a", { history: historyOf(["9"]) });
+		const b = Package.make("b", { history: historyOf(["10"]) });
+		const numeric = nextStringId(Order.mapInput(Order.Number, Number));
+		const selection = { packages: [{ package: b, changes: [headers] }] };
+		const builds = (strategy: typeof numeric) =>
+			ReleaseGroup.make("builds", {
+				change: ProjectChange,
+				packages: [a, b],
+				versioning: { strategy },
+			});
+		const direct = success(builds(numeric).plan(selection));
+		const replaced = success(
+			builds(nextStringId(Order.String)).plan({ ...selection, version: numeric }),
+		);
+		expect(ids(replaced)).toEqual(["11", "11"]);
+		expect(ids(replaced)).toEqual(ids(direct));
+	});
+
+	it("checks both limits against the replacement scheme before comparing members", () => {
+		const app = Package.make("app", { history: historyOf(["11"]) });
+		const packages = [{ package: app, changes: [headers] }];
+		const strategy = VersionStrategy.make({
+			name: "batch",
+			scheme: VersionScheme.make({
+				...buildNumber,
+				withinDrift: { batch: () => true, toString: () => true },
+			}),
+			calculate: () => ({ version: 12 }),
+		});
+		const daily = VersionStrategy.make({
+			name: "daily",
+			scheme: VersionScheme.make({
+				...buildNumber,
+				name: "day-number",
+				withinDrift: { day: () => true },
+			}),
+			calculate: () => ({ version: 13 }),
+		});
+
+		for (const settings of [
+			{ drift: "batch" },
+			{ baseline: { maxDrift: "batch" } },
+			{ drift: "toString" },
+		] as const) {
+			const builds = ReleaseGroup.make("builds", {
+				change: ProjectChange,
+				packages: [app],
+				versioning: { strategy, ...settings },
+			});
+			const error = failure(builds.plan({ packages, version: daily }));
+			expect(error.reason).toBe("InvalidInput");
+			expect(error.message).toContain("day-number");
+			expect(error.subjects).toEqual([
+				"drift" in settings ? settings.drift : settings.baseline.maxDrift,
+			]);
+			expect(ids(success(builds.plan({ packages, version: "14" })))).toEqual(["14"]);
+		}
+	});
+
 	it("uses the scheme's drift levels for selection and alignment", () => {
-		const scheme = VersionScheme.make<number, "batch">({
+		const scheme = VersionScheme.make({
 			...buildNumber,
-			withinDrift: (left, right) => Math.floor(left / 10) === Math.floor(right / 10),
+			withinDrift: {
+				batch: (left, right) => Math.floor(left / 10) === Math.floor(right / 10),
+			},
 		});
 		const strategy = VersionStrategy.make({
 			name: "batch",
@@ -504,6 +592,8 @@ describe("schemes beyond SemVer", () => {
 			],
 		});
 
+		const groups: ReleaseGroup.ReleaseGroup[] = [group, builds];
+		expect(groups.map((entry) => entry.id)).toEqual(["widgets", "app"]);
 		const plan = success(
 			builds.plan({ input: { step: 2 }, packages: [{ package: app, changes: [headers] }] }),
 		);

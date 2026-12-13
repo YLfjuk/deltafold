@@ -648,6 +648,34 @@ const actions = (plan: ReleaseGroup.Plan) =>
 	);
 
 describe("dependents", () => {
+	it("keeps the shared prerelease line when its only prerelease needs a range edit", () => {
+		const a = packageWith("a", ["1.0.0"]);
+		const b = packageWith("b", ["1.0.0", "2.0.0-beta.1"]);
+		const plan = success(
+			ReleaseGroup.plan(
+				"pair",
+				{
+					change: ProjectChange,
+					packages: [a, b],
+					versioning: { strategy: semver, drift: "any" },
+					dependents: DependentsPolicy.propose(),
+				},
+				{
+					packages: [{ package: a, changes: [headers] }],
+					requirements: [requirement("b", "a", "1.0.0")],
+				},
+			),
+		);
+
+		expect(summary(plan)).toEqual(["a@2.0.0<1.0.0", "b@2.0.0<2.0.0-beta.1"]);
+		expect(plan.versions[0]?.version.previous).toBe(a.history.versions[0]);
+		expect(plan.versions[1]?.version.previous).toBe(b.history.versions[1]);
+		expect(plan.versions[1]).toMatchObject({
+			reason: "dependencies",
+			dependencies: [{ dependency: "a", from: "1.0.0", to: "2.0.0" }],
+		});
+	});
+
 	const drifting = ReleaseGroup.make("widgets", {
 		...group.config,
 		versioning: { strategy: semver, drift: "any" },

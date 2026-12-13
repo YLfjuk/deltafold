@@ -134,6 +134,22 @@ in both plans. It uses the group strategy. A registration such as
 `{ package: tools, versioning: calendar }` uses its own strategy and input.
 A package selection's `version` takes precedence over the plan target.
 
+Custom schemes support `"none"` and `"any"` automatically. To add a level,
+give it a predicate in `withinDrift`. For example, this scheme groups
+build numbers by tens.
+
+```ts
+const batches = VersionScheme.make({
+	...buildNumber,
+	withinDrift: {
+		batch: (left, right) => Math.floor(left / 10) === Math.floor(right / 10),
+	},
+});
+```
+
+A strategy that replaces the group strategy for one plan supplies its own
+ordering and must support both configured limits.
+
 ## Configure a release group
 
 Define a release change factory with `ReleaseChange.define`, then register each

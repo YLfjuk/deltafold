@@ -15,11 +15,11 @@ export type VersionScheme<V, Limit extends string = never> = {
 	/** Selects the highest baseline and detects downgrades. */
 	readonly order: Order.Order<V>;
 	/**
-	 * Compares two versions at a scheme-specific drift level.
-	 * Every scheme supports `"none"` and `"any"` without this callback.
+	 * Each key names a drift level and its predicate compares two versions.
+	 * Every scheme supports `"none"` and `"any"`.
 	 * @since @next
 	 */
-	readonly withinDrift?: (left: V, right: V, limit: Limit) => boolean;
+	readonly withinDrift?: Readonly<Record<Limit, (left: V, right: V) => boolean>>;
 };
 
 /** @since 0.0.1 */

@@ -2,22 +2,20 @@ import { diagnose } from "../../foundation/diagnostic.ts";
 import type { VersionScheme } from "../../foundation/version-scheme.ts";
 import type { Baseline } from "./release-group.ts";
 
-export const withinDrift = <V>(
-	scheme: VersionScheme<V, string>,
-	left: V,
-	right: V,
-	limit: string,
-) => {
-	if (limit === "any") return true;
+export const driftCheck = <V>(scheme: VersionScheme<V, string>, limit: string) => {
+	if (limit === "any") return () => true;
 
-	if (limit === "none") return scheme.order(left, right) === 0;
+	if (limit === "none") return (left: V, right: V) => scheme.order(left, right) === 0;
 
-	if (scheme.withinDrift === undefined)
+	const levels = scheme.withinDrift;
+	const check = levels !== undefined && Object.hasOwn(levels, limit) ? levels[limit] : undefined;
+
+	if (typeof check !== "function")
 		return diagnose("InvalidInput", `${scheme.name} does not support drift level "${limit}".`, [
 			limit,
 		]);
 
-	return scheme.withinDrift(left, right, limit);
+	return check;
 };
 
 export const selectBaseline = <V>(
@@ -25,6 +23,14 @@ export const selectBaseline = <V>(
 	policy: Baseline<string> | undefined,
 	members: ReadonlyArray<{ readonly package: string; readonly previous: V }>,
 ) => {
+	const limit =
+		policy === "require-matching"
+			? "none"
+			: typeof policy === "object"
+				? policy.maxDrift
+				: undefined;
+
+	const check = limit === undefined ? undefined : driftCheck(scheme, limit);
 	const [first] = members;
 
 	if (first === undefined) return undefined;
@@ -33,16 +39,10 @@ export const selectBaseline = <V>(
 		(best, member) => (scheme.order(member.previous, best.previous) > 0 ? member : best),
 		first,
 	);
-	const limit =
-		policy === "require-matching"
-			? "none"
-			: typeof policy === "object"
-				? policy.maxDrift
-				: undefined;
 
 	if (
-		limit !== undefined &&
-		members.some((member) => !withinDrift(scheme, member.previous, highest.previous, limit))
+		check !== undefined &&
+		members.some((member) => !check(member.previous, highest.previous))
 	) {
 		diagnose(
 			"BaselineMismatch",

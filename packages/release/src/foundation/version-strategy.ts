@@ -80,7 +80,7 @@ export type VersionStrategy<
 };
 
 /** @since 0.0.1 */
-export type Any = VersionStrategy<any, any, any, any>;
+export type Any = VersionStrategy<any, any, any, any, string>;
 
 /** @since 0.0.1 */
 export type InputOf<S> = S extends VersionStrategy<any, any, infer I, any> ? I : never;
