@@ -201,6 +201,230 @@ describe("Executor error payloads", () => {
 		}),
 	);
 
+	it.effect("keep nothing from one check to the next", () =>
+		Effect.gen(function* () {
+			const error = yield* executionFailed(plan);
+			const encoded = yield* Schema.encodeUnknownEffect(Executor.ExecutionFailed)(error);
+			const rejects = (report: unknown) =>
+				Exit.isFailure(
+					Schema.decodeUnknownExit(Executor.ExecutionFailed)({ ...encoded, report }),
+				);
+			const report = { ...error.report };
+			const construct = () =>
+				new Executor.ExecutionFailed({ failures: error.failures, declined: [], report });
+
+			expect(construct).not.toThrow();
+			expect(rejects(report)).toBe(false);
+
+			Object.assign(report, { status: "invalid" });
+
+			expect(construct).toThrow("Schema validation failed");
+			expect(rejects(report)).toBe(true);
+
+			const [entry] = error.report.occurrences;
+
+			if (entry === undefined) throw new Error("Expected an entry");
+
+			const a: Change.Any = { ...timeoutRenamed, id: "a" };
+			const b: Change.Any = { ...timeoutRenamed, id: "b", reverts: [a] };
+			Object.assign(a, { reverts: [b], backportOf: "bad" });
+			const addressing = (change: unknown) => ({
+				...error.report,
+				occurrences: [
+					{
+						...entry,
+						occurrence: {
+							...entry.occurrence,
+							migration: { ...entry.occurrence.migration, addresses: [change] },
+						},
+					},
+				],
+			});
+
+			expect(rejects(addressing(a))).toBe(true);
+			expect(rejects(addressing(b))).toBe(true);
+		}),
+	);
+
+	it.effect(
+		"fail a malformed sequence cycle with a schema error, and check a shared group once",
+		() =>
+			Effect.gen(function* () {
+				const error = yield* executionFailed(plan);
+				const encoded = yield* Schema.encodeUnknownEffect(Executor.ExecutionFailed)(error);
+				const decode = (content: unknown) => {
+					const [entry] = error.report.occurrences;
+
+					if (entry === undefined) throw new Error("Expected an entry");
+
+					const { occurrence } = entry;
+
+					return Schema.decodeUnknownExit(Executor.ExecutionFailed)({
+						...encoded,
+						report: {
+							...error.report,
+							occurrences: [
+								{
+									...entry,
+									occurrence: {
+										...occurrence,
+										migration: { ...occurrence.migration, content },
+									},
+								},
+							],
+						},
+					});
+				};
+				const children: Array<unknown> = [];
+				const cycle = { _tag: "Sequence", children };
+				children.push(cycle, null);
+				const malformed = decode([cycle]);
+
+				expect(Exit.isFailure(malformed)).toBe(true);
+				expect(Exit.isFailure(malformed) && Cause.hasDies(malformed.cause)).toBe(false);
+
+				let reads = 0;
+				let group: object = {
+					_tag: "Sequence",
+					get children() {
+						reads += 1;
+
+						return [x];
+					},
+				};
+
+				for (let level = 0; level < 14; level += 1) {
+					group = { _tag: "Sequence", children: [group, group] };
+				}
+
+				expect(Exit.isSuccess(decode([group]))).toBe(true);
+				expect(reads).toBeLessThanOrEqual(2);
+			}),
+	);
+
+	it.effect("reject a typed failure in a preflight report", () =>
+		Effect.gen(function* () {
+			const uncovered = yield* Effect.flip(
+				Executor.effect(Plan.withRuntimeCoverage(plan), { handlers: [ok(z)] }),
+			);
+
+			if (!(uncovered instanceof Executor.HandlerCoverageError)) throw uncovered;
+
+			const unavailable = yield* Effect.flip(
+				Executor.effect(Plan.withRuntimeCoverage(plan), {
+					handlers: [Handler.manual(failing), ok(z), ok(p), ok(q)],
+				}),
+			);
+
+			if (!(unavailable instanceof Executor.InteractionUnavailable)) throw unavailable;
+
+			for (const [schema, error] of [
+				[Executor.HandlerCoverageError, uncovered],
+				[Executor.InteractionUnavailable, unavailable],
+			] as const) {
+				const encoded = yield* Schema.encodeUnknownEffect(schema)(error);
+				const [entry] = error.report.occurrences;
+
+				if (entry === undefined) throw new Error("Expected an entry");
+
+				const accepts = (outcome: Executor.Outcome) =>
+					Exit.isSuccess(
+						Schema.decodeUnknownExit(schema)({
+							...encoded,
+							report: { ...error.report, occurrences: [{ ...entry, outcome }] },
+						}),
+					);
+
+				expect(
+					accepts({
+						_tag: "Failed",
+						phase: "apply",
+						error: undefined,
+						cause: Cause.die("bug"),
+					}),
+				).toBe(true);
+				expect(
+					accepts({
+						_tag: "Failed",
+						phase: "apply",
+						error: "bad",
+						cause: Cause.die("bug"),
+					}),
+				).toBe(false);
+				expect(
+					accepts({
+						_tag: "Failed",
+						phase: "apply",
+						error: undefined,
+						cause: Cause.fail("bad"),
+					}),
+				).toBe(false);
+				expect(
+					accepts({ _tag: "PreparationFailed", error: "bad", cause: Cause.empty }),
+				).toBe(false);
+				expect(
+					accepts({
+						_tag: "PreparationFailed",
+						error: undefined,
+						cause: Cause.fail("bad"),
+					}),
+				).toBe(false);
+			}
+		}),
+	);
+
+	it("run deep histories and the largest accepted concurrency with a live signal", async () => {
+		const versions = [Version.make("0", { changes: [] })];
+
+		for (let index = 1; index <= 1200; index += 1) {
+			versions.push(Version.make(String(index), { previous: versions.at(-1), changes: [] }));
+		}
+
+		let change: Change.Any = { ...timeoutRenamed, id: "change-0" };
+
+		for (let index = 1; index <= 1200; index += 1) {
+			change = {
+				...timeoutRenamed,
+				id: `change-${index}`,
+				backportOf: change,
+				reverts: [change],
+			};
+		}
+
+		const last = versions.at(-1);
+		const previous = versions.at(-2);
+
+		if (last === undefined || previous === undefined) throw new Error("Expected versions");
+
+		const deep = History.make({
+			versions,
+			migrations: [
+				Migration.make("last", {
+					from: previous,
+					to: last,
+					addresses: [change],
+				})`${x}${Action.parallel([p, q], { concurrency: 2 ** 53 })}`,
+			],
+		});
+		const resolved = History.resolve(deep, { from: previous.id, to: last.id });
+
+		if (Result.isFailure(resolved)) throw resolved.failure;
+
+		const target = Plan.withRuntimeCoverage(resolved.success);
+		const report = await Executor.runPromise(target, {
+			handlers: [ok(x), ok(p), ok(q)],
+			signal: new AbortController().signal,
+		});
+
+		expect(report.status).toBe("completed");
+		await expect(
+			Executor.runPromise(target, {
+				handlers: [ok(x)],
+				signal: new AbortController().signal,
+			}),
+		).rejects.toBeInstanceOf(Executor.HandlerCoverageError);
+	});
+
 	it.effect("check a change that reverts itself without walking the cycle forever", () =>
 		Effect.gen(function* () {
 			const reverts: Array<Change.Any> = [];

@@ -14,47 +14,88 @@ type Covers<T, S extends Schema.Top> = [T] extends [S["Type"]]
 	: { readonly "~rejects values of the type": never };
 
 /**
- * Returns `schema`, which accepts exactly the values of type `T`: none outside it, and every
- * value of it, so a value the type allows never fails construction.
+ * Returns `schema` unchanged. It fails to compile unless the schema accepts exactly the
+ * values of type `T`, so a value the type allows never fails construction.
  */
 export const exact =
 	<T>() =>
 	<S extends Schema.Schema<T>>(schema: S & Covers<T, S>): S =>
 		schema;
 
+type Check = (value: unknown) => boolean;
+
+type Traversal = {
+	readonly seen: Map<Check, WeakSet<object>>;
+	readonly pending: Array<{ readonly check: Check; readonly value: object }>;
+};
+
+let traversal: Traversal | undefined;
+
+const enqueue = (state: Traversal, check: Check, value: object) => {
+	let seen = state.seen.get(check);
+
+	if (seen === undefined) {
+		seen = new WeakSet();
+		state.seen.set(check, seen);
+	}
+
+	if (seen.has(value)) return;
+
+	seen.add(value);
+	state.pending.push({ check, value });
+};
+
 /**
  * Checks values against `schema`, which accepts exactly the values of type `T`, and returns
- * them unchanged, so a field keeps the caller's object. Records are readonly, so each object
- * that passes is remembered and shared records such as versions and migrations are checked
- * once. An object met again while it is being checked passes, which ends a walk through a
- * cycle.
+ * them unchanged, so a field keeps the caller's object.
+ *
+ * A check walks every record it reaches through a queue, not recursion, so a long `previous`
+ * chain cannot overflow the stack. It checks each object once, which also ends cycles, and
+ * keeps no state afterward. A nested record accepts its field once the `tag` matches, and
+ * the outer check fails later if the record is invalid. The members of a union that holds
+ * records therefore need distinct tags.
  */
 export const record =
 	<T>() =>
-	<S extends Schema.Schema<T>>(schema: S & Covers<T, S>, expected: string) => {
-		const is = Schema.is<Schema.Schema<T>>(schema);
-		const valid = new WeakSet();
-		const checking = new WeakSet();
+	<S extends Schema.Schema<T>>(
+		schema: S & Covers<T, S>,
+		options: { readonly tag: string } | { readonly expected: string },
+	) => {
+		const check: Check = Schema.is<Schema.Schema<T>>(schema);
+		const tag = "tag" in options ? options.tag : undefined;
 
 		return Schema.declare(
 			(value: unknown): value is T => {
 				if (!Predicate.isObjectKeyword(value)) return false;
 
-				if (valid.has(value) || checking.has(value)) return true;
+				if (tag !== undefined && !Predicate.isTagged(value, tag)) return false;
 
-				checking.add(value);
+				if (traversal !== undefined) {
+					enqueue(traversal, check, value);
+
+					return true;
+				}
+
+				const state: Traversal = { seen: new Map(), pending: [] };
+				traversal = state;
 
 				try {
-					const passed = is(value);
+					enqueue(state, check, value);
 
-					if (passed) valid.add(value);
+					for (
+						let next = state.pending.pop();
+						next !== undefined;
+						next = state.pending.pop()
+					) {
+						if (!next.check(next.value)) return false;
+					}
 
-					return passed;
+					return true;
 				} finally {
-					checking.delete(value);
+					traversal = undefined;
 				}
 			},
-			{ expected },
+			{ expected: "tag" in options ? options.tag : options.expected },
 		);
 	};
 
@@ -68,7 +109,7 @@ const ActionSchema = <P extends Schema.Top>(payload: P) =>
 		description: Schema.String,
 	});
 
-const AnyAction = record<Action.Any>()(ActionSchema(Schema.Unknown), "Action");
+const AnyAction = record<Action.Any>()(ActionSchema(Schema.Unknown), { tag: "Action" });
 
 const RefSchema = Schema.TaggedStruct("ActionRef", { action: AnyAction });
 
@@ -77,31 +118,36 @@ const InstructionSchema = record<Instruction>()(
 		action: AnyAction,
 		content: Schema.Array(Schema.Union([TextSchema, RefSchema])),
 	}),
-	"Instruction",
+	{ tag: "Instruction" },
 );
 
-/** History validation keeps numeric concurrency a positive integer. */
+// History validation uses `Number.isInteger`. `Schema.Int` would also reject unsafe
+// integers such as 2 ** 53.
 const ConcurrencySchema = Schema.Union([
-	Schema.Int.check(Schema.isGreaterThan(0)),
+	Schema.Finite.check(
+		Schema.makeFilter((n: number) => Number.isInteger(n), { expected: "an integer" }),
+		Schema.isGreaterThan(0),
+	),
 	Schema.Literal("unbounded"),
 ]);
 
-const ParallelSchema = exact<Action.Parallel>()(
+const ParallelSchema: Schema.Schema<Action.Parallel> = record<Action.Parallel>()(
 	Schema.TaggedStruct("Parallel", {
-		branches: Schema.Array(Schema.suspend((): Schema.Schema<Action.Step> => StepSchema)),
+		branches: Schema.Array(Schema.suspend(() => StepSchema)),
 		concurrency: ConcurrencySchema,
 	}),
+	{ tag: "Parallel" },
+);
+
+const SequenceSchema: Schema.Schema<Action.Sequence> = record<Action.Sequence>()(
+	Schema.TaggedStruct("Sequence", {
+		children: Schema.Array(Schema.suspend(() => StepSchema)),
+	}),
+	{ tag: "Sequence" },
 );
 
 const StepSchema = exact<Action.Step>()(
-	Schema.Union([
-		AnyAction,
-		InstructionSchema,
-		Schema.TaggedStruct("Sequence", {
-			children: Schema.Array(Schema.suspend((): Schema.Schema<Action.Step> => StepSchema)),
-		}),
-		ParallelSchema,
-	]),
+	Schema.Union([AnyAction, InstructionSchema, SequenceSchema, ParallelSchema]),
 );
 
 const ChangeSchema: Schema.Schema<Change.Any> = record<Change.Any>()(
@@ -112,7 +158,7 @@ const ChangeSchema: Schema.Schema<Change.Any> = record<Change.Any>()(
 		reverts: Schema.Array(Schema.suspend(() => ChangeSchema)),
 		backportOf: Schema.UndefinedOr(Schema.suspend(() => ChangeSchema)),
 	}),
-	"Change",
+	{ tag: "Change" },
 );
 
 const VersionSchema: Schema.Schema<Version> = record<Version>()(
@@ -121,7 +167,7 @@ const VersionSchema: Schema.Schema<Version> = record<Version>()(
 		previous: Schema.UndefinedOr(Schema.suspend(() => VersionSchema)),
 		changes: Schema.Array(ChangeSchema),
 	}),
-	"Version",
+	{ tag: "Version" },
 );
 
 const ContentSchema = Schema.Array(Schema.Union([TextSchema, RefSchema, StepSchema]));
@@ -133,12 +179,16 @@ const MigrationSchema = record<Migration.Any>()(
 		to: VersionSchema,
 		addresses: Schema.Array(ChangeSchema),
 		noop: Schema.Boolean,
-		/** History validation keeps a cost finite and at least 0. */
-		cost: Schema.UndefinedOr(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
+		cost: Schema.UndefinedOr(
+			Schema.Finite.check(
+				Schema.isGreaterThanOrEqualTo(0),
+				Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER),
+			),
+		),
 		content: ContentSchema,
 		revert: Schema.UndefinedOr(ContentSchema),
 	}),
-	"Migration",
+	{ tag: "Migration" },
 );
 
 const RuleSchema = record<Rule.Any>()(
@@ -147,7 +197,7 @@ const RuleSchema = record<Rule.Any>()(
 		match: Schema.Array(Schema.Union([AnyAction, ParallelSchema])),
 		replacement: Schema.Array(StepSchema),
 	}),
-	"Rule",
+	{ tag: "Rule" },
 );
 
 const DirectionSchema = exact<Direction>()(Schema.Literals(["forward", "revert"]));
@@ -172,4 +222,6 @@ const OccurrenceSchema = <A extends Schema.Top>(action: A) =>
 		origin: OriginSchema,
 	});
 
-export const AnyOccurrence = record<Occurrence>()(OccurrenceSchema(AnyAction), "Occurrence");
+export const AnyOccurrence = record<Occurrence>()(OccurrenceSchema(AnyAction), {
+	tag: "Occurrence",
+});
