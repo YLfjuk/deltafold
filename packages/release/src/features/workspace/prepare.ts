@@ -363,7 +363,7 @@ export const prepare = (
 			);
 		}
 
-		const checked = new Set<string>();
+		const staleReported = new Set<string>();
 
 		for (const decision of plan.dependents) {
 			if (decision.edit !== null && decision.manifest === undefined) {
@@ -394,9 +394,15 @@ export const prepare = (
 						const text = yield* read(path);
 						const found =
 							text === null ? undefined : findRange(text, field, decision.dependency);
-						const edge = JSON.stringify([path, field, decision.dependency]);
+						const staleKey = JSON.stringify([
+							path,
+							field,
+							decision.dependency,
+							decision.range,
+						]);
 
-						if (found?.range !== decision.range && !checked.has(edge)) {
+						if (found?.range !== decision.range && !staleReported.has(staleKey)) {
+							staleReported.add(staleKey);
 							issues.push(
 								issue(
 									"StaleRequirement",
@@ -405,8 +411,6 @@ export const prepare = (
 								),
 							);
 						}
-
-						checked.add(edge);
 					}
 				}
 			}
@@ -422,19 +426,39 @@ export const prepare = (
 			}
 		}
 
+		const appliedSlots = new Map<string, { readonly from: string; readonly to: string }>();
+
 		for (const update of plan.dependencyUpdates) {
 			if (update.manifest === undefined) continue;
 
-			const path = fromRoot(update.manifest);
+			const path = location.fromRoot(update.manifest);
 			const field = npmFieldForKind(update.kind);
 
-			if (path === undefined || field === undefined) continue;
+			if (typeof path !== "string" || field === undefined) continue;
+
+			const slot = JSON.stringify([path, field, update.dependency]);
+			const prior = appliedSlots.get(slot);
+
+			if (prior !== undefined) {
+				if (prior.from !== update.from || prior.to !== update.to) {
+					issues.push(
+						issue(
+							"RequirementConflict",
+							`${path}: conflicting edits for ${field}["${update.dependency}"] (${prior.from} -> ${prior.to} vs ${update.from} -> ${update.to}).`,
+							[path, update.dependent, update.dependency, update.kind],
+						),
+					);
+				}
+
+				continue;
+			}
 
 			const text = yield* current(path);
 			const found = text === null ? undefined : findRange(text, field, update.dependency);
 
 			if (text === null || found === undefined || found.range !== update.from) continue;
 
+			appliedSlots.set(slot, { from: update.from, to: update.to });
 			stage(
 				path,
 				`${text.slice(0, found.start)}${jsonContent(update.to)}${text.slice(found.end)}`,

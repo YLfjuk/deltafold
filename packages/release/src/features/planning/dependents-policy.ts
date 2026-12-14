@@ -1,10 +1,25 @@
+import { Predicate } from "effect";
+
 import type { Package } from "deltafold";
 import { DependencyKind } from "../../foundation/dependency.ts";
-import type { StandardDependencyKind } from "../../foundation/dependency.ts";
+import type {
+	RangeCheck,
+	RangedRequirement,
+	RangeHandler,
+	ResolvedRequirement,
+	StandardDependencyKind,
+} from "../../foundation/dependency.ts";
+import { issue, PlanError } from "../../foundation/error.ts";
 import { ranges as npmRanges } from "../npm.ts";
 
 export { DependencyKind };
-export type { StandardDependencyKind };
+export type {
+	RangeCheck,
+	RangedRequirement,
+	RangeHandler,
+	ResolvedRequirement,
+	StandardDependencyKind,
+};
 
 /** @since @next */
 export type PackageRef = string | Package.Package<any>;
@@ -17,7 +32,11 @@ export type PackageRef = string | Package.Package<any>;
 export type Requirement = {
 	readonly dependency: PackageRef;
 	readonly dependent: PackageRef;
-	/** Dependency kind (`"prod"`, `"dev"`, `"peer"`, `"optional"`, `"build"`, or custom). Defaults to `"prod"`. */
+	/**
+	 * Dependency kind (`"prod"`, `"dev"`, `"peer"`, `"optional"`, `"build"`, or custom).
+	 * Defaults to `"prod"`.
+	 * @since @next
+	 */
 	readonly kind?: DependencyKind;
 	/** Declared range text, omitted for rangeless edges. */
 	readonly range?: string;
@@ -28,37 +47,6 @@ export type Requirement = {
 	 * facts for the same edge, and normalizes to `false` afterwards.
 	 */
 	readonly private?: boolean;
-};
-
-/**
- * A requirement normalized to package IDs, explicit kind, and boolean `private`.
- *
- * @since @next
- */
-export type ResolvedRequirement = {
-	readonly dependency: string;
-	readonly dependent: string;
-	readonly kind: DependencyKind;
-	readonly range?: string;
-	readonly manifest?: string;
-	readonly private: boolean;
-};
-
-/** @since @next */
-export type RangedRequirement = ResolvedRequirement & { readonly range: string };
-
-/** @since @next */
-export type RangeCheck = "satisfied" | "unsatisfied" | "preserved";
-
-/**
- * Ecosystem- or scheme-specific range checking and rewriting for a dependents policy.
- *
- * @since @next
- */
-export type RangeHandler = {
-	readonly check: (requirement: RangedRequirement, version: string) => RangeCheck;
-	/** Returns the rewritten range, or `undefined` when this handler cannot rewrite it. */
-	readonly rewrite: (requirement: RangedRequirement, version: string) => string | undefined;
 };
 
 /**
@@ -82,7 +70,7 @@ export type ReleaseIntent = {
  */
 export type EditIntent =
 	| { readonly to: string; readonly unsupported?: false }
-	| { readonly unsupported: true; readonly message?: string };
+	| { readonly unsupported: true; readonly to?: never; readonly message?: string };
 
 /**
  * Policy decision for one requirement. Consumers may omit `release` or `edit`; the
@@ -91,7 +79,9 @@ export type EditIntent =
  * @since 0.0.1
  */
 export type Proposal = Requirement & {
+	/** @since @next */
 	readonly release?: ReleaseIntent | null;
+	/** @since @next */
 	readonly edit?: EditIntent | null;
 };
 
@@ -152,7 +142,8 @@ export type Options = {
 	/**
 	 * When rewritable ranges are edited: `"out-of-range"` (default) edits only when the
 	 * new version falls outside the range; `"always"` edits whenever the rewritten text
-	 * differs from the current range; `"never"` leaves manifest ranges untouched.
+	 * differs from the current range; `"never"` leaves ordinary manifest ranges untouched
+	 * and produces neither edits nor range-driven releases for them.
 	 */
 	readonly updateRanges?: "out-of-range" | "always" | "never";
 	/**
@@ -186,6 +177,58 @@ export type Options = {
 	readonly ranges?: RangeHandler;
 };
 
+const ignoreAsync = (result: unknown): boolean => {
+	if (!Predicate.isPromiseLike(result)) return false;
+
+	result.then(undefined, () => undefined);
+
+	return true;
+};
+
+const checkRange = (
+	ranges: RangeHandler,
+	requirement: RangedRequirement,
+	version: string,
+): RangeCheck => {
+	const result: unknown = ranges.check(requirement, version);
+
+	if (
+		ignoreAsync(result) ||
+		(result !== "satisfied" && result !== "unsatisfied" && result !== "preserved")
+	) {
+		throw new PlanError(
+			issue(
+				"InvalidPolicyResult",
+				'A range handler check must synchronously return "satisfied", "unsatisfied", or "preserved".',
+			),
+		);
+	}
+
+	return result;
+};
+
+const rewriteRange = (
+	ranges: RangeHandler,
+	requirement: RangedRequirement,
+	version: string,
+): string | undefined => {
+	const result: unknown = ranges.rewrite(requirement, version);
+
+	if (ignoreAsync(result) || (result !== undefined && typeof result !== "string")) {
+		throw new PlanError(
+			issue(
+				"InvalidPolicyResult",
+				"A range handler rewrite must synchronously return a string or undefined.",
+			),
+		);
+	}
+
+	return result;
+};
+
+const npmUnsupportedMessage =
+	"only ^x.y.z, ~x.y.z, and exact canonical SemVer ranges can be rewritten with canonical SemVer targets";
+
 const computeEdit = (
 	requirement: RangedRequirement,
 	version: string,
@@ -197,9 +240,13 @@ const computeEdit = (
 
 	if (status === "satisfied" && updateRanges === "out-of-range") return null;
 
-	const rewritten = ranges.rewrite(requirement, version);
+	const rewritten = rewriteRange(ranges, requirement, version);
 
-	if (rewritten === undefined) return { unsupported: true };
+	if (rewritten === undefined) {
+		return ranges === npmRanges
+			? { unsupported: true, message: npmUnsupportedMessage }
+			: { unsupported: true };
+	}
 
 	if (rewritten === requirement.range) return null;
 
@@ -242,13 +289,13 @@ const decide = (
 		if (!isMember) {
 			if (externalMode !== "edit") return { ...requirement, release: null, edit: null };
 
-			const status = ranges.check(ranged, version);
+			const status = checkRange(ranges, ranged, version);
 			const edit = computeEdit(ranged, version, status, updateRanges, ranges);
 
 			return { ...requirement, release: null, edit };
 		}
 
-		const status = ranges.check(ranged, version);
+		const status = checkRange(ranges, ranged, version);
 		const edit = computeEdit(ranged, version, status, updateRanges, ranges);
 
 		if (!canRelease) return { ...requirement, release: null, edit };
@@ -259,10 +306,6 @@ const decide = (
 
 		if (status === "preserved" && preservedRanges === "release") {
 			return { ...requirement, release: { mode, reason: "preserved-range" }, edit: null };
-		}
-
-		if (status === "unsatisfied" && updateRanges === "never") {
-			return { ...requirement, release: { mode, reason: "out-of-range" }, edit: null };
 		}
 
 		return { ...requirement, release: null, edit: null };

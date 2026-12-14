@@ -44,5 +44,23 @@ export const satisfies = (range: string, version: string): boolean => {
 	);
 };
 
-export const rewrite = (range: Form & { readonly _tag: "Rewritable" }, version: string): string =>
-	`${range.operator}${version}`;
+/**
+ * Validates `version` as canonical SemVer before rewriting and strips build metadata from
+ * the emitted range while preserving the original operator and any prerelease identifiers.
+ */
+export const rewrite = (
+	range: Form & { readonly _tag: "Rewritable" },
+	version: string,
+): string | undefined => {
+	const parsed = SemVer.parse(version);
+
+	if (Result.isFailure(parsed) || SemVer.format(parsed.success) !== version) {
+		return undefined;
+	}
+
+	const clean = SemVer.hasBuild(parsed.success)
+		? SemVer.format(SemVer.make({ ...parsed.success, build: [] }))
+		: version;
+
+	return `${range.operator}${clean}`;
+};

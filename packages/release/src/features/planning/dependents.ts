@@ -88,11 +88,27 @@ export const normalizeRequirements = (
 	requirements: ReadonlyArray<Requirement>,
 ): ReadonlyArray<ResolvedRequirement> => {
 	const merged = new Map<string, PendingEdge>();
-	const conflicts = new Map<string, Array<PendingEdge>>();
+	const seenRaw = new Map<string, Array<PendingEdge>>();
+	const conflictedKeys = new Set<string>();
 
 	for (const raw of requirements) {
 		const incoming = pendingOf(raw);
 		const key = edgeKey(incoming);
+		const list = seenRaw.get(key) ?? [];
+
+		if (
+			!list.some(
+				(item) =>
+					item.range === incoming.range &&
+					item.private === incoming.private &&
+					item.manifest === incoming.manifest,
+			)
+		) {
+			list.push({ ...incoming });
+		}
+
+		seenRaw.set(key, list);
+
 		const existing = merged.get(key);
 
 		if (existing === undefined) {
@@ -129,25 +145,13 @@ export const normalizeRequirements = (
 			continue;
 		}
 
-		const list = conflicts.get(key) ?? [{ ...existing }];
-
-		if (
-			!list.some(
-				(item) =>
-					item.range === incoming.range &&
-					item.private === incoming.private &&
-					item.manifest === incoming.manifest,
-			)
-		) {
-			list.push(incoming);
-		}
-
-		conflicts.set(key, list);
+		conflictedKeys.add(key);
 	}
 
-	if (conflicts.size > 0) {
+	if (conflictedKeys.size > 0) {
 		const entries = byEdge(
-			[...conflicts.values()].map((variants) => {
+			[...conflictedKeys].map((key) => {
+				const variants = seenRaw.get(key) ?? [];
 				const first = variants[0];
 				return {
 					dependent: first?.dependent ?? "",
@@ -171,8 +175,11 @@ export const normalizeRequirements = (
 			addSubject(entry.dependency);
 			addSubject(entry.kind);
 
-			for (const variant of entry.variants) {
-				if (variant.manifest !== undefined) addSubject(variant.manifest);
+			for (const manifest of Arr.sort(
+				entry.variants.flatMap((variant) => variant.manifest ?? []),
+				Order.String,
+			)) {
+				addSubject(manifest);
 			}
 		}
 
@@ -533,7 +540,7 @@ export const failUnsupportedEdits = (edits: ReadonlyArray<UnsupportedEdit>): nev
 
 	return fail(
 		"UnsupportedRange",
-		`${descriptions.join("; ")}. Supply a custom range handler or use ^x.y.z, ~x.y.z, exact, workspace:, or catalog: ranges.`,
+		`${descriptions.join("; ")}. Supply a custom range handler to rewrite unsupported ranges.`,
 		subjects,
 	);
 };

@@ -208,8 +208,8 @@ export const group = ReleaseGroup.make("widgets", {
   to require manual selection of affected members instead. Pass `preservedRanges:
   "release"` to bump dependents on `workspace:` or `catalog:` ranges without
   editing manifests, `external: "edit"` to rewrite external manifest ranges
-  without releasing them, or `ranges` with `Npm.ranges` from
-  `@deltafold/release/npm` (or a custom handler) to customize range handling.
+  without releasing them, or `ranges` to replace or extend the default
+  `Npm.ranges` from `@deltafold/release/npm`.
 - `replacements` replaces literal tokens such as `@next` across matched files
   when the target package releases.
 
@@ -285,7 +285,7 @@ export const applySafely = runRelease.pipe(
 
 Pair `deltafold/changelog` with `@deltafold/release/changelog` to group changes
 under Major Changes, Minor Changes, and Patch Changes headings and append
-Updated Dependencies sections from recorded range updates.
+Updated Dependencies sections from recorded dependency updates.
 
 ```ts
 import { ReleaseChangelog } from "@deltafold/release/changelog";
@@ -319,21 +319,27 @@ only the second version, pass `versions: [release.version]` and
 Upgrade `deltafold` and `@deltafold/release` together. Import `ReleaseGroup`
 and `heads` from `@deltafold/release`, and `Release` from `deltafold/release`.
 
-| Before                            | After                                                                          |
-| --------------------------------- | ------------------------------------------------------------------------------ |
-| `Release.make(id, config)`        | `ReleaseGroup.make(id, config)`                                                |
-| `Release.plan(id, config, input)` | `ReleaseGroup.plan(id, config, input)`                                         |
-| `Release.Release`, `Release.Plan` | `ReleaseGroup.ReleaseGroup`, `ReleaseGroup.Plan`                               |
-| `Release.heads(pkg)`              | `heads(pkg)`                                                                   |
-| `group.group`, `plan.release`     | `group.id`, `plan.group`                                                       |
-| `group._tag === "Release"`        | `group._tag === "ReleaseGroup"`                                                |
-| `Version.withMetadata(v, data)`   | `Release.make(v, data)`                                                        |
-| `Version.Release<M>`              | `Release.Release<M>`                                                           |
-| `DependentsPolicy.propose()`      | `DependentsPolicy.auto()`                                                      |
-| `requirement.field`               | `requirement.kind` (`"prod"`, `"peer"`, `"dev"`, `"optional"`, `"build"`)      |
-| `proposal.action`                 | `decision.release` and `decision.edit` (each normalized to `null` when absent) |
+| Before                                     | After                                                                                        |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------- |
+| `Release.make(id, config)`                 | `ReleaseGroup.make(id, config)`                                                              |
+| `Release.plan(id, config, input)`          | `ReleaseGroup.plan(id, config, input)`                                                       |
+| `Release.Release`, `Release.Plan`          | `ReleaseGroup.ReleaseGroup`, `ReleaseGroup.Plan`                                             |
+| `Release.heads(pkg)`                       | `heads(pkg)`                                                                                 |
+| `group.group`, `plan.release`              | `group.id`, `plan.group`                                                                     |
+| `group._tag === "Release"`                 | `group._tag === "ReleaseGroup"`                                                              |
+| `Version.withMetadata(v, data)`            | `Release.make(v, data)`                                                                      |
+| `Version.Release<M>`                       | `Release.Release<M>`                                                                         |
+| `DependentsPolicy.propose()`               | `DependentsPolicy.auto()`                                                                    |
+| `requirement.field`                        | `requirement.kind` (`"prod"`, `"peer"`, `"dev"`, `"optional"`, `"build"`, or custom)         |
+| `proposal.action`                          | `proposal.release` and `proposal.edit` (optional on `Proposal`, `null` on `Decision`)        |
+| `action === "cross-group"`                 | `decision.external` on `plan.dependents`                                                     |
+| `participant.dependencies: string[]`       | `participant.dependencies: ReadonlyArray<VersionStrategy.DependencyReason>`                  |
+| `planned.dependencies: DependencyUpdate[]` | `planned.dependencies: ReadonlyArray<ReleaseGroup.PlannedDependency>` (optional `from`/`to`) |
 
-Update existing generated modules that call `Version.withMetadata` too.
+Update existing generated modules that call `Version.withMetadata` to use
+`Release.make`, and replace `field` on recorded dependency metadata with `kind`
+(`"dependencies"` to `"prod"`, `"peerDependencies"` to `"peer"`,
+`"devDependencies"` to `"dev"`, `"optionalDependencies"` to `"optional"`).
 Keep their `release` export. Annotations still have the tag `"Release"` and
 plans still have the tag `"ReleasePlan"`.
 

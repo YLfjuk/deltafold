@@ -275,8 +275,10 @@ export type Options<M extends object, V, I, D> = {
 } & InputField<I>;
 
 /**
- * Options replace the configured value at the same level; arrays replace rather than
- * merge, and an empty array disables.
+ * Options replace the configured value at the same level; arrays such as `replacements`
+ * replace rather than merge, and an empty array disables them. `requirements` is an
+ * explicit exception: edges merge across group config, plan input, and resolved manifests,
+ * and an empty `requirements` list contributes no edges without erasing discovered ones.
  *
  * @since 0.0.1
  */
@@ -743,7 +745,9 @@ const buildPlan = ({ id, config }: LooseGroup, input: LooseInput, owner: Release
 			const initialDrift = initial !== undefined && drifting;
 			const exact =
 				literal ??
-				(established.some(({ entry }) => wantsRelease(entry)) ? undefined : initial);
+				(initialDrift && established.some(({ entry }) => wantsRelease(entry))
+					? undefined
+					: initial);
 			const calculation: VersionStrategy.Calculation<unknown, unknown> =
 				exact !== undefined
 					? { version: decodeWith(strategy, exact, exact), unchanged: "align" }

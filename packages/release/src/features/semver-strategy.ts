@@ -1,4 +1,4 @@
-import { Array as Arr, Result, Schema, SemVer } from "effect";
+import { Array as Arr, Predicate, Result, Schema, SemVer } from "effect";
 
 import type { Change, Package, Version as DeltafoldVersion } from "deltafold";
 import { diagnose } from "../foundation/diagnostic.ts";
@@ -279,12 +279,12 @@ const onLine = (target: Version, tag: string, counter: number): Version =>
 	SemVer.withPrerelease(target, [tag, counter]);
 
 /**
- * Stable plans bump the baseline by the strongest change. Prerelease plans keep a line:
- * `continue` keeps the line's target unless stronger intent raises it, and the counter
- * restarts at 0 whenever the tag or the target changes. A stable plan from a prerelease
- * promotes its line. In a drifting group, packages on one line keep their own counters,
- * and a package released only for its dependencies gets its own patch on a stable plan.
- * Build metadata on a previous version is refused.
+ * Stable plans bump the baseline by the strongest change or dependency bump. Prerelease
+ * plans keep a line: `continue` keeps the line's target unless stronger intent raises it,
+ * and the counter restarts at 0 whenever the tag or the target changes. A stable plan from
+ * a prerelease promotes its line. In a drifting group, packages on one line keep their own
+ * counters, and a dependency-only member on a stable plan gets its own `dependencyBump`
+ * (default `"patch"`). Build metadata on a previous version is refused.
  *
  * @example
  * ```ts
@@ -304,6 +304,16 @@ export const make = <M extends object>(
 				: typeof configured === "function"
 					? configured(dependency)
 					: configured;
+
+		if (Predicate.isPromiseLike(bump)) {
+			bump.then(undefined, () => undefined);
+
+			return failWith(
+				"InvalidBump",
+				`Dependency "${dependency.dependency}" bump callback must be synchronous.`,
+				[dependency.dependency],
+			);
+		}
 
 		if (!isBump(bump)) {
 			return failWith(
@@ -466,11 +476,9 @@ export const make = <M extends object>(
 			const settings = input ?? {};
 			const separateDependents =
 				drift && settings.pre === undefined && settings.target === undefined;
-			const nonDependentOnly = participants.filter(
-				(participant) => !dependencyOnly(participant),
-			);
+			const authored = participants.filter((participant) => participant.changes.length > 0);
 			const sharedBumpParticipants =
-				separateDependents && nonDependentOnly.length > 0 ? nonDependentOnly : participants;
+				separateDependents && authored.length > 0 ? authored : participants;
 
 			// A dependency-only member can supply the shared line even when it gets its own bump.
 			const shared = calculate(participants, settings, baseline, sharedBumpParticipants);

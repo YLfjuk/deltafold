@@ -113,8 +113,8 @@ Only established members supply predecessors to the strategy. A first
 release must match the shared target or use a one-off package `version`.
 When only new members have changes, their initial target sets the shared
 version. The group's `drift: "any"` keeps unchanged members out of the
-release even when a first target sets the version. A drifting dependent
-released solely for a range edit gets its own patch. An inactive package
+release even when a first target sets the version. A drifting dependent released solely for dependency updates uses `dependencyBump`
+(default `"patch"`), whether or not its manifest range changed. An inactive package
 awaiting its first release has `version: undefined`. Workspace preparation
 requires a recorded predecessor before it can generate a version module.
 
@@ -138,10 +138,12 @@ independent registrations and member strategies keep their own calculations.
 A package's plan `version` wins.
 
 Per-run options override configured defaults at the same level; per-package
-options override root settings. Arrays replace arrays rather than concatenate.
-Omitted defaults inherit; an empty list explicitly disables that list. Strategy
-input, such as SemVer's `pre`, is an exception: it exists only on plan input and
-never on `ReleaseGroup.make`. The plan's `input` goes to the group strategy.
+options override root settings. Arrays such as `replacements` replace rather than
+concatenate, and an empty list explicitly disables them. `requirements` is an
+explicit exception: edges merge across group config, plan input, and resolved
+manifests, and an empty list contributes no edges without erasing discovered ones.
+Strategy input, such as SemVer's `pre`, is also an exception: it exists only on
+plan input and never on `ReleaseGroup.make`. The plan's `input` goes to the group strategy.
 Independent members can override it. A member with its own strategy takes
 that strategy's input on the selection.
 
@@ -295,12 +297,17 @@ concrete `{ to }` strings or `{ unsupported: true }`, and the planner aggregates
 all unsupported required rewrites into one `UnsupportedRange` error. Injectable
 npm range handling lives at `Npm.ranges` in `@deltafold/release/npm` and serves
 as the default for built-in policies. `Npm.ranges` preserves `workspace:` and
-`catalog:` text, checks npm SemVer range satisfaction, and rewrites `^`, `~`,
-and exact ranges. Both built-in policies take `updateRanges` (`"out-of-range"`,
-`"always"`, or `"never"`), `preservedRanges` (`"none"` or `"release"` for
-edit-free releases on `workspace:` and `catalog:` ranges), `rangeless`
-(`"release"` or `"none"`), `releaseKinds`, `external`, and `ranges`. Unchanged
-ranges never force a release.
+`catalog:` text, checks npm SemVer range satisfaction, validates canonical
+SemVer targets (stripping build metadata only from emitted ranges while keeping
+operator, prerelease, and literal package versions intact), and rewrites `^`,
+`~`, and exact ranges. Both built-in policies take `updateRanges`
+(`"out-of-range"`, `"always"`, or `"never"`), `preservedRanges` (`"none"` or
+`"release"` for edit-free releases on `workspace:` and `catalog:` ranges),
+`rangeless` (`"release"` or `"none"`), `releaseKinds`, `external`, and `ranges`.
+Ordinary ranges left unchanged (satisfied under `"out-of-range"`, unchanged text
+under `"always"`, or any ordinary range under `"never"`) produce neither edits
+nor range-driven releases; edit-free releases require `preservedRanges: "release"`,
+`rangeless: "release"`, or a custom policy.
 
 Every applicable dependency reason passes to the version strategy as a
 `VersionStrategy.DependencyReason`, including for already-selected and aligned
@@ -313,7 +320,8 @@ from original versions on each pass until reasons settle, and fails with
 Generated version modules attach `Release.make(version, { dependencies })` with
 `kind` and optional `from`/`to`. `ReleaseChangelog.dependencies()` renders them
 under "Updated Dependencies" as `name@version`; `{ verbose: true }` appends
-`(<kind>: <from> to <to>)` for range edits and `(<kind>)` for rangeless updates.
+`(<kind>: <from> to <to>)` for range edits and `(<kind>)` for edit-free updates
+without `from`/`to` (such as preserved-range or rangeless releases).
 Preparation refuses stale manifests (`StaleRequirement`), missing manifests for
 required edits (`MissingSource`), and unselected explicit dependents
 (`MissingSelection`).
@@ -426,10 +434,11 @@ freshness. Do not invent ancestry for an unknown resolved previous version.
 `ReleaseFiles.resolve(group, options)` is the manifest-backed source. It reads
 each member's `package.json` for previous versions and requirements. The
 `dependencies`, `peerDependencies`, `optionalDependencies`, and
-`devDependencies` fields become requirements. `devDependencies` can get range
-edits but never require a release, because they do not change what consumers
-install. Optional `manifests` globs find dependents outside the group, which
-are reported as cross-group requirements. Resolution returns the input and a
+`devDependencies` fields map to `prod`, `peer`, `optional`, and `dev` kinds.
+The active dependents policy decides which kinds request a release (`dev` is
+excluded by default `releaseKinds` unless explicitly included or handled by a
+custom policy). Optional `manifests` globs find dependents outside the group,
+which are reported as external requirements. Resolution returns the input and a
 snapshot of what it read; preparation and apply refuse when any of it changed.
 
 The plan reports versions, selected changes, generated records, dependency edits,

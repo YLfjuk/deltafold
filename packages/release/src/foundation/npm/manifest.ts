@@ -89,7 +89,16 @@ export const locate = (text: string, path: ReadonlyArray<string>) => {
 
 			while (end < text.length && text[end] !== '"') end += text[end] === "\\" ? 2 : 1;
 
-			const value: unknown = JSON.parse(text.slice(index, end + 1));
+			if (end >= text.length) return undefined;
+
+			let value: unknown;
+
+			try {
+				value = JSON.parse(text.slice(index, end + 1));
+			} catch {
+				return undefined;
+			}
+
 			const top = stack.at(-1);
 
 			if (typeof value === "string" && top?.object === true && top.expectKey) {

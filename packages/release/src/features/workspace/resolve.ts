@@ -93,7 +93,8 @@ export type ResolveOptions<
 
 /**
  * Reads each manifest for dependencies and the previous version. A first
- * release has no predecessor. Edits to `devDependencies` never require a release.
+ * release has no predecessor. npm dependency fields map to `prod`, `peer`, `optional`,
+ * and `dev` kinds; the active dependents policy decides which kinds request a release.
  *
  * @since 0.0.1
  */
