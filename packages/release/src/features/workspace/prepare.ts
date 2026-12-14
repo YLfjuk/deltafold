@@ -364,6 +364,10 @@ export const prepare = (
 		}
 
 		const staleReported = new Set<string>();
+		const mismatchedOwners = new Set<string>();
+		const slotOwners = new Map<string, string>();
+		const conflictedSlots = new Set<string>();
+		const slotConflicts = new Set<string>();
 
 		for (const decision of plan.dependents) {
 			if (decision.edit !== null && decision.manifest === undefined) {
@@ -378,6 +382,25 @@ export const prepare = (
 				const path = fromRoot(decision.manifest);
 
 				if (path !== undefined) {
+					const text = yield* read(path);
+					const declaredName = text === null ? undefined : locate(text, ["name"])?.value;
+					const ownerKey = JSON.stringify([path, decision.dependent]);
+
+					if (
+						declaredName !== undefined &&
+						declaredName !== decision.dependent &&
+						!mismatchedOwners.has(ownerKey)
+					) {
+						mismatchedOwners.add(ownerKey);
+						issues.push(
+							issue(
+								"ManifestMismatch",
+								`${path} is named "${declaredName}", not "${decision.dependent}".`,
+								[path, decision.dependent, declaredName],
+							),
+						);
+					}
+
 					const field = npmFieldForKind(decision.kind);
 
 					if (field === undefined) {
@@ -390,26 +413,61 @@ export const prepare = (
 								),
 							);
 						}
-					} else if (decision.range !== undefined) {
-						const text = yield* read(path);
-						const found =
-							text === null ? undefined : findRange(text, field, decision.dependency);
-						const staleKey = JSON.stringify([
-							path,
-							field,
-							decision.dependency,
-							decision.range,
-						]);
+					} else {
+						const slot = JSON.stringify([path, field, decision.dependency]);
+						const owner = slotOwners.get(slot);
 
-						if (found?.range !== decision.range && !staleReported.has(staleKey)) {
-							staleReported.add(staleKey);
-							issues.push(
-								issue(
-									"StaleRequirement",
-									`${path}: ${field}["${decision.dependency}"] is ${found === undefined ? "missing" : `"${found.range}"`}, but the plan used "${decision.range}". Resolve requirements and plan again.`,
-									[path, decision.dependent, decision.dependency, decision.kind],
-								),
-							);
+						if (owner === undefined) {
+							slotOwners.set(slot, decision.dependent);
+						} else if (owner !== decision.dependent) {
+							conflictedSlots.add(slot);
+							const conflictKey = JSON.stringify([slot, owner, decision.dependent]);
+
+							if (!slotConflicts.has(conflictKey)) {
+								slotConflicts.add(conflictKey);
+								issues.push(
+									issue(
+										"RequirementConflict",
+										`${path}: both ${owner} and ${decision.dependent} reference ${field}["${decision.dependency}"].`,
+										[
+											path,
+											owner,
+											decision.dependent,
+											decision.dependency,
+											decision.kind,
+										],
+									),
+								);
+							}
+						}
+
+						if (decision.range !== undefined) {
+							const found =
+								text === null
+									? undefined
+									: findRange(text, field, decision.dependency);
+							const staleKey = JSON.stringify([
+								path,
+								field,
+								decision.dependency,
+								decision.range,
+							]);
+
+							if (found?.range !== decision.range && !staleReported.has(staleKey)) {
+								staleReported.add(staleKey);
+								issues.push(
+									issue(
+										"StaleRequirement",
+										`${path}: ${field}["${decision.dependency}"] is ${found === undefined ? "missing" : `"${found.range}"`}, but the plan used "${decision.range}". Resolve requirements and plan again.`,
+										[
+											path,
+											decision.dependent,
+											decision.dependency,
+											decision.kind,
+										],
+									),
+								);
+							}
 						}
 					}
 				}
@@ -436,7 +494,12 @@ export const prepare = (
 
 			if (typeof path !== "string" || field === undefined) continue;
 
+			if (mismatchedOwners.has(JSON.stringify([path, update.dependent]))) continue;
+
 			const slot = JSON.stringify([path, field, update.dependency]);
+
+			if (conflictedSlots.has(slot)) continue;
+
 			const prior = appliedSlots.get(slot);
 
 			if (prior !== undefined) {

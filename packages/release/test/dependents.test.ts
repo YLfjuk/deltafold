@@ -1177,7 +1177,8 @@ describe("workspace integration: manual + resolved, preserved ranges, and opt-in
 				}).pipe(provide);
 
 				// Two distinct dependent names pointing to the same physical (manifest, field, dependency):
-				// 1) One matches disk (^1.0.0) and one is stale (~1.0.0) -> StaleRequirement must NOT be masked.
+				// 1) @acme/ui (passing ^1.0.0) sorts BEFORE @acme/z-alias (stale ~1.0.0) so StaleRequirement
+				//    must NOT be masked by the earlier passing check, and ownership conflict is reported.
 				const staleOverlapPlan = success(
 					group.plan({
 						packages: [{ package: core, changes: [timeout] }],
@@ -1190,7 +1191,7 @@ describe("workspace integration: manual + resolved, preserved ranges, and opt-in
 								manifest: "packages/ui/package.json",
 							},
 							{
-								dependent: "@acme/alias",
+								dependent: "@acme/z-alias",
 								dependency: core,
 								kind: "prod",
 								range: "~1.0.0",
@@ -1209,9 +1210,9 @@ describe("workspace integration: manual + resolved, preserved ranges, and opt-in
 				expect(
 					staleErr._tag === "@deltafold/release/PrepareError" &&
 						staleErr.issues.map((entry) => entry.reason),
-				).toEqual(["StaleRequirement"]);
+				).toEqual(["ManifestMismatch", "RequirementConflict", "StaleRequirement"]);
 
-				// 2) Two updates with matching `from` and different `to` on the same physical slot -> RequirementConflict.
+				// 2) Two updates with matching `from` and different `to` on the same physical slot -> refused.
 				const conflictEditPlan = success(
 					ReleaseGroup.plan(
 						"conflict-edits",
@@ -1237,7 +1238,7 @@ describe("workspace integration: manual + resolved, preserved ranges, and opt-in
 									manifest: "packages/ui/package.json",
 								},
 								{
-									dependent: "@acme/alias",
+									dependent: "@acme/z-alias",
 									dependency: core,
 									kind: "prod",
 									range: "^1.0.0",
@@ -1253,7 +1254,47 @@ describe("workspace integration: manual + resolved, preserved ranges, and opt-in
 				expect(
 					conflictErr._tag === "@deltafold/release/PrepareError" &&
 						conflictErr.issues.map((entry) => entry.reason),
-				).toEqual(["RequirementConflict"]);
+				).toEqual(["ManifestMismatch", "RequirementConflict"]);
+
+				// 2b) A manual member edge pointing at a discovered report-only external manifest must be refused.
+				const reportOnlyGroup = ReleaseGroup.make("ws-report-only", {
+					...group.config,
+					dependents: DependentsPolicy.auto(),
+				});
+				const extFs = memoryFs({
+					...baseFiles,
+					"packages/ui/package.json": `{\n\t"name": "@acme/ui",\n\t"version": "1.0.0"\n}\n`,
+					"packages/ext/package.json": `{\n\t"name": "@acme/ext",\n\t"version": "1.0.0",\n\t"dependencies": {\n\t\t"@acme/core": "^1.0.0"\n\t}\n}\n`,
+				});
+				const extHijackErr = yield* Effect.gen(function* () {
+					const resolved = yield* ReleaseFiles.resolve(reportOnlyGroup, {
+						packages: [{ package: core, changes: [timeout] }],
+						manifests: ["packages/ext/package.json"],
+						requirements: [
+							{
+								dependent: ui,
+								dependency: core,
+								kind: "prod",
+								range: "^1.0.0",
+								manifest: "packages/ext/package.json",
+							},
+						],
+					});
+					const planned = success(reportOnlyGroup.plan(resolved.input));
+					return yield* Effect.flip(
+						ReleaseFiles.prepare(planned, {
+							pending: [".changes/*.ts"],
+							snapshot: resolved.snapshot,
+						}),
+					);
+				}).pipe(extFs.provide);
+				expect(
+					extHijackErr._tag === "@deltafold/release/PrepareError" &&
+						extHijackErr.issues.map((entry) => entry.reason),
+				).toEqual(["ManifestMismatch", "RequirementConflict"]);
+				expect(extFs.files.get("packages/ext/package.json")).toContain(
+					`"@acme/core": "^1.0.0"`,
+				);
 
 				// 3) Malformed JSON with unclosed quote returns PrepareError instead of throwing SyntaxError.
 				const brokenFs = memoryFs({
