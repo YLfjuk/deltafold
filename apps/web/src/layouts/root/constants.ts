@@ -1,7 +1,7 @@
-import type { Hotkey } from "@tanstack/react-hotkeys";
+import { hotkey } from "@tanstack/react-hotkeys";
 
 export const rootHotkeys = {
-	cheatsheet: ["?", "Mod+/"],
-	search: "Mod+K",
-	theme: "D",
-} as const satisfies Record<string, Hotkey | ReadonlyArray<Hotkey>>;
+	cheatsheet: hotkey({ default: "?", alternates: ["Mod+/"] }),
+	search: hotkey("Mod+K"),
+	theme: hotkey("D"),
+} as const;
