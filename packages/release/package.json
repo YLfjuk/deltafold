@@ -56,7 +56,7 @@
 	"devDependencies": {
 		"@arethetypeswrong/core": "catalog:",
 		"@effect/vitest": "catalog:",
-		"@tanstack/oracles": "0.0.1",
+		"@tanstack/oracles": "0.0.4",
 		"@types/node": "catalog:",
 		"deltafold": "workspace:*",
 		"effect": "catalog:",
