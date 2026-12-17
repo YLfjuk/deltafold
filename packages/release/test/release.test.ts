@@ -77,14 +77,14 @@ describe("group planning", () => {
 					bump: (change) => change.metadata.bump,
 				}),
 			},
-			dependents: DependentsPolicy.propose(),
+			dependents: DependentsPolicy.auto(),
 		};
 		const input = {
 			requirements: [
 				{
 					dependency: widgets.name,
 					dependent: react.name,
-					field: "dependencies",
+					kind: "prod" as const,
 					range: "^1.5.0",
 					private: false,
 				},
@@ -632,20 +632,28 @@ const requirement = (
 	dependent: string,
 	dependency: string,
 	range: string,
-	options: { readonly field?: string; readonly private?: boolean } = {},
+	options: {
+		readonly kind?: DependentsPolicy.DependencyKind;
+		readonly private?: boolean;
+	} = {},
 ): DependentsPolicy.Requirement => ({
 	dependency,
 	dependent,
-	field: options.field ?? "peerDependencies",
+	kind: options.kind ?? "peer",
 	range,
 	manifest: `packages/${dependent.replace("@acme/", "")}/package.json`,
 	private: options.private ?? false,
 });
 
-const actions = (plan: ReleaseGroup.Plan) =>
-	plan.dependents.map(
-		(proposal) => `${proposal.dependent}<${proposal.dependency}:${proposal.action}`,
-	);
+const decisionsOf = (plan: ReleaseGroup.Plan) =>
+	plan.dependents.map((decision) => ({
+		dependent: decision.dependent,
+		dependency: decision.dependency,
+		kind: decision.kind,
+		external: decision.external,
+		edit: decision.edit,
+		release: decision.release,
+	}));
 
 describe("dependents", () => {
 	it("keeps the shared prerelease line when its only prerelease needs a range edit", () => {
@@ -658,7 +666,7 @@ describe("dependents", () => {
 					change: ProjectChange,
 					packages: [a, b],
 					versioning: { strategy: semver, drift: "any" },
-					dependents: DependentsPolicy.propose(),
+					dependents: DependentsPolicy.auto(),
 				},
 				{
 					packages: [{ package: a, changes: [headers] }],
@@ -672,7 +680,7 @@ describe("dependents", () => {
 		expect(plan.versions[1]?.version.previous).toBe(b.history.versions[1]);
 		expect(plan.versions[1]).toMatchObject({
 			reason: "dependencies",
-			dependencies: [{ dependency: "a", from: "1.0.0", to: "2.0.0" }],
+			dependencies: [{ dependency: "a", kind: "peer", from: "1.0.0", to: "2.0.0" }],
 		});
 	});
 
@@ -703,11 +711,11 @@ describe("dependents", () => {
 		const plan = success(
 			planWith({
 				widgetChanges: [timeout],
-				dependents: DependentsPolicy.propose(),
+				dependents: DependentsPolicy.auto(),
 				requirements: [
 					requirement("@acme/widgets-react", "@acme/widgets", "^1.5.0"),
 					requirement("@acme/tools", "@acme/widgets-react", "1.4.0", {
-						field: "dependencies",
+						kind: "prod",
 					}),
 					requirement("@acme/docs-site", "@acme/widgets", "^1.5.0", { private: true }),
 				],
@@ -726,16 +734,43 @@ describe("dependents", () => {
 		]);
 		expect(plan.versions[1]?.version.changes).toEqual([]);
 		expect(plan.versions[1]?.dependencies).toMatchObject([
-			{ dependency: "@acme/widgets", from: "^1.5.0", to: "^2.0.0", version: "2.0.0" },
+			{
+				dependency: "@acme/widgets",
+				kind: "peer",
+				from: "^1.5.0",
+				to: "^2.0.0",
+				version: "2.0.0",
+			},
 		]);
 		expect(plan.dependencyUpdates.map((update) => `${update.dependent}:${update.to}`)).toEqual([
 			"@acme/tools:1.4.1",
 			"@acme/widgets-react:^2.0.0",
 		]);
-		expect(actions(plan)).toEqual([
-			"@acme/docs-site<@acme/widgets:cross-group",
-			"@acme/tools<@acme/widgets-react:edit",
-			"@acme/widgets-react<@acme/widgets:edit",
+		expect(decisionsOf(plan)).toEqual([
+			{
+				dependent: "@acme/docs-site",
+				dependency: "@acme/widgets",
+				kind: "peer",
+				external: true,
+				edit: null,
+				release: null,
+			},
+			{
+				dependent: "@acme/tools",
+				dependency: "@acme/widgets-react",
+				kind: "prod",
+				external: false,
+				edit: { from: "1.4.0", to: "1.4.1" },
+				release: { mode: "auto", status: "included", reason: "range-edit" },
+			},
+			{
+				dependent: "@acme/widgets-react",
+				dependency: "@acme/widgets",
+				kind: "peer",
+				external: false,
+				edit: { from: "^1.5.0", to: "^2.0.0" },
+				release: { mode: "auto", status: "included", reason: "range-edit" },
+			},
 		]);
 	});
 
@@ -744,7 +779,7 @@ describe("dependents", () => {
 			planWith({
 				widgetChanges: [timeout],
 				align: true,
-				dependents: DependentsPolicy.propose(),
+				dependents: DependentsPolicy.auto(),
 				requirements: [requirement("@acme/widgets-react", "@acme/widgets", "^1.5.0")],
 			}),
 		);
@@ -753,7 +788,16 @@ describe("dependents", () => {
 			"@acme/widgets@2.0.0<1.5.2",
 			"@acme/widgets-react@2.0.0<1.4.0",
 		]);
-		expect(actions(plan)).toEqual(["@acme/widgets-react<@acme/widgets:edit"]);
+		expect(decisionsOf(plan)).toEqual([
+			{
+				dependent: "@acme/widgets-react",
+				dependency: "@acme/widgets",
+				kind: "peer",
+				external: false,
+				edit: { from: "^1.5.0", to: "^2.0.0" },
+				release: { mode: "auto", status: "included", reason: "range-edit" },
+			},
+		]);
 	});
 
 	it("leaves satisfied ranges alone unless configured to always update them", () => {
@@ -761,14 +805,23 @@ describe("dependents", () => {
 			widgetChanges: [retries],
 			requirements: [requirement("@acme/widgets-react", "@acme/widgets", "^1.5.0")],
 		};
-		const preserved = success(planWith({ ...input, dependents: DependentsPolicy.propose() }));
+		const preserved = success(planWith({ ...input, dependents: DependentsPolicy.auto() }));
 		expect(summary(preserved)).toEqual(["@acme/widgets@1.6.0<1.5.2"]);
-		expect(actions(preserved)).toEqual(["@acme/widgets-react<@acme/widgets:satisfied"]);
+		expect(decisionsOf(preserved)).toEqual([
+			{
+				dependent: "@acme/widgets-react",
+				dependency: "@acme/widgets",
+				kind: "peer",
+				external: false,
+				edit: null,
+				release: null,
+			},
+		]);
 
 		const always = success(
 			planWith({
 				...input,
-				dependents: DependentsPolicy.propose({ updateRanges: "always" }),
+				dependents: DependentsPolicy.auto({ updateRanges: "always" }),
 			}),
 		);
 		expect(always.dependencyUpdates.map((update) => update.to)).toEqual(["^1.6.0"]);
@@ -787,17 +840,30 @@ describe("dependents", () => {
 			}),
 		);
 		expect(summary(explicit)).toEqual(["@acme/widgets@2.0.0<1.5.2"]);
-		expect(actions(explicit)).toEqual([
-			"@acme/tools<@acme/widgets:workspace",
-			"@acme/widgets-react<@acme/widgets:edit",
-			"@acme/widgets-react<@acme/widgets:missing-selection",
+		expect(decisionsOf(explicit)).toEqual([
+			{
+				dependent: "@acme/tools",
+				dependency: "@acme/widgets",
+				kind: "peer",
+				external: false,
+				edit: null,
+				release: null,
+			},
+			{
+				dependent: "@acme/widgets-react",
+				dependency: "@acme/widgets",
+				kind: "peer",
+				external: false,
+				edit: { from: "^1.5.0", to: "^2.0.0" },
+				release: { mode: "explicit", status: "missing-selection", reason: "range-edit" },
+			},
 		]);
 
 		expect(
 			failure(
 				planWith({
 					widgetChanges: [timeout],
-					dependents: DependentsPolicy.propose(),
+					dependents: DependentsPolicy.auto(),
 					requirements: [requirement("@acme/widgets-react", "@acme/widgets", ">=1 <2")],
 				}),
 			),
@@ -807,7 +873,7 @@ describe("dependents", () => {
 				"packages/widgets-react/package.json",
 				"@acme/widgets-react",
 				"@acme/widgets",
-				"peerDependencies",
+				"peer",
 			],
 		});
 	});
@@ -816,21 +882,39 @@ describe("dependents", () => {
 		const satisfied = success(
 			planWith({
 				widgetChanges: [timeout],
-				dependents: DependentsPolicy.propose(),
+				dependents: DependentsPolicy.auto(),
 				requirements: [requirement("@acme/widgets-react", "@acme/widgets", ">=1 <3")],
 			}),
 		);
-		expect(actions(satisfied)).toEqual(["@acme/widgets-react<@acme/widgets:satisfied"]);
+		expect(decisionsOf(satisfied)).toEqual([
+			{
+				dependent: "@acme/widgets-react",
+				dependency: "@acme/widgets",
+				kind: "peer",
+				external: false,
+				edit: null,
+				release: null,
+			},
+		]);
 		// Build metadata does not affect range matching.
 		const built = success(
 			planWith({
 				widgetChanges: [retries],
 				version: "1.6.0+build.1",
-				dependents: DependentsPolicy.propose(),
+				dependents: DependentsPolicy.auto(),
 				requirements: [requirement("@acme/widgets-react", "@acme/widgets", "1.6.0")],
 			}),
 		);
-		expect(actions(built)).toEqual(["@acme/widgets-react<@acme/widgets:satisfied"]);
+		expect(decisionsOf(built)).toEqual([
+			{
+				dependent: "@acme/widgets-react",
+				dependency: "@acme/widgets",
+				kind: "peer",
+				external: false,
+				edit: null,
+				release: null,
+			},
+		]);
 
 		const prerelease = packageWith("@acme/pre-dep", ["2.0.0-beta.0"]);
 		const dependent = packageWith("@acme/pre-user", ["1.0.0"]);
@@ -843,7 +927,7 @@ describe("dependents", () => {
 					bump: (change) => change.metadata.bump,
 				}),
 			},
-			dependents: DependentsPolicy.propose(),
+			dependents: DependentsPolicy.auto(),
 		});
 		const continued = (range: string) =>
 			success(
@@ -854,16 +938,39 @@ describe("dependents", () => {
 				}),
 			);
 		// 2.0.0-beta.1 satisfies ^ and ~ ranges on the same prerelease version.
-		expect(actions(continued("^2.0.0-beta.0"))).toEqual([
-			"@acme/pre-user<@acme/pre-dep:satisfied",
+		expect(decisionsOf(continued("^2.0.0-beta.0"))).toEqual([
+			{
+				dependent: "@acme/pre-user",
+				dependency: "@acme/pre-dep",
+				kind: "peer",
+				external: false,
+				edit: null,
+				release: null,
+			},
 		]);
-		expect(actions(continued("~2.0.0-beta.0"))).toEqual([
-			"@acme/pre-user<@acme/pre-dep:satisfied",
+		expect(decisionsOf(continued("~2.0.0-beta.0"))).toEqual([
+			{
+				dependent: "@acme/pre-user",
+				dependency: "@acme/pre-dep",
+				kind: "peer",
+				external: false,
+				edit: null,
+				release: null,
+			},
 		]);
 		// A stable range never admits a prerelease. The dependent joins the line with its own
 		// counter, and records no changes.
 		const joined = continued("^1.0.0");
-		expect(actions(joined)).toEqual(["@acme/pre-user<@acme/pre-dep:edit"]);
+		expect(decisionsOf(joined)).toEqual([
+			{
+				dependent: "@acme/pre-user",
+				dependency: "@acme/pre-dep",
+				kind: "peer",
+				external: false,
+				edit: { from: "^1.0.0", to: "^2.0.0-beta.1" },
+				release: { mode: "auto", status: "included", reason: "range-edit" },
+			},
+		]);
 		expect(summary(joined)).toEqual([
 			"@acme/pre-dep@2.0.0-beta.1<2.0.0-beta.0",
 			"@acme/pre-user@2.0.0-beta.0<1.0.0",
@@ -1293,7 +1400,7 @@ describe("empty histories", () => {
 							bump: (change) => change.metadata.bump,
 						}),
 					},
-					dependents: DependentsPolicy.propose(),
+					dependents: DependentsPolicy.auto(),
 				},
 				{
 					packages: [selection],
@@ -1301,7 +1408,7 @@ describe("empty histories", () => {
 						{
 							dependent: dep.name,
 							dependency: pkg.name,
-							field: "dependencies",
+							kind: "prod",
 							range: "^1.0.0",
 							private: false,
 						},

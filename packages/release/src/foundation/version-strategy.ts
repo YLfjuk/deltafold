@@ -3,10 +3,29 @@ import type { StandardSchemaV1 } from "effect/StandardSchema";
 
 import type { Change } from "deltafold";
 import * as PackageConfig from "../configs/package.ts";
+import type { DependencyKind } from "./dependency.ts";
 import type * as VersionScheme from "./version-scheme.ts";
 
 /** @since 0.0.1 */
 export const TypeId = `~${PackageConfig.name}/VersionStrategy`;
+
+/**
+ * A dependency update that gives a participant release intent. It is not a change.
+ *
+ * @since @next
+ */
+export type DependencyReason = {
+	readonly dependency: string;
+	readonly kind: DependencyKind;
+	readonly range?: string;
+	/** Rewritten range when the manifest is edited, or `null` when no manifest edit occurs. */
+	readonly to: string | null;
+	/** The dependency's previous version, or `undefined` on its first release. */
+	readonly previous: string | undefined;
+	/** The dependency's planned version. */
+	readonly version: string;
+	readonly reason?: string;
+};
 
 /** @since 0.0.1 */
 export type Participant<M extends object, V> = {
@@ -16,10 +35,10 @@ export type Participant<M extends object, V> = {
 	readonly ancestry: ReadonlyArray<V>;
 	readonly changes: ReadonlyArray<Change.Change<M>>;
 	/**
-	 * Released dependencies whose range edits require this package to release. They are
-	 * intent to release; they are not changes.
+	 * Applicable dependency reasons for this participant, even when it also has authored
+	 * changes. They are intent to release; they are not changes.
 	 */
-	readonly dependencies: ReadonlyArray<string>;
+	readonly dependencies: ReadonlyArray<DependencyReason>;
 };
 
 /** @since 0.0.1 */

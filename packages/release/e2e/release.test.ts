@@ -75,13 +75,13 @@ describe("fixture workspace consumer", () => {
 					]),
 				).toEqual([
 					["@fixture/widgets", "2.0.0", "changes"],
-					["@fixture/adapter", "2.0.0", "alignment"],
+					["@fixture/adapter", "2.0.0", "dependencies"],
 				]);
 				expect(prepared.plan.dependencyUpdates).toEqual([
 					{
 						dependent: "@fixture/adapter",
 						dependency: "@fixture/widgets",
-						field: "peerDependencies",
+						kind: "peer",
 						manifest: adapterManifest,
 						from: "^1.2.0",
 						to: "^2.0.0",
@@ -179,7 +179,7 @@ describe("fixture workspace consumer", () => {
 					"Rename timeout to requestTimeout. See https://example.com/widgets/timeouts.",
 				);
 				expect(rendered[1]).toContain(
-					"### Updated Dependencies\n\n- `@fixture/widgets@2.0.0` (peerDependencies: ^1.2.0 to ^2.0.0)",
+					"### Updated Dependencies\n\n- `@fixture/widgets@2.0.0` (peer: ^1.2.0 to ^2.0.0)",
 				);
 			}).pipe(provide);
 		},

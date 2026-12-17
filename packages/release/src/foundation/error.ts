@@ -17,6 +17,8 @@ export const Reason = Schema.Literals([
 	"StrategyRefused",
 	"NotAStrategy",
 	"InvalidPolicyResult",
+	"RequirementConflict",
+	"NonConvergent",
 	"UnsupportedRange",
 	"StaleRequirement",
 	"StaleSource",

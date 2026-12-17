@@ -81,14 +81,20 @@ export type ResolveOptions<
 		readonly packages: ReleaseGroup.Packages<M, V, I, D, Rs, Ps, Coordination>;
 		/**
 		 * Glob patterns of other manifests to scan for dependents outside the group. They are
-		 * reported as cross-group requirements, never added.
+		 * reported as external requirements, never added.
 		 */
 		readonly manifests?: ReadonlyArray<string>;
+		/**
+		 * Additional manual dependency requirements merged with manifest-resolved edges.
+		 * @since @next
+		 */
+		readonly requirements?: ReadonlyArray<DependentsPolicy.Requirement>;
 	};
 
 /**
  * Reads each manifest for dependencies and the previous version. A first
- * release has no predecessor. Edits to `devDependencies` never require a release.
+ * release has no predecessor. npm dependency fields map to `prod`, `peer`, `optional`,
+ * and `dev` kinds; the active dependents policy decides which kinds request a release.
  *
  * @since 0.0.1
  */
@@ -231,14 +237,14 @@ export const resolve = <
 
 		if (issues.length > 0) return yield* new PrepareError({ issues });
 
-		const requirements: Array<DependentsPolicy.Requirement> = manifests.flatMap(
+		const resolvedRequirements: Array<DependentsPolicy.Requirement> = manifests.flatMap(
 			({ path, manifest }) =>
-				manifest.ranges.flatMap(({ field, dependency, range }) =>
+				manifest.ranges.flatMap(({ kind, dependency, range }) =>
 					members.includes(dependency) && manifest.name !== undefined
 						? {
 								dependency,
 								dependent: manifest.name,
-								field,
+								kind,
 								range,
 								manifest: path,
 								private: manifest.private,
@@ -246,6 +252,10 @@ export const resolve = <
 						: [],
 				),
 		);
+		const requirements: ReadonlyArray<DependentsPolicy.Requirement> = [
+			...(options.requirements ?? []),
+			...resolvedRequirements,
+		];
 		const resolved = {
 			...Struct.omit(options, ["manifests", "root", "base"]),
 			packages,
