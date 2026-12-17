@@ -120,7 +120,7 @@ export default defineConfig(({ mode }) => ({
 					}),
 				],
 	test: {
-		include: ["test/**/*.test.ts"],
+		include: ["test/**/*.test.{ts,tsx}"],
 		pool: "threads",
 		css: {
 			include: [/card\.css/],
