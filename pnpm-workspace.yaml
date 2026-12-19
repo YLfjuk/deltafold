@@ -8,7 +8,7 @@ enableGlobalVirtualStore: false
 
 catalog:
     "@arethetypeswrong/core": 0.18.5
-    "@changesets/cli": 3.1.0
+    "@changesets/cli": 3.2.0
     "@effect/platform-node": 4.2.1
     "@effect/platform-node-shared": 4.2.1
     "@effect/tsgo": 0.77.1
@@ -19,7 +19,7 @@ catalog:
     "@stylistic/eslint-plugin": 6.1.0
     "@types/node": 22.18.0
     effect: ^4.2.0
-    knip: 6.54.0
+    knip: 6.55.0
     oxlint: 1.97.0
     portless: 0.19.0
     publint: 0.3.25
