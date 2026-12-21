@@ -496,6 +496,54 @@ describe("injectable ranges, preserved ranges, external dependents, and custom p
 		]);
 	});
 
+	it("fills facts a custom policy omits from the matching requirement", () => {
+		const plan = success(
+			ReleaseGroup.plan(
+				"omitted-facts",
+				{
+					packages: [core, ui],
+					change: ProjectChange,
+					versioning: { strategy: semver, mode: "independent" },
+					dependents: ({ requirements }) =>
+						requirements.map(({ dependent, dependency, kind }) => ({
+							dependent,
+							dependency,
+							kind,
+							edit: { to: "^2.0.0" },
+						})),
+				},
+				{
+					packages: [{ package: core, changes: [timeout] }],
+					requirements: [
+						{
+							dependent: ui,
+							dependency: core,
+							kind: "peer",
+							range: "^1.5.0",
+							manifest: "packages/ui/package.json",
+							private: true,
+						},
+					],
+				},
+			),
+		);
+
+		expect(plan.dependents).toEqual([
+			{
+				dependent: "@acme/ui",
+				dependency: "@acme/core",
+				kind: "peer",
+				range: "^1.5.0",
+				manifest: "packages/ui/package.json",
+				private: true,
+				external: false,
+				version: "2.0.0",
+				release: null,
+				edit: { from: "^1.5.0", to: "^2.0.0" },
+			},
+		]);
+	});
+
 	it("supports build and custom kinds via releaseKinds, rangeless opt-out, and refuses edits on rangeless edges", () => {
 		const baseConfig = {
 			packages: [core, ui, cli],
@@ -1475,6 +1523,131 @@ describe("review regression coverage", () => {
 		expect(minorDrift.unchanged.map((u) => [u.package, u.reason])).toEqual([
 			["@acme/b", "drift"],
 			["@acme/c", "drift"],
+		]);
+	});
+
+	it("moves an out-of-bounds dependent to the shared target under bounded drift", () => {
+		const core = packageWith("@acme/core", ["1.4.0"]);
+		const ui = packageWith("@acme/ui", ["1.4.0"]);
+		const fresh = packageWith("@acme/fresh", []);
+		const planFor = (
+			drift: SemVerStrategy.Drift,
+			options: {
+				readonly policy?: DependentsPolicy.Policy;
+				readonly dependencyBump?: SemVerStrategy.Bump;
+				readonly initial?: string;
+				readonly range?: string;
+			} = {},
+		) => {
+			const dependency = options.initial === undefined ? core : fresh;
+			return versionsSummary(
+				success(
+					ReleaseGroup.plan(
+						"bounded-dependent",
+						{
+							packages: [
+								options.initial === undefined
+									? core
+									: { package: fresh, initial: options.initial },
+								ui,
+							],
+							change: ProjectChange,
+							versioning: {
+								strategy: SemVerStrategy.make<ProjectMetadata>({
+									bump: (change) => change.metadata.bump,
+									dependencyBump: options.dependencyBump,
+								}),
+								drift,
+							},
+							dependents: options.policy ?? DependentsPolicy.auto(),
+						},
+						{
+							packages: [{ package: dependency, changes: [timeout] }],
+							requirements: [
+								{
+									dependent: ui,
+									dependency,
+									kind: "peer",
+									range: options.range ?? "^1.4.0",
+								},
+							],
+						},
+					),
+				),
+			);
+		};
+
+		for (const policy of [DependentsPolicy.auto(), DependentsPolicy.explicit()]) {
+			for (const drift of ["patch", "minor"] as const) {
+				expect(planFor(drift, { policy })).toEqual([
+					"@acme/core@2.0.0:changes",
+					"@acme/ui@2.0.0:dependencies",
+				]);
+			}
+		}
+
+		expect(planFor("any")).toEqual(["@acme/core@2.0.0:changes", "@acme/ui@1.4.1:dependencies"]);
+		expect(planFor("patch", { initial: "2.0.0" })).toEqual([
+			"@acme/fresh@2.0.0:changes",
+			"@acme/ui@2.0.0:dependencies",
+		]);
+		// A dependency bump beyond the shared target is kept.
+		expect(
+			planFor("patch", { initial: "1.5.0", dependencyBump: "major", range: "~1.4.0" }),
+		).toEqual(["@acme/fresh@1.5.0:changes", "@acme/ui@2.0.0:dependencies"]);
+		// Packages on the shared prerelease line keep their own counters.
+		const beta = packageWith("@acme/core", ["1.4.0", "2.0.0-beta.0"]);
+		expect(
+			versionsSummary(
+				success(
+					ReleaseGroup.plan(
+						"bounded-line",
+						{
+							packages: [beta, ui],
+							change: ProjectChange,
+							versioning: { strategy: semver, drift: "patch" },
+							dependents: DependentsPolicy.auto(),
+						},
+						{
+							packages: [{ package: beta, changes: [headers] }],
+							input: { pre: { tag: "beta", continue: true } },
+							requirements: [
+								{ dependent: ui, dependency: beta, kind: "peer", range: "^1.4.0" },
+							],
+						},
+					),
+				),
+			),
+		).toEqual(["@acme/core@2.0.0-beta.1:changes", "@acme/ui@2.0.0-beta.0:dependencies"]);
+	});
+
+	it("settles mutual dependents that bounded drift moves together", () => {
+		const a = packageWith("a", ["1.5.0"]);
+		const b = packageWith("b", ["2.0.0"]);
+		const c = packageWith("c", ["1.0.0"]);
+		const plan = success(
+			ReleaseGroup.plan(
+				"mutual-drift",
+				{
+					packages: [a, b, c],
+					change: ProjectChange,
+					versioning: { strategy: semver, drift: "minor" },
+					dependents: DependentsPolicy.auto(),
+				},
+				{
+					packages: [{ package: c, changes: [timeout] }],
+					requirements: [
+						{ dependent: a, dependency: b, kind: "prod", range: "^2.0.0" },
+						{ dependent: b, dependency: a, kind: "peer", range: "~1.5.0" },
+					],
+				},
+			),
+		);
+
+		expect(versionsSummary(plan)).toEqual([
+			"a@3.0.0:dependencies",
+			"b@3.0.0:dependencies",
+			"c@3.0.0:changes",
 		]);
 	});
 

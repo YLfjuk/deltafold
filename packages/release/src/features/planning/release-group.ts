@@ -772,15 +772,24 @@ const buildPlan = ({ id, config }: LooseGroup, input: LooseInput, owner: Release
 				const own = calculation.versions?.find((item) => item.package === name);
 				const fromDependencies = dependenciesOf(name).length > 0;
 				const intent = selection.changes.length > 0 || fromDependencies;
+				const calculated = own === undefined ? calculation.version : own.version;
+				// `drift` bounds every member without changes, including one with its own
+				// dependency bump. A bump past the shared target is not a lag.
+				const lags =
+					fromDependencies &&
+					selection.changes.length === 0 &&
+					withinDrift !== undefined &&
+					scheme.order(calculated, sharedTarget) < 0 &&
+					!withinDrift(calculated, sharedTarget);
 				const target =
-					initialDrift && (!intent || entry.initial !== undefined)
+					lags || (initialDrift && (!intent || entry.initial !== undefined))
 						? sharedTarget
-						: own === undefined
-							? calculation.version
-							: own.version;
+						: calculated;
 				const details =
-					own === undefined ? calculation.details : (own.details ?? calculation.details);
-				// A drifting dependent's patch belongs to that dependent alone.
+					own === undefined || lags
+						? calculation.details
+						: (own.details ?? calculation.details);
+				// A drifting dependent's bump belongs to that dependent alone.
 				const placement =
 					initialDrift && entry.initial !== undefined
 						? initial

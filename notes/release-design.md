@@ -109,20 +109,21 @@ a minor change produces `4.8.0`. Each member reports `previousFrom` as
 `stated`, `history-head`, or `initial`. A new version must differ from
 every version in the history (`ExistingVersion`).
 
-Only established members supply predecessors to the strategy. A first
-release must match the shared target or use a one-off package `version`.
-When only new members have changes, their initial target sets the shared
-version. The group's `drift: "any"` keeps unchanged members out of the
-release even when a first target sets the version. Once the dependents policy
-requests a release for a drifting dependent without changes, that dependent
-gets its own `dependencyBump` (default `"patch"`). For a public member and a
-kind in `releaseKinds`, the built-in policies request one when they edit the
-range, for a rangeless edge by default, and for a `workspace:` or `catalog:`
-edge with `preservedRanges: "release"`. Custom policies can request one for any
-member edge. An ordinary range that needs no edit does not request a release.
-An inactive package
-awaiting its first release has `version: undefined`. Workspace preparation
-requires a recorded predecessor before it can generate a version module.
+Only established members supply predecessors to the strategy. A first release
+must match the shared target or use a one-off package `version`. When only new
+members have changes, their initial target sets the shared version. The group's
+`drift: "any"` keeps unchanged members out of the release even when a first
+target sets the version. Once the dependents policy requests a release for a
+drifting dependent without changes, that dependent gets its own
+`dependencyBump` (default `"patch"`). If that version would lag the shared
+target by more than `drift` allows, the dependent takes the shared target
+instead. For a public member and a kind in `releaseKinds`, the built-in
+policies request one when they edit the range, for a rangeless edge by default,
+and for a `workspace:` or `catalog:` edge with `preservedRanges: "release"`.
+Custom policies can request one for any member edge. An ordinary range that
+needs no edit does not request a release. An inactive package awaiting its
+first release has `version: undefined`. Workspace preparation requires a
+recorded predecessor before it can generate a version module.
 
 Releasing from a version that already has later versions forks beside them. It
 is allowed for now: it can be intentional, or come from a stale manifest or a

@@ -375,6 +375,7 @@ export const evaluatePolicy = (input: {
 	}
 
 	const memberSet = new Set(members);
+	const known = new Map(active.map((requirement) => [edgeKey(requirement), requirement]));
 	const seen = new Map<string, string>();
 	const decisions: Array<Decision> = [];
 	const reasonsByMember = new Map<string, Array<VersionStrategy.DependencyReason>>();
@@ -382,13 +383,16 @@ export const evaluatePolicy = (input: {
 
 	for (const entry of raw) {
 		const proposal = parseProposal(entry);
+		const source = known.get(edgeKey(proposal));
+		const range = proposal.range ?? source?.range;
+		const manifest = proposal.manifest ?? source?.manifest;
 		const requirement: ResolvedRequirement = {
 			dependency: proposal.dependency,
 			dependent: proposal.dependent,
 			kind: proposal.kind,
-			...(proposal.range === undefined ? {} : { range: proposal.range }),
-			...(proposal.manifest === undefined ? {} : { manifest: proposal.manifest }),
-			private: proposal.private ?? false,
+			...(range === undefined ? {} : { range }),
+			...(manifest === undefined ? {} : { manifest }),
+			private: proposal.private ?? source?.private ?? false,
 		};
 		const depVersion = released.get(requirement.dependency);
 

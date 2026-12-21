@@ -74,7 +74,8 @@ export type EditIntent =
 
 /**
  * Policy decision for one requirement. Consumers may omit `release` or `edit`; the
- * planner normalizes omitted fields to `null` in the plan.
+ * planner normalizes omitted fields to `null` in the plan. An omitted `range`, `manifest`,
+ * or `private` comes from the requirement with the same dependent, kind, and dependency.
  *
  * @since 0.0.1
  */
