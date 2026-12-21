@@ -1,6 +1,6 @@
 import {
 	HotkeysProvider,
-	useHotkeys,
+	useHotkey,
 	useHotkeyRegistrations,
 	useHotkeyScopesState,
 } from "@tanstack/react-hotkeys";
@@ -47,14 +47,9 @@ function CheatsheetContent(props: CheatsheetContentProps) {
 	const switchId = useId();
 	const [opener] = useState(() => document.activeElement);
 
-	useHotkeys(
-		rootHotkeys.cheatsheet.map((hotkey) => ({
-			hotkey,
-			callback: (event: KeyboardEvent) => {
-				if (!event.repeat) call.end();
-			},
-		})),
-	);
+	useHotkey(rootHotkeys.cheatsheet, (event) => {
+		if (!event.repeat) call.end();
+	});
 
 	return (
 		<Dialog
