@@ -785,10 +785,16 @@ const buildPlan = ({ id, config }: LooseGroup, input: LooseInput, owner: Release
 					lags || (initialDrift && (!intent || entry.initial !== undefined))
 						? sharedTarget
 						: calculated;
+				// An initial target can replace the calculated version. Details of the
+				// replaced version must not follow the member to its new one.
+				const describesTarget = (version: unknown) =>
+					version === target || scheme.encode(version) === scheme.encode(target);
 				const details =
-					own === undefined || lags
-						? calculation.details
-						: (own.details ?? calculation.details);
+					own !== undefined && describesTarget(own.version)
+						? (own.details ?? calculation.details)
+						: describesTarget(calculation.version)
+							? calculation.details
+							: undefined;
 				// A drifting dependent's bump belongs to that dependent alone.
 				const placement =
 					initialDrift && entry.initial !== undefined

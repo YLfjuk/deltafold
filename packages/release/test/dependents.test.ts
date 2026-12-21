@@ -1621,6 +1621,127 @@ describe("review regression coverage", () => {
 		).toEqual(["@acme/core@2.0.0-beta.1:changes", "@acme/ui@2.0.0-beta.0:dependencies"]);
 	});
 
+	it("reports details only for the version a bounded member lands on", () => {
+		const steps = VersionStrategy.make<
+			ProjectMetadata,
+			number,
+			undefined,
+			{ build: number },
+			"step"
+		>({
+			name: "steps",
+			scheme: {
+				name: "step-number",
+				decode: (id) => Result.succeed(Number(id)),
+				encode: String,
+				order: Order.Number,
+				withinDrift: { step: (previous, target) => target - previous <= 1 },
+			},
+			calculate: ({ participants, baseline = 0 }) => ({
+				version: baseline + 1,
+				details: { build: baseline + 1 },
+				versions: participants
+					.filter((participant) => participant.dependencies.length > 0)
+					.map((participant) => ({
+						package: participant.package,
+						version: participant.previous + 1,
+						details: { build: participant.previous + 1 },
+					})),
+			}),
+		});
+		const dependent = packageWith("dependent", ["2"]);
+		const highest = packageWith("highest", ["4"]);
+		const idle = packageWith("idle", ["1"]);
+		const fresh = packageWith("fresh", []);
+		const detailsAt = (initial: string) =>
+			success(
+				ReleaseGroup.plan(
+					"initial-details",
+					{
+						packages: [dependent, highest, idle, { package: fresh, initial }],
+						change: ProjectChange,
+						versioning: { strategy: steps, drift: "step" },
+						dependents: DependentsPolicy.auto(),
+					},
+					{
+						packages: [{ package: fresh, changes: [headers] }],
+						requirements: [{ dependent, dependency: fresh, kind: "prod" }],
+					},
+				),
+			).versions.map((planned) => [planned.package, planned.version.id, planned.details]);
+
+		// The calculation gives 5 and 3, so nothing it reported describes 10.
+		expect(detailsAt("10")).toEqual([
+			["dependent", "10", undefined],
+			["highest", "10", undefined],
+			["idle", "10", undefined],
+			["fresh", "10", undefined],
+		]);
+		// Here the calculation gives the shared target itself.
+		expect(detailsAt("5")).toEqual([
+			["dependent", "5", { build: 5 }],
+			["idle", "5", { build: 5 }],
+			["fresh", "5", undefined],
+		]);
+
+		const ordinary = success(
+			ReleaseGroup.plan(
+				"calculated-details",
+				{
+					packages: [dependent, highest],
+					change: ProjectChange,
+					versioning: { strategy: steps, drift: "step" },
+					dependents: DependentsPolicy.auto(),
+				},
+				{
+					packages: [{ package: highest, changes: [headers] }],
+					requirements: [{ dependent, dependency: highest, kind: "prod" }],
+				},
+			),
+		);
+		expect(
+			ordinary.versions.map((planned) => [
+				planned.package,
+				planned.version.id,
+				planned.details,
+			]),
+		).toEqual([
+			["dependent", "5", { build: 5 }],
+			["highest", "5", { build: 5 }],
+		]);
+	});
+
+	it("does not report a missing prerelease line for a member moved to an initial prerelease", () => {
+		const ui = packageWith("@acme/ui", ["1.4.0"]);
+		const idle = packageWith("@acme/idle", ["1.4.0"]);
+		const fresh = packageWith("@acme/fresh", []);
+		const plan = success(
+			ReleaseGroup.plan(
+				"initial-line",
+				{
+					packages: [ui, idle, { package: fresh, initial: "2.0.0-beta.3" }],
+					change: ProjectChange,
+					versioning: { strategy: semver, drift: "patch" },
+					dependents: DependentsPolicy.auto(),
+				},
+				{
+					packages: [{ package: fresh, changes: [headers] }],
+					requirements: [
+						{ dependent: ui, dependency: fresh, kind: "prod", range: "^1.4.0" },
+					],
+				},
+			),
+		);
+
+		expect(
+			plan.versions.map((planned) => [planned.package, planned.version.id, planned.details]),
+		).toEqual([
+			["@acme/ui", "2.0.0-beta.3", undefined],
+			["@acme/idle", "2.0.0-beta.3", undefined],
+			["@acme/fresh", "2.0.0-beta.3", undefined],
+		]);
+	});
+
 	it("bounds a dependent's lag when an independent dependency is the only trigger", () => {
 		const a = packageWith("a", ["1.0.0"]);
 		const b = packageWith("b", ["1.5.0"]);

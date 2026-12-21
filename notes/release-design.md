@@ -183,7 +183,8 @@ decodes it for checks, and its spelling is kept.
 `SemVer.SemVer`, an unstable Effect module, so `effect` changes may need
 adjustments here; a type contract test pins the shape, and CI may later run
 against Effect's latest release. Its input is `{ pre?, target? }`, and each
-planned version's `details.line` is the prerelease line it lands on.
+planned version's `details.line` is the prerelease line it lands on. Details
+are absent when the strategy did not calculate that version.
 `SemVerStrategy.encodeLine` turns a line into strings for output.
 
 The default `baseline: "highest"` selects one complete version by scheme
