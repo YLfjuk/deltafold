@@ -1621,6 +1621,34 @@ describe("review regression coverage", () => {
 		).toEqual(["@acme/core@2.0.0-beta.1:changes", "@acme/ui@2.0.0-beta.0:dependencies"]);
 	});
 
+	it("bounds a dependent's lag when an independent dependency is the only trigger", () => {
+		const a = packageWith("a", ["1.0.0"]);
+		const b = packageWith("b", ["1.5.0"]);
+		const c = packageWith("c", ["1.5.2"]);
+		const d = packageWith("d", ["1.0.0"]);
+		const plan = success(
+			ReleaseGroup.plan(
+				"independent-trigger",
+				{
+					packages: [a, b, c, { package: d, versioning: "independent" }],
+					change: ProjectChange,
+					versioning: { strategy: semver, drift: "patch" },
+					dependents: DependentsPolicy.auto(),
+				},
+				{
+					packages: [{ package: d, changes: [headers] }],
+					requirements: [{ dependent: a, dependency: d, kind: "prod", range: "1.0.0" }],
+				},
+			),
+		);
+
+		expect(versionsSummary(plan)).toEqual(["a@1.5.3:dependencies", "d@1.0.1:changes"]);
+		expect(plan.unchanged.map((entry) => `${entry.package}@${entry.version}`)).toEqual([
+			"b@1.5.0",
+			"c@1.5.2",
+		]);
+	});
+
 	it("settles mutual dependents that bounded drift moves together", () => {
 		const a = packageWith("a", ["1.5.0"]);
 		const b = packageWith("b", ["2.0.0"]);
