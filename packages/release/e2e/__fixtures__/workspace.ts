@@ -69,9 +69,12 @@ export const diagnostics = (files: ReadonlyMap<string, string>) => {
 	using api = new API({ cwd: root });
 	using snapshot = api.createSnapshot({
 		fileSystem: createFileSystemLayer(
+			// A map, because the layer rejects a path given twice. The generated config wins.
 			[
-				...[...files].map(([path, text]) => [`${root}/${path}`, text] as const),
-				[configPath, config],
+				...new Map([
+					...[...files].map(([path, text]) => [`${root}/${path}`, text] as const),
+					[configPath, config],
+				]),
 			],
 			// Hides the fixture on disk, so a file missing from `files` is missing to the compiler.
 			{ removedPaths: [root] },
