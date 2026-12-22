@@ -32,7 +32,7 @@ const group = ReleaseGroup.make("widgets", {
 	],
 	change: ProjectChange,
 	versioning: { strategy: SemVerStrategy.make({ bump: (change) => change.metadata.bump }) },
-	dependents: DependentsPolicy.propose(),
+	dependents: DependentsPolicy.auto(),
 });
 
 // #region change

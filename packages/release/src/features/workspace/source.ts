@@ -285,8 +285,8 @@ export type RenderInput = {
 	readonly previous: { readonly specifier: string; readonly exportName: string };
 	readonly declarations: ReadonlyArray<Declaration>;
 	readonly exportName: string;
-	/** Range edits in the package's manifest, recorded as release metadata. */
-	readonly dependencies: ReadonlyArray<ReleaseGroup.DependencyUpdate>;
+	/** Dependency updates for this version, recorded as release metadata. */
+	readonly dependencies: ReadonlyArray<ReleaseGroup.PlannedDependency>;
 	/** Pending modules this release removes. Imports between them cannot be relocated. */
 	readonly consumed: ReadonlyArray<string>;
 };
@@ -399,11 +399,11 @@ export const render = (
 	];
 
 	if (annotated) {
-		const records = input.dependencies.map(({ dependency, field, from, to, version }) => ({
+		const records = input.dependencies.map(({ dependency, kind, from, to, version }) => ({
 			dependency,
-			field,
-			from,
-			to,
+			kind,
+			...(from === undefined ? {} : { from }),
+			...(to === undefined ? {} : { to }),
 			version,
 		}));
 		lines.push(

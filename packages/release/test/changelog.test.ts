@@ -23,7 +23,7 @@ describe("ReleaseChangelog.dependencies", () => {
 						dependencies: [
 							{
 								dependency: "@acme/widgets",
-								field: "peerDependencies",
+								kind: "peer",
 								from: "^1.5.0",
 								to: "^2.0.0",
 								version: "2.0.0",
@@ -38,14 +38,35 @@ describe("ReleaseChangelog.dependencies", () => {
 		const markdown = render();
 
 		expect(markdown).toContain("### Updated Dependencies\n\n- `@acme/widgets@2.0.0`\n");
-		expect(markdown).not.toContain("peerDependencies");
+		expect(markdown).not.toContain("(peer");
 		expect(markdown.match(/Updated Dependencies/g)).toHaveLength(1);
 	});
 
-	it("adds the edited field and range change when verbose", () => {
+	it("adds the dependency kind and range change when verbose, and renders rangeless entries cleanly", () => {
 		expect(render({ verbose: true })).toContain(
-			"### Updated Dependencies\n\n- `@acme/widgets@2.0.0` (peerDependencies: ^1.5.0 to ^2.0.0)",
+			"### Updated Dependencies\n\n- `@acme/widgets@2.0.0` (peer: ^1.5.0 to ^2.0.0)",
 		);
+
+		const rangeless = Markdown.render(
+			Changelog.make<ReleaseChangelog.DependencyMetadata>({
+				plugins: [ReleaseChangelog.dependencies({ verbose: true })],
+			}).history(react, {
+				releases: [
+					Release.make(v140, {}),
+					Release.make(v141, {
+						dependencies: [
+							{
+								dependency: "@acme/widgets",
+								kind: "prod",
+								version: "2.0.0",
+							},
+						],
+					}),
+				],
+			}),
+		);
+		expect(rangeless).toContain("### Updated Dependencies\n\n- `@acme/widgets@2.0.0` (prod)\n");
+		expect(rangeless).not.toContain("undefined");
 	});
 });
 
@@ -71,7 +92,7 @@ describe("ReleaseChangelog.bySignificance", () => {
 						dependencies: [
 							{
 								dependency: "@acme/core",
-								field: "dependencies",
+								kind: "prod",
 								from: "^1.0.0",
 								to: "^1.1.0",
 								version: "1.1.0",

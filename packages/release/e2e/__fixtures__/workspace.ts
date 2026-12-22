@@ -61,6 +61,12 @@ export const diagnostics = (files: ReadonlyMap<string, string>) => {
 							releaseManifest.exports["./changelog"]["@deltafold/dev.src"],
 						),
 					],
+					"@deltafold/release/npm": [
+						resolve(
+							releaseDirectory,
+							releaseManifest.exports["./npm"]["@deltafold/dev.src"],
+						),
+					],
 				},
 			},
 			files: sources,

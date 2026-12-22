@@ -1,8 +1,8 @@
 import { Result, SemVer, SemVerRange } from "effect";
 
 export type Form =
-	// Package managers resolve `workspace:` ranges at publish time.
-	| { readonly _tag: "Workspace" }
+	// Package managers resolve `workspace:` and `catalog:` ranges without manifest rewrites.
+	| { readonly _tag: "Preserved" }
 	| {
 			readonly _tag: "Rewritable";
 			readonly operator: "^" | "~" | "";
@@ -11,9 +11,13 @@ export type Form =
 	| { readonly _tag: "Unsupported" };
 
 export const form = (range: string): Form => {
-	if (range.startsWith("workspace:")) return { _tag: "Workspace" };
+	const trimmed = range.trim();
 
-	const match = /^([~^]?)(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(range.trim());
+	if (trimmed.startsWith("workspace:") || trimmed.startsWith("catalog:")) {
+		return { _tag: "Preserved" };
+	}
+
+	const match = /^([~^]?)(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(trimmed);
 	const parsed = match?.[2] === undefined ? undefined : SemVer.parse(match[2]);
 
 	if (match === null || parsed === undefined || Result.isFailure(parsed)) {
@@ -40,5 +44,23 @@ export const satisfies = (range: string, version: string): boolean => {
 	);
 };
 
-export const rewrite = (range: Form & { readonly _tag: "Rewritable" }, version: string): string =>
-	`${range.operator}${version}`;
+/**
+ * Validates `version` as canonical SemVer before rewriting and strips build metadata from
+ * the emitted range while preserving the original operator and any prerelease identifiers.
+ */
+export const rewrite = (
+	range: Form & { readonly _tag: "Rewritable" },
+	version: string,
+): string | undefined => {
+	const parsed = SemVer.parse(version);
+
+	if (Result.isFailure(parsed) || SemVer.format(parsed.success) !== version) {
+		return undefined;
+	}
+
+	const clean = SemVer.hasBuild(parsed.success)
+		? SemVer.format(SemVer.make({ ...parsed.success, build: [] }))
+		: version;
+
+	return `${range.operator}${clean}`;
+};
