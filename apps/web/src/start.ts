@@ -3,7 +3,7 @@ import { createCsrfMiddleware, createMiddleware, createStart } from "@tanstack/r
 import { agentErrorResponse } from "@/features/agent-errors";
 import { homeMarkdown } from "@/features/agent-files";
 import { negotiateMarkdown } from "@/features/markdown-negotiation";
-import { docsPageMarkdown } from "@/lib/docs";
+import { docsPageMarkdown } from "@/lib/docs/server";
 
 // Start refuses a request for Markdown before it matches page routes, so the Markdown copies
 // of pages are served here.

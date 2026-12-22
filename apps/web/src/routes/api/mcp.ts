@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { Effect, Layer, Option } from "effect";
 
 import { DocsCatalog, makeMcp } from "@/features/mcp";
-import { changelogPages, docsLlms, docsSearch, source, versionIndexes } from "@/lib/docs";
+import { changelogPages, docsLlms, docsSearch, source, versionIndexes } from "@/lib/docs/server";
 
 const catalog = Layer.succeed(DocsCatalog)({
 	search: (query) =>

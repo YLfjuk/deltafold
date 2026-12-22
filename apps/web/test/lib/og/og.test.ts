@@ -9,8 +9,8 @@ vi.mock("varlock/env", () => ({
 	ENV: { VITE_DEPLOY_ENV: "production", VITE_SITE_URL: "https://deltafold.localhost" },
 }));
 vi.mock("fumadocs-mdx/macro", () => ({
-	defineCollections: () => ({ toFumadocsSource: () => ({ files: [] }) }),
-	defineDocs: () => ({ toFumadocsSource: () => ({ files: [] }) }),
+	defineCollections: () => ({ client: () => ({}), toFumadocsSource: () => ({ files: [] }) }),
+	defineDocs: () => ({ client: () => ({}), toFumadocsSource: () => ({ files: [] }) }),
 }));
 
 import type { BlogPostOgSummary } from "@/lib/blog/og";

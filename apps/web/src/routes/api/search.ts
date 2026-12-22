@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import { docsSearch } from "@/lib/docs";
+import { docsSearch } from "@/lib/docs/server";
 
 /** The search options the docs search sends. Others, such as `mode`, never reach the index. */
 const supportedParams = ["query", "tag"];

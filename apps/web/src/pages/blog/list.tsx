@@ -6,12 +6,15 @@ import { siteConfig } from "@/configs/site";
 import { formatDate } from "@/core/date";
 import { Button } from "@/design/button";
 import { HingeMark } from "@/design/hinge-mark";
-import { blogPosts } from "@/lib/blog";
-import type { BlogPost } from "@/lib/blog";
 import { BlogHeaderLines, FacetRule } from "./chrome";
+import type { PostSummary } from "./load";
 
-export function Blog() {
-	const posts = blogPosts();
+type Props = {
+	readonly posts: ReadonlyArray<PostSummary>;
+};
+
+export function Blog(props: Props) {
+	const { posts } = props;
 	const [featured, ...archive] = posts;
 
 	return (
@@ -160,12 +163,11 @@ export function Blog() {
 }
 
 type PostCardProps = {
-	readonly post: BlogPost;
+	readonly post: PostSummary;
 };
 
 function FeaturedPostCard(props: PostCardProps) {
 	const { post } = props;
-	const slug = post.slugs.join("/");
 
 	return (
 		<Link
@@ -173,7 +175,7 @@ function FeaturedPostCard(props: PostCardProps) {
 				"group relative block overflow-hidden rounded-xl border bg-card transition-colors hover:border-border-strong"
 			}
 			to={"/blog/$slug"}
-			params={{ slug }}
+			params={{ slug: post.slug }}
 		>
 			<FacetRule />
 			<div className={"grid gap-8 p-6 sm:p-8 lg:grid-cols-12 lg:items-center lg:p-10"}>
@@ -190,15 +192,15 @@ function FeaturedPostCard(props: PostCardProps) {
 							className={
 								"font-mono text-xs font-medium text-primary tabular-nums dark:text-fold-upper"
 							}
-							dateTime={post.data.date}
+							dateTime={post.date}
 						>
-							{formatDate(post.data.date)}
+							{formatDate(post.date)}
 						</time>
 						<span aria-hidden className={"text-subtle-foreground"}>
 							·
 						</span>
 						<span className={"font-mono text-xs text-muted-foreground"}>
-							{post.data.author}
+							{post.author}
 						</span>
 					</div>
 					<h2
@@ -206,10 +208,10 @@ function FeaturedPostCard(props: PostCardProps) {
 							"text-2xl font-bold tracking-tight transition-colors group-hover:text-link sm:text-3xl"
 						}
 					>
-						{post.data.title}
+						{post.title}
 					</h2>
 					<p className={"max-w-2xl text-base leading-relaxed text-muted-foreground"}>
-						{post.data.description}
+						{post.description}
 					</p>
 					<span
 						className={
@@ -238,15 +240,15 @@ function FeaturedPostCard(props: PostCardProps) {
 								"rounded-md border bg-card/80 px-2 py-0.5 font-mono text-xs text-muted-foreground tabular-nums"
 							}
 						>
-							{post.data.date}
+							{post.date}
 						</span>
 					</div>
 					<div className={"relative flex flex-col gap-1"}>
 						<span className={"font-mono text-xs text-primary dark:text-fold-upper"}>
-							/blog/{slug}
+							/blog/{post.slug}
 						</span>
 						<span className={"truncate text-sm font-semibold text-foreground"}>
-							{post.data.title}
+							{post.title}
 						</span>
 					</div>
 				</div>
@@ -264,7 +266,7 @@ function ArchivePostCard(props: PostCardProps) {
 				"group flex h-full flex-col gap-3 rounded-xl border bg-card p-6 transition-colors hover:border-border-strong hover:bg-accent/50"
 			}
 			to={"/blog/$slug"}
-			params={{ slug: post.slugs.join("/") }}
+			params={{ slug: post.slug }}
 		>
 			<div className={"flex flex-wrap items-center gap-x-2.5 gap-y-1"}>
 				<span aria-hidden className={"h-3 w-1 shrink-0 rounded-xs bg-fold-lower"} />
@@ -272,27 +274,23 @@ function ArchivePostCard(props: PostCardProps) {
 					className={
 						"font-mono text-xs font-medium text-primary tabular-nums dark:text-fold-upper"
 					}
-					dateTime={post.data.date}
+					dateTime={post.date}
 				>
-					{formatDate(post.data.date)}
+					{formatDate(post.date)}
 				</time>
 				<span aria-hidden className={"text-subtle-foreground"}>
 					·
 				</span>
-				<span className={"font-mono text-xs text-muted-foreground"}>
-					{post.data.author}
-				</span>
+				<span className={"font-mono text-xs text-muted-foreground"}>{post.author}</span>
 			</div>
 			<h3
 				className={
 					"text-lg font-semibold tracking-tight transition-colors group-hover:text-link"
 				}
 			>
-				{post.data.title}
+				{post.title}
 			</h3>
-			<p className={"text-sm leading-relaxed text-muted-foreground"}>
-				{post.data.description}
-			</p>
+			<p className={"text-sm leading-relaxed text-muted-foreground"}>{post.description}</p>
 			<span
 				className={
 					"mt-auto inline-flex items-center gap-1 pt-2 text-xs font-medium text-link"

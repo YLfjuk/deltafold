@@ -1,5 +1,4 @@
 import { Schema } from "effect";
-import { loader } from "fumadocs-core/source";
 import { defineCollections } from "fumadocs-mdx/macro";
 
 import type { RoutePath } from "@/lib/router";
@@ -14,20 +13,12 @@ const Frontmatter = Schema.Struct({
 	date: Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/)),
 });
 
-const posts = defineCollections({
+export const posts = defineCollections({
 	type: "doc",
 	dir: "content/blog",
 	postprocess: { includeProcessedMarkdown: false },
 	schema: Schema.toStandardSchemaV1(Frontmatter),
 });
 
-export const blog = loader({
-	source: posts.toFumadocsSource(),
-	baseUrl: blogRoute,
-});
-
-export type BlogPost = ReturnType<typeof blog.getPages>[number];
-
-export function blogPosts(): BlogPost[] {
-	return blog.getPages().toSorted((a, b) => b.data.date.localeCompare(a.data.date));
-}
+/** The compiled content of posts. Works in the browser, unlike `blog`. */
+export const blogClient = posts.client();

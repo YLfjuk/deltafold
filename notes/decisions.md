@@ -112,6 +112,12 @@ stop-on-failure.
   `blogRoute` when the index route carries a trailing slash) rather than
   `Route.to`, so `head()` does not reference `Route` inside its own initializer
   and TypeScript infers its return type.
+- **Docs and blog content.** Page lists, frontmatter, and search live on the
+  server, behind `@/lib/docs/server` and `@/lib/blog/server`. Route loaders send
+  the browser a page's metadata and the file its content is in, and
+  `docsContent` or `blogClient` renders that file. The browser copy of a
+  collection has no pages, so the build rejects client code that imports either
+  server entry.
 - **Open Graph cards.** Static page routes opt in by declaring `staticData.og`
   (typed via `apps/web/src/lib/router/static-data.d.ts`) and passing
   `image: { path: ogImageUrl(...), alt }` to `seo(...)` in `head()`.

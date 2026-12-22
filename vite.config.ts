@@ -117,6 +117,10 @@ export default defineConfig({
 			"typescript/consistent-type-imports": ["error", { fixStyle: "separate-type-imports" }],
 			"import/consistent-type-specifier-style": ["error", "prefer-top-level"],
 			"import/no-default-export": "error",
+			"import/no-unassigned-import": [
+				"error",
+				{ allow: ["@tanstack/react-start/server-only"] },
+			],
 			"deltafold/suppression-reason": "error",
 			"@stylistic/padding-line-between-statements": [
 				"error",
