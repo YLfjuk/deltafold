@@ -1,7 +1,7 @@
 import type { Result, Scope } from "effect";
 import { Array as Arr, Cause, Context, Effect, Option, Order, Schema } from "effect";
-import type { SourceFile } from "typescript-7.1/ast";
-import type { Project as CompilerProject } from "typescript-7.1/async";
+import type { SourceFile } from "typescript/ast";
+import type { Project as CompilerProject } from "typescript/async";
 
 import type { Action } from "deltafold";
 import { Handler } from "deltafold";

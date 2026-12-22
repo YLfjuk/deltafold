@@ -11,7 +11,7 @@ import {
 	Schema,
 	Semaphore,
 } from "effect";
-import type { Snapshot } from "typescript-7.1/async";
+import type { Snapshot } from "typescript/async";
 
 import * as PackageConfig from "./configs/package.ts";
 import { CompilerFailed, ReadFailed, WriteFailed } from "./errors.ts";

@@ -2,7 +2,7 @@ import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
 import * as NodePath from "@effect/platform-node-shared/NodePath";
 import type { Scope } from "effect";
 import { Effect, FileSystem, Layer, Path } from "effect";
-import { API } from "typescript-7.1/async";
+import { API } from "typescript/async";
 
 import * as Workspace from "../workspace.ts";
 
@@ -12,7 +12,7 @@ const jsoncSuffix = ".deltafold.json";
  * The compiler process starts on the first snapshot and stops when the layer's scope
  * closes. Nothing restarts it.
  *
- * TypeScript 7.1.0-beta finds no project for a `.jsonc` file. Each snapshot therefore
+ * TypeScript 7.1 finds no project for a `.jsonc` file. Each snapshot therefore
  * opens such a file under a hidden `.json` name beside it and serves its text from
  * memory, so nothing is written under that name. Each snapshot picks a name that is free
  * on disk and differs, ignoring case, from every opened file.
