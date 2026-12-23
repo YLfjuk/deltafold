@@ -71,11 +71,6 @@ stop-on-failure.
   The first is `@deltafold/typescript`. A shared engine-agnostic package can follow
   once several packages repeat the same globs, file locks, temporary-file writes,
   and text edits.
-- **TypeScript alias.** `@deltafold/typescript` depends on TypeScript 7.1.0-beta
-  under the npm alias `typescript-7.1`, because 7.0 has no snapshot API. The build
-  and test tools take `typescript` as a peer, so a second version under that name
-  would give the package a second copy of the test runner. The alias goes when the
-  catalog moves to a stable TypeScript with this API.
 - **Targets.** Payloads name files with globs relative to the run's root, never
   tsconfig files, because a package author cannot know a consumer's layout.
   Matching never enters `node_modules`, because migrations change the developer's

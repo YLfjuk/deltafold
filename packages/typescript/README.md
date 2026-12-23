@@ -17,11 +17,10 @@ pnpm add @deltafold/typescript deltafold effect
 ```
 
 If your transforms import the compiler's AST helpers or types, such as
-`typescript-7.1/ast/is` in the examples below, install the compiler under the same
-alias:
+`typescript/ast/is` in the examples below, install the compiler too:
 
 ```sh
-pnpm add typescript-7.1@npm:typescript@7.1.0-beta
+pnpm add typescript@7.1
 ```
 
 The package has two entry points:
@@ -43,7 +42,7 @@ helpers take syntax nodes and start at the node's first token, after any leading
 comments.
 
 ```ts
-import { isImportDeclaration, isNamedImports, isStringLiteral } from "typescript-7.1/ast/is";
+import { isImportDeclaration, isNamedImports, isStringLiteral } from "typescript/ast/is";
 
 import { TypeScript } from "@deltafold/typescript";
 import { Action } from "deltafold";

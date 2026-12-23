@@ -1,14 +1,14 @@
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
 import { expect, expectTypeOf, layer, vi } from "@effect/vitest";
 import { Array as Arr, Context, Effect, Order, Schema, Scope } from "effect";
-import type { Node, SourceFile } from "typescript-7.1/ast";
-import { SyntaxKind } from "typescript-7.1/ast";
+import type { Node, SourceFile } from "typescript/ast";
+import { SyntaxKind } from "typescript/ast";
 import {
 	isImportDeclaration,
 	isNamedImports,
 	isPropertyAssignment,
 	isStringLiteral,
-} from "typescript-7.1/ast/is";
+} from "typescript/ast/is";
 
 import { TypeScript } from "@deltafold/typescript";
 import { Action, Handler } from "deltafold";
