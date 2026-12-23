@@ -316,8 +316,8 @@ importers:
         specifier: 16.20.1
         version: 16.20.1(@mdx-js/mdx@3.1.1)(@pierre/highlights@0.7.0)(@tanstack/react-router@1.171.0(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@types/estree-jsx@1.0.5)(@types/hast@3.0.5)(@types/mdast@4.0.4)(@types/react@19.3.4)(lucide-react@1.92.0(@types/react@19.3.4)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)
       fumadocs-mdx:
-        specifier: 16.1.4
-        version: 16.1.4(@oxc-project/types@0.162.0)(@types/mdast@4.0.4)(@types/mdx@2.0.14)(@types/react@19.3.4)(@voidzero-dev/vite-plus-core@8.4.2000(@arethetypeswrong/core@0.18.5)(@types/node@22.18.0)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(typescript@7.1.2)(yaml@2.9.1))(fumadocs-core@16.20.1(@mdx-js/mdx@3.1.1)(@pierre/highlights@0.7.0)(@tanstack/react-router@1.171.0(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@types/estree-jsx@1.0.5)(@types/hast@3.0.5)(@types/mdast@4.0.4)(@types/react@19.3.4)(lucide-react@1.92.0(@types/react@19.3.4)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7))(react@19.3.1)
+        specifier: 16.0.1
+        version: 16.0.1(@oxc-project/types@0.162.0)(@types/mdast@4.0.4)(@types/mdx@2.0.14)(@types/react@19.3.4)(@voidzero-dev/vite-plus-core@8.4.2000(@arethetypeswrong/core@0.18.5)(@types/node@22.18.0)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(typescript@7.1.2)(yaml@2.9.1))(fumadocs-core@16.20.1(@mdx-js/mdx@3.1.1)(@pierre/highlights@0.7.0)(@tanstack/react-router@1.171.0(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@types/estree-jsx@1.0.5)(@types/hast@3.0.5)(@types/mdast@4.0.4)(@types/react@19.3.4)(lucide-react@1.92.0(@types/react@19.3.4)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7))(react@19.3.1)
       fumadocs-typescript:
         specifier: 5.6.5
         version: 5.6.5(4d7537c20eb2efab3691e296bff25c69)
@@ -4758,8 +4758,8 @@ packages:
       zod:
         optional: true
 
-  fumadocs-mdx@16.1.4:
-    resolution: {integrity: sha512-0Wl5EBtvPDqbfa4caaULEDWD7/o9uZw98qfgsbVrpKTrel61bcyV2v9AK1JiGsC8xkXiym8DbB4yXIeuiKSnBA==}
+  fumadocs-mdx@16.0.1:
+    resolution: {integrity: sha512-7l4ekh8Eb2h0WOegSfMBFE/mdVME3Q6TIOBfLkypBndzpXmCg8Q0O8B8EFJsT9RFZwOaEr6ys2H3M9AZ0ErVzQ==}
     engines: {node: ^22.15.0 || >=23.5.0}
     peerDependencies:
       '@fumadocs/satteri': 0.x.x
@@ -4767,7 +4767,7 @@ packages:
       '@types/mdx': '*'
       '@types/react': '*'
       '@vitejs/plugin-rsc': ^0.5.34
-      fumadocs-core: ^16.18.3 || ^17.0.0
+      fumadocs-core: ^16.18.3
       mdast-util-directive: '*'
       next: ^15.3.0 || ^16.0.0
       react: ^19.2.0
@@ -10030,7 +10030,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  fumadocs-mdx@16.1.4(@oxc-project/types@0.162.0)(@types/mdast@4.0.4)(@types/mdx@2.0.14)(@types/react@19.3.4)(@voidzero-dev/vite-plus-core@8.4.2000(@arethetypeswrong/core@0.18.5)(@types/node@22.18.0)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(typescript@7.1.2)(yaml@2.9.1))(fumadocs-core@16.20.1(@mdx-js/mdx@3.1.1)(@pierre/highlights@0.7.0)(@tanstack/react-router@1.171.0(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@types/estree-jsx@1.0.5)(@types/hast@3.0.5)(@types/mdast@4.0.4)(@types/react@19.3.4)(lucide-react@1.92.0(@types/react@19.3.4)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7))(react@19.3.1):
+  fumadocs-mdx@16.0.1(@oxc-project/types@0.162.0)(@types/mdast@4.0.4)(@types/mdx@2.0.14)(@types/react@19.3.4)(@voidzero-dev/vite-plus-core@8.4.2000(@arethetypeswrong/core@0.18.5)(@types/node@22.18.0)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(typescript@7.1.2)(yaml@2.9.1))(fumadocs-core@16.20.1(@mdx-js/mdx@3.1.1)(@pierre/highlights@0.7.0)(@tanstack/react-router@1.171.0(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@types/estree-jsx@1.0.5)(@types/hast@3.0.5)(@types/mdast@4.0.4)(@types/react@19.3.4)(lucide-react@1.92.0(@types/react@19.3.4)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7))(react@19.3.1):
     dependencies:
       '@fumari/oxc-wasm': 0.1.0(@oxc-project/types@0.162.0)
       '@mdx-js/mdx': 3.1.1

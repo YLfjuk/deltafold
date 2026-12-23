@@ -99,6 +99,6 @@
 		"effect": "catalog:"
 	},
 	"inlinedDependencies": {
-		"arkregex": "0.0.22"
+		"arkregex": "0.0.26"
 	}
 }
