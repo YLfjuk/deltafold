@@ -1,4 +1,3 @@
-/** Server-only docs pages, search, and Markdown copies. The browser has no pages to read. */
 export {
 	changelogPages,
 	docsPageMarkdown,
