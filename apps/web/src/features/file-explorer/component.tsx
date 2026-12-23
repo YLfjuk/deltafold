@@ -301,7 +301,6 @@ export function FileExplorer(props: Props) {
 					renderContextMenu={renderContextMenu}
 				/>
 			</div>
-			{/* Tree rows are announced by name only, so list the changes for screen readers. */}
 			<p aria-live={"polite"} className={"sr-only"}>
 				{changes.length === 0
 					? "No changed files."
