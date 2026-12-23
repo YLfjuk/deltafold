@@ -53,7 +53,7 @@
 	},
 	"dependencies": {
 		"@effect/platform-node-shared": "catalog:",
-		"typescript-7.1": "npm:typescript@7.1.0-beta"
+		"typescript": "catalog:"
 	},
 	"devDependencies": {
 		"@arethetypeswrong/core": "catalog:",
@@ -61,7 +61,6 @@
 		"deltafold": "workspace:^",
 		"effect": "catalog:",
 		"publint": "catalog:",
-		"typescript": "catalog:",
 		"vite-plus": "catalog:"
 	},
 	"peerDependencies": {

@@ -1,8 +1,8 @@
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
 import { expect, layer } from "@effect/vitest";
 import { Effect } from "effect";
-import { isImportDeclaration, isStringLiteral } from "typescript-7.1/ast/is";
-import type { Checker, Program, Symbol } from "typescript-7.1/async";
+import { isImportDeclaration, isStringLiteral } from "typescript/ast/is";
+import type { Checker, Program, Symbol } from "typescript/async";
 
 import { TypeScript } from "@deltafold/typescript";
 import { Action } from "deltafold";

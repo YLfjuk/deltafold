@@ -1,7 +1,7 @@
 import { Array as Arr, Order } from "effect";
-import type { Node, SourceFile } from "typescript-7.1/ast";
-import { SyntaxKind } from "typescript-7.1/ast";
-import { skipTrivia } from "typescript-7.1/ast/scanner";
+import type { Node, SourceFile } from "typescript/ast";
+import { SyntaxKind } from "typescript/ast";
+import { skipTrivia } from "typescript/ast/scanner";
 
 import { EditRejected } from "./errors.ts";
 

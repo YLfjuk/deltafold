@@ -1,7 +1,7 @@
 import type { Scope } from "effect";
 import { Effect, Result } from "effect";
-import type { SourceFile } from "typescript-7.1/ast";
-import type { Checker, Program } from "typescript-7.1/async";
+import type { SourceFile } from "typescript/ast";
+import type { Checker, Program } from "typescript/async";
 
 import type { Action } from "deltafold";
 import { Handler } from "deltafold";

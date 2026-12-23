@@ -35,7 +35,7 @@ metadata/type declarations, generated output format, and distribution.
 
 References:
 
-- [TypeScript 7.1 content mappers](https://devblogs.microsoft.com/typescript/announcing-typescript-7-1-beta/#content-mappers)
+- [TypeScript 7.1 content mappers](https://devblogs.microsoft.com/typescript/announcing-typescript-7-1/#content-mappers)
 - [Content mapper protocol](https://github.com/microsoft/typescript-go/pull/4712)
 
 ## TypeScript 7.1 API for release tooling
@@ -52,7 +52,7 @@ source declaration of an arbitrary runtime object. Manage compiler API,
 program, and snapshot lifetimes explicitly. Verify supported TypeScript and
 Effect compiler versions before adoption.
 
-Reference: [TypeScript 7.1 API](https://devblogs.microsoft.com/typescript/announcing-typescript-7-1-beta/#typescript-7.1-api).
+Reference: [TypeScript 7.1 API](https://devblogs.microsoft.com/typescript/announcing-typescript-7-1/#typescript-71-api).
 
 ## Ecosystem support beyond SemVer
 
