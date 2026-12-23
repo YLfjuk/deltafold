@@ -301,7 +301,6 @@ export function FileExplorer(props: Props) {
 					renderContextMenu={renderContextMenu}
 				/>
 			</div>
-			{/* Announces changes as they happen, including in files that the filter hides. */}
 			<p aria-live={"polite"} className={"sr-only"}>
 				{changes.length === 0
 					? "No changed files."

@@ -7,13 +7,15 @@ import { DocsLayout } from "fumadocs-ui/layouts/notebook";
 import { Suspense, useMemo } from "react";
 
 import { baseOptions } from "@/layouts/base";
-import type { VersionNotice } from "@/lib/docs";
+import type { DocsFile, VersionNotice } from "@/lib/docs";
 import { Content } from "./content";
 import { DocsHeader } from "./header";
 import { docsTabs } from "./tabs";
 
 type Props = {
-	slugs: string[];
+	file: DocsFile;
+	title: string;
+	description: string | undefined;
 	/** Set on pages of every package version except the newest release. */
 	notice: VersionNotice | undefined;
 	pageTree: PageTree.Root;
@@ -21,7 +23,7 @@ type Props = {
 };
 
 export function Docs(props: Props) {
-	const { slugs, notice, pageTree, markdownUrl } = props;
+	const { file, title, description, notice, pageTree, markdownUrl } = props;
 	const base = baseOptions();
 	const tabs = useMemo(() => docsTabs(pageTree), [pageTree]);
 
@@ -59,7 +61,12 @@ export function Docs(props: Props) {
 				tree={pageTree}
 			>
 				<Suspense>
-					<Content slugs={slugs} markdownUrl={markdownUrl} />
+					<Content
+						file={file}
+						title={title}
+						description={description}
+						markdownUrl={markdownUrl}
+					/>
 				</Suspense>
 			</DocsLayout>
 		</HotkeysProvider>

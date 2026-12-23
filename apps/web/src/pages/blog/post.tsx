@@ -1,4 +1,4 @@
-import { Link, notFound } from "@tanstack/react-router";
+import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
 import { DocsBody } from "fumadocs-ui/layouts/docs/page";
 import { ArrowLeft, ArrowRight, BookOpen, ChevronDown, Rss } from "lucide-react";
@@ -9,32 +9,29 @@ import { siteConfig } from "@/configs/site";
 import { formatDate } from "@/core/date";
 import { Button } from "@/design/button";
 import { HingeMark } from "@/design/hinge-mark";
-import { blog, blogPosts } from "@/lib/blog";
+import { blogClient } from "@/lib/blog";
 import { getMDXComponents } from "@/lib/docs";
 import { BlogHeaderLines, FacetRule } from "./chrome";
+import type { PostSummary } from "./load";
 
 type Props = {
-	readonly slug: string;
+	readonly post: PostSummary;
+	/** The file the post is written in, relative to the blog folder. */
+	readonly file: string;
+	readonly newerPost: PostSummary | undefined;
+	readonly olderPost: PostSummary | undefined;
 };
 
 export function BlogPost(props: Props) {
-	const { slug } = props;
+	const { post, file, newerPost, olderPost } = props;
 
-	const post = blog.getPage([slug]);
+	const content = blogClient.get(file);
 
-	if (!post) throw notFound();
+	if (!content) throw new Error(`No blog post at "${file}".`);
 
 	// The route loader preloads the body, so this does not suspend.
-	const { toc } = use(post.data.load());
-	const MDX = post.data.body;
-
-	const allPosts = blogPosts();
-	const currentIndex = allPosts.findIndex((entry) => entry.url === post.url);
-	const newerPost = currentIndex > 0 ? allPosts[currentIndex - 1] : undefined;
-	const olderPost =
-		currentIndex >= 0 && currentIndex + 1 < allPosts.length
-			? allPosts[currentIndex + 1]
-			: undefined;
+	const { toc } = use(content.load());
+	const MDX = content.body;
 
 	return (
 		<article className={"flex flex-1 flex-col"}>
@@ -65,15 +62,15 @@ export function BlogPost(props: Props) {
 								className={
 									"font-mono text-xs font-medium text-primary tabular-nums dark:text-fold-upper"
 								}
-								dateTime={post.data.date}
+								dateTime={post.date}
 							>
-								{formatDate(post.data.date)}
+								{formatDate(post.date)}
 							</time>
 							<span aria-hidden className={"text-subtle-foreground"}>
 								·
 							</span>
 							<span className={"font-mono text-xs text-muted-foreground"}>
-								By {post.data.author}
+								By {post.author}
 							</span>
 						</div>
 
@@ -82,14 +79,14 @@ export function BlogPost(props: Props) {
 								"mt-4 text-3xl font-bold tracking-tight sm:text-4xl lg:text-5xl"
 							}
 						>
-							{post.data.title}
+							{post.title}
 						</h1>
 						<p
 							className={
 								"mt-4 text-lg leading-relaxed text-muted-foreground sm:text-xl"
 							}
 						>
-							{post.data.description}
+							{post.description}
 						</p>
 					</div>
 				</div>
@@ -152,7 +149,7 @@ export function BlogPost(props: Props) {
 											"group flex flex-col gap-1.5 rounded-xl border bg-card p-5 transition-colors hover:border-border-strong hover:bg-accent/50"
 										}
 										to={"/blog/$slug"}
-										params={{ slug: olderPost.slugs.join("/") }}
+										params={{ slug: olderPost.slug }}
 									>
 										<span
 											className={
@@ -167,7 +164,7 @@ export function BlogPost(props: Props) {
 												"font-semibold tracking-tight transition-colors group-hover:text-link"
 											}
 										>
-											{olderPost.data.title}
+											{olderPost.title}
 										</span>
 									</Link>
 								) : (
@@ -179,7 +176,7 @@ export function BlogPost(props: Props) {
 											"group flex flex-col gap-1.5 rounded-xl border bg-card p-5 text-right transition-colors hover:border-border-strong hover:bg-accent/50"
 										}
 										to={"/blog/$slug"}
-										params={{ slug: newerPost.slugs.join("/") }}
+										params={{ slug: newerPost.slug }}
 									>
 										<span
 											className={
@@ -194,7 +191,7 @@ export function BlogPost(props: Props) {
 												"font-semibold tracking-tight transition-colors group-hover:text-link"
 											}
 										>
-											{newerPost.data.title}
+											{newerPost.title}
 										</span>
 									</Link>
 								) : null}
@@ -213,10 +210,10 @@ export function BlogPost(props: Props) {
 									<div>
 										<p className={"text-sm font-semibold"}>
 											Published on{" "}
-											<time dateTime={post.data.date}>
-												{formatDate(post.data.date)}
+											<time dateTime={post.date}>
+												{formatDate(post.date)}
 											</time>{" "}
-											by {post.data.author}
+											by {post.author}
 										</p>
 										<p className={"mt-0.5 text-sm text-muted-foreground"}>
 											Explore {siteConfig.name} docs or follow new posts via

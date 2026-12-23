@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import { docsPageMarkdown } from "@/lib/docs";
+import { docsPageMarkdown } from "@/lib/docs/server";
 
 export const Route = createFileRoute("/llms.mdx/docs/$")({
 	server: {
