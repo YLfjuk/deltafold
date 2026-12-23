@@ -1,13 +1,7 @@
 import { siteConfig } from "@/configs/site";
 import { mcpRoute } from "@/features/mcp";
-import {
-	changelogPages,
-	docsPackages,
-	docsRoute,
-	docsSections,
-	latestSnapshot,
-	markdownCopyUrl,
-} from "@/lib/docs";
+import { docsPackages, docsRoute, latestSnapshot } from "@/lib/docs";
+import { changelogPages, docsSections, markdownCopyUrl } from "@/lib/docs/server";
 
 const license = `${siteConfig.name} is free and open source under the MIT license. Its source is at ${siteConfig.repositoryUrl}.`;
 

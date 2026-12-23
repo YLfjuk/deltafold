@@ -1,41 +1,37 @@
-import { createFileRoute, notFound } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 
 import { siteConfig } from "@/configs/site";
-import { blog } from "@/lib/blog";
+import { blogClient } from "@/lib/blog";
 import { ogImageUrl } from "@/lib/og";
 import { blogPostingJsonLd, seo } from "@/lib/seo";
-import { BlogPost } from "@/pages/blog";
+import { BlogPost, loadPost } from "@/pages/blog";
 import { NotFound } from "@/pages/not-found";
 
 export const Route = createFileRoute("/_site/blog/$slug")({
 	loader: async ({ params }) => {
-		const post = blog.getPage([params.slug]);
-
-		if (!post) throw notFound();
-
-		await post.data.preload();
-
-		const { title, description, date, author } = post.data;
-		return { url: post.url, title, description, date, author };
+		const data = await loadPost({ data: params.slug });
+		await blogClient.get(data.file)?.preload();
+		return data;
 	},
 	head: ({ loaderData }) => {
 		if (!loaderData) return {};
 
-		const imagePath = ogImageUrl(loaderData.url);
+		const { post } = loaderData;
+		const imagePath = ogImageUrl(post.url);
 
 		return seo({
-			title: `${loaderData.title} | ${siteConfig.name}`,
-			description: loaderData.description,
-			path: loaderData.url,
-			image: { path: imagePath, alt: loaderData.title },
+			title: `${post.title} | ${siteConfig.name}`,
+			description: post.description,
+			path: post.url,
+			image: { path: imagePath, alt: post.title },
 			type: "article",
 			jsonLd: blogPostingJsonLd({
-				title: loaderData.title,
-				description: loaderData.description,
-				path: loaderData.url,
+				title: post.title,
+				description: post.description,
+				path: post.url,
 				image: imagePath,
-				date: loaderData.date,
-				author: loaderData.author,
+				date: post.date,
+				author: post.author,
 			}),
 		});
 	},
@@ -45,7 +41,7 @@ export const Route = createFileRoute("/_site/blog/$slug")({
 });
 
 function Page() {
-	const { slug } = Route.useParams();
+	const data = Route.useLoaderData();
 
-	return <BlogPost slug={slug} />;
+	return <BlogPost {...data} />;
 }

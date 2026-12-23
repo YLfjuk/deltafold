@@ -1,6 +1,7 @@
 import { createFileRoute, createRouter } from "@tanstack/react-router";
 
-import { blog, blogPostOgCard, blogRoute } from "@/lib/blog";
+import { blogPostOgCard, blogRoute } from "@/lib/blog";
+import { blog } from "@/lib/blog/server";
 import type { OgCardData } from "@/lib/og";
 import { indexRouteOg, serveSiteOg } from "@/lib/og/server";
 import { routeTree } from "@/routeTree.gen";

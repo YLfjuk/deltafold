@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import { docsOgCard, source } from "@/lib/docs";
+import { docsOgCard } from "@/lib/docs";
+import { source } from "@/lib/docs/server";
 import { serveDocsOg } from "@/lib/og/server";
 
 export const Route = createFileRoute("/og/docs/$")({

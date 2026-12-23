@@ -1,4 +1,3 @@
-import { notFound } from "@tanstack/react-router";
 import { buttonVariants } from "fumadocs-ui/components/ui/button";
 import {
 	DocsBody,
@@ -11,27 +10,30 @@ import { FileText } from "lucide-react";
 
 import { use } from "react";
 
-import { getMDXComponents, source } from "@/lib/docs";
+import { docsContent, getMDXComponents } from "@/lib/docs";
+import type { DocsFile } from "@/lib/docs";
 
 type Props = {
-	slugs: string[];
+	file: DocsFile;
+	title: string;
+	description: string | undefined;
 	markdownUrl: string;
 };
 
 export function Content(props: Props) {
-	const { slugs, markdownUrl } = props;
+	const { file, title, description, markdownUrl } = props;
 
-	const page = source.getPage(slugs);
+	const page = docsContent(file);
 
-	if (!page) throw notFound();
+	if (!page) throw new Error(`No docs page at "${file.path}" in "${file.collection}".`);
 
-	const { toc } = use(page.data.load());
-	const MDX = page.data.body;
+	const { toc } = use(page.load());
+	const MDX = page.body;
 
 	return (
 		<DocsPage toc={toc}>
-			<DocsTitle>{page.data.title}</DocsTitle>
-			<DocsDescription>{page.data.description}</DocsDescription>
+			<DocsTitle>{title}</DocsTitle>
+			<DocsDescription>{description}</DocsDescription>
 			<div className={"-mt-4 flex flex-row items-center gap-2 border-b pb-6"}>
 				<MarkdownCopyButton markdownUrl={markdownUrl} />
 				<a

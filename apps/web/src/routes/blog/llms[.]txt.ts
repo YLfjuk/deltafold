@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 
 import { blogConfig } from "@/configs/blog";
-import { blogPosts } from "@/lib/blog";
+import { blogPosts } from "@/lib/blog/server";
 
 export const Route = createFileRoute("/blog/llms.txt")({
 	server: {

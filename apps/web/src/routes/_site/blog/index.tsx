@@ -5,12 +5,15 @@ import { siteConfig } from "@/configs/site";
 import { blogRoute } from "@/lib/blog";
 import { ogImageUrl } from "@/lib/og";
 import { seo } from "@/lib/seo";
-import { Blog } from "@/pages/blog";
+import { Blog, loadPosts } from "@/pages/blog";
 import { BlogRssRoute } from "./rss[.]xml";
 
 const title = "Blog";
 
 export const Route = createFileRoute("/_site/blog/")({
+	loader: () => loadPosts(),
+	// Posts change only with a new build.
+	staleTime: Infinity,
 	staticData: {
 		og: {
 			title,
@@ -29,5 +32,11 @@ export const Route = createFileRoute("/_site/blog/")({
 			image: { path: ogImageUrl(blogRoute), alt: blogConfig.title },
 			feed: { title: blogConfig.title, path: BlogRssRoute.to },
 		}),
-	component: Blog,
+	component: Page,
 });
+
+function Page() {
+	const posts = Route.useLoaderData();
+
+	return <Blog posts={posts} />;
+}

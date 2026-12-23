@@ -4,7 +4,8 @@ import { Schema } from "effect";
 import { useFumadocsLoader } from "fumadocs-core/source/client";
 
 import { siteConfig } from "@/configs/site";
-import { getPageImageUrl, serveDocsFile, source, versionNotice } from "@/lib/docs";
+import { docsContent, getPageImageUrl, versionNotice } from "@/lib/docs";
+import { serveDocsFile, source } from "@/lib/docs/server";
 import { seo, techArticleJsonLd } from "@/lib/seo";
 import { Docs } from "@/pages/docs";
 
@@ -18,9 +19,8 @@ export const Route = createFileRoute("/docs/$")({
 	},
 	component: Page,
 	loader: async ({ params }) => {
-		const slugs = splitSlugs(params._splat);
-		const data = await serverLoader({ data: slugs });
-		await source.getPage(slugs)?.data.preload();
+		const data = await serverLoader({ data: splitSlugs(params._splat) });
+		await docsContent(data.file)?.preload();
 		return data;
 	},
 	head: ({ loaderData }) =>
@@ -53,7 +53,7 @@ const serverLoader = createServerFn({ method: "GET" })
 		if (!page) throw notFound();
 
 		return {
-			slugs,
+			file: { collection: page.type, path: page.data.info.path },
 			title: page.data.title,
 			description: page.data.description,
 			url: page.url,
