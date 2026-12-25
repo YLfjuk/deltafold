@@ -9,6 +9,11 @@ declare module "node:fs/promises" {
 	): Promise<void>;
 }
 
+declare module "node:child_process" {
+	const childProcess: { spawn: (...args: ReadonlyArray<unknown>) => unknown };
+	export default childProcess;
+}
+
 declare module "node:module" {
 	type Context = { readonly parentURL?: string };
 	type Resolved = { readonly url: string };

@@ -1,5 +1,7 @@
+import childProcess from "node:child_process";
+
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
-import { beforeEach, expect, layer } from "@effect/vitest";
+import { afterEach, beforeEach, expect, layer } from "@effect/vitest";
 import { Effect, Exit } from "effect";
 // Vitest hoists mocks only for `vi` imported from its own module.
 import { vi } from "vite-plus/test";
@@ -21,8 +23,11 @@ vi.mock(import("typescript/async"), async (importOriginal) => {
 		}
 
 		override async close() {
-			await super.close();
-			events.push("close");
+			try {
+				await super.close();
+			} finally {
+				events.push("close");
+			}
 		}
 	}
 
@@ -46,6 +51,10 @@ const open = (path: string, text: string) =>
 layer(NodeFileSystem.layer)("TypeScriptNode.layer", (it) => {
 	beforeEach(() => {
 		events.length = 0;
+	});
+
+	afterEach(() => {
+		vi.restoreAllMocks();
 	});
 
 	// This test comes first, because the module loads once per test file.
@@ -128,6 +137,73 @@ layer(NodeFileSystem.layer)("TypeScriptNode.layer", (it) => {
 				Effect.exit,
 			);
 
+			expect(events).toEqual(["start", "close"]);
+		}),
+	);
+
+	it.effect("launches the compiler once when the launch fails", () =>
+		Effect.gen(function* () {
+			const root = yield* fixture({ "a.ts": "" });
+			const spawn = vi.spyOn(childProcess, "spawn").mockImplementation(() => {
+				throw new Error("launch");
+			});
+			yield* Effect.gen(function* () {
+				for (let attempt = 0; attempt < 2; attempt++) {
+					const exit = yield* Effect.exit(Effect.scoped(open("a.ts", "")));
+					expect(exit).toMatchObject(
+						Exit.fail({
+							_tag: "@deltafold/typescript/CompilerUnavailable",
+							cause: new Error("launch"),
+						}),
+					);
+				}
+			}).pipe(
+				// oxlint-disable-next-line effecttsgo/strict-effect-provide -- the test observes this layer's lifetime
+				Effect.provide(TypeScriptNode.layer({ root })),
+			);
+
+			expect(spawn).toHaveBeenCalledTimes(1);
+			expect(events).toEqual(["start", "close"]);
+		}),
+	);
+
+	it.effect("opens another snapshot after one fails, in the same process", () =>
+		Effect.gen(function* () {
+			const root = yield* fixture({ "a.ts": "" });
+			const spawn = vi.spyOn(childProcess, "spawn");
+			const { API } = yield* Effect.promise(() => import("typescript/async"));
+			vi.spyOn(API.prototype, "createSnapshot").mockRejectedValueOnce(new Error("snapshot"));
+			yield* Effect.gen(function* () {
+				const failed = yield* Effect.exit(Effect.scoped(open("a.ts", "")));
+				expect(failed).toMatchObject(Exit.fail({ cause: new Error("snapshot") }));
+				expect(yield* Effect.scoped(open("a.ts", ""))).toMatchObject({ text: "" });
+			}).pipe(
+				// oxlint-disable-next-line effecttsgo/strict-effect-provide -- the test observes this layer's lifetime
+				Effect.provide(TypeScriptNode.layer({ root })),
+			);
+
+			expect(spawn).toHaveBeenCalledTimes(1);
+		}),
+	);
+
+	it.effect("keeps the program's failure when the compiler rejects cleanup", () =>
+		Effect.gen(function* () {
+			const root = yield* fixture({ "a.ts": "" });
+			const exit = yield* open("a.ts", "").pipe(
+				// Closing the compiler disposes the snapshot again, so both cleanups reject.
+				Effect.tap(({ snapshot }) =>
+					Effect.sync(() =>
+						vi.spyOn(snapshot, "dispose").mockRejectedValue(new Error("dispose")),
+					),
+				),
+				Effect.andThen(Effect.fail("stop")),
+				Effect.scoped,
+				// oxlint-disable-next-line effecttsgo/strict-effect-provide -- the test observes this layer's lifetime
+				Effect.provide(TypeScriptNode.layer({ root })),
+				Effect.exit,
+			);
+
+			expect(exit).toEqual(Exit.fail("stop"));
 			expect(events).toEqual(["start", "close"]);
 		}),
 	);

@@ -30,7 +30,7 @@ export type Write = {
  * @since @next
  */
 export type Workspace = {
-	/** Absolute and `/`-separated. */
+	/** Absolute and `/`-separated. Only a file system root, such as `/`, ends in `/`. */
 	readonly root: string;
 	/** Resolves `.` and `..` segments. The result can be outside the root. */
 	readonly absolute: (path: string) => string;
@@ -126,7 +126,7 @@ const make = (options: { readonly root: string }) =>
 
 		const resolved = path.resolve(options.root);
 		const realRoot = yield* fs.realPath(resolved).pipe(Effect.orElseSucceed(() => resolved));
-		const root = toPosix(realRoot).replace(/\/$/, "");
+		const root = toPosix(realRoot);
 
 		// The root with its last segment in another case resolves to the root only when the
 		// root's own directory ignores case.
@@ -202,7 +202,7 @@ const make = (options: { readonly root: string }) =>
 					// Check every match too, so no pattern can reach a file outside the root.
 					if (
 						escapesPath(relative) ||
-						!canonical(target).startsWith(`${canonical(root)}/`)
+						!canonical(target).startsWith(canonical(root).replace(/\/?$/, "/"))
 					) {
 						return yield* readFailed(relative, "pattern")();
 					}

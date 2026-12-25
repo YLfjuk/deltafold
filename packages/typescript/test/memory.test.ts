@@ -5,10 +5,8 @@ import { TypeScript } from "@deltafold/typescript";
 import { readFiles, writeFiles } from "./__fixtures__/files.ts";
 import { memoryFs } from "./__fixtures__/memory-fs.ts";
 
-const root = "/workspace";
-
 /** The workspace over memory, with a compiler that records what it opens and then fails. */
-const memoryWorkspace = () => {
+const memoryWorkspace = (root: string) => {
 	const { files, layer } = memoryFs();
 	const opened: Array<ReadonlyArray<TypeScript.OpenFile>> = [];
 	const compiler = Layer.succeed(TypeScript.Compiler, {
@@ -32,7 +30,8 @@ const memoryWorkspace = () => {
 
 describe("TypeScript.layer", () => {
 	it.effect("matches, reads, and writes files of an in-memory file system", () => {
-		const memory = memoryWorkspace();
+		const root = "/workspace";
+		const memory = memoryWorkspace(root);
 
 		return Effect.gen(function* () {
 			yield* writeFiles(root, {
@@ -75,7 +74,7 @@ describe("TypeScript.layer", () => {
 	});
 
 	it.effect("opens snapshots through the provided compiler, by absolute path", () => {
-		const memory = memoryWorkspace();
+		const memory = memoryWorkspace("/workspace");
 
 		return Effect.gen(function* () {
 			const workspace = yield* TypeScript.Workspace;
@@ -87,6 +86,28 @@ describe("TypeScript.layer", () => {
 				Exit.fail({ _tag: "@deltafold/typescript/CompilerUnavailable", cause: "stub" }),
 			);
 			expect(memory.opened).toEqual([[{ path: "/workspace/src/a.ts", text: "a" }]]);
+		}).pipe(
+			// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own file system
+			Effect.provide(memory.layer),
+		);
+	});
+
+	it.effect("keeps a file system root as the workspace root", () => {
+		const memory = memoryWorkspace("/");
+
+		return Effect.gen(function* () {
+			yield* writeFiles("", { "a.ts": "a\n", "src/b.ts": "b\n" });
+			const workspace = yield* TypeScript.Workspace;
+			expect(workspace.root).toBe("/");
+			expect(workspace.absolute("a.ts")).toBe("/a.ts");
+			expect(yield* workspace.match(["**/*.ts"])).toEqual(["a.ts", "src/b.ts"]);
+
+			const expected = yield* workspace.read("a.ts");
+			yield* workspace.write([{ path: "a.ts", expected, text: "A\n" }]);
+			expect(yield* readFiles("", ["a.ts"])).toEqual({ "a.ts": "A\n" });
+
+			yield* workspace.open([{ path: "a.ts", text: "A\n" }]).pipe(Effect.exit);
+			expect(memory.opened).toEqual([[{ path: "/a.ts", text: "A\n" }]]);
 		}).pipe(
 			// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own file system
 			Effect.provide(memory.layer),

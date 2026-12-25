@@ -7,6 +7,9 @@ import * as Workspace from "../workspace.ts";
 
 const jsoncSuffix = ".deltafold.json";
 
+const request = <A>(send: () => Promise<A>) =>
+	Effect.tryPromise({ try: send, catch: (cause) => new CompilerUnavailable({ cause }) });
+
 /**
  * TypeScript 7.1 finds no project for a `.jsonc` file. Each snapshot therefore
  * opens such a file under a hidden `.json` name beside it and serves its text from
@@ -21,16 +24,17 @@ const compiler = (cwd: string) =>
 		// stops. A failed start stays cached, so nothing starts the compiler again.
 		const start = yield* Effect.cached(
 			Effect.acquireRelease(
-				Effect.tryPromise({
-					try: async () => {
-						const { API } = await import("typescript/async");
+				request(async () => {
+					const { API } = await import("typescript/async");
 
-						return new API({ cwd });
-					},
-					catch: (cause) => new CompilerUnavailable({ cause }),
+					return new API({ cwd });
 				}),
-				(api) => Effect.ignore(Effect.promise(() => api.close())),
-			).pipe(Scope.provide(scope)),
+				(api) => Effect.ignore(request(() => api.close())),
+			).pipe(
+				// Only a request launches the process, so send one here to cache a failed launch.
+				Effect.tap((api) => request(() => api.getDefaultFormatCodeSettings())),
+				Scope.provide(scope),
+			),
 		);
 
 		const allocate = (path: string, taken: Set<string>) =>
@@ -79,18 +83,16 @@ const compiler = (cwd: string) =>
 
 					const snapshot = yield* Effect.acquireRelease(
 						Effect.flatMap(start, (api) =>
-							Effect.tryPromise({
-								try: () =>
-									api.createSnapshot({
-										openFiles: files.map((file) => compilerPath(file.path)),
-										...(aliases.size === 0
-											? {}
-											: { fileSystem: { kind: "layer", files: layered } }),
-									}),
-								catch: (cause) => new CompilerUnavailable({ cause }),
-							}),
+							request(() =>
+								api.createSnapshot({
+									openFiles: files.map((file) => compilerPath(file.path)),
+									...(aliases.size === 0
+										? {}
+										: { fileSystem: { kind: "layer", files: layered } }),
+								}),
+							),
 						),
-						(opened) => Effect.ignore(Effect.promise(() => opened.dispose())),
+						(opened) => Effect.ignore(request(() => opened.dispose())),
 					);
 
 					return { snapshot, compilerPath };

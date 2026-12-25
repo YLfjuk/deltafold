@@ -1,6 +1,6 @@
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
 import { expect, expectTypeOf, layer, vi } from "@effect/vitest";
-import { Array as Arr, Context, Effect, Order, Schema, Scope } from "effect";
+import { Array as Arr, Context, Effect, Layer, Order, Schema, Scope } from "effect";
 import type { Node, SourceFile } from "typescript/ast";
 import { SyntaxKind } from "typescript/ast";
 import {
@@ -11,7 +11,8 @@ import {
 } from "typescript/ast/is";
 
 import { TSMod } from "@deltafold/tsmod";
-import type { TypeScript } from "@deltafold/typescript";
+import { TypeScript } from "@deltafold/typescript";
+import { TypeScriptNode } from "@deltafold/typescript/node";
 import { Action, Handler } from "deltafold";
 import { nameForm } from "../src/edits.ts";
 import {
@@ -693,6 +694,39 @@ layer(NodeFileSystem.layer)("TSMod.File", (it) => {
 			expect(Arr.sort(yield* listFiles(root), Order.String)).toEqual(
 				Arr.sort(Object.keys(jsonFiles), Order.String),
 			);
+		}),
+	);
+
+	it.effect("reports a partly failed write with the action and every path", () =>
+		Effect.gen(function* () {
+			const root = yield* fixture(files);
+			const failure = {
+				root,
+				writtenPaths: ["src/a.ts"],
+				failed: {
+					path: "src/b.ts",
+					status: "unknown",
+					reason: "busy",
+					cause: new Error("busy"),
+				},
+				pendingPaths: ["src/c.ts"],
+			} as const;
+			const failingWrites = Layer.effect(
+				TypeScript.Workspace,
+				Effect.map(TypeScript.Workspace, (workspace) => ({
+					...workspace,
+					write: () => Effect.fail(new TypeScript.WriteFailed(failure)),
+				})),
+			).pipe(Layer.provide(TypeScriptNode.layer({ root })));
+			const outcome = yield* outcomeOf(root, handler, { layer: failingWrites });
+			const error = outcome._tag === "Failed" ? outcome.error : undefined;
+
+			expect(error).toBeInstanceOf(TSMod.WriteFailed);
+			expect(error).toMatchObject({
+				_tag: "@deltafold/tsmod/WriteFailed",
+				actionId: renameCreateClient.id,
+				...failure,
+			});
 		}),
 	);
 

@@ -65,13 +65,16 @@ const request = <T>(actionId: string, root: string, evaluate: () => PromiseLike<
 		catch: (cause) => new CompilerFailed({ actionId, root, stage: "request", cause }),
 	});
 
-const projectInfo = (workspace: TypeScript.Workspace, project: CompilerProject): Info => {
+export const projectInfo = (
+	workspace: Pick<TypeScript.Workspace, "root" | "canonical">,
+	project: { readonly id: unknown; readonly configFileName: string | undefined },
+): Info => {
 	const config = project.configFileName;
 
 	if (config === undefined) return { kind: "inferred", id: String(project.id) };
 
-	const absolute = String(config).replaceAll("\\", "/");
-	const prefix = `${workspace.canonical(workspace.root)}/`;
+	const absolute = config.replaceAll("\\", "/");
+	const prefix = workspace.canonical(workspace.root).replace(/\/?$/, "/");
 
 	return {
 		kind: "configured",
