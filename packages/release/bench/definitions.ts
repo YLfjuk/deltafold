@@ -15,6 +15,6 @@ bench("defined release", () =>
 
 bench("Definitions.make", () =>
 	Definitions.make({ change: ProjectChange, release: ProjectRelease })).types([
-	93,
+	115,
 	"instantiations",
 ]);

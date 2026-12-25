@@ -52,6 +52,12 @@ unspecified.change?.make("add-retries", { breaking: true });
 // @ts-expect-error a callable annotation names its metadata types.
 export type Unspecified = Definitions.Definitions;
 Definitions.make({
+	change: {
+		// @ts-expect-error change metadata is an object.
+		make: (id: string, metadata: string) => Change.make(id, { length: metadata.length }),
+	},
+});
+Definitions.make({
 	release: {
 		// @ts-expect-error the factory takes a string date but releases a number.
 		make: (target: Version.Version, metadata: { readonly date: string }) =>
