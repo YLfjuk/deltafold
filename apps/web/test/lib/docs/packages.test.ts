@@ -9,6 +9,7 @@ describe("docsPackages", () => {
 		expect(docsPackages.map((pkg) => [pkg.folder, pkg.name])).toEqual([
 			["deltafold", "deltafold"],
 			["release", "@deltafold/release"],
+			["tsmod", "@deltafold/tsmod"],
 			["typescript", "@deltafold/typescript"],
 			["cli", "@deltafold/cli"],
 		]);

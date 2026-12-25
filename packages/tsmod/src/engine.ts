@@ -3,22 +3,22 @@ import { Array as Arr, Cause, Context, Effect, Option, Order, Schema } from "eff
 import type { SourceFile } from "typescript/ast";
 import type { Project as CompilerProject } from "typescript/async";
 
+import { TypeScript } from "@deltafold/typescript";
 import type { Action } from "deltafold";
 import { Handler } from "deltafold";
 import type { Edits, FileEdit } from "./edits.ts";
 import { applyEdits, makeEdits, splitByteOrderMark } from "./edits.ts";
-import type { AdapterCause, Failure, GuardedError, WriteFailed } from "./errors.ts";
+import type { AdapterCause, Failure, GuardedError } from "./errors.ts";
 import {
 	CompilerFailed,
 	EditRejected,
 	ReadFailed,
 	SyntaxErrors,
 	TransformFailed,
+	WriteFailed,
 } from "./errors.ts";
 import { checkJson, isJsonPath } from "./jsonc.ts";
 import type { Info } from "./project.ts";
-import type { Internals, OpenFile, Opened, Write } from "./workspace.ts";
-import { internals, Workspace } from "./workspace.ts";
 
 // oxlint-disable-next-line typescript/no-generated-empty-object-type -- Transforms without services declare an empty service map.
 export type NoServices = Record<never, never>;
@@ -40,7 +40,6 @@ export type Unit = {
 	/** Source files of `files` that have no syntax errors. */
 	readonly sources: ReadonlyMap<string, SourceFile>;
 	readonly blocked: boolean;
-	readonly workspace: Internals;
 	/** The root-relative path of a matched file, from any name the compiler uses for it. */
 	readonly pathOf: (fileName: string) => string | undefined;
 	readonly compilerPath: (path: string) => string;
@@ -53,7 +52,12 @@ export type UnitResult<C> = {
 	readonly edits: ReadonlyArray<FileEdit>;
 };
 
-type Pending = { readonly writes: ReadonlyArray<Write> };
+type Pending = { readonly writes: ReadonlyArray<TypeScript.Write> };
+
+const readFailed =
+	(actionId: string) =>
+	({ root, path, reason, cause }: TypeScript.ReadFailed) =>
+		new ReadFailed({ actionId, root, path, reason, cause });
 
 const request = <T>(actionId: string, root: string, evaluate: () => PromiseLike<T>) =>
 	Effect.tryPromise({
@@ -61,13 +65,13 @@ const request = <T>(actionId: string, root: string, evaluate: () => PromiseLike<
 		catch: (cause) => new CompilerFailed({ actionId, root, stage: "request", cause }),
 	});
 
-const projectInfo = (workspace: Internals, root: string, project: CompilerProject): Info => {
+const projectInfo = (workspace: TypeScript.Workspace, project: CompilerProject): Info => {
 	const config = project.configFileName;
 
 	if (config === undefined) return { kind: "inferred", id: String(project.id) };
 
 	const absolute = String(config).replaceAll("\\", "/");
-	const prefix = `${workspace.canonical(root)}/`;
+	const prefix = `${workspace.canonical(workspace.root)}/`;
 
 	return {
 		kind: "configured",
@@ -88,15 +92,13 @@ const byPathAndProject = Order.combine(
 
 const loadUnits = (
 	actionId: string,
-	root: string,
-	workspace: Internals,
-	opened: Opened,
+	workspace: TypeScript.Workspace,
+	{ snapshot, compilerPath }: TypeScript.Opened,
 	paths: ReadonlyArray<string>,
 	raws: ReadonlyMap<string, string>,
 ) =>
 	Effect.gen(function* () {
-		const { snapshot } = opened;
-		const compilerPath = (path: string) => opened.compilerPath(workspace.absolute(path));
+		const { root } = workspace;
 		const byCanonical = new Map<string, string>();
 
 		for (const path of paths) {
@@ -145,7 +147,7 @@ const loadUnits = (
 		const failures: Array<Failure<SyntaxErrors>> = [];
 
 		for (const { project, files } of groups.values()) {
-			const info = projectInfo(workspace, root, project);
+			const info = projectInfo(workspace, project);
 			const sources = new Map<string, SourceFile>();
 			let blocked = false;
 
@@ -203,7 +205,6 @@ const loadUnits = (
 				files,
 				sources,
 				blocked,
-				workspace,
 				pathOf,
 				compilerPath,
 				edits,
@@ -223,31 +224,40 @@ export const prepare = <C, R>(
 ): Effect.Effect<
 	Handler.Preparation<Pending>,
 	TransformFailed<C> | ReadFailed | CompilerFailed,
-	Workspace | Scope.Scope | R
+	TypeScript.Workspace | Scope.Scope | R
 > =>
 	Effect.gen(function* () {
-		const service = yield* Workspace;
-		const workspace = internals(service);
-		const { root } = service;
+		const workspace = yield* TypeScript.Workspace;
+		const { root } = workspace;
 
-		const paths = yield* workspace.match(action.id, include);
+		const paths = yield* workspace.match(include).pipe(Effect.mapError(readFailed(action.id)));
 
 		if (paths.length === 0) return Handler.skip("No files match the include patterns");
 
-		yield* service.lock(paths);
+		yield* workspace.lock(paths);
 		const raws = new Map<string, string>();
-		const texts: Array<OpenFile> = [];
+		const texts: Array<TypeScript.OpenFile> = [];
 
 		for (const path of paths) {
-			const raw = yield* workspace.read(action.id, path);
+			const raw = yield* workspace.read(path).pipe(Effect.mapError(readFailed(action.id)));
 			raws.set(path, raw);
 			texts.push({ path, text: splitByteOrderMark(raw).text });
 		}
 
 		const { failures, edits, projects } = yield* Effect.scoped(
 			Effect.gen(function* () {
-				const opened = yield* workspace.open(action.id, texts);
-				const loaded = yield* loadUnits(action.id, root, workspace, opened, paths, raws);
+				const opened = yield* workspace.open(texts).pipe(
+					Effect.mapError(
+						({ cause }) =>
+							new CompilerFailed({
+								actionId: action.id,
+								root,
+								stage: "snapshot",
+								cause,
+							}),
+					),
+				);
+				const loaded = yield* loadUnits(action.id, workspace, opened, paths, raws);
 				const collected: Array<Failure<C | AdapterCause>> = [...loaded.failures];
 				const produced: Array<FileEdit> = [];
 				const owners = new Map<string, Info>();
@@ -280,7 +290,7 @@ export const prepare = <C, R>(
 			byPath.set(edit.path, list);
 		}
 
-		const writes: Array<Write> = [];
+		const writes: Array<TypeScript.Write> = [];
 		const rejected: Array<Failure<EditRejected>> = [];
 
 		for (const [path, fileEdits] of Arr.sort(byPath, byKey)) {
@@ -323,14 +333,21 @@ export const prepare = <C, R>(
 		if (writes.length === 0) return Handler.skip("No matched file would change");
 
 		return Handler.prepared<Pending>({ writes });
-	}).pipe(Effect.withSpan("TypeScript.prepare"));
+	}).pipe(Effect.withSpan("TSMod.prepare"));
 
-export const apply = Effect.fn("TypeScript.apply")(function* (
+export const apply = Effect.fn("TSMod.apply")(function* (
 	actionId: string,
 	pending: Pending,
-): Effect.fn.Return<void, WriteFailed, Workspace> {
-	const service = yield* Workspace;
-	yield* internals(service).write(actionId, pending.writes);
+): Effect.fn.Return<void, WriteFailed, TypeScript.Workspace> {
+	const workspace = yield* TypeScript.Workspace;
+	yield* workspace
+		.write(pending.writes)
+		.pipe(
+			Effect.mapError(
+				({ root, writtenPaths, failed, pendingPaths }) =>
+					new WriteFailed({ actionId, root, writtenPaths, failed, pendingPaths }),
+			),
+		);
 });
 
 /** Wraps a cause that no guard recognized, as `Handler.promise` does. */

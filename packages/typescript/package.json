@@ -2,13 +2,13 @@
 	"name": "@deltafold/typescript",
 	"version": "0.0.0",
 	"private": true,
-	"description": "deltafold handlers that edit TypeScript, JavaScript, and JSON files with the TypeScript compiler API.",
+	"description": "Effect services for the TypeScript compiler API and the workspace files it reads.",
 	"keywords": [
-		"codemod",
+		"compiler",
 		"deltafold",
 		"effect",
-		"migration",
-		"typescript"
+		"typescript",
+		"workspace"
 	],
 	"homepage": "https://github.com/YLfjuk/deltafold/tree/main/packages/typescript#readme",
 	"bugs": {
@@ -58,13 +58,11 @@
 	"devDependencies": {
 		"@arethetypeswrong/core": "catalog:",
 		"@effect/vitest": "catalog:",
-		"deltafold": "workspace:^",
 		"effect": "catalog:",
 		"publint": "catalog:",
 		"vite-plus": "catalog:"
 	},
 	"peerDependencies": {
-		"deltafold": "workspace:^",
 		"effect": "catalog:"
 	}
 }

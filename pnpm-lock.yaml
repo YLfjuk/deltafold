@@ -358,6 +358,9 @@ importers:
       '@deltafold/cli':
         specifier: workspace:*
         version: link:../../packages/cli
+      '@deltafold/tsmod':
+        specifier: workspace:*
+        version: link:../../packages/tsmod
       '@deltafold/typescript':
         specifier: workspace:*
         version: link:../../packages/typescript
@@ -529,6 +532,37 @@ importers:
         specifier: 'catalog:'
         version: 1.10.0(@arethetypeswrong/core@0.18.5)(@types/node@22.18.0)(@vitest/ui@5.1.2)(esbuild@0.28.2)(happy-dom@21.0.4)(jiti@2.7.0)(publint@0.3.25)(typescript@7.1.2)(yaml@2.9.1)
 
+  packages/tsmod:
+    dependencies:
+      typescript:
+        specifier: 'catalog:'
+        version: 7.1.2
+    devDependencies:
+      '@arethetypeswrong/core':
+        specifier: 'catalog:'
+        version: 0.18.5
+      '@deltafold/typescript':
+        specifier: workspace:^
+        version: link:../typescript
+      '@effect/platform-node-shared':
+        specifier: 'catalog:'
+        version: 4.2.1(effect@4.2.1)
+      '@effect/vitest':
+        specifier: 'catalog:'
+        version: 4.2.1(effect@4.2.1)(vitest@5.1.2)
+      deltafold:
+        specifier: workspace:^
+        version: link:../deltafold
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.1
+      publint:
+        specifier: 'catalog:'
+        version: 0.3.25
+      vite-plus:
+        specifier: 'catalog:'
+        version: 1.10.0(@arethetypeswrong/core@0.18.5)(@types/node@22.18.0)(@vitest/ui@5.1.2)(esbuild@0.28.2)(happy-dom@21.0.4)(jiti@2.7.0)(publint@0.3.25)(typescript@7.1.2)(yaml@2.9.1)
+
   packages/typescript:
     dependencies:
       '@effect/platform-node-shared':
@@ -544,9 +578,6 @@ importers:
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1)(vitest@5.1.2)
-      deltafold:
-        specifier: workspace:^
-        version: link:../deltafold
       effect:
         specifier: 'catalog:'
         version: 4.2.1

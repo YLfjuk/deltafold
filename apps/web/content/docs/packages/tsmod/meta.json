@@ -1,0 +1,5 @@
+{
+	"title": "@deltafold/tsmod",
+	"root": true,
+	"pages": ["...", "changelog"]
+}

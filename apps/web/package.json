@@ -47,6 +47,7 @@
 	"devDependencies": {
 		"@deltafold/api-reference": "workspace:*",
 		"@deltafold/cli": "workspace:*",
+		"@deltafold/tsmod": "workspace:*",
 		"@deltafold/typescript": "workspace:*",
 		"@effect/vitest": "catalog:",
 		"@tailwindcss/vite": "4.3.5",

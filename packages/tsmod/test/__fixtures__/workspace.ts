@@ -3,7 +3,8 @@
 import type { Scope } from "effect";
 import { Effect, FileSystem, Result } from "effect";
 
-import { TypeScript } from "@deltafold/typescript";
+import { TSMod } from "@deltafold/tsmod";
+import type { TypeScript } from "@deltafold/typescript";
 import { TypeScriptNode } from "@deltafold/typescript/node";
 import type { Action, Handler } from "deltafold";
 import { Executor, History, Migration, Plan, Version } from "deltafold";
@@ -17,7 +18,7 @@ export const fixture = (
 	Effect.gen(function* () {
 		const fs = yield* FileSystem.FileSystem;
 		const root = (yield* fs.makeTempDirectoryScoped({
-			prefix: "deltafold-typescript-",
+			prefix: "deltafold-tsmod-",
 		})).replaceAll("\\", "/");
 		yield* writeFiles(root, files);
 
@@ -109,10 +110,10 @@ export const outcomeOf = <A extends Action.Any, E>(
 	});
 
 /** The `TransformFailed` error of a failed outcome. */
-export const transformFailed = <E>(outcome: Executor.Outcome<TypeScript.Errors<E>>) => {
+export const transformFailed = <E>(outcome: Executor.Outcome<TSMod.Errors<E>>) => {
 	const error = outcome._tag === "Failed" ? outcome.error : undefined;
 
-	if (!(error instanceof TypeScript.TransformFailed)) {
+	if (!(error instanceof TSMod.TransformFailed)) {
 		throw new Error(`Expected a TransformFailed failure, got ${JSON.stringify(outcome)}`);
 	}
 

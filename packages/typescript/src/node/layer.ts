@@ -1,35 +1,37 @@
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
 import * as NodePath from "@effect/platform-node-shared/NodePath";
-import type { Scope } from "effect";
-import { Effect, FileSystem, Layer, Path } from "effect";
-import { API } from "typescript/async";
+import { Effect, FileSystem, Layer, Path, Scope } from "effect";
 
+import { Compiler, CompilerUnavailable } from "../compiler.ts";
 import * as Workspace from "../workspace.ts";
 
 const jsoncSuffix = ".deltafold.json";
 
 /**
- * The compiler process starts on the first snapshot and stops when the layer's scope
- * closes. Nothing restarts it.
- *
  * TypeScript 7.1 finds no project for a `.jsonc` file. Each snapshot therefore
  * opens such a file under a hidden `.json` name beside it and serves its text from
  * memory, so nothing is written under that name. Each snapshot picks a name that is free
  * on disk and differs, ignoring case, from every opened file.
  */
-const compiler = (
-	cwd: string,
-): Effect.Effect<Workspace.Compiler, never, Scope.Scope | FileSystem.FileSystem> =>
+const compiler = (cwd: string) =>
 	Effect.gen(function* () {
 		const fs = yield* FileSystem.FileSystem;
-		let api: API | undefined;
-		yield* Effect.addFinalizer(() => {
-			const started = api;
+		const scope = yield* Effect.scope;
+		// The first snapshot loads the API and starts the process, which the layer's scope
+		// stops. A failed start stays cached, so nothing starts the compiler again.
+		const start = yield* Effect.cached(
+			Effect.acquireRelease(
+				Effect.tryPromise({
+					try: async () => {
+						const { API } = await import("typescript/async");
 
-			return started === undefined
-				? Effect.void
-				: Effect.ignore(Effect.promise(() => started.close()));
-		});
+						return new API({ cwd });
+					},
+					catch: (cause) => new CompilerUnavailable({ cause }),
+				}),
+				(api) => Effect.ignore(Effect.promise(() => api.close())),
+			).pipe(Scope.provide(scope)),
+		);
 
 		const allocate = (path: string, taken: Set<string>) =>
 			Effect.gen(function* () {
@@ -50,12 +52,12 @@ const compiler = (
 					return candidate;
 				}
 
-				return yield* new Workspace.CompilerUnavailable({
+				return yield* new CompilerUnavailable({
 					cause: new Error(`Could not choose a compiler name for ${path}`),
 				});
 			});
 
-		return {
+		return Compiler.of({
 			open: (files) =>
 				Effect.gen(function* () {
 					const taken = new Set(files.map((file) => file.path.toLowerCase()));
@@ -76,48 +78,49 @@ const compiler = (
 					);
 
 					const snapshot = yield* Effect.acquireRelease(
-						Effect.tryPromise({
-							try: () => {
-								api ??= new API({ cwd });
-
-								return api.createSnapshot({
-									openFiles: files.map((file) => compilerPath(file.path)),
-									...(aliases.size === 0
-										? {}
-										: { fileSystem: { kind: "layer", files: layered } }),
-								});
-							},
-							catch: (cause) => new Workspace.CompilerUnavailable({ cause }),
-						}),
+						Effect.flatMap(start, (api) =>
+							Effect.tryPromise({
+								try: () =>
+									api.createSnapshot({
+										openFiles: files.map((file) => compilerPath(file.path)),
+										...(aliases.size === 0
+											? {}
+											: { fileSystem: { kind: "layer", files: layered } }),
+									}),
+								catch: (cause) => new CompilerUnavailable({ cause }),
+							}),
+						),
 						(opened) => Effect.ignore(Effect.promise(() => opened.dispose())),
 					);
 
 					return { snapshot, compilerPath };
 				}),
-		};
+		});
 	});
 
 /**
- * Provides `TypeScript.Workspace` with Node's file system and the TypeScript compiler. A
- * relative `root` resolves against the current working directory.
+ * Provides `TypeScript.Workspace` with Node's file system and the TypeScript compiler.
+ * The compiler process starts when the first snapshot opens and stops when the layer's
+ * scope closes. A relative `root` resolves against the current working directory.
  *
  * @example
  * ```ts
- * await Executor.runPromise(plan, {
- * 	handlers: [renameClient],
- * 	services: TypeScriptNode.layer({ root: process.cwd() }),
- * });
+ * const files = Effect.gen(function* () {
+ * 	const workspace = yield* TypeScript.Workspace;
+ *
+ * 	return yield* workspace.match(["src/*.ts"]);
+ * }).pipe(Effect.provide(TypeScriptNode.layer({ root: process.cwd() })));
  * ```
  *
  * @since @next
  */
 export const layer = (options: { readonly root: string }): Layer.Layer<Workspace.Workspace> =>
-	Layer.effect(
-		Workspace.Workspace,
-		Effect.gen(function* () {
-			const path = yield* Path.Path;
-			const root = path.resolve(options.root);
-
-			return yield* Workspace.make({ root, compiler: yield* compiler(root) });
-		}),
-	).pipe(Layer.provide(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer)));
+	Workspace.layer(options).pipe(
+		Layer.provide(
+			Layer.effect(
+				Compiler,
+				Effect.flatMap(Path.Path, (path) => compiler(path.resolve(options.root))),
+			),
+		),
+		Layer.provide(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer)),
+	);

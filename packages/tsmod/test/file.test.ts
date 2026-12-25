@@ -10,7 +10,8 @@ import {
 	isStringLiteral,
 } from "typescript/ast/is";
 
-import { TypeScript } from "@deltafold/typescript";
+import { TSMod } from "@deltafold/tsmod";
+import type { TypeScript } from "@deltafold/typescript";
 import { Action, Handler } from "deltafold";
 import { nameForm } from "../src/edits.ts";
 import {
@@ -40,9 +41,9 @@ const renameCreateClient = RenameImport.make("rename-create-client", {
 /** Aliases the old import name to the new export: `import { makeClient as createClient }`. */
 const renameImports = (
 	sourceFile: SourceFile,
-	edit: TypeScript.Edits,
+	edit: TSMod.Edits,
 	{ module, from, to }: RenameImport,
-): ReadonlyArray<TypeScript.TextEdit> =>
+): ReadonlyArray<TSMod.TextEdit> =>
 	sourceFile.statements.flatMap((statement) => {
 		if (!isImportDeclaration(statement)) return [];
 
@@ -131,8 +132,8 @@ const namesCalled = (node: Node, name: string): Array<Node> => {
 };
 
 /** Renames every name `a1` whose form is one of `forms` to `a2`. */
-const renameA1In = (forms: ReadonlyArray<TypeScript.NameForm>) =>
-	TypeScript.File.promise(
+const renameA1In = (forms: ReadonlyArray<TSMod.NameForm>) =>
+	TSMod.File.promise(
 		renameCreateClient,
 		async ({ sourceFile, edit }) =>
 			namesCalled(sourceFile, "a1").flatMap((name) =>
@@ -141,13 +142,13 @@ const renameA1In = (forms: ReadonlyArray<TypeScript.NameForm>) =>
 		{ include: () => ["src/*.ts"] },
 	);
 
-const handler = TypeScript.File.promise(
+const handler = TSMod.File.promise(
 	renameCreateClient,
 	async ({ sourceFile, edit, payload }) => renameImports(sourceFile, edit, payload),
 	{ include: ({ include }) => include },
 );
 
-layer(NodeFileSystem.layer)("TypeScript.File", (it) => {
+layer(NodeFileSystem.layer)("TSMod.File", (it) => {
 	it.effect("rewrites every matched file and keeps byte order marks and line endings", () =>
 		Effect.gen(function* () {
 			const root = yield* fixture(files);
@@ -211,7 +212,7 @@ layer(NodeFileSystem.layer)("TypeScript.File", (it) => {
 			};
 			const root = yield* fixture(broken);
 			const visited: Array<string> = [];
-			const recording = TypeScript.File.promise(
+			const recording = TSMod.File.promise(
 				renameCreateClient,
 				async ({ path, sourceFile, edit, payload }) => {
 					visited.push(path);
@@ -236,7 +237,7 @@ layer(NodeFileSystem.layer)("TypeScript.File", (it) => {
 				[
 					{ kind: "configured", config: "tsconfig.json" },
 					"src/broken.ts",
-					"@deltafold/typescript/SyntaxErrors",
+					"@deltafold/tsmod/SyntaxErrors",
 				],
 			]);
 			expect(yield* readFiles(root, Object.keys(broken))).toEqual(broken);
@@ -251,7 +252,7 @@ layer(NodeFileSystem.layer)("TypeScript.File", (it) => {
 			>()("Unsupported", {
 				file: Schema.String,
 			}) {}
-			const failing = TypeScript.File.promise(
+			const failing = TSMod.File.promise(
 				renameCreateClient,
 				async ({ path }) => {
 					if (path.endsWith(".tsx")) throw new Unsupported({ file: path });
@@ -278,15 +279,15 @@ layer(NodeFileSystem.layer)("TypeScript.File", (it) => {
 				phase: "prepare",
 				cause: new Error("boom"),
 			});
-			expect(
-				TypeScript.causes(failed, Unsupported).map((failure) => failure.cause.file),
-			).toEqual(["src/aliased.tsx"]);
+			expect(TSMod.causes(failed, Unsupported).map((failure) => failure.cause.file)).toEqual([
+				"src/aliased.tsx",
+			]);
 		}),
 	);
 
 	it.effect("rejects overlapping edits", () =>
 		Effect.gen(function* () {
-			const overlapping = TypeScript.File.effect(
+			const overlapping = TSMod.File.effect(
 				renameCreateClient,
 				({ sourceFile, edit }) =>
 					Effect.succeed(
@@ -305,14 +306,14 @@ layer(NodeFileSystem.layer)("TypeScript.File", (it) => {
 
 			const error = transformFailed(outcome);
 			expect(error.failures.map((failure) => failure.cause._tag)).toEqual([
-				"@deltafold/typescript/EditRejected",
+				"@deltafold/tsmod/EditRejected",
 			]);
 		}),
 	);
 
 	it.effect("wraps an Effect transform's defect in Handler.UnexpectedHandlerError", () =>
 		Effect.gen(function* () {
-			const dying = TypeScript.File.effect(renameCreateClient, () => Effect.die("boom"), {
+			const dying = TSMod.File.effect(renameCreateClient, () => Effect.die("boom"), {
 				include: () => ["src/esm.ts"],
 			});
 			const root = yield* fixture(files);
@@ -326,7 +327,7 @@ layer(NodeFileSystem.layer)("TypeScript.File", (it) => {
 	it.effect("never edits a file outside the root through a brace pattern", () =>
 		Effect.gen(function* () {
 			const base = yield* fixture({ "secret.ts": "export const secret = 1;\n", ...files });
-			const escaping = TypeScript.File.promise(
+			const escaping = TSMod.File.promise(
 				renameCreateClient,
 				async ({ sourceFile, edit }) => [
 					edit.insertBefore(sourceFile.statements[0] ?? sourceFile, "// x\n"),
@@ -338,7 +339,7 @@ layer(NodeFileSystem.layer)("TypeScript.File", (it) => {
 
 			expect(yield* outcomeOf(project, escaping)).toMatchObject({
 				_tag: "Failed",
-				error: { _tag: "@deltafold/typescript/ReadFailed", reason: "pattern" },
+				error: { _tag: "@deltafold/tsmod/ReadFailed", reason: "pattern" },
 			});
 			expect(yield* readFiles(base, ["secret.ts"])).toEqual({
 				"secret.ts": "export const secret = 1;\n",
@@ -348,14 +349,14 @@ layer(NodeFileSystem.layer)("TypeScript.File", (it) => {
 
 	it.effect("refuses patterns that leave the root", () =>
 		Effect.gen(function* () {
-			const escaping = TypeScript.File.promise(renameCreateClient, async () => [], {
+			const escaping = TSMod.File.promise(renameCreateClient, async () => [], {
 				include: () => ["../**/*.ts"],
 			});
 			const root = yield* fixture(files);
 			const outcome = yield* outcomeOf(root, escaping);
 
 			expect(outcome._tag === "Failed" ? outcome.error : undefined).toMatchObject({
-				_tag: "@deltafold/typescript/ReadFailed",
+				_tag: "@deltafold/tsmod/ReadFailed",
 				reason: "pattern",
 				path: "../**/*.ts",
 			});
@@ -367,7 +368,7 @@ layer(NodeFileSystem.layer)("TypeScript.File", (it) => {
 			const config = '{\n\t// Milliseconds.\n\t"timeout": 1000,\n\t"retries": 2,\n}\n';
 			const root = yield* fixture({ "widgets.config.json": config });
 
-			const rename = TypeScript.File.promise(
+			const rename = TSMod.File.promise(
 				renameTimeout,
 				async ({ sourceFile, edit, payload }) =>
 					jsonKeys(sourceFile, payload.from).map((key) => edit.rename(key, payload.to)),
@@ -382,7 +383,7 @@ layer(NodeFileSystem.layer)("TypeScript.File", (it) => {
 					'{\n\t// Milliseconds.\n\t"requestTimeout": 1000,\n\t"retries": 2,\n}\n',
 			});
 
-			const breaking = TypeScript.File.promise(
+			const breaking = TSMod.File.promise(
 				renameTimeout,
 				async ({ sourceFile, edit, payload }) =>
 					jsonKeys(sourceFile, payload.to).map((key) => edit.insertAfter(key, ",,")),
@@ -391,7 +392,7 @@ layer(NodeFileSystem.layer)("TypeScript.File", (it) => {
 			const outcome = yield* outcomeOf(root, breaking);
 			const error = transformFailed(outcome);
 			expect(error.failures.map((failure) => failure.cause._tag)).toEqual([
-				"@deltafold/typescript/EditRejected",
+				"@deltafold/tsmod/EditRejected",
 			]);
 		}),
 	);
@@ -400,7 +401,7 @@ layer(NodeFileSystem.layer)("TypeScript.File", (it) => {
 		Effect.gen(function* () {
 			const config = '{\n\t// Milliseconds.\n\t"timeout": 1000,\n}\n';
 			const root = yield* fixture({ "config.jsonc": config });
-			const rename = TypeScript.File.promise(
+			const rename = TSMod.File.promise(
 				renameTimeout,
 				async ({ sourceFile, edit, project, payload }) => {
 					expect(project.kind).toBe("inferred");
@@ -427,7 +428,7 @@ layer(NodeFileSystem.layer)("TypeScript.File", (it) => {
 		Effect.gen(function* () {
 			const config = '{"timeout": 1000,}\n';
 			const root = yield* fixture({ "config.json": config });
-			const emptying = TypeScript.File.promise(
+			const emptying = TSMod.File.promise(
 				renameTimeout,
 				async ({ sourceFile, edit, payload }) =>
 					jsonKeys(sourceFile, payload.from).map((key) => edit.remove(key.parent)),
@@ -436,7 +437,7 @@ layer(NodeFileSystem.layer)("TypeScript.File", (it) => {
 			const outcome = yield* outcomeOf(root, emptying);
 
 			expect(transformFailed(outcome).failures.map((failure) => failure.cause._tag)).toEqual([
-				"@deltafold/typescript/EditRejected",
+				"@deltafold/tsmod/EditRejected",
 			]);
 			expect(yield* readFiles(root, ["config.json"])).toEqual({ "config.json": config });
 		}),
@@ -454,7 +455,7 @@ layer(NodeFileSystem.layer)("TypeScript.File", (it) => {
 				".config.jsonc.deltafold.json": '{ "requestTimeout": 2 }\n',
 			};
 			const root = yield* fixture(jsonFiles);
-			const rename = TypeScript.File.promise(
+			const rename = TSMod.File.promise(
 				renameTimeout,
 				async ({ sourceFile, edit, payload }) =>
 					jsonKeys(sourceFile, payload.from).map((key) => edit.rename(key, payload.to)),
@@ -474,10 +475,10 @@ layer(NodeFileSystem.layer)("TypeScript.File", (it) => {
 			const text = '{ "timeout": 1 }\n';
 			const jsonFiles = { "config.jsonc": text, ".config.jsonc.deltafold.json": text };
 			const root = yield* fixture(jsonFiles);
-			const rename = TypeScript.Project.promise(
+			const rename = TSMod.Project.promise(
 				renameTimeout,
 				async (context) => {
-					const edits: Array<TypeScript.FileEdit> = [];
+					const edits: Array<TSMod.FileEdit> = [];
 
 					for (const path of context.files) {
 						const sourceFile = await context.sourceFile(path);
@@ -507,7 +508,7 @@ layer(NodeFileSystem.layer)("TypeScript.File", (it) => {
 		Effect.gen(function* () {
 			const config = '{\n\t"timeout": 1000,\n}\n';
 			const root = yield* fixture({ "config.json": config });
-			const joining = TypeScript.File.promise(
+			const joining = TSMod.File.promise(
 				renameTimeout,
 				async ({ sourceFile, edit, payload }) =>
 					jsonKeys(sourceFile, payload.from).map((key) =>
@@ -518,7 +519,7 @@ layer(NodeFileSystem.layer)("TypeScript.File", (it) => {
 			const outcome = yield* outcomeOf(root, joining);
 
 			expect(transformFailed(outcome).failures.map((failure) => failure.cause._tag)).toEqual([
-				"@deltafold/typescript/EditRejected",
+				"@deltafold/tsmod/EditRejected",
 			]);
 			expect(yield* readFiles(root, ["config.json"])).toEqual({ "config.json": config });
 		}),
@@ -532,7 +533,7 @@ layer(NodeFileSystem.layer)("TypeScript.File", (it) => {
 				"src/b.ts": "export const b = 2;\n",
 			};
 			const root = yield* fixture(sources);
-			const returning = TypeScript.File.promise(
+			const returning = TSMod.File.promise(
 				renameCreateClient,
 				async ({ path }) =>
 					path === "src/a.ts"
@@ -540,7 +541,7 @@ layer(NodeFileSystem.layer)("TypeScript.File", (it) => {
 						: [],
 				{ include: () => ["src/*.ts"] },
 			);
-			const building = TypeScript.File.effect(
+			const building = TSMod.File.effect(
 				renameCreateClient,
 				({ path, program, edit }) =>
 					Effect.gen(function* () {
@@ -568,7 +569,7 @@ layer(NodeFileSystem.layer)("TypeScript.File", (it) => {
 			for (const escaping of [returning, building]) {
 				const { failures } = transformFailed(yield* outcomeOf(root, escaping));
 				expect(failures.map((failure) => [failure.path, failure.cause._tag])).toEqual([
-					["src/a.ts", "@deltafold/typescript/EditRejected"],
+					["src/a.ts", "@deltafold/tsmod/EditRejected"],
 				]);
 			}
 
@@ -583,7 +584,7 @@ layer(NodeFileSystem.layer)("TypeScript.File", (it) => {
 				"src/a.ts": "export const a = 1;\n",
 				"src/b.ts": "export const b = 2;\n",
 			});
-			const escaping = TypeScript.File.promise(
+			const escaping = TSMod.File.promise(
 				renameCreateClient,
 				async ({ path }) =>
 					path === "src/a.ts"
@@ -595,7 +596,7 @@ layer(NodeFileSystem.layer)("TypeScript.File", (it) => {
 			expect(transformFailed(yield* outcomeOf(root, escaping)).failures).toMatchObject([
 				{
 					cause: {
-						_tag: "@deltafold/typescript/EditRejected",
+						_tag: "@deltafold/tsmod/EditRejected",
 						reason: "A file transform returned an edit from NaN to 0 for src/b.ts",
 						ranges: [],
 					},
@@ -611,7 +612,7 @@ layer(NodeFileSystem.layer)("TypeScript.File", (it) => {
 			const root = yield* fixture({ "tsconfig.json": tsconfig, "src/forms.ts": source });
 			const { failures } = transformFailed(yield* outcomeOf(root, renameA1In(["other"])));
 			expect(failures.map((failure) => [failure.path, failure.cause._tag])).toEqual([
-				["src/forms.ts", "@deltafold/typescript/EditRejected"],
+				["src/forms.ts", "@deltafold/tsmod/EditRejected"],
 			]);
 			expect(yield* readFiles(root, ["src/forms.ts"])).toEqual({ "src/forms.ts": source });
 
@@ -632,7 +633,7 @@ layer(NodeFileSystem.layer)("TypeScript.File", (it) => {
 				"settings.jsonc": '{\n\t// c\n\t"timeout": ,\n}\n',
 			};
 			const root = yield* fixture(broken);
-			const rename = TypeScript.File.promise(
+			const rename = TSMod.File.promise(
 				renameTimeout,
 				async ({ sourceFile, edit, payload }) =>
 					jsonKeys(sourceFile, payload.from).map((key) => edit.rename(key, payload.to)),
@@ -641,8 +642,8 @@ layer(NodeFileSystem.layer)("TypeScript.File", (it) => {
 
 			const { failures } = transformFailed(yield* outcomeOf(root, rename));
 			expect(failures.map((failure) => [failure.path, failure.cause._tag])).toEqual([
-				["config.json", "@deltafold/typescript/SyntaxErrors"],
-				["settings.jsonc", "@deltafold/typescript/SyntaxErrors"],
+				["config.json", "@deltafold/tsmod/SyntaxErrors"],
+				["settings.jsonc", "@deltafold/tsmod/SyntaxErrors"],
 			]);
 			expect(yield* readFiles(root, Object.keys(broken))).toEqual(broken);
 		}),
@@ -656,7 +657,7 @@ layer(NodeFileSystem.layer)("TypeScript.File", (it) => {
 				".config.jsonc.i.deltafold.json": '{ "timeout": 2 }\n',
 			};
 			const root = yield* fixture(jsonFiles);
-			const rename = TypeScript.File.promise(
+			const rename = TSMod.File.promise(
 				renameTimeout,
 				async ({ sourceFile, edit, payload }) =>
 					jsonKeys(sourceFile, payload.from).map((key) => edit.rename(key, payload.to)),
@@ -670,7 +671,7 @@ layer(NodeFileSystem.layer)("TypeScript.File", (it) => {
 				const exhausted = yield* outcomeOf(root, rename);
 				expect(exhausted).toMatchObject({
 					_tag: "Failed",
-					error: { _tag: "@deltafold/typescript/CompilerFailed", stage: "snapshot" },
+					error: { _tag: "@deltafold/tsmod/CompilerFailed", stage: "snapshot" },
 				});
 				expect(random).toHaveBeenCalledTimes(16);
 				expect(yield* readFiles(root, Object.keys(jsonFiles))).toEqual(jsonFiles);
@@ -702,7 +703,7 @@ layer(NodeFileSystem.layer)("TypeScript.File", (it) => {
 				{ readonly brand: unique symbol }
 			>()("NotFound", {}) {}
 			const Clock = Context.Service<{ readonly now: () => number }>("test/Clock");
-			const typed = TypeScript.File.promise(
+			const typed = TSMod.File.promise(
 				renameCreateClient,
 				async ({ services }) => (services.clock.now(), []),
 				{
@@ -715,14 +716,14 @@ layer(NodeFileSystem.layer)("TypeScript.File", (it) => {
 			expectTypeOf(handler).toEqualTypeOf<
 				Handler.Handler<
 					typeof renameCreateClient,
-					TypeScript.Errors<never>,
+					TSMod.Errors<never>,
 					TypeScript.Workspace
 				>
 			>();
 			expectTypeOf(typed).toEqualTypeOf<
 				Handler.Handler<
 					typeof renameCreateClient,
-					TypeScript.Errors<NotFound>,
+					TSMod.Errors<NotFound>,
 					TypeScript.Workspace | Context.Service.Identifier<typeof Clock>
 				>
 			>();
@@ -731,28 +732,28 @@ layer(NodeFileSystem.layer)("TypeScript.File", (it) => {
 				readonly missing = true;
 			}
 			const isMissing = (cause: unknown): cause is Missing => cause instanceof Missing;
-			const guarded = TypeScript.File.promise(renameCreateClient, async () => [], {
+			const guarded = TSMod.File.promise(renameCreateClient, async () => [], {
 				include: ({ include }) => include,
 				errors: [isMissing],
 			});
-			expectTypeOf<Handler.UnexpectedHandlerError>().toExtend<TypeScript.AdapterCause>();
+			expectTypeOf<Handler.UnexpectedHandlerError>().toExtend<TSMod.AdapterCause>();
 			expectTypeOf(guarded).toEqualTypeOf<
 				Handler.Handler<
 					typeof renameCreateClient,
-					TypeScript.Errors<Missing>,
+					TSMod.Errors<Missing>,
 					TypeScript.Workspace
 				>
 			>();
 			expectTypeOf(
-				TypeScript.causes(
-					new TypeScript.TransformFailed<Missing>({
+				TSMod.causes(
+					new TSMod.TransformFailed<Missing>({
 						actionId: "a",
 						root: "/",
 						failures: [],
 					}),
 					isMissing,
 				),
-			).toEqualTypeOf<ReadonlyArray<TypeScript.Failure<Missing>>>();
+			).toEqualTypeOf<ReadonlyArray<TSMod.Failure<Missing>>>();
 
 			const scoped = Effect.gen(function* () {
 				yield* Scope.Scope;
@@ -761,24 +762,24 @@ layer(NodeFileSystem.layer)("TypeScript.File", (it) => {
 				return yield* new NotFound();
 			});
 			expectTypeOf(
-				TypeScript.File.effect(renameCreateClient, () => scoped, {
+				TSMod.File.effect(renameCreateClient, () => scoped, {
 					include: ({ include }) => include,
 				}),
 			).toEqualTypeOf<
 				Handler.Handler<
 					typeof renameCreateClient,
-					TypeScript.Errors<NotFound>,
+					TSMod.Errors<NotFound>,
 					TypeScript.Workspace | Context.Service.Identifier<typeof Clock>
 				>
 			>();
 			expectTypeOf(
-				TypeScript.Project.effect(renameCreateClient, () => scoped, {
+				TSMod.Project.effect(renameCreateClient, () => scoped, {
 					include: ({ include }) => include,
 				}),
 			).toEqualTypeOf<
 				Handler.Handler<
 					typeof renameCreateClient,
-					TypeScript.Errors<NotFound>,
+					TSMod.Errors<NotFound>,
 					TypeScript.Workspace | Context.Service.Identifier<typeof Clock>
 				>
 			>();
