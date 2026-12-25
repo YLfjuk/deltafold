@@ -32,24 +32,31 @@ export type Any = {
 	};
 };
 
+// These distribute over unions. `keyof` a union has only the shared keys, and indexing one
+// loses the factories of its other members.
+type KeyOf<D> = D extends unknown ? keyof D : never;
+type Slot<D, K extends PropertyKey> = D extends unknown
+	? K extends keyof D
+		? D[K]
+		: never
+	: never;
+
+// `M & object` is `never` for primitive metadata, which no change result matches.
 type ChangeOf<F> = F extends {
-	readonly make: (id: string, metadata: infer M extends object, ...rest: any) => unknown;
+	readonly make: (id: string, metadata: infer M, ...rest: any) => unknown;
 }
-	? Change.Definition<M>
-	: F;
+	? Change.Definition<M & object>
+	: never;
 
 type ReleaseOf<F> = F extends {
 	readonly make: (version: Version, metadata: infer M) => unknown;
 }
 	? Release.Definition<M>
-	: F;
-
-/** `keyof` a union has only the shared keys. */
-type KeyOf<T> = T extends unknown ? keyof T : never;
+	: never;
 
 type Checked<D extends Any> = {
-	readonly change?: ChangeOf<D["change"]>;
-	readonly release?: ReleaseOf<D["release"]>;
+	readonly change?: ChangeOf<Slot<D, "change">>;
+	readonly release?: ReleaseOf<Slot<D, "release">>;
 } & Readonly<Record<Exclude<KeyOf<D>, keyof Any>, never>>;
 
 /**

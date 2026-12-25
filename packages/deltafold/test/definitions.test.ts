@@ -89,6 +89,15 @@ describe("Definitions", () => {
 		expectTypeOf(custom).toExtend<Definitions.Definitions<object, ReleaseMetadata>>();
 	});
 
+	it("accepts the metadata-inferring factories and disjoint unions", () => {
+		const selected: ReadonlyArray<
+			{ change: typeof ProjectChange } | { release: typeof ProjectRelease }
+		> = [{ change: ProjectChange }, { release: ProjectRelease }];
+
+		expect(Definitions.make({ change: Change, release: Release }).change).toBe(Change);
+		expect(selected.map((definitions) => Definitions.make(definitions))).toEqual(selected);
+	});
+
 	it("rejects unknown keys and incompatible factories", () => {
 		// @ts-expect-error `releases` is not a definition.
 		Definitions.make({ change: ProjectChange, releases: ProjectRelease });
@@ -102,6 +111,16 @@ describe("Definitions", () => {
 		};
 		// @ts-expect-error the factory takes a string date but releases a number.
 		Definitions.make({ release: mismatched });
+		const primitive = {
+			make: (id: string, metadata: string) => Change.make(id, { length: metadata.length }),
+		};
+		// @ts-expect-error change metadata is an object.
+		Definitions.make({ change: primitive });
+		const disjoint: ReadonlyArray<
+			{ change: typeof ProjectChange } | { release: typeof mismatched }
+		> = [];
+		// @ts-expect-error one member of the union has a mismatched factory.
+		disjoint.map((definitions) => Definitions.make(definitions));
 		type Selected =
 			| { change: typeof ProjectChange; release: typeof ProjectRelease }
 			| { change: typeof ProjectChange; releases: typeof ProjectRelease };
