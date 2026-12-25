@@ -20,6 +20,28 @@ export type StandardDependencyKind = ValueOf<typeof DependencyKind>;
 export type DependencyKind = StandardDependencyKind | (string & {});
 
 /**
+ * One recorded dependency update, as generated version modules write it.
+ * `from` and `to` are omitted when no manifest range changed.
+ *
+ * @since 0.0.1
+ */
+export type DependencyRecord = {
+	readonly dependency: string;
+	/** @since @next */
+	readonly kind: DependencyKind;
+	readonly from?: string;
+	readonly to?: string;
+	readonly version: string;
+};
+
+/**
+ * Release metadata that generated version modules attach for dependency updates.
+ *
+ * @since 0.0.1
+ */
+export type DependencyMetadata = { readonly dependencies?: ReadonlyArray<DependencyRecord> };
+
+/**
  * A requirement normalized to package IDs, explicit kind, and boolean `private`.
  *
  * @since @next

@@ -11,7 +11,7 @@ import {
 	VersionScheme,
 	VersionStrategy,
 } from "@deltafold/release";
-import type { PlanError } from "@deltafold/release";
+import type { DependencyMetadata, DependencyRecord, PlanError } from "@deltafold/release";
 import { ReleaseChangelog } from "@deltafold/release/changelog";
 import { Npm } from "@deltafold/release/npm";
 import { History, Package, Release, Version } from "deltafold";
@@ -1084,7 +1084,7 @@ describe("workspace integration: manual + resolved, preserved ranges, and opt-in
 				if (uiVersion === undefined) throw new Error("expected ui version");
 
 				const rendered = Markdown.render(
-					Changelog.make<ReleaseChangelog.DependencyMetadata>({
+					Changelog.make<DependencyMetadata>({
 						plugins: [ReleaseChangelog.dependencies({ verbose: true })],
 					}).history(
 						Package.make(ui.name, {
@@ -2222,10 +2222,8 @@ describe("strict type contracts", () => {
 		expectTypeOf<
 			VersionStrategy.Participant<ProjectMetadata, SemVerStrategy.Version>["dependencies"]
 		>().toEqualTypeOf<ReadonlyArray<VersionStrategy.DependencyReason>>();
-		expectTypeOf<ReleaseChangelog.DependencyRecord["from"]>().toEqualTypeOf<
-			string | undefined
-		>();
-		expectTypeOf<ReleaseChangelog.DependencyRecord["to"]>().toEqualTypeOf<string | undefined>();
+		expectTypeOf<DependencyRecord["from"]>().toEqualTypeOf<string | undefined>();
+		expectTypeOf<DependencyRecord["to"]>().toEqualTypeOf<string | undefined>();
 	});
 });
 

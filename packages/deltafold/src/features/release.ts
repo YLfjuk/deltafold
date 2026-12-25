@@ -29,3 +29,35 @@ export const make = <const M>(version: Version, metadata: M): Release<M> => ({
 	version,
 	metadata,
 });
+
+/** @since @next */
+export type Definition<M> = {
+	readonly make: (version: Version, metadata: M) => Release<M>;
+};
+
+/**
+ * A `Definition` whose `make` also keeps the literal types of each call's metadata.
+ *
+ * @since @next
+ */
+export type Factory<in M> = {
+	// Without `in`, TypeScript lets a factory widen to one that accepts more metadata.
+	readonly make: <const T extends M>(version: Version, metadata: T) => Release<T>;
+};
+
+/**
+ * @example
+ * ```ts
+ * const DatedRelease = Release.define<{
+ * 	readonly releasedAt: string;
+ * 	readonly channel: "stable" | "beta";
+ * }>();
+ * export const release200 = DatedRelease.make(v200, {
+ * 	releasedAt: "2026-11-06T12:00:00Z",
+ * 	channel: "stable",
+ * });
+ * ```
+ *
+ * @since @next
+ */
+export const define = <M>(): Factory<M> => ({ make });

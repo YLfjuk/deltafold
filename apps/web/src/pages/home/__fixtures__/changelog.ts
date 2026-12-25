@@ -1,5 +1,6 @@
 // The homepage shows the region of this file. The rest declares what the snippet leaves out.
 import { ReleaseChange } from "@deltafold/release";
+import type { DependencyMetadata } from "@deltafold/release";
 import { ReleaseChangelog } from "@deltafold/release/changelog";
 import { History, Package, Release, Version } from "deltafold";
 import { Changelog } from "deltafold/changelog";
@@ -31,7 +32,7 @@ const releases = [
 ];
 
 // #region render
-const changelog = Changelog.make<ReleaseChangelog.DependencyMetadata>({
+const changelog = Changelog.make<DependencyMetadata>({
 	sections: ReleaseChangelog.bySignificance,
 	plugins: [ReleaseChangelog.dependencies()],
 });
