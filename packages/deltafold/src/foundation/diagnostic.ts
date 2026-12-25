@@ -75,10 +75,20 @@ export type Diagnostic<R extends string = string, D = unknown> = Details<D> & {
 
 const make =
 	(severity: Severity) =>
-	<const R extends string, D = unknown>(reason: R, details: Details<D>): Diagnostic<R, D> => ({
-		...details,
+	<const R extends string, D = unknown>(
+		reason: R,
+		// Read each field instead of spreading. Details can be an `Error`, whose message a
+		// spread leaves out.
+		{ message, subjects, location, related, hints, data }: Details<D>,
+	): Diagnostic<R, D> => ({
 		severity,
 		reason,
+		message,
+		...(subjects === undefined ? {} : { subjects }),
+		...(location === undefined ? {} : { location }),
+		...(related === undefined ? {} : { related }),
+		...(hints === undefined ? {} : { hints }),
+		...(data === undefined ? {} : { data }),
 	});
 
 /**

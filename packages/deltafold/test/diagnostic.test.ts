@@ -55,6 +55,23 @@ describe("constructors", () => {
 		});
 	});
 
+	it.each([
+		["a non-enumerable message", new Error("missing"), "missing"],
+		[
+			"an inherited message getter",
+			new History.UnknownVersion({ version: "9.0.0", known: [] }),
+			'Version "9.0.0" is not registered in the history.',
+		],
+	])("keep only the message of an error with %s", (_, error, message) => {
+		const diagnostic = Diagnostic.error("ReadFailed", error);
+		const other = Diagnostic.error("ReadFailed", { message: "zzz" });
+
+		expect(diagnostic).toStrictEqual({ severity: "error", reason: "ReadFailed", message });
+		expect([Diagnostic.order(diagnostic, other), Diagnostic.order(other, diagnostic)]).toEqual([
+			-1, 1,
+		]);
+	});
+
 	it("infer the literal reason and the type of the data", () => {
 		const noMatches = Diagnostic.info("NoMatches", {
 			message: "None.",
