@@ -51,6 +51,8 @@ describe("Release.define", () => {
 		expectTypeOf<Definition<Wider>>().not.toExtend<Definition<ReleaseMetadata>>();
 		expectTypeOf<Release.Factory<ReleaseMetadata>>().not.toExtend<Definition<Wider>>();
 		expectTypeOf<Release.Factory<Wider>>().toExtend<Definition<ReleaseMetadata>>();
+		expectTypeOf<Release.Factory<ReleaseMetadata>>().not.toExtend<Release.Factory<Wider>>();
+		expectTypeOf<Release.Factory<Wider>>().toExtend<Release.Factory<ReleaseMetadata>>();
 	});
 });
 
@@ -61,7 +63,7 @@ describe("Definitions", () => {
 
 		expect(definitions).toBe(plain);
 		expectTypeOf(definitions).toEqualTypeOf(plain);
-		expectTypeOf(plain).toExtend<Definitions.Definitions>();
+		expectTypeOf(plain).toExtend<Definitions.Any>();
 	});
 
 	it("accepts partial definitions without adding the missing key", () => {
@@ -94,6 +96,18 @@ describe("Definitions", () => {
 		Definitions.make({ release: ProjectChange });
 		// @ts-expect-error a definition needs `make`.
 		Definitions.make({ change: {} });
+		const mismatched = {
+			make: (version: Version.Version, metadata: { readonly date: string }) =>
+				Release.make(version, { date: metadata.date.length }),
+		};
+		// @ts-expect-error the factory takes a string date but releases a number.
+		Definitions.make({ release: mismatched });
+		type Selected =
+			| { change: typeof ProjectChange; release: typeof ProjectRelease }
+			| { change: typeof ProjectChange; releases: typeof ProjectRelease };
+		const selected: ReadonlyArray<Selected> = [];
+		// @ts-expect-error one member of the union has the unknown key `releases`.
+		selected.map((definitions) => Definitions.make(definitions));
 		expectTypeOf({ release: ProjectRelease }).not.toExtend<
 			Definitions.Definitions<object, { readonly channel: string }>
 		>();

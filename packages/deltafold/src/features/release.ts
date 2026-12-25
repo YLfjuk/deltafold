@@ -40,7 +40,8 @@ export type Definition<M> = {
  *
  * @since @next
  */
-export type Factory<M> = {
+export type Factory<in M> = {
+	// Without `in`, TypeScript lets a factory widen to one that accepts more metadata.
 	readonly make: <const T extends M>(version: Version, metadata: T) => Release<T>;
 };
 
