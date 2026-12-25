@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { Effect, Result } from "effect";
 
 import { ReleaseFiles } from "@deltafold/release";
+import type { DependencyMetadata } from "@deltafold/release";
 import { ReleaseChangelog } from "@deltafold/release/changelog";
 import { History, Package, Release } from "deltafold";
 import { Changelog } from "deltafold/changelog";
@@ -151,7 +152,7 @@ describe("fixture workspace consumer", () => {
 					diagnostics(broken).some((message) => message.includes("Cannot find module")),
 				).toBe(true);
 
-				const changelog = Changelog.make<ReleaseChangelog.DependencyMetadata>({
+				const changelog = Changelog.make<DependencyMetadata>({
 					sections: ReleaseChangelog.bySignificance,
 					plugins: [ReleaseChangelog.dependencies({ verbose: true })],
 				});

@@ -9,6 +9,7 @@ Thumbs.db
 
 # Workspace tooling
 .turbo/
+.attest/
 dist/
 coverage/
 *.tsbuildinfo
