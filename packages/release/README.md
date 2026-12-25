@@ -281,6 +281,18 @@ export const applySafely = runRelease.pipe(
 );
 ```
 
+To report issues in the same shape as other deltafold features, convert them to
+[`deltafold/diagnostic`](https://www.npmjs.com/package/deltafold) values. Every issue
+becomes an error with the same reason, message, and subjects.
+
+```ts
+import { toDiagnostic } from "@deltafold/release";
+import type { PlanError, PrepareError } from "@deltafold/release";
+
+export const diagnosticsOf = (error: PlanError | PrepareError) =>
+	(error._tag === "@deltafold/release/PrepareError" ? error.issues : [error]).map(toDiagnostic);
+```
+
 ## Render changelogs
 
 Pair `deltafold/changelog` with `@deltafold/release/changelog` to group changes

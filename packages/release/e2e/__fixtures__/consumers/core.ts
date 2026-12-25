@@ -1,4 +1,5 @@
-import { Change, Definitions, Release, Version } from "deltafold";
+import { Change, Definitions, History, Release, Version } from "deltafold";
+import { Diagnostic } from "deltafold/diagnostic";
 import { Release as SubpathRelease } from "deltafold/release";
 
 type Equals<X, Y> = [X] extends [Y] ? ([Y] extends [X] ? true : false) : false;
@@ -26,6 +27,29 @@ type Wider = { readonly channel: string };
 
 export const unspecified: Definitions.Any = definitions;
 export const narrower: Release.Factory<Metadata> = Release.define<Wider>();
+
+export const noMatches = Diagnostic.info("NoMatches", {
+	message: "No files matched.",
+	data: { filesInspected: 24, replacements: 0 },
+});
+export const noMatchesType: Equals<
+	typeof noMatches,
+	Diagnostic.Diagnostic<"NoMatches", { filesInspected: number; replacements: number }>
+> = true;
+export const diagnostics: ReadonlyArray<Diagnostic.Diagnostic> = [
+	noMatches,
+	...History.validate(History.make({ versions: [version], migrations: [] })).map(
+		History.toDiagnostic,
+	),
+];
+export const comparison: -1 | 0 | 1 = Diagnostic.order(noMatches, noMatches);
+
+// @ts-expect-error "NoMatches" is not the declared reason.
+export const otherReason: Diagnostic.Diagnostic<"UnreadableFile"> = noMatches;
+// @ts-expect-error "fatal" is not a severity.
+export const severity: Diagnostic.Severity = "fatal";
+// @ts-expect-error a span needs an end.
+export const span: Diagnostic.Span = { start: { line: 1, column: 1 } };
 
 // @ts-expect-error the release definition was not given.
 export const missingRelease = changeOnly.release;

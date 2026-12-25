@@ -1,7 +1,7 @@
 // Keeps the package README examples working. The in-memory file map stands in for the
 // consumer's own file access.
 import { describe, expect, expectTypeOf, it } from "@effect/vitest";
-import { Context, Effect, Result } from "effect";
+import { Array as Arr, Context, Effect, Result } from "effect";
 
 import {
 	Action,
@@ -18,6 +18,7 @@ import {
 } from "deltafold";
 import type { Plan } from "deltafold";
 import { Changelog } from "deltafold/changelog";
+import { Diagnostic } from "deltafold/diagnostic";
 import * as Markdown from "deltafold/markdown";
 import { Release } from "deltafold/release";
 
@@ -294,5 +295,28 @@ describe("README examples", () => {
 		).toBe(
 			"# @acme/widgets\n\n## 2.0.0\n\n### Breaking changes\n\n- Rename the timeout option to requestTimeout.\n\n## 1.0.0\n",
 		);
+	});
+
+	it("sorts diagnostics from several sources", () => {
+		const diagnostics = [
+			...History.validate(history).map(History.toDiagnostic),
+			Diagnostic.warning("DeprecatedKey", {
+				message: "The timeout key is deprecated.",
+				location: {
+					path: "config/app.json",
+					span: { start: { line: 2, column: 2 }, end: { line: 2, column: 11 } },
+				},
+				hints: ["Use requestTimeout."],
+			}),
+			Diagnostic.info("NoMatches", {
+				message: "No files needed a change.",
+				data: { filesInspected: 24, replacements: 0 },
+			}),
+		];
+
+		expect(Arr.sort(diagnostics, Diagnostic.order).map(({ reason }) => reason)).toEqual([
+			"NoMatches",
+			"DeprecatedKey",
+		]);
 	});
 });

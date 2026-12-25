@@ -1,8 +1,9 @@
-import { ReleaseChange } from "@deltafold/release";
-import type { DependencyMetadata, DependencyRecord } from "@deltafold/release";
+import { issue, ReleaseChange, toDiagnostic } from "@deltafold/release";
+import type { DependencyMetadata, DependencyRecord, Reason } from "@deltafold/release";
 import { ReleaseChangelog } from "@deltafold/release/changelog";
 import { Definitions, Release, Version } from "deltafold";
 import { Changelog } from "deltafold/changelog";
+import type { Diagnostic } from "deltafold/diagnostic";
 
 type Equals<X, Y> = [X] extends [Y] ? ([Y] extends [X] ? true : false) : false;
 
@@ -31,6 +32,10 @@ export const changelog = Changelog.make<DependencyMetadata>({
 });
 export const sameMetadata: Equals<DependencyMetadata, ReleaseChangelog.DependencyMetadata> = true;
 export const sameRecord: Equals<DependencyRecord, ReleaseChangelog.DependencyRecord> = true;
+
+export const diagnostic: Diagnostic.Diagnostic<Reason> = toDiagnostic(
+	issue("GroupId", "A release group needs a stable identifier."),
+);
 
 // @ts-expect-error the changelog's record type needs a kind too.
 export const record: ReleaseChangelog.DependencyRecord = { dependency: "@acme/core", version: "2" };

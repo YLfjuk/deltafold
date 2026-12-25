@@ -172,6 +172,10 @@ These work today but need confirmation before 1.0:
   has no non-interactive confirmation.
 - CLI JSON keeps every change metadata key and replaces values that JSON cannot
   hold with a type marker such as `[Date]`, without a serialization library.
+- `deltafold/diagnostic` owns only the shape, constructors, and order of
+  diagnostics. Each feature owns its reasons and converts its own issues, so
+  there is no central list of reasons. Diagnostics are for reporting: operations
+  still fail with tagged errors, and zero matches or replacements are `info`.
 - Executor errors check every record in their reports and occurrences on
   construction and decoding, and keep the caller's objects. The record schemas
   are internal, so a future JSON report format can claim `Executor.Report`. They

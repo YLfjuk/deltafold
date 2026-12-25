@@ -26,6 +26,7 @@ export default defineConfig({
 			changelog: "src/features/documents/index.ts",
 			cli: "src/features/cli/index.ts",
 			delta: "src/delta.ts",
+			diagnostic: "src/diagnostic.ts",
 			markdown: "src/features/documents/renderers/markdown.ts",
 			html: "src/features/documents/renderers/html.ts",
 			release: "src/release.ts",
