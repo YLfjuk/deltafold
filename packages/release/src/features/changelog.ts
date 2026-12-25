@@ -66,7 +66,7 @@ export const dependencies = (
 	});
 
 const bumpSection = (bump: Bump, title: string) =>
-	Changelog.section(`${PackageConfig.name}/${bump}`, {
+	Changelog.section<object>(`${PackageConfig.name}/${bump}`, {
 		title,
 		select: (change) =>
 			Predicate.hasProperty(change.metadata, "bump") && change.metadata.bump === bump,
@@ -94,7 +94,7 @@ const bumpSection = (bump: Bump, title: string) =>
  *
  * @since 0.0.1
  */
-export const bySignificance: ReadonlyArray<Changelog.SectionDefinition> = [
+export const bySignificance: ReadonlyArray<Changelog.SectionDefinition<object>> = [
 	bumpSection(Bump.Major, "Major Changes"),
 	bumpSection(Bump.Minor, "Minor Changes"),
 	bumpSection(Bump.Patch, "Patch Changes"),

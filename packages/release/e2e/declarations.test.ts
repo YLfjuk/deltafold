@@ -48,6 +48,7 @@ describe("built declarations", () => {
 	it.each([
 		["core.ts", ["deltafold"]],
 		["release.ts", ["deltafold", "release"]],
+		["changelog.ts", ["deltafold", "release"]],
 	])(
 		"type-check %s without workspace sources",
 		(fixture, packages) => {

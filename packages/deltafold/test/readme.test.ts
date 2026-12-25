@@ -6,6 +6,7 @@ import { Context, Effect, Result } from "effect";
 import {
 	Action,
 	Change,
+	Definitions,
 	Executor,
 	Handler,
 	History,
@@ -269,6 +270,35 @@ describe("README examples", () => {
 			),
 		).toBe(
 			"# @acme/widgets\n\n## 2.0.0\n\n### Changes\n\n- Rename the timeout option to requestTimeout.\n\n## 1.0.0\n",
+		);
+	});
+
+	it("types a changelog with definitions", () => {
+		const definitions = Definitions.make({
+			change: Change.define<{ readonly breaking: boolean }>(),
+			release: Release.define<{ readonly date: string }>(),
+		});
+		const typed = Changelog.make({
+			definitions,
+			sections: [
+				Changelog.section("breaking", {
+					definitions,
+					title: "Breaking changes",
+					select: (change) => change.metadata.breaking,
+				}),
+			],
+			missingMetadata: ({ version }) =>
+				version.id === "1.0.0" ? { date: "unknown" } : undefined,
+		});
+
+		expect(
+			Markdown.render(
+				typed.history(widgets, {
+					releases: [definitions.release.make(v2, { date: "2026-11-06" })],
+				}),
+			),
+		).toBe(
+			"# @acme/widgets\n\n## 2.0.0\n\n### Breaking changes\n\n- Rename the timeout option to requestTimeout.\n\n## 1.0.0\n",
 		);
 	});
 

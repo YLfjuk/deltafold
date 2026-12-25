@@ -6,7 +6,9 @@ import type * as Change from "../../foundation/change.ts";
 import type { Prose } from "../../foundation/instruction.ts";
 import type { Coverage, GuideItem, Plan, Step } from "../../foundation/plan.ts";
 import type { Version } from "../../foundation/version.ts";
+import type * as Definitions from "../definitions.ts";
 import type { Package } from "../package.ts";
+import { make as makeRelease } from "../release.ts";
 import type { Release } from "../release.ts";
 import * as Document from "./document.ts";
 import { asRelease, blocksOf, insertAll } from "./sections.ts";
@@ -16,18 +18,36 @@ import { asRelease, blocksOf, insertAll } from "./sections.ts";
  *
  * @since 0.0.1
  */
-export type SectionDefinition = {
+export type SectionDefinition<C extends object = Change.Metadata> = {
 	readonly _tag: "ChangelogSection";
 	readonly id: string;
 	readonly title: string;
-	readonly select: (change: Change.Change) => boolean;
+	readonly select: (change: Change.Change<C>) => boolean;
 };
 
-/** @since 0.0.1 */
-export const section = (
+/**
+ * With `definitions`, `select` reads the metadata of the change definition. A changelog
+ * takes such a section when its own `definitions` declare matching change metadata.
+ *
+ * @since 0.0.1
+ */
+export const section = <C extends object = Change.Metadata>(
 	id: string,
-	options: { readonly title: string; readonly select: (change: Change.Change) => boolean },
-): SectionDefinition => ({ _tag: "ChangelogSection", id, ...options });
+	options: {
+		/** @since @next */
+		readonly definitions?: {
+			readonly change?: Change.Definition<C>;
+			readonly release?: Definitions.Any["release"];
+		};
+		readonly title: string;
+		readonly select: (change: Change.Change<NoInfer<C>>) => boolean;
+	},
+): SectionDefinition<C> => ({
+	_tag: "ChangelogSection",
+	id,
+	title: options.title,
+	select: options.select,
+});
 
 /** @since 0.0.1 */
 export class ReleaseMetadataError extends Schema.TaggedError<
@@ -42,8 +62,9 @@ export class ReleaseMetadataError extends Schema.TaggedError<
 /** @since 0.0.1 */
 export type HistoryOptions<M> = {
 	/**
-	 * Release metadata annotations, one per included version, in any order. Missing,
-	 * duplicate, or unrelated annotations throw `ReleaseMetadataError`.
+	 * Release metadata annotations, one per included version, in any order. Duplicate or
+	 * unrelated annotations throw `ReleaseMetadataError`, and so do missing ones that
+	 * `missingMetadata` does not supply.
 	 */
 	readonly releases: ReadonlyArray<Release<M>>;
 	/** Defaults to every version in the package history. */
@@ -59,8 +80,8 @@ export type GuideOptions = {
 };
 
 /** @since 0.0.1 */
-export type Changelog<M> = {
-	readonly sections: ReadonlyArray<SectionDefinition>;
+export type Changelog<M, C extends object = Change.Metadata> = {
+	readonly sections: ReadonlyArray<SectionDefinition<C>>;
 	readonly plugins: ReadonlyArray<Document.Plugin<M>>;
 	/** A document for changes that are not assigned to a release yet. */
 	readonly change: (
@@ -85,14 +106,32 @@ export type Changelog<M> = {
 };
 
 /** @since 0.0.1 */
-export type Options<M> = {
-	readonly sections?: ReadonlyArray<SectionDefinition>;
+export type Options<M, C extends object = Change.Metadata> = {
+	/**
+	 * Types the change metadata that sections read, and the release metadata that plugins
+	 * and annotations use. Versions do not keep metadata types, so nothing checks that the
+	 * changes in a history match: when older ones carry other metadata, define a type here
+	 * that covers them too.
+	 *
+	 * @since @next
+	 */
+	readonly definitions?: Definitions.Definitions<C, M>;
+	readonly sections?: ReadonlyArray<SectionDefinition<NoInfer<C>>>;
 	readonly plugins?: ReadonlyArray<Document.Plugin<M>>;
 	/**
 	 * The section for changes that no section selects, or `false` to leave them out. Its
 	 * title defaults to "Changes" without `sections` and to "Other changes" with them.
 	 */
 	readonly other?: { readonly title: string } | false;
+	/**
+	 * Supplies metadata for each included version of a history that has no annotation.
+	 * Return `undefined` to keep the "missing" error for that version.
+	 *
+	 * @since @next
+	 */
+	readonly missingMetadata?: (
+		context: Omit<Document.ReleaseContext<M>, "metadata">,
+	) => NoInfer<M> | undefined;
 };
 
 const paragraphsOf = (text: string): ReadonlyArray<Document.Paragraph> =>
@@ -103,11 +142,12 @@ const paragraphsOf = (text: string): ReadonlyArray<Document.Paragraph> =>
 	});
 
 /**
- * Selectors read metadata fields by name. Reading any field of an object yields a value
- * or `undefined`, so viewing the metadata as fields of type `unknown` is sound.
+ * Versions do not keep the metadata types of their changes. The default `Change.Metadata`
+ * is sound, because reading any field of an object yields a value or `undefined`. Any
+ * other `C` is what the consumer's `definitions` declare about the history.
  */
-// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- reading any field yields a value or `undefined`
-const selectable = (change: Change.Any) => change as Change.Change;
+// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the consumer declares `C`
+const selectable = <C extends object>(change: Change.Any) => change as Change.Change<C>;
 
 const changeList = (changes: ReadonlyArray<Change.Any>) =>
 	Document.List(changes.map((change) => paragraphsOf(change.description)));
@@ -226,9 +266,29 @@ const stepId = (step: Step) =>
  * Markdown.render(changelog.history(widgets, { releases: [release100, release200] }));
  * ```
  *
+ * @example
+ * ```ts
+ * const definitions = {
+ * 	change: Change.define<{ readonly breaking: boolean }>(),
+ * 	release: Release.define<{ readonly releasedAt: string }>(),
+ * };
+ * const changelog = Changelog.make({
+ * 	definitions,
+ * 	sections: [
+ * 		Changelog.section("breaking", {
+ * 			definitions,
+ * 			title: "Breaking changes",
+ * 			select: (change) => change.metadata.breaking,
+ * 		}),
+ * 	],
+ * });
+ * ```
+ *
  * @since 0.0.1
  */
-export const make = <M = unknown>(options: Options<M> = {}): Changelog<M> => {
+export const make = <M = unknown, C extends object = Change.Metadata>(
+	options: Options<M, C> = {},
+): Changelog<M, C> => {
 	const sections = options.sections ?? [];
 	const plugins = options.plugins ?? [];
 	const other = options.other ?? { title: sections.length === 0 ? "Changes" : "Other changes" };
@@ -240,7 +300,7 @@ export const make = <M = unknown>(options: Options<M> = {}): Changelog<M> => {
 		const unmatched: Array<Change.Any> = [];
 
 		for (const change of changes) {
-			const match = sections.find((definition) => definition.select(selectable(change)));
+			const match = sections.find((definition) => definition.select(selectable<C>(change)));
 
 			if (match === undefined) {
 				unmatched.push(change);
@@ -361,6 +421,17 @@ export const make = <M = unknown>(options: Options<M> = {}): Changelog<M> => {
 			}
 
 			const included = historyOptions.versions ?? pkg.history.versions;
+
+			for (const version of included) {
+				if (byVersion.has(version.id) || !knows(pkg, version)) continue;
+
+				const metadata = options.missingMetadata?.({ package: pkg, version });
+
+				if (metadata !== undefined) {
+					byVersion.set(version.id, makeRelease<M>(version, metadata));
+				}
+			}
+
 			const missing = included.flatMap((version) =>
 				byVersion.has(version.id) ? [] : version.id,
 			);

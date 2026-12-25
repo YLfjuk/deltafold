@@ -56,7 +56,7 @@ export type Options<
 	/** Run before the CLI's progress observer. Their services join the command's requirements. */
 	readonly observers?: Observers<O>;
 	/** Used by `guide` and `changelog`. */
-	readonly changelog?: Changelog.Changelog<M>;
+	readonly changelog?: Changelog.Changelog<M, any>;
 	/** One entry per released version. Enables the `changelog` command. */
 	readonly releases?: ReadonlyArray<Release<M>> | (() => ReadonlyArray<Release<M>>);
 };

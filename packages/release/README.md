@@ -288,43 +288,56 @@ under Major Changes, Minor Changes, and Patch Changes headings and append
 Updated Dependencies sections from recorded dependency updates.
 
 ```ts
+import { ReleaseChange } from "@deltafold/release";
 import type { DependencyMetadata } from "@deltafold/release";
 import { ReleaseChangelog } from "@deltafold/release/changelog";
+import { Release } from "deltafold";
 import { Changelog } from "deltafold/changelog";
 import * as Markdown from "deltafold/markdown";
-import { Release } from "deltafold/release";
 import { adapter } from "./packages/adapter/.deltafold/package.ts";
-import { version as initial } from "./packages/adapter/.deltafold/versions/1.2.0.ts";
 import { release } from "./packages/adapter/.deltafold/versions/2.0.0.ts";
 
-const changelog = Changelog.make<DependencyMetadata>({
+export const definitions = {
+	change: ReleaseChange.define(),
+	release: Release.define<DependencyMetadata>(),
+};
+
+const changelog = Changelog.make({
+	definitions,
 	sections: ReleaseChangelog.bySignificance,
 	plugins: [ReleaseChangelog.dependencies()],
+	missingMetadata: () => ({}),
 });
 
-Markdown.render(
-	changelog.history(adapter, {
-		releases: [Release.make(initial, {}), release],
-	}),
-);
+Markdown.render(changelog.history(adapter, { releases: [release] }));
 ```
 
-A generated module exports `release` when the version records dependency
-updates. For versions without that export, supply an annotation yourself.
-The example assumes the adapter history contains both versions. To include
-only the second version, pass `versions: [release.version]` and
-`releases: [release]`.
+A generated module exports `release` only when the version records dependency
+updates. `missingMetadata` returns `{}` for the other versions, which then render
+without an Updated Dependencies section. Without `missingMetadata`, every
+included version needs an annotation. To include only some versions, pass
+`versions`, such as `versions: [release.version]`.
 
-To write annotations by hand, define a release factory. TypeScript then checks
-each dependency record, and `{}` stays valid for a version without any:
+To record dependency updates for a version you wrote by hand, such as the one a
+package had when it adopted deltafold, export an annotation from its module:
 
 ```ts
-const ProjectRelease = Release.define<DependencyMetadata>();
-
-const annotated = ProjectRelease.make(release.version, {
-	dependencies: [{ dependency: "@acme/widgets", kind: "prod", version: "2.0.0" }],
+export const release = definitions.release.make(version, {
+	dependencies: [{ dependency: "@acme/widgets", kind: "prod", version: "1.2.0" }],
 });
 ```
+
+Then add it to `releases`. An annotation takes precedence over
+`missingMetadata`:
+
+```ts
+import { release as baseline } from "./packages/adapter/.deltafold/versions/1.2.0.ts";
+
+Markdown.render(changelog.history(adapter, { releases: [baseline, release] }));
+```
+
+The `deltafold` README covers
+[typed sections and metadata that varies across a history](https://github.com/YLfjuk/deltafold/tree/main/packages/deltafold#type-changelogs-with-definitions).
 
 ## Update existing projects
 

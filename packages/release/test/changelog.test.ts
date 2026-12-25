@@ -1,8 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import type { DependencyMetadata } from "@deltafold/release";
+import type { DependencyMetadata, ReleaseChange } from "@deltafold/release";
 import { ReleaseChangelog } from "@deltafold/release/changelog";
-import { History, Package, Release, Version } from "deltafold";
+import { Change, Definitions, History, Package, Release, Version } from "deltafold";
 import { Changelog } from "deltafold/changelog";
 import * as Markdown from "deltafold/markdown";
 import { headers, retries, timeout } from "./__fixtures__/packages.ts";
@@ -112,5 +112,85 @@ describe("ReleaseChangelog.bySignificance", () => {
 			"Updated Dependencies",
 		]);
 		expect(markdown).toContain("Rename the timeout option to requestTimeout.");
+	});
+});
+
+const coreDependency = (version: string) => ({
+	dependencies: [{ dependency: "@acme/core", kind: "prod", version }] as const,
+});
+
+describe("release definitions", () => {
+	// Unlike a type alias, an interface is not assignable to `Change.Metadata`.
+	interface AreaMetadata extends ReleaseChange.Metadata {
+		readonly area: "api" | "docs";
+	}
+
+	const definitions = Definitions.make({
+		change: Change.define<AreaMetadata>(),
+		release: Release.define<DependencyMetadata>(),
+	});
+	const changelog = Changelog.make({
+		definitions,
+		sections: [
+			Changelog.section("docs", {
+				definitions,
+				title: "Documentation",
+				select: (change) => change.metadata.area === "docs",
+			}),
+			...ReleaseChangelog.bySignificance,
+		],
+		plugins: [ReleaseChangelog.dependencies()],
+		missingMetadata: () => ({}),
+	});
+
+	it("renders baseline, unannotated, and generated versions in one history", () => {
+		const guide = definitions.change.make("guide", {
+			bump: "patch",
+			area: "docs",
+		})`Add a guide.`;
+		const api = definitions.change.make("api", { bump: "minor", area: "api" })`Add an API.`;
+		const v100 = Version.make("1.0.0", { changes: [Change.make("start")`First release.`] });
+		const v110 = Version.make("1.1.0", { previous: v100, changes: [guide, api] });
+		const v111 = Version.make("1.1.1", { previous: v110, changes: [] });
+		const widgets = Package.make("@acme/widgets", {
+			history: History.make({ versions: [v100, v110, v111], migrations: [] }),
+		});
+		const baseline = definitions.release.make(v100, coreDependency("1.0.0"));
+		const generated = Release.make(v111, coreDependency("1.1.0"));
+
+		expect(
+			Markdown.render(changelog.history(widgets, { releases: [baseline, generated] })),
+		).toBe(
+			[
+				"# @acme/widgets",
+				"",
+				"## 1.1.1",
+				"",
+				"### Updated Dependencies",
+				"",
+				"- `@acme/core@1.1.0`",
+				"",
+				"## 1.1.0",
+				"",
+				"### Documentation",
+				"",
+				"- Add a guide.",
+				"",
+				"### Minor Changes",
+				"",
+				"- Add an API.",
+				"",
+				"## 1.0.0",
+				"",
+				"### Other changes",
+				"",
+				"- First release.",
+				"",
+				"### Updated Dependencies",
+				"",
+				"- `@acme/core@1.0.0`",
+				"",
+			].join("\n"),
+		);
 	});
 });

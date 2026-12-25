@@ -1,0 +1,106 @@
+import { ReleaseChange } from "@deltafold/release";
+import type { DependencyMetadata } from "@deltafold/release";
+import { ReleaseChangelog } from "@deltafold/release/changelog";
+import { Change, Definitions, History, Package, Release, Version } from "deltafold";
+import { Changelog, Document } from "deltafold/changelog";
+import { Command } from "deltafold/cli";
+
+type Area = { readonly area: "api" | "docs" };
+type ProjectMetadata = DependencyMetadata & { readonly date?: string };
+
+const baseline = Version.make("1.0.0", { changes: [] });
+const next = Version.make("1.1.0", { previous: baseline, changes: [] });
+const widgets = Package.make("@acme/widgets", {
+	history: History.make({ versions: [baseline, next], migrations: [] }),
+});
+const ProjectChange = ReleaseChange.define<Area>();
+const ProjectRelease = Release.define<ProjectMetadata>();
+const definitions = Definitions.make({ change: ProjectChange, release: ProjectRelease });
+const plain = { change: ProjectChange, release: ProjectRelease };
+
+export const docs = Changelog.section("docs", {
+	definitions,
+	title: "Documentation",
+	select: (change) => change.metadata.area === "docs",
+});
+const released = Document.Plugin.make<{ readonly date?: string }>("date", {
+	scope: Document.Release,
+	at: Document.Title.post,
+	resolve: ({ metadata }) =>
+		metadata.date === undefined ? null : Document.Paragraph(metadata.date),
+});
+
+export const changelog = Changelog.make({
+	definitions: plain,
+	sections: [
+		docs,
+		Changelog.section("api", {
+			definitions: plain,
+			title: "API",
+			select: ({ metadata }) => metadata.area === "api" && metadata.bump !== "patch",
+		}),
+		Changelog.section("other-area", {
+			title: "Other",
+			select: (change) => change.metadata.area === "other",
+		}),
+		...ReleaseChangelog.bySignificance,
+	],
+	plugins: [ReleaseChangelog.dependencies(), released],
+	missingMetadata: ({ version }) => (version.id === "1.0.0" ? { date: "2025" } : undefined),
+});
+export const annotated: Changelog.Changelog<ProjectMetadata, Area & ReleaseChange.Metadata> =
+	changelog;
+export const history = changelog.history(widgets, {
+	releases: [
+		ProjectRelease.make(baseline, { date: "2025-01-01" }),
+		Release.make(next, { dependencies: [{ dependency: "a", kind: "prod", version: "1.0.0" }] }),
+	],
+});
+export const command = Command.make(widgets, {
+	changelog,
+	releases: [ProjectRelease.make(next, {})],
+});
+
+export const changeOnly = Changelog.make({
+	definitions: { change: ProjectChange },
+	sections: [docs],
+	plugins: [ReleaseChangelog.dependencies()],
+});
+export const releaseOnly: Changelog.Changelog<ProjectMetadata> = Changelog.make({
+	definitions: { release: ProjectRelease },
+	sections: ReleaseChangelog.bySignificance,
+});
+export const explicit: Changelog.Changelog<DependencyMetadata> = Changelog.make<DependencyMetadata>(
+	{
+		sections: ReleaseChangelog.bySignificance,
+		plugins: [ReleaseChangelog.dependencies()],
+	},
+);
+export const sections: ReadonlyArray<Changelog.SectionDefinition> = ReleaseChangelog.bySignificance;
+
+// @ts-expect-error `dependencies` lists records.
+changeOnly.release(widgets, Release.make(next, { dependencies: "invalid" }));
+// @ts-expect-error `dependencies` lists records.
+changelog.release(widgets, Release.make(next, { dependencies: "invalid" }));
+// @ts-expect-error a typed section needs a changelog with matching definitions.
+Changelog.make({ definitions: { release: ProjectRelease }, sections: [docs] });
+Changelog.make({
+	definitions: { change: Change.define<{ readonly area: string }>() },
+	// @ts-expect-error the changelog's areas are wider than the ones the section reads.
+	sections: [docs],
+});
+Changelog.make({
+	definitions: { release: Release.define<{ readonly dependencies: string }>() },
+	// @ts-expect-error the plugin reads dependency records.
+	plugins: [ReleaseChangelog.dependencies()],
+});
+Changelog.section("typo", {
+	definitions,
+	title: "Typo",
+	// @ts-expect-error "guides" is not a declared area.
+	select: (change) => change.metadata.area === "guides",
+});
+// @ts-expect-error definitions without known metadata types cannot type a changelog.
+Changelog.make({ definitions: definitions as Definitions.Any });
+// @ts-expect-error the fallback returns the defined release metadata.
+Changelog.make({ definitions, missingMetadata: () => ({ date: 2025 }) });

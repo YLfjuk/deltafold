@@ -8,7 +8,7 @@ export type Definition = {
 	readonly name: string;
 	readonly description: string;
 	readonly package: Package;
-	readonly changelog: Changelog.Changelog<any>;
+	readonly changelog: Changelog.Changelog<any, any>;
 	readonly releases: (() => ReadonlyArray<Release<any>>) | undefined;
 	readonly handlers: (() => Promise<ReadonlyArray<Handler.Any>>) | undefined;
 	readonly observers: (() => Promise<ReadonlyArray<Observer.Any>>) | undefined;

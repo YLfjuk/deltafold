@@ -340,7 +340,9 @@ Markdown.render(
 `explain: true` to include rule omissions. `changelog.history` includes every
 historical change, including reverted ones. Supply one annotation per included
 version. The changelog rejects missing or duplicate annotations and annotations
-for versions outside the package history. `Html.render` from `deltafold/html`
+for versions outside the package history. To cover versions released before you
+recorded annotations, see
+[Type changelogs with definitions](#type-changelogs-with-definitions). `Html.render` from `deltafold/html`
 renders HTML.
 
 Without configured sections, a release places all changes under "Changes".
@@ -373,6 +375,53 @@ export const definitions = Definitions.make({
 });
 
 const release = definitions.release.make(v2, { date: "2026-11-06" });
+```
+
+### Type changelogs with definitions
+
+Pass the definitions to `Changelog.make` and to each section whose selector reads
+typed metadata. Plugins and annotations then have to match the release
+definition, and sections the change definition.
+
+```ts
+const typed = Changelog.make({
+	definitions,
+	sections: [
+		Changelog.section("breaking", {
+			definitions,
+			title: "Breaking changes",
+			select: (change) => change.metadata.breaking,
+		}),
+	],
+	missingMetadata: ({ version }) => (version.id === "1.0.0" ? { date: "unknown" } : undefined),
+});
+
+Markdown.render(typed.history(widgets, { releases: [release] }));
+```
+
+If you know the metadata of an older version, annotate it like any other release
+and add it to `releases`. Otherwise, `missingMetadata` can supply metadata for
+included versions without an annotation. Versions for which it returns
+`undefined` are still reported as missing, and an annotation always wins.
+
+A history does not keep the metadata types of its changes, so definitions are a
+promise you make about it. deltafold does not check older changes against them.
+If the metadata has changed over time, give the changelog a change definition
+that covers every shape, and narrow in the selector:
+
+```ts
+const historical = {
+	change: Change.define<
+		{ readonly breaking: boolean } | { readonly severity: "major" | "minor" }
+	>(),
+};
+
+const breaking = Changelog.section("breaking", {
+	definitions: historical,
+	title: "Breaking changes",
+	select: ({ metadata }) =>
+		"severity" in metadata ? metadata.severity === "major" : metadata.breaking,
+});
 ```
 
 ## Ship a migrator command
