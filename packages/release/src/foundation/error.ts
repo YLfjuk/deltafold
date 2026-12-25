@@ -1,5 +1,7 @@
 import { Schema } from "effect";
 
+import { Diagnostic } from "deltafold/diagnostic";
+
 /** @since @next */
 export const Reason = Schema.Literals([
 	"GroupId",
@@ -68,6 +70,14 @@ export const issue = (reason: Reason, message: string, subjects: ReadonlyArray<s
 	message,
 	subjects,
 });
+
+/**
+ * Converts an issue of `PrepareError`, or a `PlanError` itself, to an error diagnostic.
+ *
+ * @since @next
+ */
+export const toDiagnostic = ({ reason, message, subjects }: Issue): Diagnostic.Diagnostic<Reason> =>
+	Diagnostic.error(reason, { message, subjects });
 
 /**
  * Nothing was read or written.

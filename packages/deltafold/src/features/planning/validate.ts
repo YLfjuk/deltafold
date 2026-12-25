@@ -2,6 +2,7 @@ import { Array as Arr, Equal, Graph, Option, Order, Schema } from "effect";
 
 import type * as Action from "../../foundation/action.ts";
 import type * as Change from "../../foundation/change.ts";
+import * as Diagnostic from "../../foundation/diagnostic.ts";
 import type * as Migration from "../../foundation/migration.ts";
 import type * as Rule from "../../foundation/rule.ts";
 import type * as Shortcut from "../../foundation/shortcut.ts";
@@ -35,6 +36,19 @@ export const Issue = Schema.Struct({
 
 /** @since 0.0.1 */
 export type Issue = typeof Issue.Type;
+
+/**
+ * Every issue is an error, because a history with issues does not resolve.
+ *
+ * @example
+ * ```ts
+ * const diagnostics = History.validate(history).map(History.toDiagnostic);
+ * ```
+ *
+ * @since @next
+ */
+export const toDiagnostic = (issue: Issue): Diagnostic.Diagnostic<Issue["_tag"]> =>
+	Diagnostic.error(issue._tag, { message: issue.message, subjects: [issue.subject] });
 
 export type Declarations = {
 	readonly versions: ReadonlyArray<Version>;

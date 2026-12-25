@@ -17,6 +17,7 @@ The planner never reads or writes your consumers' files.
 - [Observe execution](#observe-execution)
 - [Simplify routes with rules and shortcuts](#simplify-routes-with-rules-and-shortcuts)
 - [Render changelogs and guides](#render-changelogs-and-guides)
+- [Report diagnostics](#report-diagnostics)
 - [Ship a migrator command](#ship-a-migrator-command)
 - [License](#license)
 
@@ -34,6 +35,7 @@ checking needs DOM or Node.js types for `AbortSignal`.
 - `deltafold/changelog`: changelog and document builders.
 - `deltafold/cli`: `Command.make` and `Cli.run`, for a package's own migrator command.
 - `deltafold/delta`: deltafold's own version history.
+- `deltafold/diagnostic`: a shared shape for errors, warnings, and informational results.
 - `deltafold/markdown` and `deltafold/html`: renderers for those documents.
 - `deltafold/release`: version annotations.
 
@@ -374,6 +376,47 @@ export const definitions = Definitions.make({
 
 const release = definitions.release.make(v2, { date: "2026-11-06" });
 ```
+
+## Report diagnostics
+
+`Diagnostic` gives the problems and results of different features one shape. Each
+feature chooses its own `reason` strings and the `data` that goes with them.
+
+```ts
+import { Array as Arr } from "effect";
+
+import { Diagnostic } from "deltafold/diagnostic";
+
+const diagnostics = [
+	...History.validate(history).map(History.toDiagnostic),
+	Diagnostic.warning("DeprecatedKey", {
+		message: "The timeout key is deprecated.",
+		location: {
+			path: "config/app.json",
+			span: { start: { line: 2, column: 2 }, end: { line: 2, column: 11 } },
+		},
+		hints: ["Use requestTimeout."],
+	}),
+	Diagnostic.info("NoMatches", {
+		message: "No files needed a change.",
+		data: { filesInspected: 24, replacements: 0 },
+	}),
+];
+
+const sorted = Arr.sort(diagnostics, Diagnostic.order);
+```
+
+- Lines and columns start at 1. Columns count UTF-16 code units, and a span's
+  `end` is exclusive. The span above covers the nine characters of `"timeout"`,
+  quotes included, after one tab. Leave `span` out to point at a whole file.
+- `info` never fails a run, even one that treats warnings as errors. Use it for
+  results such as zero matches or zero replacements.
+- `Diagnostic.order` sorts by path, span, severity, reason, subjects, and
+  message. Diagnostics that differ only in `related`, `hints`, or `data` keep
+  the order you collected them in.
+
+`History.resolve` still fails with tagged errors. To report a
+`History.InvalidHistory` failure, convert its `issues`.
 
 ## Ship a migrator command
 

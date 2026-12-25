@@ -46,6 +46,10 @@
 			"@deltafold/dev.src": "./src/delta.ts",
 			"default": "./dist/delta.js"
 		},
+		"./diagnostic": {
+			"@deltafold/dev.src": "./src/diagnostic.ts",
+			"default": "./dist/diagnostic.js"
+		},
 		"./html": {
 			"@deltafold/dev.src": "./src/features/documents/renderers/html.ts",
 			"default": "./dist/html.js"
@@ -66,6 +70,7 @@
 			"./changelog": "./dist/changelog.js",
 			"./cli": "./dist/cli.js",
 			"./delta": "./dist/delta.js",
+			"./diagnostic": "./dist/diagnostic.js",
 			"./html": "./dist/html.js",
 			"./markdown": "./dist/markdown.js",
 			"./release": "./dist/release.js",
