@@ -74,7 +74,7 @@ baselines in [its bench](packages/release/bench/definitions.ts), and fail when a
 count grows by more than 20%. The counts depend on the TypeScript version and the
 types, not on timing. After an intended change, delete the arguments of the
 affected `.types()` calls and run
-`pnpm exec turbo run bench:types --filter @deltafold/release` to record new ones.
+`pnpm --filter @deltafold/release run bench:types` to record new ones.
 
 `pnpm run knip` lists unused files, exports, and dependencies. Neither `check`
 nor CI runs it, so its findings are leads to review, not failures.

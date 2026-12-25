@@ -32,6 +32,10 @@ export const changelog = Changelog.make<DependencyMetadata>({
 export const sameMetadata: Equals<DependencyMetadata, ReleaseChangelog.DependencyMetadata> = true;
 export const sameRecord: Equals<DependencyRecord, ReleaseChangelog.DependencyRecord> = true;
 
+// @ts-expect-error the changelog's record type needs a kind too.
+export const record: ReleaseChangelog.DependencyRecord = { dependency: "@acme/core", version: "2" };
+// @ts-expect-error the changelog's metadata type lists records too.
+export const metadata: ReleaseChangelog.DependencyMetadata = { dependencies: "@acme/core" };
 // @ts-expect-error a dependency record needs a kind.
 ProjectRelease.make(version, { dependencies: [{ dependency: "@acme/core", version: "2.0.0" }] });
 // @ts-expect-error `dependencies` lists records.
