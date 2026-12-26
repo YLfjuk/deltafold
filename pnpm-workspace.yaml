@@ -19,11 +19,11 @@ catalog:
     "@stylistic/eslint-plugin": 6.1.0
     "@types/node": 22.18.0
     effect: ^4.2.0
-    knip: 6.56.0
+    knip: 6.57.0
     oxlint: 1.97.0
     portless: 0.19.0
     publint: 0.3.25
-    turbo: 2.11.15
+    turbo: 2.11.17
     typedoc: 0.28.20
     typescript: 7.1.2
     vite-plus: 1.10.0

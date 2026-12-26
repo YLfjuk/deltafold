@@ -89,7 +89,7 @@
 	"devDependencies": {
 		"@arethetypeswrong/core": "catalog:",
 		"@effect/vitest": "catalog:",
-		"arkregex": "0.0.26",
+		"arkregex": "0.0.27",
 		"effect": "catalog:",
 		"publint": "catalog:",
 		"typescript": "catalog:",
