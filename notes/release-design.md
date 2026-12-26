@@ -540,14 +540,15 @@ around one step. Scopes do not nest. A step never adds a package to the release.
   (`selected`), because earlier steps can add and move files.
 
 Steps cannot write to manifests, versions directories, or links to either, and cannot read
-outside the workspace. Manifests include those that only the plan names. Once a step edits a
-file, later steps must use the same path for it, so a link never shows them old text. That
-holds for globs too, which refuse a match that is another path to an edited file. A glob does
-not list a directory outside the workspace, and fails unless the step excludes it. New paths,
-and the directories in them, cannot differ only in letter case from other new paths or from
-names on disk.
-Text is decoded strictly and keeps its byte order mark. Bytes that are not UTF-8 can be read
-but not edited.
+outside the workspace. Manifests include those that only the plan names. Staging fails if a
+versions directory leads outside the workspace, because a hard link could reach its files
+and staging does not list directories there. Once a step edits a file, later steps must use
+the same path for it, so a link never shows them old text. That holds for globs too, which
+refuse a match that is another path to an edited file. A glob does not list a directory
+outside the workspace, and fails unless the step excludes it. New paths, and the
+directories in them, cannot differ only in letter case from other new paths or from names
+on disk. Text is decoded strictly and keeps its byte order mark. Bytes that are not UTF-8
+can be read but not edited.
 
 `files` records the real path of each edited file. For a new file, that is where it would be
 created, so apply can tell when a link leads to another directory by then.
@@ -562,8 +563,8 @@ Metadata arrays are read-only for every reader, because steps can add frozen one
 `Replace.since` reads text and is not a TypeScript parser. It follows strings, templates,
 comments, and regular expressions, and stops at the first character that it could read in two
 ways. In `.tsx` files it also skips a comment that could be JSX text: an element counts as
-closed only when the tag that closes it is certainly code. A code block in a comment ends only
-at a marker that certainly closes it. Every tag it leaves is
+closed only when the tag that closes it is certainly code. In a comment it leaves tags that
+Markdown could show as code, such as those in fenced or indented blocks. Every tag it leaves is
 reported as `SkippedTags`.
 
 When apply supports steps, it must also refuse a step that edits a pending change module,

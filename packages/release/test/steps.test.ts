@@ -771,6 +771,9 @@ describe("Replace.since", () => {
 		["a regex exported by default", "export default /[/** @since @next */]/;", [1]],
 		["a regex after debugger", 'debugger\n/"/.test("/** @since @next */");', [2]],
 		["a regex after a line end", 'let a: B\n/"/.test("/** @since @next */");', [2]],
+		["a regex after a CR line end", 'let a: B\r/"/.test("/** @since @next */");', [2]],
+		["a template after a CR line end", "// a\rconst b = `\n/** @since @next */\n`;", [3]],
+		["text beside a line separator", "// a\u2028const b = `\n/** @since @next */\n`;", [3]],
 		["a string after a comment", 'const a = b // (\n/ 2 / "/** @since @next */".length;', [2]],
 		["a string after ++", 'const a = b++ / 2, c = "/** @since @next */ / ";', [1]],
 		["a string after a property", 'const a = b.in / 2, c = "/** @since @next */ / ";', [1]],
@@ -795,9 +798,27 @@ describe("Replace.since", () => {
 			"/**\n * ```md\n * * ```\n * @since @next\n * ```\n */",
 			[4],
 		],
+		[
+			"an indented code block",
+			"/**\n * @example\n *\n *     const a = `\n *     @since @next\n *     `\n */",
+			[5],
+		],
+		[
+			"an indented code block without stars",
+			"/**\n  @example\n\n      a\n      @since @next\n*/",
+			[5],
+		],
+		[
+			"a code block after an indented marker",
+			"/**\n *     ```\n *\n * ```\n * @since @next\n * ```\n */",
+			[5],
+		],
+		["a code span with line breaks", "/**\n * `a\n * @since @next\n * b`\n */", [3]],
+		["preformatted HTML", "/**\n * <pre>\n * @since @next\n * </pre>\n */", [3]],
+		["a code block with CR line ends", "/**\r * ```\r * @since @next\r * ```\r */", [3]],
 		["a code block after a list", "/**\n * - ```\n * ```\n * @since @next\n * ```\n */", [4]],
 		["a code block after a tag", "/**\n * @example ```ts\n * @since @next\n * ```\n */", [3]],
-		["a code block in a quote", "/**\n * > ```\n * @since @next\n * > ```\n */", [3]],
+		["a code block in a quote", "/**\n * > ```\n * > @since @next\n * > ```\n */", [3]],
 		["a code block in a list", "/**\n * - ```ts\n *   @since @next\n *   ```\n */", [3]],
 		["a line comment", "// @since @next", [1]],
 		["a line comment that looks like a doc comment", "// /** @since @next */", [1]],
@@ -855,6 +876,17 @@ export const After = () => <><p>/** @since @next */</p></>;
 			'const a = <p><input title="\n/** @since @next */\n" /></p>;',
 		],
 		["a backslash in an attribute", 'const a = <p title="\\" id="/** @since @next */" />;'],
+		[
+			"a backslash after an attribute with a semicolon",
+			'const a = <p title="&amp;" b="C:\\" id="/** @since @next */" />;',
+		],
+		["spaces in a name", "const a = <UI . Code>/** @since @next */</UI.Code>;"],
+		["comments in a name", "const a = <UI/* b */.Code>/** @since @next */</UI . Code>;"],
+		[
+			"a string after a comment in a closing tag",
+			'const a = [<p>b<//* c */p>, "\\\n/** @since @next */"];',
+		],
+		["a comment before a name", "const a = </* b */p>/** @since @next */</p>;"],
 		["a tag in a template", "const a = `</p>`;\nconst b = <p>/** @since @next */</p>;"],
 		["a tag in a string", 'const a = "</p>";\nconst b = <p>/** @since @next */</p>;'],
 		["a tag in a comment", "const a = <p>{/* </p> */}/** @since @next */</p>;"],
@@ -902,11 +934,25 @@ export const After = () => <><p>/** @since @next */</p></>;
 		["an indented code block", "  ```ts\n * a\n * ```"],
 		["a code block in a list", "- ```ts\n *   a\n *   ```"],
 		["a code block in a quote", "> ```ts\n * > a\n * > ```"],
+		["a quote that ends its code block", "> ```ts\n * > a"],
+		["a list that ends its code block", "- ```ts\n *   a"],
+		["an indented code block", "    a `b`\n *"],
 		["a code block after a tag", "@example ```ts\n * a\n * ```"],
 	] as const)("stamps tags after %s", ([, block]) =>
 		Effect.gen(function* () {
 			const { text } = yield* stamp(`/**\n * ${block}\n * @since @next\n */`);
 			expect(text).toContain("@since 1.6.0");
+		}),
+	);
+
+	it.effect.each([
+		["no stars", "/**\n\t\ta\n\t\t@since @next\n\t*/"],
+		["CRLF", "/**\r\n * a\r\n * @since @next\r\n */"],
+		["CR", "/**\r * a\r * @since @next\r */"],
+		["a tab", "/**\n *\t@since @next\n */"],
+	] as const)("stamps tags in comments with %s", ([, source]) =>
+		Effect.gen(function* () {
+			expect((yield* stamp(source)).text).toBe(source.replace("@next", "1.6.0"));
 		}),
 	);
 

@@ -81,6 +81,9 @@ const inWorkspace = <A, E>(
 		yield* fs.makeDirectory(`${root}/shared`);
 		yield* fs.writeFileString(`${root}/shared/a.ts`, "");
 		symlinkSync(`${root}/shared`, `${root}/widgets/.deltafold/versions/shared`, "junction");
+		linkSync(`${root}/shared/a.ts`, `${root}/shared-copy.ts`);
+		// Leads back to a directory that contains it.
+		symlinkSync(`${root}/shared`, `${root}/shared/again`, "junction");
 		linkSync(`${root}/note.md`, `${root}/note-again.md`);
 		linkSync(`${root}/widgets/package.json`, `${root}/manifest.json`);
 
@@ -174,6 +177,7 @@ describe("staging on disk", () => {
 					["ProtectedPath", edit("old.ts")],
 					["ProtectedPath", edit("private.ts")],
 					["ProtectedPath", edit("shared/a.ts")],
+					["ProtectedPath", edit("shared-copy.ts")],
 					["OutsideWorkspace", at("escape/a.md")],
 					[
 						"OutsideWorkspace",
@@ -219,6 +223,57 @@ describe("staging on disk", () => {
 					expect(yield* stage([list(files, exclude)])).toMatchObject({
 						success: { changes: [{ after: { content: "" } }] },
 					});
+			}),
+		),
+	);
+
+	it.effect("refuses versions directories outside the workspace without listing them", () =>
+		inWorkspace((root, stage) =>
+			Effect.gen(function* () {
+				const fs = yield* FileSystem.FileSystem;
+				const versions = `${root}/widgets/.deltafold/versions`;
+				const listed: Array<string> = [];
+				const watched = FileSystem.FileSystem.of({
+					...fs,
+					readDirectory: (path, options) => {
+						listed.push(path);
+
+						return fs.readDirectory(path, options);
+					},
+					readDirectoryEntries: (path) => {
+						listed.push(path);
+
+						return fs.readDirectoryEntries(path);
+					},
+				});
+				const outside = stage([at("notice.txt")]).pipe(
+					Effect.provideService(FileSystem.FileSystem, watched),
+				);
+				symlinkSync(`${root}/../outside`, `${versions}/outside`, "junction");
+				expect(yield* outside).toMatchObject({
+					failure: {
+						issues: [
+							{
+								reason: "OutsideWorkspace",
+								subjects: ["widgets/.deltafold/versions/outside"],
+							},
+						],
+					},
+				});
+				yield* fs.remove(versions, { recursive: true });
+				symlinkSync(`${root}/../outside`, versions, "junction");
+				expect(yield* outside).toMatchObject({
+					failure: {
+						issues: [
+							{
+								reason: "OutsideWorkspace",
+								subjects: ["widgets/.deltafold/versions"],
+							},
+						],
+					},
+				});
+				expect(listed.filter((path) => path.includes("outside"))).toEqual([]);
+				expect(listed.filter((path) => path === versions)).toHaveLength(1);
 			}),
 		),
 	);

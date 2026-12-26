@@ -52,8 +52,11 @@ const closeOnLine = (text: string, start: number, close: string): number | undef
 
 const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-const indexesOf = (text: string, pattern: string) =>
-	[...text.matchAll(new RegExp(pattern, "g"))].map(({ index, 0: { length } }) => index + length);
+const rangesOf = (text: string, pattern: string): ReadonlyArray<Range> =>
+	[...text.matchAll(new RegExp(pattern, "gu"))].map(({ index, 0: { length } }) => ({
+		start: index,
+		end: index + length,
+	}));
 
 /**
  * The parts of each line that can be inside quotes. Quotes in JSX text need no partner, so
@@ -76,6 +79,9 @@ const quotedParts = (text: string): ReadonlyArray<Range> =>
 		return [{ start: index + first, end: index + (first === last ? line.length : last + 1) }];
 	});
 
+/** Space and comments, which can stand between any two parts of a tag. */
+const trivia = String.raw`(?:\s|/\*[^]*?\*/|//.*\n)*`;
+
 type Context = {
 	/** Where the innermost open brace is. JSX text has no braces, so its element opens later. */
 	readonly from: number;
@@ -88,7 +94,8 @@ type Context = {
 /**
  * Whether a JSX element could open before the range and close after it. Every tag counts as
  * open, even one in a string. It counts as closed only when the end of the tag that closes it
- * is certainly code.
+ * is certainly code. A name such as `UI.Code` counts by its first part, because space and
+ * comments can surround the dot.
  */
 const mayBeJsxText = (
 	text: string,
@@ -97,7 +104,11 @@ const mayBeJsxText = (
 ): boolean => {
 	const before = text.slice(0, start);
 	const names = new Set(
-		[...text.slice(end).matchAll(/<\/\s*([^\s<>/{}]*)/g)].map(([, name = ""]) => name),
+		[
+			...text
+				.slice(end)
+				.matchAll(new RegExp(String.raw`</${trivia}([\p{ID_Continue}$-]*)`, "gu")),
+		].map(([, name = ""]) => name),
 	);
 
 	if (names.size === 0) return false;
@@ -111,22 +122,26 @@ const mayBeJsxText = (
 			unpaired.slice(value.end);
 
 	const uncertain = [...opaque, ...quotedParts(unpaired)];
-	const ends = (pattern: string) => indexesOf(before, pattern).filter((at) => at > from);
-	// The last two characters are `/>`, or the end of a name and `>`.
+	const tags = (pattern: string) => rangesOf(before, pattern).filter((tag) => tag.start >= from);
+	// Both ends of the tag must be code: `<` or `</`, and `>` or `/>`.
 	const certain = (pattern: string) =>
-		ends(pattern).filter(
-			(at) => !uncertain.some((range) => range.start < at && range.end > at - 2),
+		tags(pattern).filter(
+			(tag) =>
+				!uncertain.some(
+					(range) =>
+						(range.start < tag.start + 2 && range.end > tag.start) ||
+						(range.start < tag.end && range.end > tag.end - 2),
+				),
 		).length;
 
 	return [...names].some((name) => {
-		const tag = escapeRegex(name);
+		if (name === "") return tags(`<${trivia}>`).length > certain(`</${trivia}>`);
 
-		if (name === "") return ends("<\\s*>").length > certain("</\\s*>");
+		const tag = String.raw`${trivia}${escapeRegex(name)}(?![\p{ID_Continue}$-])`;
 
 		return (
-			ends(`<\\s*${tag}(?=[\\s/><])`).length >
-			certain(`</\\s*${tag}\\s*>`) +
-				certain(`<\\s*${tag}(?=[\\s/])(?:=>|"[^"]*"|'[^']*'|[^<>"'])*/>`)
+			tags(`<${tag}`).length >
+			certain(`</${tag}[^<>]*>`) + certain(`<${tag}(?:=>|"[^"]*"|'[^']*'|[^<>"'])*/>`)
 		);
 	});
 };
@@ -142,7 +157,12 @@ const opensMore = /`|\/\*|=\s*(?:"[^"\n]*|'[^'\n]*)$|\\\r?$/;
  * at the first character that it could read in two ways with different results. Comments after
  * that point are not returned.
  */
-const docComments = (text: string, jsx: boolean): ReadonlyArray<Range> => {
+const docComments = (source: string, jsx: boolean): ReadonlyArray<Range> => {
+	// These end a line in code but not in a string.
+	if (/[\u2028\u2029]/.test(source)) return [];
+
+	// A carriage return can end a line alone. Positions stay the same.
+	const text = source.replace(/\r(?!\n)/g, "\n");
 	const found: Array<Range> = [];
 	const comments: Array<Range> = [];
 	const opaque: Array<Range> = [];
@@ -259,7 +279,7 @@ const docComments = (text: string, jsx: boolean): ReadonlyArray<Range> => {
 			if (
 				code.endsWith("=") &&
 				text.indexOf(char, index + 1) !== close &&
-				/<[\p{ID_Start}$_][^;]*$/u.test(code)
+				code.includes("<", contextAt().from)
 			)
 				return found;
 
@@ -267,6 +287,9 @@ const docComments = (text: string, jsx: boolean): ReadonlyArray<Range> => {
 
 			opaque.push({ start: index, end: close + 1 });
 			index = close;
+		} else if (jsx && char === "/" && text[index - 1] === "<" && next !== "*") {
+			// TypeScript always reads `</` as the start of a closing tag here.
+			continue;
 		} else if (char === "/" && next === "/") {
 			const lineEnd = lineEndAfter(index);
 
@@ -308,12 +331,6 @@ const docComments = (text: string, jsx: boolean): ReadonlyArray<Range> => {
 					? "division"
 					: slashMeaning(code, startsLine);
 
-			if (jsx && text[index - 1] === "<") {
-				if (!/^\/\s*[^\s<>/{}]*\s*>/.test(text.slice(index, index + 200))) return found;
-
-				continue;
-			}
-
 			if (meaning === "division") continue;
 
 			const close = closeOnLine(text, index, "/");
@@ -339,55 +356,144 @@ const docComments = (text: string, jsx: boolean): ReadonlyArray<Range> => {
 };
 
 /** The start of the comment or the line's `*`, then the text. */
-const commentLine = /^(\s*\/\*\*|\s*\*(?!\/)|)([\s\S]*)$/;
-const sinceNext = /^(\s*(?:@\w+[ \t]+)*?@since[ \t]+)@next(?=\s|\*\/|$)/;
+const commentLine = /^([ \t]*\/\*\*|[ \t]*\*(?!\/)|)([^]*)$/;
+const sinceNext = /^([ \t]*)((?:@\w+[ \t]+)*?@since[ \t]+)@next(?=\s|\*\/|$)/;
 /** A code block's marker, after a list or quote prefix. A block can also open after a tag. */
-const fenceLine = /^([ \t]*(?:@\w+[^`~]*?)?(?:(?:[-*+>]|\d+[.)])[ \t]*)*)(`{3,}|~{3,})(.*)$/;
+const fenceLine =
+	/^([ \t]*(?:@\w+[^`~]*?)?(?:(?:[-*+]|\d+[.)])[ \t]{1,4}|>[ \t]{0,4})*)(`{3,}|~{3,})(.*)$/;
+const codeSpan = /(`+)(?!`)[^]*?[^`]\1(?!`)/g;
 
+/** The indentation that every line without a `*` shares. */
+const sharedIndent = (lines: ReadonlyArray<string>) => {
+	const indents = lines
+		.filter((line) => /\S/.test(line) && !/^\s*\*/.test(line))
+		.map((line) => /^[ \t]*/.exec(line)?.[0] ?? "");
+	const shortest = Math.min(...indents.map(({ length }) => length));
+	const shared = indents.find(({ length }) => length === shortest) ?? "";
+
+	return indents.every((indent) => indent.startsWith(shared)) ? shared : "";
+};
+
+/**
+ * Whether a code span could start in the lines before and end in the lines after. That takes a
+ * line whose own backticks do not all pair up, and no blank line in between.
+ */
+const mayBeInSpan = (before: ReadonlyArray<string>, after: ReadonlyArray<string>) => {
+	for (const line of after) {
+		if (/^\s*\*?\s*$/.test(line)) return false;
+
+		if (line.includes("`"))
+			return before.some((earlier) => earlier.replace(codeSpan, "").includes("`"));
+	}
+
+	return false;
+};
+
+/** Whether `<pre>`, `<code>`, or an HTML comment is still open after the text. */
+const endsInHtml = (text: string) => {
+	const count = (pattern: RegExp) => [...text.matchAll(pattern)].length;
+
+	return (
+		count(/<(?:pre|code)\b/gi) > count(/<\/(?:pre|code)\b/gi) || count(/<!--/g) > count(/-->/g)
+	);
+};
+
+type Fence = {
+	readonly marker: string;
+	/** What later lines of the same list item or quote start with. */
+	readonly prefix: string;
+	/**
+	 * `"nested"` blocks open right after a list or quote marker, and `"indented"` ones may belong
+	 * to an earlier list item. Nothing certainly closes an `"unclear"` one.
+	 */
+	readonly kind: "top" | "nested" | "indented" | "unclear";
+};
+
+/** Stamps the tags that start a line and are not part of an example in Markdown. */
 const stampComment = (comment: string, version: string) => {
-	/** The current code block. Text that only looks like a marker does not close it. */
-	let open:
-		| { readonly marker: string; readonly prefix: string; readonly nested: boolean }
-		| undefined;
+	const lines = comment.split(/(?<=\n|\r(?!\n))/);
+	const shared = sharedIndent(lines.slice(1));
+	let open: Fence | undefined;
+	let hasList = false;
+	let html = "";
+	/** The lines since the last blank one. */
+	let paragraph: Array<string> = [];
 	let count = 0;
-	const closes = (prefix: string, marker: string, info: string) => {
-		if (open === undefined || !marker.startsWith(open.marker) || info.trim() !== "")
-			return false;
-
-		// Outside lists and quotes, a marker can be indented by up to three spaces.
-		return prefix === open.prefix || (!open.nested && /^ {0,4}$/.test(prefix));
-	};
-	const text = comment
-		.split("\n")
-		.map((line) => {
-			const [, lead = "", rest = ""] = commentLine.exec(line) ?? [];
+	const text = lines
+		.map((line, index) => {
+			const [, star = "", afterStar = ""] = commentLine.exec(line) ?? [];
+			const lead = star === "" && line.startsWith(shared) ? shared : star;
+			const rest = star === "" ? line.slice(lead.length) : afterStar;
+			// More space than this starts an indented code block. One space after `*` is usual.
+			const shallow = star === "" ? /^ {0,3}$/ : /^(?: {0,4}|\t)$/;
 			const [, prefix = "", marker, info = ""] =
 				fenceLine.exec(rest.replace(/\s*(?:\*\/)?$/, "")) ?? [];
 
+			// A list item or quote ends before a line without its prefix, and so does its block.
+			// How far a tab reaches depends on the column, so it does not show such an end.
+			if (
+				open !== undefined &&
+				!rest.startsWith(open.prefix) &&
+				!/^ *\t/.test(rest) &&
+				(/\S/.test(rest) || open.prefix.includes(">"))
+			) {
+				if (open.kind === "nested") open = undefined;
+				else if (open.kind === "indented") open = { ...open, kind: "unclear" };
+			}
+
 			if (open !== undefined) {
-				if (marker !== undefined && closes(prefix, marker, info)) open = undefined;
+				if (
+					open.kind !== "unclear" &&
+					marker?.startsWith(open.marker) &&
+					info.trim() === "" &&
+					(open.kind === "top" ? shallow.test(prefix) : prefix === open.prefix)
+				)
+					open = undefined;
 
 				return line;
 			}
 
 			if (marker !== undefined && !(marker.startsWith("`") && info.includes("`"))) {
 				const container = prefix.replace(/@\w.*/, "");
+				const isNested = container.trim() !== "";
+				const isIndented = hasList && container.length > (star === "" ? 0 : 1);
 				open = {
 					marker,
-					// A list marker opens its item once, and later lines are indented as far.
 					prefix: container.replace(/[^>\s]/g, " "),
-					nested: container.trim() !== "",
+					// Deeper markers can be text in an indented code block, and only a list that
+					// starts at 1 can follow a paragraph without a blank line.
+					kind:
+						!shallow.test(/^[ \t]*/.exec(container)?.[0] ?? "") ||
+						(paragraph.length > 0 && /\d/.test(container.replace(/\b1[.)]/g, "")))
+							? "unclear"
+							: isNested
+								? "nested"
+								: isIndented
+									? "indented"
+									: "top",
 				};
+				hasList ||= isNested;
 
 				return line;
 			}
 
-			return `${lead}${rest.replace(sinceNext, (_, tag: string) => {
-				count++;
-				return `${tag}${version}`;
-			})}`;
+			const [, indent = "", tag] = sinceNext.exec(rest) ?? [];
+			const isTag =
+				tag !== undefined &&
+				shallow.test(indent) &&
+				!endsInHtml(html) &&
+				!mayBeInSpan(paragraph, [rest, ...lines.slice(index + 1)]);
+			hasList ||= /^[ \t>]*(?:[-*+]|\d+[.)])(?:\s|$)/.test(rest);
+			html += rest.replace(codeSpan, "");
+			paragraph = /\S/.test(rest) ? [...paragraph, rest] : [];
+
+			if (!isTag) return line;
+
+			count++;
+
+			return `${lead}${rest.replace(sinceNext, () => `${indent}${tag}${version}`)}`;
 		})
-		.join("\n");
+		.join("");
 
 	return { text, count };
 };
@@ -420,7 +526,7 @@ export const stampSince = (
 		text: result,
 		count,
 		skipped: [...result.matchAll(/@since[ \t]+@next(?![\w-])/g)].map(
-			({ index }) => result.slice(0, index).split("\n").length,
+			({ index }) => result.slice(0, index).split(/\r\n|[\n\r\u2028\u2029]/).length,
 		),
 	};
 };

@@ -1,13 +1,13 @@
 import { Array as Arr, Effect, FileSystem, Order, Result } from "effect";
 import type { PlatformError } from "effect";
 
-import { StepFailed } from "../../foundation/error.ts";
+import { issue, PrepareError, StepFailed } from "../../foundation/error.ts";
 import type { Reason, StepTrace } from "../../foundation/error.ts";
 import type { ReleaseStep } from "../planning/index.ts";
 import type { Bindings } from "./bindings.ts";
 import { fileKeys } from "./file-keys.ts";
 import type { FileKeys } from "./file-keys.ts";
-import { alwaysSkipped, escapeGlob, globAll, matchesGlob } from "./glob.ts";
+import { alwaysSkipped, globAll, matchesGlob } from "./glob.ts";
 import { dirname, join, paths } from "./paths.ts";
 import type { Paths } from "./paths.ts";
 import type { Snapshot } from "./resolve.ts";
@@ -192,21 +192,50 @@ export const makeOverlay = (
 		/** The versions directory for each real directory that holds its files. */
 		const protectedDirectories = new Map<string, string>();
 
-		for (const directory of versionDirectories) {
-			const pattern = `${escapeGlob(directory)}/**`;
-			const versions = yield* globAll(fs, location, [pattern], [], { dot: true });
-
-			for (const path of [directory, ...versions]) {
+		const isInside = (real: string) => typeof root.fromRoot(real) === "string";
+		/**
+		 * Records every file that a versions directory holds, also through links. A step could
+		 * reach a file outside the workspace through a hard link, and this must not list the
+		 * directories there to find it, so such a directory fails.
+		 */
+		const protect = (
+			owner: string,
+			path: string,
+		): Effect.Effect<void, PrepareError | PlatformError.PlatformError> =>
+			Effect.gen(function* () {
 				const { kind, keys, real } = yield* locate(path);
 
-				for (const key of keys) protectedKeys.set(key, directory);
+				for (const key of keys) protectedKeys.set(key, owner);
 
-				if (kind === "Directory" || path === directory)
-					protectedDirectories.set(real, directory);
-			}
-		}
+				if (kind !== "Directory" && path !== owner) return undefined;
 
-		const isInside = (real: string) => typeof root.fromRoot(real) === "string";
+				if (!isInside(real)) {
+					return yield* new PrepareError({
+						issues: [
+							issue(
+								"OutsideWorkspace",
+								`${path} holds generated versions, but it leads outside the workspace.`,
+								[path],
+							),
+						],
+					});
+				}
+
+				// Links can lead back to a directory that is already done.
+				if (protectedDirectories.has(real)) return undefined;
+
+				protectedDirectories.set(real, owner);
+
+				if (kind !== "Directory") return undefined;
+
+				for (const name of yield* fs.readDirectory(diskPath(location, path)))
+					yield* protect(owner, join(path, name));
+
+				return undefined;
+			});
+
+		for (const directory of versionDirectories) yield* protect(directory, directory);
+
 		const locateInside = (step: StepTrace, path: string) =>
 			Effect.gen(function* () {
 				const found = yield* locate(path);

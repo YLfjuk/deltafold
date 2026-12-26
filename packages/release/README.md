@@ -594,6 +594,8 @@ records. The types cannot tell whether your steps set every required field, so a
 - gives a metadata field a different value without `override: true`
 - sets `dependencies`, which planning generates
 
+It fails with `PrepareError` if a versions directory leads outside the workspace.
+
 `staged.notices` lists steps that matched no files or replaced nothing, and
 `@since @next` mentions that `Replace.since` left alone, such as those in strings and
 code examples. Notices are information and never fail a release.
