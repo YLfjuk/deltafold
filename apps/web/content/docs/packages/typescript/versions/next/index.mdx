@@ -28,5 +28,9 @@ The compiler process starts when the first snapshot opens and stops when the
 layer's scope closes. `TypeScript.layer` provides the workspace on another file
 system or `TypeScript.Compiler`, such as in-memory ones in tests.
 
+Files that no `tsconfig.json` includes, such as those under `.deltafold/`, open in
+TypeScript's inferred project. Imports of installed packages resolve there, but the
+options of nearby configs, such as `paths` and `strict`, do not apply.
+
 To edit files during a migration, use
 [`@deltafold/tsmod`](/docs/packages/tsmod/versions/next).

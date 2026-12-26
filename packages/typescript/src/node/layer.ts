@@ -1,14 +1,20 @@
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
 import * as NodePath from "@effect/platform-node-shared/NodePath";
 import { Effect, FileSystem, Layer, Path, Scope } from "effect";
+import type { Snapshot } from "typescript/async";
 
 import { Compiler, CompilerUnavailable } from "../compiler.ts";
 import * as Workspace from "../workspace.ts";
+import { request } from "./request.ts";
+import { start as startTransport } from "./transport.ts";
+import { unretainedConfigs } from "./unretained-configs.ts";
 
 const jsoncSuffix = ".deltafold.json";
 
-const request = <A>(send: () => Promise<A>) =>
-	Effect.tryPromise({ try: send, catch: (cause) => new CompilerUnavailable({ cause }) });
+const openSnapshot = (create: () => Promise<Snapshot>) =>
+	Effect.acquireRelease(request(create), (snapshot) =>
+		Effect.ignore(request(() => snapshot.dispose())),
+	);
 
 /**
  * TypeScript 7.1 finds no project for a `.jsonc` file. Each snapshot therefore
@@ -27,14 +33,10 @@ const compiler = (cwd: string) =>
 				request(async () => {
 					const { API } = await import("typescript/async");
 
-					return new API({ cwd });
+					return new API({ transport: await startTransport(cwd) });
 				}),
 				(api) => Effect.ignore(request(() => api.close())),
-			).pipe(
-				// Only a request launches the process, so send one here to cache a failed launch.
-				Effect.tap((api) => request(() => api.getDefaultFormatCodeSettings())),
-				Scope.provide(scope),
-			),
+			).pipe(Scope.provide(scope)),
 		);
 
 		const allocate = (path: string, taken: Set<string>) =>
@@ -81,18 +83,34 @@ const compiler = (cwd: string) =>
 						}),
 					);
 
-					const snapshot = yield* Effect.acquireRelease(
-						Effect.flatMap(start, (api) =>
-							request(() =>
-								api.createSnapshot({
-									openFiles: files.map((file) => compilerPath(file.path)),
-									...(aliases.size === 0
-										? {}
-										: { fileSystem: { kind: "layer", files: layered } }),
-								}),
+					const api = yield* start;
+					const openFiles = files.map((file) => compilerPath(file.path));
+					const openProjects = yield* unretainedConfigs(api, openFiles).pipe(
+						Effect.provideService(FileSystem.FileSystem, fs),
+					);
+					const fileSystem =
+						aliases.size === 0
+							? {}
+							: { fileSystem: { kind: "layer", files: layered } as const };
+
+					if (openProjects.length === 0) {
+						const snapshot = yield* openSnapshot(() =>
+							api.createSnapshot({ openFiles, ...fileSystem }),
+						);
+
+						return { snapshot, compilerPath };
+					}
+
+					const openScope = yield* Effect.scope;
+					const snapshot = yield* openSnapshot(() =>
+						api.createSnapshot({ openProjects, ...fileSystem }),
+					).pipe(
+						Effect.flatMap((first) =>
+							openSnapshot(() => first.update({ openFiles })).pipe(
+								Scope.provide(openScope),
 							),
 						),
-						(opened) => Effect.ignore(request(() => opened.dispose())),
+						Effect.scoped,
 					);
 
 					return { snapshot, compilerPath };

@@ -52,7 +52,8 @@ await Effect.runPromise(
 ```
 
 - The compiler process starts when the first snapshot opens and stops when the
-  layer's scope closes. Nothing restarts it after a failure.
+  layer's scope closes. If it exits early, every pending and later request fails.
+  Nothing restarts it.
 - Pass snapshot methods the name `compilerPath` returns. TypeScript 7.1 finds no
   project for a `.jsonc` file, so the snapshot knows it under a hidden `.json`
   name. Nothing is written under that name.
@@ -60,9 +61,24 @@ await Effect.runPromise(
 - The Node.js compiler reads every other file from disk, and uses the given text
   only for `.jsonc` files.
 
+### Files that no config includes
+
+A file that no `tsconfig.json` or `jsconfig.json` includes, such as one under
+`.deltafold/` in a solution workspace, opens in TypeScript's inferred project.
+Imports of installed packages resolve there, but the options of nearby configs,
+such as `paths` and `strict`, do not apply. Files that a config includes keep that
+config's options, even when you open both kinds together.
+
+TypeScript 7.1 [crashes](https://github.com/microsoft/TypeScript/issues/65054) when
+it opens such a file and a config above it selects no files, or is composite and
+leaves the file out. The Node.js compiler avoids this by opening those configs as
+projects first. This loads a composite project in full, which takes time in a large
+package.
+
 ## Match, lock, and write files
 
-- `match` takes globs relative to `root` and returns sorted paths. It never enters
+- `match` takes globs relative to `root` and returns sorted paths. Wildcards skip
+  names that start with a dot, so write `.deltafold/**/*.ts`. It never enters
   `node_modules`. It refuses absolute patterns, patterns with a `..` segment, and
   symbolic links and junctions.
 - `lock` holds one lock per file until the current scope closes. `write` takes no
@@ -97,4 +113,4 @@ const TestWorkspace = TypeScript.layer({ root: "/workspace" }).pipe(
 | --------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | `ReadFailed`          | `match` or `read` refused or could not read a pattern, a link, or a file.                                           |
 | `WriteFailed`         | Writing failed. It lists the written, failed, and pending paths. A file found changed since it was read fails here. |
-| `CompilerUnavailable` | The compiler failed to start or to open a snapshot.                                                                 |
+| `CompilerUnavailable` | The compiler failed to start, stopped, or could not open a snapshot.                                                |

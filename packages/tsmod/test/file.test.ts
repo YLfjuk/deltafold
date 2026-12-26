@@ -697,6 +697,31 @@ layer(NodeFileSystem.layer)("TSMod.File", (it) => {
 		}),
 	);
 
+	it.effect("edits files that no config includes in a solution workspace", () =>
+		Effect.gen(function* () {
+			const root = yield* fixture({
+				...widgets,
+				"tsconfig.json": '{ "files": [], "references": [{ "path": "app" }] }',
+				"app/tsconfig.json":
+					'{ "compilerOptions": { "composite": true }, "include": ["src"] }',
+				"app/src/esm.ts": files["src/esm.ts"],
+				"app/.deltafold/esm.ts": files["src/esm.ts"],
+				".deltafold/esm.ts": files["src/esm.ts"],
+			});
+			const everywhere = TSMod.File.promise(
+				renameCreateClient,
+				async ({ sourceFile, edit, payload }) => renameImports(sourceFile, edit, payload),
+				{ include: () => ["**/*.ts", "**/.deltafold/*.ts"] },
+			);
+			expect(yield* outcomeOf(root, everywhere)).toMatchObject({ _tag: "Completed" });
+
+			const paths = ["app/src/esm.ts", "app/.deltafold/esm.ts", ".deltafold/esm.ts"];
+
+			for (const text of Object.values(yield* readFiles(root, paths)))
+				expect(text).toContain("makeClient as createClient");
+		}),
+	);
+
 	it.effect("reports a partly failed write with the action and every path", () =>
 		Effect.gen(function* () {
 			const root = yield* fixture(files);

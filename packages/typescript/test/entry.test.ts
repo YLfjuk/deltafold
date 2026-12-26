@@ -35,5 +35,11 @@ it("does not load the compiler from the Node.js entry point", () => {
 		"@effect/platform-node-shared/NodeFileSystem",
 		"@effect/platform-node-shared/NodePath",
 		"effect",
+		"node:buffer",
+		"node:child_process",
+		"node:fs",
+		"node:module",
+		"node:path",
+		"node:url",
 	]);
 });
