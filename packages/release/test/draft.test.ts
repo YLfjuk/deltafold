@@ -190,6 +190,79 @@ describe("editing a draft", () => {
 		}
 	});
 
+	it("requires a strategy override's input when the other branch shares the draft's", () => {
+		const builds = ReleaseGroup.make("site", {
+			packages: [site],
+			definitions: { change: ProjectChange },
+			versioning: { strategy: build },
+		});
+		const empty = ReleaseDraft.make(builds, { packages: [], input: { step: 9 } });
+
+		for (const own of [true, false]) {
+			const selected = own
+				? { package: site, version: build, changes: [headers] }
+				: { package: site, changes: [headers] };
+			// @ts-expect-error The override needs its own step.
+			const made = ReleaseDraft.make(builds, { packages: [selected], input: { step: 9 } });
+			// @ts-expect-error The override needs its own step.
+			const copied = ReleasePlan.calculate({ ...empty, packages: [selected] });
+
+			expect(made.packages).toEqual([selected]);
+			expect(reason(copied)).toBe(own ? "InvalidInput" : undefined);
+
+			const complete = own
+				? { package: site, version: build, changes: [headers], input: { step: 1 } }
+				: { package: site, changes: [headers] };
+			expect(ids(ReleasePlan.calculate({ ...empty, packages: [complete] }))).toEqual([
+				own ? "site@8" : "site@16",
+			]);
+		}
+	});
+
+	it("infers change metadata in an inline strategy override", () => {
+		const shared = ReleaseGroup.make("widgets", {
+			packages: [widgets, react],
+			definitions: { change: ProjectChange },
+			versioning: { strategy: semver },
+		});
+		const base = ReleaseDraft.make(shared, {
+			packages: [{ package: widgets, changes: [headers] }],
+		});
+		const member = ReleaseDraft.make(shared, {
+			packages: [
+				{
+					package: widgets,
+					changes: [headers],
+					version: SemVerStrategy.make({
+						bump: (change) => {
+							expectTypeOf(change.metadata).toEqualTypeOf<ProjectMetadata>();
+							return change.metadata.area === "api" ? "major" : "minor";
+						},
+					}),
+				},
+			],
+		});
+		const whole = ReleaseDraft.make(shared, {
+			...base,
+			version: SemVerStrategy.make({
+				bump: (change) => (change.metadata.bump === "patch" ? "minor" : "major"),
+			}),
+		});
+		const copied = ReleasePlan.calculate({
+			...base,
+			version: SemVerStrategy.make({
+				bump: (change) => (change.metadata.bump === "patch" ? "major" : "minor"),
+			}),
+		});
+		const [selection] = member.packages;
+
+		expectTypeOf(selection.package).toEqualTypeOf(widgets);
+		expectTypeOf(selection.version).toEqualTypeOf(semver);
+		expect(Result.isSuccess(ReleasePlan.calculate(member))).toBe(true);
+		expect(ids(ReleasePlan.calculate(whole))).toEqual(["widgets@1.6.0", "react@1.6.0"]);
+		expect(ids(copied)).toEqual(["widgets@2.0.0", "react@2.0.0"]);
+	});
+
 	it("checks a copied group again", () => {
 		const { config } = group;
 		const calculate = (copy: typeof group) =>

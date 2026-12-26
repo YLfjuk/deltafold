@@ -43,15 +43,15 @@ export type Selection<
 	E,
 	Coordination extends Mode = "shared",
 > = SelectionFields<M, StrategyOf<Setting<R, "versioning">, Shared>, E> &
-	RequiredOverride<Setting<E, "version">> &
+	SelectedOverride<Setting<E, "version">> &
 	// Check each possible strategy before combining its input with the others.
 	Types.UnionToIntersection<
 		MemberInput<Setting<R, "versioning">, Setting<E, "version">, Shared, E, Coordination>
 	>;
 
 // Otherwise a selection could use the input rules of one with a different override.
-type RequiredOverride<Override> = undefined extends Override
-	? unknown
+type SelectedOverride<Override> = undefined extends Override
+	? { readonly version?: Exclude<Override, undefined> }
 	: { readonly version: Override };
 
 type MemberInput<
@@ -189,10 +189,24 @@ type PackagesOf<G, Ps extends ReadonlyArray<unknown>> =
 		? { readonly packages: Packages<M, V, I, D, Rs, Ps, Coordination> }
 		: never;
 
+type StrategyFor<G> =
+	G extends ReleaseGroup<infer M, any, any, any, any, any, any>
+		? VersionStrategy.VersionStrategy<M, any, any, any>
+		: never;
+
+// TypeScript can read this shape before it infers `G`, so inline strategies get their change
+// type.
+type OverrideFor<G> = { readonly version?: string | StrategyFor<G> };
+
 /** @since @next */
-export type EntryOf<G extends ReleaseGroup> = G extends unknown
-	? Entry<G["config"]["packages"]>
-	: never;
+export type EntryOf<G extends ReleaseGroup> =
+	| PackageOf<G["config"]["packages"][number]>
+	| ({
+			readonly package: PackageOf<G["config"]["packages"][number]>;
+			readonly previous?: Version.Version | string;
+			readonly changes?: ReadonlyArray<Change.Any>;
+			readonly input?: unknown;
+	  } & OverrideFor<G>);
 
 /**
  * Options replace the configured value at the same level; arrays such as `replacements`
@@ -207,9 +221,10 @@ export type EntryOf<G extends ReleaseGroup> = G extends unknown
 export type Input<
 	G extends ReleaseGroup,
 	Ps extends ReadonlyArray<unknown>,
-> = Types.UnionToIntersection<SettingsOf<G>> & {
-	readonly packages: Ps;
-} & Types.UnionToIntersection<PackagesOf<G, Ps>>;
+> = Types.UnionToIntersection<SettingsOf<G>> &
+	OverrideFor<G> & {
+		readonly packages: Ps;
+	} & Types.UnionToIntersection<PackagesOf<G, Ps>>;
 
 /**
  * What to release from one group. Drafts are plain data, so change one by copying it, as in

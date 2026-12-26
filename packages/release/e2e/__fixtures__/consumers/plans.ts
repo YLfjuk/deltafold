@@ -133,6 +133,20 @@ const other = ReleaseGroup.make("other", {
 	versioning: { strategy },
 });
 
+export const inline = ReleasePlan.calculate(
+	ReleaseDraft.make(other, {
+		packages: [
+			{
+				package: adapter,
+				changes: [retries],
+				version: SemVerStrategy.make({
+					bump: (change) => (change.metadata.area === "api" ? "major" : "patch"),
+				}),
+			},
+		],
+	}),
+);
+
 for (const either of [group, other]) {
 	const common = ReleaseDraft.make(either, { packages: [{ package: adapter }] });
 	const again: typeof common = ReleaseDraft.make(either, { packages: [{ package: adapter }] });

@@ -109,8 +109,9 @@ and its metadata type reaches `plan.group`. Without it, release metadata can be
 anything and reads as `unknown`. Planning does not call either factory.
 `SemVerStrategy.make` and `VersionStrategy.make` accept the same definitions, so
 a strategy created outside a group gets the change metadata type too. TypeScript
-cannot infer an inline strategy next to a SemVer limit in `baseline` or `drift`;
-create that strategy first.
+cannot infer an inline strategy next to a SemVer limit in `baseline` or `drift`,
+or an inline member override in a group whose members follow different input
+rules. Create those strategies first.
 
 ### Drafts and plans
 
