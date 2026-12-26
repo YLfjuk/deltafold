@@ -763,6 +763,8 @@ describe("Replace.since", () => {
 			"after a blank line with spaces",
 			"/**\n * Use ` here.\n *  \t\n * @since @next\n * `a`\n */",
 		],
+		["after a line with `/**`", "/**\nUse `/**` or\n/**\n@since @next\n*/"],
+		["after text on the first line", "/** Text.\n\n  @since @next\n*/"],
 		["after U+00A0 in text", "/**\n * a\u00A0`b`\u00A0\n * @since @next\n */"],
 		["after HTML on one line", "/**\n * <b>a</b> and `c`, if b < c\n * @since @next\n */"],
 		["after HTML in a code span", "/**\n * Use `<code>` here.\n * @since @next\n */"],
@@ -972,6 +974,51 @@ describe("Replace.since", () => {
 			"/**\n *\t```\n * ```\n * @since @next\n * ```\n */",
 			[4],
 		],
+		[
+			"a code span before a line with `/**`",
+			"/**\nShow these lines `\n@since @next\n/**\n` literally.\n*/",
+			[3],
+		],
+		[
+			"a comment in an indented code block",
+			"/**\nUse this form:\n\n    /** @since @next *\\/\n    export const x = 1;\n*/",
+			[4],
+		],
+		[
+			"a code block indented with tabs",
+			"/**\n * Example\n *\n *\tconst x = 1;\n *\t@since @next\n */",
+			[5],
+		],
+		["a code block that contains only `/**`", "/**\n *\t/**\n *\t@since @next\n */", [3]],
+		[
+			"a code block indented with spaces and a tab",
+			"/**\n * Example\n *\n *     const x = 1;\n *\t@since @next\n */",
+			[5],
+		],
+		[
+			"a code block right after the stars",
+			"/**\n *Example\n *\n *    const x = 1;\n *    @since @next\n */",
+			[5],
+		],
+		[
+			"a code block after text on the first line",
+			"/** Example\n\n    const x = 1;\n    @since @next\n*/",
+			[4],
+		],
+		...(
+			[
+				["a link's title after an escape", '[a](b\\)c "d ` e") Show `'],
+				["a link's name after an escape", "[a][b\\] ` c] Show `"],
+				["an email address", "<`@b.c> Show `"],
+			] as const
+		).map(
+			([name, text]) =>
+				[
+					`a code span after a backtick in ${name}`,
+					`/**\n * ${text}\n * @since @next\n * \` here.\n */`,
+					[3],
+				] as const,
+		),
 		["text in a comment with some stars", "/**\n * a\n @since @next\n */", [3]],
 		["preformatted HTML", "/**\n * <pre>\n * @since @next\n * </pre>\n */", [3]],
 		["a code block with CR line ends", "/**\r * ```\r * @since @next\r * ```\r */", [3]],

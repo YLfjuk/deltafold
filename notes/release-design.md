@@ -589,6 +589,11 @@ a block, or inside a `~~~` block, makes the block's end unclear. So does HTML th
 code span. A link's title or address can hold a backtick, so tags stay after a link with more
 than a plain address.
 
+A tab or more than three spaces can start or continue an indented code block, so a tag behind them
+stays. This counts from the `*`, or from the indentation that all lines share in a comment without
+stars. When such a comment has text on its first line, it counts from the start of each line. A tag
+behind a tab is still stamped when it is the comment's only text.
+
 Only spaces and tabs make a line blank or can follow a closing fence. Markdown reads other
 whitespace, such as U+00A0, as text. In a comment where only some lines start with `*`, a `*` can
 be a list item, so all its tags stay.

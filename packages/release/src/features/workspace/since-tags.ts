@@ -5,8 +5,13 @@ import { docComments, stepCost } from "./doc-comments.ts";
 const workLimit = 8_000_000;
 
 const mention = /@since[ \t]+@next(?![\w-])/g;
-/** The start of the comment or the line's `*`, then the text. */
-const commentLine = /^([ \t]*\/\*\*|[ \t]*\*(?!\/)|)([^]*)$/;
+/** The start of the comment or the line's `*`, then the text. A later `/**` is text. */
+const splitLine = (line: string, index: number) => {
+	const lead = (index === 0 ? /^\/\*\*/ : /^[ \t]*\*(?!\/)/).exec(line)?.[0] ?? "";
+
+	return [lead, line.slice(lead.length)] as const;
+};
+
 const sinceNext = /^([ \t]*)((?:@\w+[ \t]+)*?@since[ \t]+)@next(?=\s|\*\/|$)/;
 /** A code block's marker, alone or right after `@example`, then the block's language. */
 const fenceLine = /^([ \t]*)(@example[ \t]+)?(`{3,}|~{3,}(?!~))([^`]*)$/;
@@ -28,6 +33,9 @@ const sharedIndent = (lines: ReadonlyArray<string>) => {
 	return indents.every((indent) => indent.startsWith(shared)) ? shared : "";
 };
 
+/** More space than this, or a tab, can start or continue an indented code block. */
+const shallow = /^ {0,3}$/;
+
 const countOf = (text: string, pattern: RegExp) => [...text.matchAll(pattern)].length;
 
 /** The start of any HTML. The groups match only a tag without attributes. */
@@ -36,8 +44,8 @@ const htmlStart = /<(?=[^\s<=`])(?:(\/?)([a-z][a-z\d-]*)[ \t]*(\/?)>)?/gi;
 const endless = /^(?:br|hr|li|p)$/i;
 /** An escape or a link can make an HTML end tag plain text. */
 const hidesEnd = /[\\[\]]/;
-/** A link with more than a plain address or name, which can hold a backtick. */
-const complexLink = /\](?=[([])(?!\([^\s()<>`]*\)|\[[^\]`]*\])/;
+/** An email address, or a link with more than a plain address or name, that can hold a backtick. */
+const complexLink = /\](?=[([])(?!\([^\s()<>`\\]*\)|\[[^\]`\\]*\])|<[=`][^\s<>]*@/;
 
 /** Whether some of the lines start with `*` and others do not. */
 const mixesStars = (lines: ReadonlyArray<string>) => {
@@ -66,7 +74,11 @@ const closeOneBlock = (lines: ReadonlyArray<string>) => {
  */
 const stampComment = (comment: string, version: string, budget: Budget) => {
 	const lines = comment.split(/(?<=\n|\r(?!\n))/);
-	const shared = sharedIndent(lines.slice(1));
+	// After text on the first line, the indentation of the others can make an indented code block.
+	const shared = isBlank(splitLine(lines[0] ?? "", 0)[1]) ? sharedIndent(lines.slice(1)) : "";
+	const isOneLine =
+		lines.filter((line, index) => !isBlank(splitLine(line, index)[1].replace(/\*\/$/, "")))
+			.length === 1;
 	/** The marker of the block that is open. */
 	let block: string | undefined;
 	let isUnclear = mixesStars(lines.slice(1));
@@ -83,7 +95,7 @@ const stampComment = (comment: string, version: string, budget: Budget) => {
 			const line = lines[at] ?? "";
 			budget.left -= line.length + 1;
 
-			if (isBlank(commentLine.exec(line)?.[2] ?? "")) return false;
+			if (isBlank(splitLine(line, at)[1])) return false;
 
 			if (line.includes("`")) return true;
 		}
@@ -92,11 +104,9 @@ const stampComment = (comment: string, version: string, budget: Budget) => {
 	};
 	const text = lines
 		.map((line, index) => {
-			const [, star = "", afterStar = ""] = commentLine.exec(line) ?? [];
+			const [star, afterStar] = splitLine(line, index);
 			const lead = star === "" && line.startsWith(shared) ? shared : star;
 			const rest = star === "" ? line.slice(lead.length) : afterStar;
-			// More space than this starts an indented code block. One space after `*` is usual.
-			const shallow = star === "" ? /^ {0,3}$/ : /^ {0,4}$/;
 			// A code span can take this much longer to find on a line with backticks.
 			budget.left -= stepCost + rest.length * (1 + countOf(rest, /`/g));
 
@@ -138,7 +148,7 @@ const stampComment = (comment: string, version: string, budget: Budget) => {
 			const [, indent = "", tag] = sinceNext.exec(rest) ?? [];
 			const isTag =
 				tag !== undefined &&
-				(shallow.test(indent) || (star !== "" && indent === "\t")) &&
+				(shallow.test(indent) || (isOneLine && indent === "\t")) &&
 				element === undefined &&
 				!(mayOpenSpan && closesSpan(index));
 			hasList ||= /^[ \t>]*(?:[-*+]|\d+[.)])(?:\s|$)/.test(rest);

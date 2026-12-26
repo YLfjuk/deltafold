@@ -620,7 +620,8 @@ element such as `<code>...</code>`:
 
 Tags stay after any other HTML, including a placeholder such as `<name>` outside
 backticks. They also stay near stray or escaped backticks, after a link with a title or
-unusual address, and in a comment where only some lines start with `*`.
+unusual address, behind a tab or more than three spaces, and in a comment where only some
+lines start with `*`.
 
 Check the notices and stamp the real tags that stay yourself. To avoid this, put `@since`
 before the examples.
