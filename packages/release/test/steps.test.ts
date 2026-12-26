@@ -749,6 +749,9 @@ describe("Replace.since", () => {
 			"after two code blocks",
 			"/**\n * ```ts\n * a\n *\n * b\n * ```\n *\n * ~~~\n * c\n * ~~~\n * @since @next\n */",
 		],
+		["after a code block on the first line", "/** ```ts\n * a\n * ```\n * @since @next\n */"],
+		["between code spans", "/**\n * `a` b\n * @since @next\n * @see `c`\n */"],
+		["after an escaped backtick", "/**\n * Use \\` here.\n * @since @next\n *\n * `a`\n */"],
 		["before a code block", "/**\n * @since @next\n * > ```\n * > a\n * > ```\n */"],
 		["after division", "const a = (b + c) / 2 / d;\n/** @since @next */"],
 		["after a URL string", 'const a = "https://a.b/`";\n/** @since @next */'],
@@ -826,6 +829,31 @@ describe("Replace.since", () => {
 			"/**\n * a `b\n * *\n * @since @next\n * c` d\n */",
 			[4],
 		],
+		[
+			"a code span after an escaped backtick",
+			"/**\n * Use \\` for a backtick, as in `\n * @since @next\n * ` here.\n */",
+			[3],
+		],
+		[
+			"text after an escaped backtick in a ~~~ block",
+			"/**\n * ~~~\n * \\` a `\n * ~~~\n * @since @next\n */",
+			[5],
+		],
+		[
+			"preformatted HTML between code spans",
+			"/**\n * `a\n * b` <pre> `c`\n *\n * @since @next\n * </pre>\n */",
+			[5],
+		],
+		[
+			"an HTML comment after an arrow",
+			"/**\n * a --> b\n * <!--\n * @since @next\n * -->\n */",
+			[4],
+		],
+		[
+			"preformatted HTML with an arrow",
+			"/**\n * <pre>\n * a --> b\n * @since @next\n * </pre>\n */",
+			[4],
+		],
 		["preformatted HTML", "/**\n * <pre>\n * @since @next\n * </pre>\n */", [3]],
 		["a code block with CR line ends", "/**\r * ```\r * @since @next\r * ```\r */", [3]],
 		["a code block after a list", "/**\n * - ```\n * ```\n * @since @next\n * ```\n */", [4]],
@@ -871,6 +899,16 @@ describe("Replace.since", () => {
 			"a code block after a caption without a blank line",
 			"/**\n * @example ``` fences\n * ```\n * @since @next\n * ```\n */",
 			[4],
+		],
+		[
+			"a code block after a caption on the first line",
+			"export const a = 1;\n/** ``` fences\n *\n * ```\n * @since @next\n * ```\n */",
+			[5],
+		],
+		[
+			"a code block after a ~~~ caption on the first line",
+			"/** ~~~ fences\n * ~~~\n * @since @next\n * ~~~\n */",
+			[3],
 		],
 		[
 			"text after a caption that a block could follow",

@@ -27,11 +27,15 @@ const sharedIndent = (lines: ReadonlyArray<string>) => {
 
 const countOf = (text: string, pattern: RegExp) => [...text.matchAll(pattern)].length;
 
-/** How many `<pre>`, `<code>`, and HTML comments open in the text, less those that close. */
-const openedIn = (text: string) => ({
-	tags: countOf(text, /<(?:pre|code)\b/gi) - countOf(text, /<\/(?:pre|code)\b/gi),
-	comments: countOf(text, /<!--/g) - countOf(text, /-->/g),
-});
+/** HTML that can hold an example. The group matches only at its end. */
+const htmlMarks = [/<(\/)?pre\b/gi, /<(\/)?code\b/gi, /<!--|(-->)/g];
+
+/** How many of the marks are open after the text. */
+const openAfter = (text: string, mark: RegExp, before: number) =>
+	[...text.matchAll(mark)].reduce(
+		(open, [, end]) => (end === undefined ? open + 1 : Math.max(0, open - 1)),
+		before,
+	);
 
 const isBlank = (line: string) => /^\*?$/.test(line.trim());
 
@@ -57,7 +61,7 @@ const stampComment = (comment: string, version: string, budget: Budget) => {
 	let block: string | undefined;
 	let isUnclear = false;
 	let hasList = false;
-	const html = { tags: 0, comments: 0 };
+	let openHtml = htmlMarks.map(() => 0);
 	/** Whether a line since the last blank one has a backtick that no other one there closes. */
 	let mayOpenSpan = false;
 	let count = 0;
@@ -94,10 +98,11 @@ const stampComment = (comment: string, version: string, budget: Budget) => {
 					shallow.test(indent) &&
 					!(hasList && indent.length > (star === "" ? 0 : 1));
 				const isEnd = marker === block && example === undefined && info.trim() === "";
+				// Text that starts on the line of `/**` or `@example` can be a caption.
 				const isStart =
 					block === undefined &&
 					!mayOpenSpan &&
-					(example === undefined ||
+					((example === undefined && index > 0) ||
 						(/^\s*\S*$/.test(info) && closeOneBlock(lines.slice(index + 1))));
 				isUnclear = !isPlain || !(isEnd || isStart);
 				block = block === undefined ? marker : undefined;
@@ -105,11 +110,14 @@ const stampComment = (comment: string, version: string, budget: Budget) => {
 				return line;
 			}
 
-			const prose = rest.replace(codeSpan, "");
+			if (block?.startsWith("`")) return line;
+
+			// The pairs on a line are unclear after an escape, or when a span can end on the line.
+			const prose = mayOpenSpan || rest.includes("\\`") ? rest : rest.replace(codeSpan, "");
 
 			if (block !== undefined) {
 				// Readers that do not know `~~~` can start a code span in such a block.
-				isUnclear = block.startsWith("~") && prose.includes("`");
+				isUnclear = prose.includes("`");
 
 				return line;
 			}
@@ -118,12 +126,9 @@ const stampComment = (comment: string, version: string, budget: Budget) => {
 			const isTag =
 				tag !== undefined &&
 				shallow.test(indent) &&
-				html.tags <= 0 &&
-				html.comments <= 0 &&
+				openHtml.every((open) => open === 0) &&
 				!(mayOpenSpan && closesSpan(index));
-			const opened = openedIn(prose);
-			html.tags += opened.tags;
-			html.comments += opened.comments;
+			openHtml = htmlMarks.map((mark, at) => openAfter(prose, mark, openHtml[at] ?? 0));
 			hasList ||= /^[ \t>]*(?:[-*+]|\d+[.)])(?:\s|$)/.test(rest);
 			mayOpenSpan = /\S/.test(rest) && (mayOpenSpan || prose.includes("`"));
 
