@@ -163,7 +163,8 @@ erases release history.
   omitted with its shared prose; prose that must always appear belongs in an
   action.
 - **DOC-4.** Release metadata, such as dates or commits, stays outside the
-  history. Missing, duplicate, or unrelated metadata is an error.
+  history. Missing, duplicate, or unrelated metadata is an error. Consumers can
+  opt in to supplying missing metadata; deltafold never makes it up.
 - **DOC-5.** Extensions add content at defined points of a release or a history,
   once per scope, in configuration order, without processing each other's
   output.

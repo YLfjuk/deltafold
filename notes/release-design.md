@@ -42,6 +42,34 @@ metadata types. `Definitions.make` returns its argument with the exact type, and
 plain objects are equivalent. It binds nothing, assumes no version format, and
 validates nothing at run time.
 
+`Changelog.make` and `Changelog.section` take the same object as `definitions`
+and use it only for types. The changelog's definitions decide which typed
+sections and plugins it accepts. A section that reads fields as `unknown` works
+with any change metadata declared as a type alias. TypeScript checks a nested
+`Changelog.section` call before it infers the changelog's types, so an inline
+section repeats `definitions` to type its selector.
+
+TypeScript lets a plugin read an optional field that the release definition does
+not declare, and assigns a dictionary to an optional field of another type.
+`Changelog.make` rejects both when it infers the release metadata from
+`definitions`. Calls that pass `<M>` skip these checks, because existing ones have
+to keep compiling. `changelog.change` rejects such dictionaries whenever the
+changelog has a change definition.
+
+These checks compare types, so they miss a value whose type no longer shows the
+conflict. A draft widened to `Change.Any` or `Change.Change` is one case. Another is
+`flag ? () => values : () => ({})`, which TypeScript reduces to `() => {}`.
+
+A history does not keep the metadata types of its changes, so nothing checks older
+changes against the definitions. When metadata changes over time, the consumer
+declares a type that covers every shape. deltafold neither migrates nor validates
+old metadata.
+
+Missing annotations stay errors by default. `missingMetadata` lets a consumer
+supply metadata for included versions of the package's history, or return
+`undefined` to keep the error. It never replaces an annotation, and deltafold
+does not search version modules for annotations or write them.
+
 `@deltafold/release` owns `DependencyMetadata` and `DependencyRecord` and exports
 them from its root. `ReleaseChangelog` re-exports both.
 

@@ -1,7 +1,17 @@
 import { describe, expect, expectTypeOf, it } from "@effect/vitest";
 import { Result } from "effect";
 
-import { Change, History, Migration, Package, Plan, Rule, Release, Version } from "deltafold";
+import {
+	Change,
+	Definitions,
+	History,
+	Migration,
+	Package,
+	Plan,
+	Rule,
+	Release,
+	Version,
+} from "deltafold";
 import { Changelog, Document } from "deltafold/changelog";
 import * as Html from "deltafold/html";
 import * as Markdown from "deltafold/markdown";
@@ -325,6 +335,654 @@ describe("scenarios 13 and 15: release history", () => {
 		Changelog.make({ name: "@acme/widgets" });
 
 		expect(changelog).not.toHaveProperty("name");
+	});
+});
+
+type Dated = { readonly date: string };
+type Hashed = Dated & { readonly hash?: string };
+type Variant =
+	| { readonly kind: 1; readonly area?: string }
+	| { readonly kind: 2; readonly count?: number };
+
+const datePlugin = Document.Plugin.make<Dated>("date", {
+	scope: Document.Release,
+	at: Document.Title.post,
+	resolve: ({ metadata }) => Document.Paragraph(metadata.date),
+});
+const hashPlugin = Document.Plugin.make<Hashed>("hash", {
+	scope: Document.Release,
+	at: Document.Title.post,
+	resolve: ({ metadata }) => Document.Paragraph(metadata.hash?.trim() ?? "no hash"),
+});
+const optionalHashPlugin = Document.Plugin.make<{ readonly hash?: string }>("optional-hash", {
+	scope: Document.Release,
+	at: Document.Title.post,
+	resolve: ({ metadata }) => Document.Paragraph(metadata.hash?.trim() ?? "no hash"),
+});
+const maybeHashPlugin = Document.Plugin.make<Hashed | undefined>("maybe-hash", {
+	scope: Document.Release,
+	at: Document.Title.post,
+	resolve: ({ metadata }) =>
+		Document.Paragraph(metadata?.hash?.trim() ?? metadata?.date ?? "empty"),
+});
+const forwardDraft = <D extends Change.Any>(draft: D): readonly [D, Document.Document] => [
+	draft,
+	Changelog.make().change(draft),
+];
+const forwardDrafts = <D extends ReadonlyArray<Change.Any>>(
+	drafts: D,
+): readonly [D, Document.Document] => [drafts, Changelog.make().change(drafts)];
+const forwardDated = <D extends Change.Any | ReadonlyArray<Change.Any>>(
+	drafts: D,
+): readonly [D, Document.Document] => [drafts, Changelog.make<Dated>().change(drafts)];
+const genericChangelog = <M extends Dated>(release: Release.Definition<M>) =>
+	Changelog.make({ definitions: { release }, plugins: [datePlugin] });
+const explicitGenericChangelog = <M extends Hashed>(release: Release.Definition<M>) =>
+	Changelog.make<M>({ definitions: { release }, plugins: [hashPlugin] });
+
+describe("changelog definitions", () => {
+	const ConfigChange = Change.define<{ readonly area: string; readonly breaking: boolean }>();
+	const ProjectRelease = Release.define<ReleaseMetadata>();
+	const definitions = Definitions.make({ change: ConfigChange, release: ProjectRelease });
+	const breaking = Changelog.section("breaking", {
+		definitions,
+		title: "Breaking changes",
+		select: (change) => change.metadata.breaking,
+	});
+	const dropNode = ConfigChange.make("drop-node", { area: "cli", breaking: true })`Drop Node.`;
+	const addFlag = ConfigChange.make("add-flag", { area: "cli", breaking: false })`Add a flag.`;
+	const v1 = Version.make("1.0.0", { changes: [addFlag] });
+	const v2 = Version.make("2.0.0", { previous: v1, changes: [dropNode, addFlag] });
+	const tool = Package.make("@acme/tool", {
+		history: History.make({ versions: [v1, v2], migrations: [] }),
+	});
+
+	it("types selectors, plugins, and annotations from the definitions", () => {
+		const typed = Changelog.make({
+			definitions,
+			sections: [
+				breaking,
+				Changelog.section("cli", {
+					definitions: { change: ConfigChange },
+					title: "Command line",
+					select: (change) => {
+						expectTypeOf(change.metadata).toEqualTypeOf<{
+							readonly area: string;
+							readonly breaking: boolean;
+						}>();
+
+						return change.metadata.area === "cli";
+					},
+				}),
+			],
+			plugins: [commitPlugin],
+		});
+
+		expectTypeOf(typed).toEqualTypeOf<
+			Changelog.Changelog<
+				ReleaseMetadata,
+				{ readonly area: string; readonly breaking: boolean }
+			>
+		>();
+		expect(breaking).toEqual({
+			_tag: "ChangelogSection",
+			id: "breaking",
+			title: "Breaking changes",
+			select: expect.any(Function),
+		});
+		expect(
+			Markdown.render(
+				typed.release(
+					tool,
+					definitions.release.make(v2, { releasedAt: "2026-12-01", commit: "eee555" }),
+				),
+			),
+		).toBe(
+			[
+				"# 2.0.0",
+				"",
+				"Released 2026-12-01 from `eee555`",
+				"",
+				"## Breaking changes",
+				"",
+				"- Drop Node.",
+				"",
+				"## Command line",
+				"",
+				"- Add a flag.",
+				"",
+			].join("\n"),
+		);
+	});
+
+	it("treats plain objects like Definitions.make and accepts either factory alone", () => {
+		const plain = { change: ConfigChange, release: ProjectRelease };
+		const onlyChange = Changelog.make({ definitions: { change: ConfigChange } });
+		const onlyRelease = Changelog.make({ definitions: { release: ProjectRelease } });
+
+		expectTypeOf(Changelog.make({ definitions: plain })).toEqualTypeOf(
+			Changelog.make({ definitions }),
+		);
+		expectTypeOf(onlyChange).toEqualTypeOf<
+			Changelog.Changelog<unknown, { readonly area: string; readonly breaking: boolean }>
+		>();
+		expectTypeOf(onlyRelease).toEqualTypeOf<Changelog.Changelog<ReleaseMetadata>>();
+		expectTypeOf(Changelog.make({ definitions: {} })).toEqualTypeOf(Changelog.make());
+		expectTypeOf(
+			Changelog.make({ definitions: { change: ConfigChange }, plugins: [commitPlugin] }),
+		).toEqualTypeOf(Changelog.make({ definitions }));
+	});
+
+	it("accepts sections that read fields as unknown", () => {
+		const untyped = Changelog.section("cli", {
+			title: "Command line",
+			select: (change) => {
+				expectTypeOf(change.metadata.area).toEqualTypeOf<unknown>();
+
+				return change.metadata.area === "cli";
+			},
+		});
+
+		expect(
+			Markdown.render(
+				Changelog.make({ definitions, sections: [untyped] }).change([dropNode, addFlag]),
+			),
+		).toBe("# Unreleased\n\n## Command line\n\n- Drop Node.\n- Add a flag.\n");
+	});
+
+	it("rejects sections, plugins, and releases that do not fit the definitions", () => {
+		const kind = Changelog.section("kind", {
+			definitions: { change: Change.define<{ readonly kind: string }>() },
+			title: "Kind",
+			select: (change) => change.metadata.kind === "added",
+		});
+		const dated = Changelog.make({ definitions });
+		const mismatched = {
+			make: (version: Version.Version, metadata: { readonly date: string }) =>
+				Release.make(version, { date: metadata.date.length }),
+		};
+
+		// @ts-expect-error the changelog's changes have no `kind`.
+		Changelog.make({ definitions, sections: [kind] });
+		// @ts-expect-error a typed section needs a changelog with matching definitions.
+		Changelog.make({ sections: [kind] });
+		const optional = Changelog.section("optional", {
+			definitions: { change: Change.define<{ readonly area?: string }>() },
+			title: "Optional",
+			select: (change) => change.metadata.area?.trim() === "cli",
+		});
+		// @ts-expect-error optional fields need matching definitions too.
+		Changelog.make({ sections: [optional] });
+		// @ts-expect-error a release definition says nothing about changes.
+		Changelog.make({ definitions: { release: ProjectRelease }, sections: [optional] });
+		Changelog.make({ definitions, sections: [optional] });
+		Changelog.make({
+			definitions: { change: Change.define<Readonly<Record<string, number>>>() },
+			// @ts-expect-error the changelog's fields are numbers.
+			sections: [optional],
+		});
+		// @ts-expect-error a reused selector keeps the fields it reads.
+		Changelog.section("copy", { title: "Copy", select: optional.select });
+		Changelog.section("copy", { definitions, title: "Copy", select: optional.select });
+		const literal = {
+			_tag: "ChangelogSection",
+			id: "literal",
+			title: "Literal",
+			select: ({ metadata }) => metadata.area?.trim() === "cli",
+		} satisfies Changelog.SectionDefinition<{ readonly area?: string }>;
+		// @ts-expect-error a section written as an object is checked like any other.
+		Changelog.make({ sections: [literal] });
+		Changelog.make({
+			definitions: { release: Release.define<{ readonly releasedAt: string }>() },
+			// @ts-expect-error the plugin also reads `commit`.
+			plugins: [commitPlugin],
+		});
+		// @ts-expect-error the definition requires a commit.
+		dated.release(tool, Release.make(v2, { releasedAt: "2026-12-01" }));
+		// @ts-expect-error the factory takes a string date but releases a number.
+		Changelog.make({ definitions: { release: mismatched } });
+		// @ts-expect-error `releases` is not a definition.
+		Changelog.make({ definitions: { change: ConfigChange, releases: ProjectRelease } });
+		Changelog.section("missing", {
+			definitions,
+			title: "Missing",
+			// @ts-expect-error the definition has no `nonexistent` field.
+			select: (change) => change.metadata.nonexistent === true,
+		});
+		// @ts-expect-error the fallback returns the defined release metadata.
+		Changelog.make({ definitions, missingMetadata: () => ({ releasedAt: 1, commit: "" }) });
+
+		expect(dated.sections).toEqual([]);
+	});
+
+	it("checks unreleased changes against the definitions", () => {
+		interface AreaMetadata {
+			readonly area: string;
+		}
+		const plain = Change.make("plain")`No metadata.`;
+		const area = Change.define<AreaMetadata>().make("area", { area: "cli" })`Area.`;
+		const typed = Changelog.make({ definitions: { change: Change.define<AreaMetadata>() } });
+
+		// @ts-expect-error the definition requires an area.
+		typed.change(plain);
+		// @ts-expect-error the definition requires an area.
+		typed.change([area, plain]);
+
+		expect(Markdown.render(typed.change([area, dropNode]))).toBe(
+			"# Unreleased\n\n## Changes\n\n- Area.\n- Drop Node.\n",
+		);
+		expect(Markdown.render(Changelog.make().change([area, plain]))).toBe(
+			"# Unreleased\n\n## Changes\n\n- Area.\n- No metadata.\n",
+		);
+	});
+
+	it("checks named fields of metadata that also has an index signature", () => {
+		interface Indexed extends Change.Metadata {
+			readonly area: string;
+			readonly team?: string;
+		}
+		const indexed = { change: Change.define<Indexed>() };
+		const area = Changelog.section("area", {
+			definitions: { change: Change.define<{ readonly area: string }>() },
+			title: "Command line",
+			select: (change) => change.metadata.area === "cli",
+		});
+		const team = Changelog.section("team", {
+			definitions: indexed,
+			title: "Tools",
+			select: (change) => change.metadata.team?.trim() === "tools",
+		});
+		const typed = Changelog.make({ definitions: indexed, sections: [team, area] });
+
+		// @ts-expect-error the definition requires an area.
+		typed.change(Change.make("plain")`No metadata.`);
+		const numeric = Change.make("numeric", { area: "cli", team: 2 })`Numeric.`;
+		// @ts-expect-error `team` is a string.
+		expect(() => typed.change([numeric])).toThrow(TypeError);
+		// @ts-expect-error the changelog declares no `area` or `team`.
+		Changelog.make({ sections: [team] });
+
+		expect(
+			Markdown.render(
+				typed.change([indexed.change.make("area", { area: "cli", extra: 1 })`Area.`]),
+			),
+		).toBe("# Unreleased\n\n## Command line\n\n- Area.\n");
+	});
+
+	it("accepts a section that also covers historical variants", () => {
+		type Current = { readonly kind: "current"; readonly area: string };
+		type Legacy = { readonly kind: "legacy"; readonly severity: number };
+		const current = { change: Change.define<Current>() };
+		const historical = { change: Change.define<Current | Legacy>() };
+		const cli = Changelog.section("cli", {
+			definitions: historical,
+			title: "Command line",
+			select: ({ metadata }) =>
+				metadata.kind === "current" ? metadata.area === "cli" : metadata.severity > 1,
+		});
+		const onlyCurrent = Changelog.section("current", {
+			definitions: current,
+			title: "Current",
+			select: (change) => change.metadata.area === "cli",
+		});
+		const flag = current.change.make("flag", { kind: "current", area: "cli" })`Add a flag.`;
+
+		// @ts-expect-error the section does not cover the legacy variant.
+		Changelog.make({ definitions: historical, sections: [onlyCurrent] });
+
+		expect(
+			Markdown.render(Changelog.make({ definitions: current, sections: [cli] }).change(flag)),
+		).toBe("# Unreleased\n\n## Command line\n\n- Add a flag.\n");
+	});
+
+	it("rejects dictionaries whose values conflict with an optional field", () => {
+		const optional = { change: Change.define<{ readonly area?: string }>() };
+		const area = Changelog.section("area", {
+			definitions: optional,
+			title: "Command line",
+			select: ({ metadata }) => metadata.area?.trim() === "cli",
+		});
+		const typed = Changelog.make({ definitions: optional, sections: [area] });
+		const numeric = Change.define<Readonly<Record<string, number>>>().make("numeric", {
+			area: 2,
+		})`Numeric.`;
+		const text = Change.define<Readonly<Record<string, string>>>().make("text", {
+			area: "cli",
+		})`Text.`;
+		const plain = Change.make("plain")`No metadata.`;
+
+		// @ts-expect-error `area` is a string.
+		expect(() => typed.change(numeric)).toThrow(TypeError);
+		// @ts-expect-error `area` is a string.
+		expect(() => typed.change([numeric])).toThrow(TypeError);
+		// @ts-expect-error a valid change does not hide an invalid one.
+		expect(() => typed.change([text, numeric])).toThrow(TypeError);
+		expect(Markdown.render(typed.change([text, plain]))).toBe(
+			"# Unreleased\n\n## Command line\n\n- Text.\n\n## Other changes\n\n- No metadata.\n",
+		);
+		expect(Markdown.render(Changelog.make().change([numeric, plain]))).toBe(
+			"# Unreleased\n\n## Changes\n\n- Numeric.\n- No metadata.\n",
+		);
+	});
+
+	it("checks every branch of a conditional draft", () => {
+		const optional = { change: Change.define<{ readonly area?: string }>() };
+		const typed = Changelog.make({
+			definitions: optional,
+			sections: [
+				Changelog.section("area", {
+					definitions: optional,
+					title: "Command line",
+					select: ({ metadata }) => metadata.area?.trim() === "cli",
+				}),
+			],
+		});
+		const numeric = Change.define<Readonly<Record<string, number>>>().make("numeric", {
+			area: 2,
+		})`Numeric.`;
+		const text = Change.define<Readonly<Record<string, string>>>().make("text", {
+			area: "cli",
+		})`Text.`;
+		// @ts-expect-error one branch has a numeric `area`.
+		const single = (flag: boolean) => typed.change(flag ? numeric : text);
+		// @ts-expect-error one branch has a numeric `area`.
+		const list = (flag: boolean) => typed.change(flag ? [numeric] : [text]);
+
+		expect(() => single(true)).toThrow(TypeError);
+		expect(() => list(true)).toThrow(TypeError);
+		expect(Markdown.render(single(false))).toContain("## Command line");
+		expect(Markdown.render(list(false))).toContain("## Command line");
+	});
+
+	it("compares a dictionary with the variant that its discriminant selects", () => {
+		const variants = { change: Change.define<Variant>(), release: Release.define<Variant>() };
+		const area = Changelog.section("area", {
+			definitions: variants,
+			title: "Command line",
+			select: ({ metadata }) => metadata.kind === 1 && metadata.area?.trim() === "cli",
+		});
+		const plugin = Document.Plugin.make<Variant>("area", {
+			scope: Document.Release,
+			at: Document.Title.post,
+			resolve: ({ metadata }) =>
+				Document.Paragraph(
+					metadata.kind === 1 ? (metadata.area?.trim() ?? "none") : "count",
+				),
+		});
+		const typed = Changelog.make({ definitions: variants, sections: [area] });
+		const first: { readonly kind: 1 } & Readonly<Record<string, number>> = { kind: 1, area: 2 };
+		const second: { readonly kind: 2 } & Readonly<Record<string, number>> = {
+			kind: 2,
+			count: 2,
+		};
+		const conflicting = Changelog.make({
+			definitions: variants,
+			plugins: [plugin],
+			// @ts-expect-error `area` is a string in the first variant.
+			missingMetadata: () => first,
+		});
+		const matching = Changelog.make({
+			definitions: variants,
+			plugins: [plugin],
+			missingMetadata: () => second,
+		});
+
+		// @ts-expect-error `area` is a string in the first variant.
+		expect(() => typed.change(Change.make("first", first)`First.`)).toThrow(TypeError);
+		// @ts-expect-error `area` is a string in the first variant.
+		expect(() => typed.change([Change.make("first", first)`First.`])).toThrow(TypeError);
+		expect(Markdown.render(typed.change(Change.make("second", second)`Second.`))).toBe(
+			"# Unreleased\n\n## Other changes\n\n- Second.\n",
+		);
+		expect(() => conflicting.history(tool, { releases: [] })).toThrow(TypeError);
+		expect(Markdown.render(matching.history(tool, { releases: [], versions: [v1] }))).toContain(
+			"count",
+		);
+	});
+
+	it("checks object metadata of a plugin that also accepts undefined", () => {
+		const undeclared = Changelog.make({
+			definitions: { release: Release.define<Dated>() },
+			// @ts-expect-error the definition declares no `hash`.
+			plugins: [maybeHashPlugin],
+			missingMetadata: () => ({ date: "today", hash: 2 }),
+		});
+		const declared = Changelog.make({
+			definitions: { release: Release.define<Hashed | undefined>() },
+			plugins: [maybeHashPlugin],
+			missingMetadata: ({ version }) => (version === v1 ? { date: "today" } : undefined),
+		});
+		const empty = Release.make(v2, undefined);
+
+		expect(() => undeclared.history(tool, { releases: [] })).toThrow(TypeError);
+		expect(Markdown.render(declared.release(tool, empty))).toContain("empty");
+		expect(Markdown.render(declared.history(tool, { releases: [], versions: [v1] }))).toContain(
+			"today",
+		);
+	});
+
+	it("forwards generic drafts to a changelog without a change definition", () => {
+		const expected = Markdown.render(Changelog.make().change([dropNode]));
+
+		expect(Markdown.render(forwardDraft(dropNode)[1])).toBe(expected);
+		expect(Markdown.render(forwardDrafts([dropNode])[1])).toBe(expected);
+		expect(Markdown.render(forwardDated([dropNode])[1])).toBe(expected);
+	});
+
+	it("requires the release definition to declare the optional fields a plugin reads", () => {
+		const dated = { release: Release.define<Dated>() };
+		const hashed = { release: Release.define<Hashed>() };
+		const values: Readonly<Record<string, number>> = { hash: 2 };
+		const undeclared = Changelog.make({
+			definitions: dated,
+			// @ts-expect-error the definition declares no `hash`.
+			plugins: [datePlugin, hashPlugin],
+			missingMetadata: () => ({ date: "today", hash: 2 }),
+		});
+		const conflicting = Changelog.make({
+			definitions: { release: Release.define<{ readonly hash?: string }>() },
+			plugins: [optionalHashPlugin],
+			// @ts-expect-error `hash` is a string.
+			missingMetadata: () => values,
+		});
+		const declared = Changelog.make({
+			definitions: hashed,
+			plugins: [datePlugin, hashPlugin],
+			missingMetadata: ({ version }) => ({ date: version.id }),
+		});
+		const release = hashed.release.make(v2, { date: "today", hash: "abc" });
+
+		expect(() => undeclared.history(tool, { releases: [] })).toThrow(TypeError);
+		expect(() => conflicting.history(tool, { releases: [] })).toThrow(TypeError);
+		expect(Markdown.render(declared.history(tool, { releases: [release] }))).toBe(
+			"# @acme/tool\n\n## 2.0.0\n\ntoday\n\nabc\n\n### Changes\n\n- Drop Node.\n- Add a flag.\n\n## 1.0.0\n\n1.0.0\n\nno hash\n\n### Changes\n\n- Add a flag.\n",
+		);
+	});
+
+	it("leaves plugins unchecked against optional fields without inferred definitions", () => {
+		const release = Release.make(v1, { date: "today" });
+		const expected = "# 1.0.0\n\ntoday\n\nno hash\n\n## Changes\n\n- Add a flag.\n";
+
+		for (const legacy of [
+			Changelog.make<Dated>({ plugins: [datePlugin, hashPlugin] }),
+			Changelog.make<Dated>({
+				definitions: { release: Release.define<Dated>() },
+				plugins: [datePlugin, hashPlugin],
+			}),
+		]) {
+			expect(Markdown.render(legacy.release(tool, release))).toBe(expected);
+		}
+	});
+
+	it("infers release metadata inside generic functions", () => {
+		const release = Release.define<Hashed>();
+
+		expect(genericChangelog(release).plugins).toEqual([datePlugin]);
+		expect(explicitGenericChangelog(release).plugins).toEqual([hashPlugin]);
+		expectTypeOf(genericChangelog(release)).toEqualTypeOf<Changelog.Changelog<Hashed>>();
+	});
+
+	it("covers metadata that changed over time with a wider definition", () => {
+		type Legacy = { readonly severity: "major" | "minor" };
+		type Current = { readonly breaking: boolean };
+		const legacy = Version.make("0.9.0", {
+			changes: [Change.make("legacy", { severity: "major" })`Drop the old format.`],
+		});
+		const current = Version.make("1.0.0", { previous: legacy, changes: [dropNode, addFlag] });
+		const historical = { change: Change.define<Legacy | Current>() };
+		const evolved = Changelog.make({
+			definitions: historical,
+			sections: [
+				Changelog.section("breaking", {
+					definitions: historical,
+					title: "Breaking changes",
+					select: ({ metadata }) =>
+						"severity" in metadata ? metadata.severity === "major" : metadata.breaking,
+				}),
+			],
+			missingMetadata: () => ({}),
+		});
+		const pkg = Package.make("@acme/tool", {
+			history: History.make({ versions: [legacy, current], migrations: [] }),
+		});
+
+		expect(Markdown.render(evolved.history(pkg, { releases: [] }))).toBe(
+			[
+				"# @acme/tool",
+				"",
+				"## 1.0.0",
+				"",
+				"### Breaking changes",
+				"",
+				"- Drop Node.",
+				"",
+				"### Other changes",
+				"",
+				"- Add a flag.",
+				"",
+				"## 0.9.0",
+				"",
+				"### Breaking changes",
+				"",
+				"- Drop the old format.",
+				"",
+			].join("\n"),
+		);
+	});
+});
+
+const releasedLines = (document: Document.Document) =>
+	Markdown.render(document)
+		.split("\n")
+		.filter((line) => line.startsWith("Released "));
+
+describe("missing release metadata", () => {
+	const annotated: Array<string> = [];
+	const mixed = Changelog.make<ReleaseMetadata>({
+		plugins: [commitPlugin],
+		missingMetadata: ({ package: pkg, version }) => {
+			annotated.push(`${pkg.name}@${version.id}`);
+
+			return version.id === "2.0.0" ? undefined : { releasedAt: "unknown", commit: "none" };
+		},
+	});
+
+	it("supplies metadata only for included versions without an annotation", () => {
+		annotated.length = 0;
+
+		expect(
+			releasedLines(mixed.history(widgets, { releases: [release200, release100] })),
+		).toEqual([
+			"Released 2026-11-06 from `ddd444`",
+			"Released unknown from `none`",
+			"Released 2026-06-01 from `bbb222`",
+			"Released unknown from `none`",
+		]);
+		expect(annotated).toEqual(["@acme/widgets@0.0.0", "@acme/widgets@1.0.1"]);
+
+		annotated.length = 0;
+
+		expect(releasedLines(mixed.history(widgets, { releases: [], versions: [v100] }))).toEqual([
+			"Released unknown from `none`",
+		]);
+		expect(annotated).toEqual(["@acme/widgets@1.0.0"]);
+	});
+
+	it("still reports versions that the consumer leaves out", () => {
+		expect(thrown(() => mixed.history(widgets, { releases: [release0] }))).toMatchObject({
+			_tag: "deltafold/ReleaseMetadataError",
+			reason: "missing",
+			versions: ["2.0.0"],
+		});
+	});
+
+	it("still reports duplicate and unrelated records, and unknown versions", () => {
+		const foreign = Version.make("9.9.9", { changes: [] });
+		const unrelated = Release.make(foreign, release0.metadata);
+		annotated.length = 0;
+
+		expect(
+			thrown(() => mixed.history(widgets, { releases: [release200, release200] })),
+		).toMatchObject({ reason: "duplicate", versions: ["2.0.0"] });
+		expect(
+			thrown(() => mixed.history(widgets, { releases: [release200, unrelated] })),
+		).toMatchObject({ reason: "unrelated", versions: ["9.9.9"] });
+		expect(
+			thrown(() => mixed.history(widgets, { releases: [], versions: [foreign] })),
+		).toMatchObject({ reason: "missing", versions: ["9.9.9"] });
+		expect(annotated).toEqual([]);
+	});
+
+	it("renders the package's own version when a filter passes another one with its id", () => {
+		const own = Version.make("1.0.0", { changes: [securityFixed] });
+		const other = Version.make("1.0.0", { changes: [retriesAdded] });
+		const pkg = Package.make("@acme/own", {
+			history: History.make({ versions: [own], migrations: [] }),
+		});
+		const received: Array<Version.Version> = [];
+		const filtered = Changelog.make({
+			missingMetadata: ({ version }) => {
+				received.push(version);
+
+				return {};
+			},
+		});
+		const expected = "# @acme/own\n\n## 1.0.0\n\n### Changes\n\n- Escape header values.\n";
+
+		expect(Markdown.render(filtered.history(pkg, { releases: [], versions: [other] }))).toBe(
+			expected,
+		);
+		expect(received).toHaveLength(1);
+		expect(received[0]).toBe(own);
+		expect(
+			Markdown.render(
+				filtered.history(pkg, { releases: [Release.make(own, {})], versions: [other] }),
+			),
+		).toBe(expected);
+	});
+
+	it("keeps an explicit annotation whose metadata is undefined", () => {
+		const seen: Array<string | undefined> = [];
+		const observed = Changelog.make<string | undefined>({
+			missingMetadata: () => "fallback",
+			plugins: [
+				Document.Plugin.make("seen", {
+					scope: Document.Release,
+					at: Document.Body.post,
+					resolve: ({ metadata }) => {
+						seen.push(metadata);
+
+						return null;
+					},
+				}),
+			],
+		});
+
+		observed.history(widgets, {
+			releases: [Release.make(v101, undefined)],
+			versions: [v101, v100],
+		});
+		expect(seen).toEqual([undefined, "fallback"]);
 	});
 });
 

@@ -340,7 +340,9 @@ Markdown.render(
 `explain: true` to include rule omissions. `changelog.history` includes every
 historical change, including reverted ones. Supply one annotation per included
 version. The changelog rejects missing or duplicate annotations and annotations
-for versions outside the package history. `Html.render` from `deltafold/html`
+for versions outside the package history. To cover versions released before you
+recorded annotations, see
+[Type changelogs with definitions](#type-changelogs-with-definitions). `Html.render` from `deltafold/html`
 renders HTML.
 
 Without configured sections, a release places all changes under "Changes".
@@ -373,6 +375,76 @@ export const definitions = Definitions.make({
 });
 
 const release = definitions.release.make(v2, { date: "2026-11-06" });
+```
+
+### Type changelogs with definitions
+
+Pass the definitions to `Changelog.make` and to each section whose selector reads
+typed metadata. Plugins, annotations, and `missingMetadata` then have to match the
+release definition. Sections and the unreleased changes you pass to
+`changelog.change` have to match the change definition.
+
+```ts
+const typed = Changelog.make({
+	definitions,
+	sections: [
+		Changelog.section("breaking", {
+			definitions,
+			title: "Breaking changes",
+			select: (change) => change.metadata.breaking,
+		}),
+	],
+	missingMetadata: ({ version }) => (version.id === "1.0.0" ? { date: "unknown" } : undefined),
+});
+
+Markdown.render(typed.history(widgets, { releases: [release] }));
+```
+
+If you know the metadata of an older version, annotate it like any other release
+and add it to `releases`. `missingMetadata` supplies metadata for the other
+included versions. If it returns `undefined`, the version is still reported as
+missing.
+
+Declare every field that a plugin reads in the release definition, including
+optional ones. A plugin that reads `hash?: string` is a type error when the
+definition has no `hash`. These calls are checked differently:
+
+- `Changelog.make<M>(...)` does not check the optional fields that a plugin reads,
+  or a dictionary that `missingMetadata` returns. Omit `<M>` to check both.
+- Options declared as `const options: Changelog.Options<M>` skip the same checks,
+  because that type does not say whether `definitions` is set. Use
+  `satisfies Changelog.Options<M>` instead.
+- In a function with a type parameter `M` for the release metadata, a plugin with
+  optional fields is a type error. Call `Changelog.make<M>(...)` there.
+- In a function that passes a change to a typed `changelog.change`, give the
+  parameter the type `Change.Change<Metadata>`. A type parameter that extends it
+  is a type error.
+- An annotation typed as a dictionary, such as
+  `Release.Release<Record<string, number>>`, is not compared with optional fields,
+  even if `definitions.release.make` created it. Write the metadata as an object
+  literal, or check the dictionary's values first.
+- A `missingMetadata` function typed as `() => {}` is not checked. TypeScript gives
+  `flag ? () => values : () => ({})` that type. To have `values` checked, put the
+  condition inside the function: `() => (flag ? values : {})`.
+
+A history does not keep the metadata types of its changes, so deltafold cannot
+check older changes against the definitions. If the metadata has changed over
+time, give the changelog a change definition that covers every shape, and narrow
+in the selector:
+
+```ts
+const historical = {
+	change: Change.define<
+		{ readonly breaking: boolean } | { readonly severity: "major" | "minor" }
+	>(),
+};
+
+const breaking = Changelog.section("breaking", {
+	definitions: historical,
+	title: "Breaking changes",
+	select: ({ metadata }) =>
+		"severity" in metadata ? metadata.severity === "major" : metadata.breaking,
+});
 ```
 
 ## Ship a migrator command
