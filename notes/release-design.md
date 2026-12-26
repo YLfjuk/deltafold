@@ -571,16 +571,24 @@ an element's name contains a Unicode escape, or when the file takes more than a 
 work. In a comment it leaves tags that Markdown could show as code, such as those in fenced or
 indented blocks.
 
-Markdown readers disagree on where some fenced blocks end, so `Replace.since` supports only
-blocks with a clear end. Such a block is outside lists and quotes, its two fences are the same,
-and no other fence comes between them. It can open on the line of `/**` or `@example` when it
-has no blank line and no fence follows it. After any other fence, later tags in that comment
-stay. They also stay when a backtick before the block, or inside a `~~~` block, could start a
-code span that ends elsewhere.
+Markdown readers disagree on where some examples end. After text with an unclear end,
+`Replace.since` leaves every later tag in the comment. Only two kinds of example have a clear
+end:
 
-Readers also pair backticks differently after an escaped one, so a tag between it and another
-backtick in the same paragraph stays. An unchanged example matters more than a stamped tag, so
-some real tags stay. Every tag it leaves is reported as `SkippedTags`.
+- A fenced block outside lists and quotes, with two identical fences, no other fence between
+  them, and no HTML before it. It can open on the line of `/**` or `@example` when it has no
+  blank line and no fence follows it.
+- An HTML element without attributes, blank lines, or other HTML inside. `<br>`, `<hr>`, `<li>`,
+  and `<p>` need no end tag. Any other HTML has an unclear end.
+
+Backticks have narrower rules. A tag stays when an unpaired or escaped backtick before it and
+another one after it, in the same paragraph, could make a code span. Such a backtick just before
+a block, or inside a `~~~` block, makes the block's end unclear. So does HTML that may be in a
+code span. In a comment where only some lines start with `*`, a `*` can be a list item, so all
+its tags stay.
+
+An unchanged example matters more than a stamped tag, so some real tags stay. Every tag it
+leaves is reported as `SkippedTags`.
 
 When apply supports steps, it must also refuse a step that edits a pending change module,
 because apply removes those files. `stage` does not know the pending paths.

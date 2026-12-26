@@ -27,15 +27,19 @@ const sharedIndent = (lines: ReadonlyArray<string>) => {
 
 const countOf = (text: string, pattern: RegExp) => [...text.matchAll(pattern)].length;
 
-/** HTML that can hold an example. The group matches only at its end. */
-const htmlMarks = [/<(\/)?pre\b/gi, /<(\/)?code\b/gi, /<!--|(-->)/g];
+/** The start of any HTML. The groups match only a tag without attributes. */
+const htmlStart = /<(?=[a-z/!?])(?:(\/?)([a-z][a-z\d-]*)[ \t]*\/?>)?/gi;
+/** Elements that need no end tag. */
+const endless = /^(?:br|hr|li|p)$/i;
 
-/** How many of the marks are open after the text. */
-const openAfter = (text: string, mark: RegExp, before: number) =>
-	[...text.matchAll(mark)].reduce(
-		(open, [, end]) => (end === undefined ? open + 1 : Math.max(0, open - 1)),
-		before,
-	);
+/** Whether some of the lines start with `*` and others do not. */
+const mixesStars = (lines: ReadonlyArray<string>) => {
+	const starred = lines
+		.filter((line) => /\S/.test(line) && !/^\s*\**\/$/.test(line.trimEnd()))
+		.map((line) => /^[ \t]*\*(?!\/)/.test(line));
+
+	return starred.includes(true) && starred.includes(false);
+};
 
 const isBlank = (line: string) => /^\*?$/.test(line.trim());
 
@@ -50,18 +54,21 @@ const closeOneBlock = (lines: ReadonlyArray<string>) => {
 };
 
 /**
- * Stamps the tags that start a line and are not part of an example in Markdown. Only a block that
- * is not in a list or quote, and whose markers are the same, has a clear end. After any other
- * marker, later tags stay. Returns `undefined` when the budget runs out.
+ * Stamps the tags that start a line and are not part of an example in Markdown. After text that
+ * readers could end in different places, later tags stay. Only two kinds of example have a clear
+ * end: a block that is not in a list or quote and whose markers are the same, and an HTML element
+ * without attributes, blank lines, or other HTML inside. Returns `undefined` when the budget runs out.
  */
 const stampComment = (comment: string, version: string, budget: Budget) => {
 	const lines = comment.split(/(?<=\n|\r(?!\n))/);
 	const shared = sharedIndent(lines.slice(1));
 	/** The marker of the block that is open. */
 	let block: string | undefined;
-	let isUnclear = false;
+	let isUnclear = mixesStars(lines.slice(1));
 	let hasList = false;
-	let openHtml = htmlMarks.map(() => 0);
+	let hasHtml = false;
+	/** The name of the HTML element that is open. */
+	let element: string | undefined;
 	/** Whether a line since the last blank one has a backtick that no other one there closes. */
 	let mayOpenSpan = false;
 	let count = 0;
@@ -102,6 +109,7 @@ const stampComment = (comment: string, version: string, budget: Budget) => {
 				const isStart =
 					block === undefined &&
 					!mayOpenSpan &&
+					!hasHtml &&
 					((example === undefined && index > 0) ||
 						(/^\s*\S*$/.test(info) && closeOneBlock(lines.slice(index + 1))));
 				isUnclear = !isPlain || !(isEnd || isStart);
@@ -126,11 +134,27 @@ const stampComment = (comment: string, version: string, budget: Budget) => {
 			const isTag =
 				tag !== undefined &&
 				shallow.test(indent) &&
-				openHtml.every((open) => open === 0) &&
+				element === undefined &&
 				!(mayOpenSpan && closesSpan(index));
-			openHtml = htmlMarks.map((mark, at) => openAfter(prose, mark, openHtml[at] ?? 0));
 			hasList ||= /^[ \t>]*(?:[-*+]|\d+[.)])(?:\s|$)/.test(rest);
 			mayOpenSpan = /\S/.test(rest) && (mayOpenSpan || prose.includes("`"));
+			// After a blank line, an end tag can be part of an indented code block.
+			isUnclear = element !== undefined && !/\S/.test(rest);
+
+			for (const [, slash, name] of prose.matchAll(htmlStart)) {
+				const isEnd = slash === "/" && name?.toLowerCase() === element;
+				const isStart = slash === "" && element === undefined;
+				hasHtml = true;
+				isUnclear ||= mayOpenSpan;
+
+				if (element === undefined && endless.test(name ?? "")) continue;
+
+				isUnclear ||= !(isEnd || isStart);
+				element = isStart ? name?.toLowerCase() : undefined;
+			}
+
+			// Backticks can be plain text after HTML, and then the HTML between them counts.
+			isUnclear ||= hasHtml && countOf(rest, htmlStart) !== countOf(prose, htmlStart);
 
 			if (!isTag) return line;
 
