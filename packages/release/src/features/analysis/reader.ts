@@ -2,17 +2,24 @@ import { Effect, Schema } from "effect";
 import type {
 	Declaration,
 	Expression,
+	Identifier,
 	Node,
 	SourceFile,
 	VariableDeclaration,
 } from "typescript/ast";
 import {
 	isCallExpression,
+	isElementAccessExpression,
+	isExportDeclaration,
+	isExportSpecifier,
 	isIdentifier,
+	isImportDeclaration,
+	isImportSpecifier,
 	isObjectLiteralExpression,
 	isPropertyAccessExpression,
 	isShorthandPropertyAssignment,
 	isExpressionStatement,
+	isStringLiteral,
 	isVariableDeclaration,
 	getCombinedNodeFlags,
 	NodeFlags,
@@ -25,7 +32,7 @@ import * as PackageConfig from "../../configs/package.ts";
 import { readManifest } from "../../foundation/npm/index.ts";
 import type { Location } from "./contract.ts";
 import { SourceChanged } from "./evidence.ts";
-import { literalText, propertyOf, spanOf, unwrap } from "./syntax.ts";
+import { literalText, propertyOf, repeatedNames, spanOf, unwrap } from "./syntax.ts";
 
 /** The compiler stopped answering, so there is no analysis. */
 export class AnalysisFailed extends Schema.TaggedError<
@@ -80,6 +87,7 @@ const literalTypeValue = (type: Type) =>
 	"value" in type && typeof type.value === "string" ? type.value : undefined;
 
 const corePackage = "deltafold";
+const changeNamespaces = ["Change", "ReleaseChange"];
 
 const aliasKinds: ReadonlySet<SyntaxKind> = new Set([
 	SyntaxKind.ExportSpecifier,
@@ -87,13 +95,6 @@ const aliasKinds: ReadonlySet<SyntaxKind> = new Set([
 	SyntaxKind.ImportSpecifier,
 	SyntaxKind.NamespaceExport,
 	SyntaxKind.NamespaceImport,
-]);
-
-const definingKinds: ReadonlySet<SyntaxKind> = new Set([
-	SyntaxKind.FunctionDeclaration,
-	SyntaxKind.VariableDeclaration,
-	SyntaxKind.ExportSpecifier,
-	SyntaxKind.ImportSpecifier,
 ]);
 
 const namespaceKinds: ReadonlySet<SyntaxKind> = new Set([
@@ -113,6 +114,40 @@ const symbolAt = (source: Source, node: Node) => {
 		: ask(() => checker.getSymbolAtLocation(node));
 };
 
+const isNamespace = (symbol: Symbol) =>
+	symbol.declarations.some(({ kind }) => namespaceKinds.has(kind));
+
+/** The module that an import or a re-export names, when `node` is part of one. */
+const moduleSpecifierOf = (node: Node) => {
+	for (let current = node; current.kind !== SyntaxKind.SourceFile; current = current.parent) {
+		if (!isImportDeclaration(current) && !isExportDeclaration(current)) continue;
+
+		const { moduleSpecifier } = current;
+
+		return moduleSpecifier !== undefined && isStringLiteral(moduleSpecifier)
+			? moduleSpecifier
+			: undefined;
+	}
+
+	return undefined;
+};
+
+type MemberAccess = { readonly expression: Expression; readonly name: string };
+
+/** The member that an expression reads from `object`. */
+const memberAccess = (object: Expression): MemberAccess | undefined => {
+	const { parent } = object;
+
+	if (isPropertyAccessExpression(parent) && parent.expression === object)
+		return { expression: parent, name: parent.name.text };
+
+	if (!isElementAccessExpression(parent) || parent.expression !== object) return undefined;
+
+	const name = literalText(parent.argumentExpression);
+
+	return name === undefined ? undefined : { expression: parent, name };
+};
+
 /** The string literal type that an expression's property has. */
 const literalPropertyOf = (source: Source, node: Node, name: string) =>
 	Effect.gen(function* () {
@@ -130,6 +165,10 @@ export const makeReader = (workspace: TypeScript.Workspace, files: Map<string, s
 	const prefix = workspace.root.replace(/\/?$/, "/");
 	const names = new Map<string, string>();
 	const packages = new Map<string, string | undefined>();
+	const repeated = new WeakMap<SourceFile, ReadonlySet<string>>();
+	/** The modules of deltafold and this package that sources import, by project. */
+	const entries = new Map<Project, Map<number, Symbol>>();
+	const forwards = new Map<Project, Map<string, boolean>>();
 
 	for (const path of files.keys()) names.set(workspace.canonical(workspace.absolute(path)), path);
 
@@ -172,31 +211,143 @@ export const makeReader = (workspace: TypeScript.Workspace, files: Map<string, s
 			return file === undefined ? undefined : yield* accept(project, file);
 		});
 
-	const nextAlias = (source: Source, symbol: Symbol) =>
+	/** Remembers a module of deltafold or this package, which holds the genuine factories. */
+	const recordEntry = (source: Source, specifier: string, module: Symbol) =>
+		Effect.gen(function* () {
+			const owner = [corePackage, PackageConfig.name].find(
+				(name) => specifier === name || specifier.startsWith(`${name}/`),
+			);
+			const [handle] = module.declarations;
+
+			if (owner === undefined || handle === undefined) return;
+
+			if ((yield* packageOf(handle.path)) !== owner) return;
+
+			const known = entries.get(source.project) ?? new Map<number, Symbol>();
+			known.set(module.id, module);
+			entries.set(source.project, known);
+		});
+
+	/**
+	 * Whether a module exports `name` as a value. The compiler skips the modules between an
+	 * `export *` and the declaration, so this visits them. They decide what the name means,
+	 * so they are evidence, and an `export type *` among them drops the value.
+	 */
+	const exportsValue = (source: Source, module: Symbol, name: string) =>
 		Effect.gen(function* () {
 			const { checker, program } = source.project;
+			const known = forwards.get(source.project) ?? new Map<string, boolean>();
+			forwards.set(source.project, known);
+			const cached = known.get(`${module.id}:${name}`);
+
+			if (cached !== undefined) return cached;
+
+			const seen = new Set<string>();
+			const queue = [{ module, typeOnly: false }];
+			let value = false;
+
+			for (const { module: current, typeOnly } of queue) {
+				const handle = current.declarations.find(
+					({ kind }) => kind === SyntaxKind.SourceFile,
+				);
+				const key = `${handle?.path}:${typeOnly}`;
+
+				if (seen.has(key)) continue;
+
+				seen.add(key);
+				const exported = yield* ask(() => current.getExports());
+				const explicit = [...exported.values()].some((symbol) => symbol.name === name);
+				const file =
+					handle === undefined
+						? undefined
+						: yield* ask(() => program.getSourceFileByPath(handle.path));
+
+				if (file !== undefined) yield* accept(source.project, file);
+
+				// An ambient module has no file to follow.
+				if (explicit || file === undefined) {
+					value ||= !typeOnly;
+					continue;
+				}
+
+				for (const statement of file.statements) {
+					if (!isExportDeclaration(statement) || statement.exportClause !== undefined)
+						continue;
+
+					const specifier = moduleSpecifierOf(statement);
+
+					if (specifier === undefined) continue;
+
+					const target = yield* ask(() => checker.getSymbolAtLocation(specifier));
+
+					if (target === undefined) continue;
+
+					yield* recordEntry(source, specifier.text, target);
+					queue.push({ module: target, typeOnly: typeOnly || statement.isTypeOnly });
+				}
+			}
+
+			known.set(`${module.id}:${name}`, value);
+
+			return value;
+		});
+
+	const nextAlias = (source: Source, symbol: Symbol) =>
+		Effect.gen(function* () {
+			const { checker } = source.project;
 			const [handle] = symbol.declarations;
 
 			if (handle === undefined || !aliasKinds.has(handle.kind)) return undefined;
 
 			// A barrel on the way decides what the name means, so it is evidence too.
-			const file = yield* ask(() => program.getSourceFileByPath(handle.path));
+			const node = (yield* nodeOf(source, handle))?.node;
+			const specifier = node === undefined ? undefined : moduleSpecifierOf(node);
+			const module =
+				specifier === undefined
+					? undefined
+					: yield* ask(() => checker.getSymbolAtLocation(specifier));
 
-			if (file !== undefined) yield* accept(source.project, file);
+			if (node !== undefined && specifier !== undefined && module !== undefined) {
+				yield* recordEntry(source, specifier.text, module);
+
+				if (isImportSpecifier(node) || isExportSpecifier(node))
+					yield* exportsValue(source, module, (node.propertyName ?? node.name).text);
+			}
 
 			return yield* ask(() => checker.getImmediateAliasedSymbol(symbol));
 		});
 
+	/** Whether the module that declares a symbol gives its name to something else too. */
+	const isAmbiguous = (source: Source, symbol: Symbol) =>
+		Effect.gen(function* () {
+			const [handle] = symbol.declarations;
+
+			if (
+				handle === undefined ||
+				(!aliasKinds.has(handle.kind) && handle.kind !== SyntaxKind.VariableDeclaration)
+			)
+				return false;
+
+			const file = yield* ask(() => source.project.program.getSourceFileByPath(handle.path));
+
+			if (file === undefined || pathOf(file.fileName) === undefined) return false;
+
+			const found = repeated.get(file) ?? repeatedNames(file);
+			repeated.set(file, found);
+
+			return found.has(symbol.name);
+		});
+
 	/**
 	 * The symbols from a name to what it stands for, through imports and re-exports. It is
-	 * empty for a circular re-export.
+	 * empty for a circular re-export and for a name that a module declares more than once.
 	 */
 	const chainOf = (source: Source, symbol: Symbol) =>
 		Effect.gen(function* () {
 			const chain = new Map<number, Symbol>();
 
 			for (let current: Symbol | undefined = symbol; current !== undefined;) {
-				if (chain.has(current.id)) return [];
+				if (chain.has(current.id) || (yield* isAmbiguous(source, current))) return [];
 
 				chain.set(current.id, current);
 				current = yield* nextAlias(source, current);
@@ -257,9 +408,20 @@ export const makeReader = (workspace: TypeScript.Workspace, files: Map<string, s
 			const value = yield* valueOf(source, expression, visited);
 			const symbol = (yield* resolve(value.source, value.expression, value.visited)).at(-1);
 
-			return symbol?.declarations.some(({ kind }) => namespaceKinds.has(kind)) === true
-				? symbol
-				: undefined;
+			return symbol !== undefined && isNamespace(symbol) ? symbol : undefined;
+		});
+
+	/** The symbols from a member of a namespace to its value, if the namespace has it. */
+	const memberOf = (source: Source, namespace: Symbol, name: string) =>
+		Effect.gen(function* () {
+			const members = yield* ask(() => source.project.checker.getExportsOfModule(namespace));
+			const member = members.find((candidate) => candidate.name === name);
+
+			if (member === undefined) return undefined;
+
+			return (yield* exportsValue(source, namespace, name))
+				? yield* valueChainOf(source, member)
+				: [];
 		});
 
 	/**
@@ -285,12 +447,37 @@ export const makeReader = (workspace: TypeScript.Workspace, files: Map<string, s
 
 			const namespace = yield* namespaceOf(source, node.expression, visited);
 
-			if (namespace === undefined) return [];
+			return namespace === undefined
+				? []
+				: ((yield* memberOf(source, namespace, node.name.text)) ?? []);
+		});
 
-			const members = yield* ask(() => source.project.checker.getExportsOfModule(namespace));
-			const member = members.find(({ name }) => name === node.name.text);
+	/**
+	 * Whether an imported name, or a member read from it, is only a type. A member that the
+	 * namespace does not list is not reported, because `export =` hides members.
+	 */
+	const lacksValue = (source: Source, reference: Identifier) =>
+		Effect.gen(function* () {
+			let chain: ReadonlyArray<Symbol> | undefined = yield* resolve(source, reference);
+			let object: Expression = reference;
 
-			return member === undefined ? [] : yield* valueChainOf(source, member);
+			for (;;) {
+				const symbol: Symbol | undefined = chain.at(-1);
+
+				if (symbol === undefined) return true;
+
+				const access: MemberAccess | undefined = isNamespace(symbol)
+					? memberAccess(object)
+					: undefined;
+
+				if (access === undefined) return false;
+
+				chain = yield* memberOf(source, symbol, access.name);
+
+				if (chain === undefined) return false;
+
+				object = access.expression;
+			}
 		});
 
 	const declarationOf = (source: Source, expression: Expression, visited?: ReadonlySet<string>) =>
@@ -390,43 +577,52 @@ export const makeReader = (workspace: TypeScript.Workspace, files: Map<string, s
 		});
 
 	/**
-	 * Whether a callee is the function `name` exported by deltafold or this package. The
-	 * compiler can bundle the function under another name, so this checks each alias on the
-	 * way to it.
+	 * Whether a callee is the function `name` in one of these public namespaces of deltafold or
+	 * this package. Another function of the same package can do anything, so the callee must
+	 * lead to the same declaration as the public name.
 	 */
-	const isOwn = (source: Source, callee: Expression, name: string) =>
+	const isOwn = (
+		source: Source,
+		callee: Expression,
+		namespaces: ReadonlyArray<string>,
+		name: string,
+	) =>
 		Effect.gen(function* () {
-			for (const symbol of yield* resolve(source, callee)) {
-				const [handle] = symbol.declarations;
+			const target = (yield* resolve(source, callee)).at(-1);
 
-				if (handle === undefined) return false;
+			if (target === undefined) return false;
 
-				const owner = yield* packageOf(handle.path);
+			for (const entry of entries.get(source.project)?.values() ?? []) {
+				for (const namespace of namespaces) {
+					const found = (yield* memberOf(source, entry, namespace))?.at(-1);
 
-				if (owner === corePackage || owner === PackageConfig.name)
-					return symbol.name === name && definingKinds.has(handle.kind);
+					if (found === undefined || !isNamespace(found)) continue;
+
+					if ((yield* memberOf(source, found, name))?.at(-1)?.id === target.id)
+						return true;
+				}
 			}
 
 			return false;
 		});
 
 	/**
-	 * Whether a `make` call reaches this package's or deltafold's own `make`, directly or
-	 * through a factory that `define` returned. A matching type is not enough, because a
-	 * handwritten factory can have it too.
+	 * Whether a `make` call reaches a public `make` for changes, directly or through a factory
+	 * that `define` returned. A matching type is not enough, because a handwritten factory can
+	 * have it too.
 	 */
 	const isOwnMake = (source: Source, callee: Expression): Effect.Effect<boolean, Failure> =>
 		Effect.gen(function* () {
 			const target = unwrap(callee);
 
-			if (yield* isOwn(source, target, "make")) return true;
+			if (yield* isOwn(source, target, changeNamespaces, "make")) return true;
 
 			if (isPropertyAccessExpression(target) && target.name.text === "make") {
-				const factory = yield* valueOf(source, target.expression);
+				const { expression, source: from } = yield* valueOf(source, target.expression);
 
 				if (
-					isCallExpression(factory.expression) &&
-					(yield* isOwn(factory.source, unwrap(factory.expression.expression), "define"))
+					isCallExpression(expression) &&
+					(yield* isOwn(from, unwrap(expression.expression), changeNamespaces, "define"))
 				)
 					return true;
 			}
@@ -445,6 +641,7 @@ export const makeReader = (workspace: TypeScript.Workspace, files: Map<string, s
 		symbolAt,
 		chainOf,
 		resolve,
+		lacksValue,
 		declarationOf,
 		valueOf,
 		stringOf,

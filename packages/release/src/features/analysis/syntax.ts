@@ -1,4 +1,5 @@
 import type {
+	BindingName,
 	Expression,
 	ObjectLiteralExpression,
 	SourceFile,
@@ -7,8 +8,18 @@ import type {
 import {
 	isArrayLiteralExpression,
 	isAsExpression,
+	isBindingElement,
+	isClassDeclaration,
 	isComputedPropertyName,
+	isEnumDeclaration,
+	isExportAssignment,
+	isExportDeclaration,
+	isFunctionDeclaration,
 	isIdentifier,
+	isImportDeclaration,
+	isModuleDeclaration,
+	isNamespaceExport,
+	isNamespaceImport,
 	isNoSubstitutionTemplateLiteral,
 	isParenthesizedExpression,
 	isPropertyAssignment,
@@ -53,24 +64,64 @@ export const soleConstant = (statement: VariableStatement) => {
 		: undefined;
 };
 
-/** The names that top-level variable statements declare more than once. */
+/** The names that a declaration or its destructuring pattern binds. */
+const boundNames = (name: BindingName): ReadonlyArray<string> => {
+	if (isIdentifier(name)) return [name.text];
+
+	return name.elements.flatMap((element) =>
+		isBindingElement(element) && element.name !== undefined ? boundNames(element.name) : [],
+	);
+};
+
+const repeats = (names: ReadonlyArray<string>) =>
+	names.filter((name, index) => names.indexOf(name) !== index);
+
+/**
+ * The names that a module binds or exports more than once. The compiler picks one of the
+ * declarations and reports the others only when it checks types.
+ */
 export const repeatedNames = (file: SourceFile): ReadonlySet<string> => {
-	const seen = new Set<string>();
-	const repeated = new Set<string>();
+	const locals: Array<string> = [];
+	const exported: Array<string> = [];
+	// Overloads and merged namespaces repeat a name on purpose.
+	const merging = new Set<string>();
 
 	for (const statement of file.statements) {
-		if (!isVariableStatement(statement)) continue;
+		if (isImportDeclaration(statement)) {
+			const { name, namedBindings } = statement.importClause ?? {};
 
-		for (const { name } of statement.declarationList.declarations) {
-			if (!isIdentifier(name)) continue;
+			if (name !== undefined) locals.push(name.text);
 
-			if (seen.has(name.text)) repeated.add(name.text);
+			if (namedBindings === undefined) continue;
 
-			seen.add(name.text);
+			if (isNamespaceImport(namedBindings)) locals.push(namedBindings.name.text);
+			else locals.push(...namedBindings.elements.map((element) => element.name.text));
+		} else if (isVariableStatement(statement)) {
+			const names = statement.declarationList.declarations.flatMap(({ name }) =>
+				boundNames(name),
+			);
+			locals.push(...names);
+
+			if (isExported(statement)) exported.push(...names);
+		} else if (isExportDeclaration(statement) && statement.exportClause !== undefined) {
+			const { exportClause } = statement;
+
+			if (isNamespaceExport(exportClause)) exported.push(exportClause.name.text);
+			else exported.push(...exportClause.elements.map(({ name }) => name.text));
+		} else if (isExportAssignment(statement)) {
+			exported.push("default");
+		} else if (
+			(isFunctionDeclaration(statement) ||
+				isClassDeclaration(statement) ||
+				isEnumDeclaration(statement) ||
+				isModuleDeclaration(statement)) &&
+			statement.name !== undefined
+		) {
+			merging.add(statement.name.text);
 		}
 	}
 
-	return repeated;
+	return new Set([...repeats([...locals, ...merging]), ...repeats(exported)]);
 };
 
 export const literalText = (node: Expression) =>

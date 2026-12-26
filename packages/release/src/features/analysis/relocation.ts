@@ -3,6 +3,7 @@ import type { Identifier, Node } from "typescript/ast";
 import {
 	isBindingElement,
 	isCallExpression,
+	isExpressionWithTypeArguments,
 	isIdentifier,
 	isImportDeclaration,
 	isImportTypeNode,
@@ -11,6 +12,7 @@ import {
 	isPropertyAccessExpression,
 	isQualifiedName,
 	isStringLiteral,
+	isTypeNode,
 	SyntaxKind,
 } from "typescript/ast";
 
@@ -103,10 +105,15 @@ export const relocate = (context: Context, source: Source, node: Node) =>
 			context.report(...issue);
 		};
 		const references: Array<Identifier> = [];
+		const values = new Set<Identifier>();
 
-		const visit = (current: Node): void => {
+		const visit = (current: Node, inType: boolean): void => {
 			if (isIdentifier(current)) {
-				if (!isMemberName(current) && !isConstAssertion(current)) references.push(current);
+				if (isMemberName(current) || isConstAssertion(current)) return;
+
+				references.push(current);
+
+				if (!inType) values.add(current);
 
 				return;
 			}
@@ -138,10 +145,12 @@ export const relocate = (context: Context, source: Source, node: Node) =>
 				return;
 			}
 
-			current.forEachChild(visit);
+			// The compiler counts the class after `extends` as a type, but it is a value.
+			const type = inType || (isTypeNode(current) && !isExpressionWithTypeArguments(current));
+			current.forEachChild((child) => visit(child, type));
 		};
 
-		visit(node);
+		visit(node, false);
 
 		const available = importsOf(source);
 		const used = new Map<ImportStatement, Map<string, Name>>();
@@ -237,7 +246,18 @@ export const relocate = (context: Context, source: Source, node: Node) =>
 					source,
 					reference,
 					"UnresolvedBinding",
-					`"${text}" comes from a circular re-export.`,
+					`"${text}" comes from a circular re-export or from a name with more than one declaration.`,
+					[text],
+				);
+				continue;
+			}
+
+			if (values.has(reference) && (yield* reader.lacksValue(source, reference))) {
+				report(
+					source,
+					reference,
+					"UnresolvedBinding",
+					`"${text}" is used as a value but imported or exported as a type.`,
 					[text],
 				);
 				continue;

@@ -112,7 +112,7 @@ export const readIndex = (context: Context, source: Source, path: string, packag
 					call === undefined ||
 					!isCallExpression(call) ||
 					(yield* reader.literalPropertyOf(source, element, "_tag")) !== tag ||
-					!(yield* reader.isOwn(declared.source, unwrap(call.expression), "make"))
+					!(yield* reader.isOwn(declared.source, unwrap(call.expression), [tag], "make"))
 				) {
 					report(
 						source,

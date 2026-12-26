@@ -44,7 +44,7 @@ const packageNameOf = ({ reader }: Context, source: Source, expression: Expressi
 
 		if (
 			!isCallExpression(call) ||
-			!(yield* reader.isOwn(value.source, unwrap(call.expression), "make"))
+			!(yield* reader.isOwn(value.source, unwrap(call.expression), ["Package"], "make"))
 		)
 			return undefined;
 
@@ -75,7 +75,7 @@ const readChange = (context: Context, source: Source, path: string, element: Exp
 				source,
 				element,
 				"UnresolvedBinding",
-				"Cannot find the change that this refers to. Import its value directly, not as a type or through a circular re-export.",
+				"Cannot find the change that this refers to. Import its value, not its type, and declare each name once.",
 			);
 
 			return undefined;
@@ -233,7 +233,7 @@ export const readDraft = (
 			call === undefined ||
 			!exported ||
 			!isCallExpression(call) ||
-			!(yield* reader.isOwn(source, unwrap(call.expression), "make"))
+			!(yield* reader.isOwn(source, unwrap(call.expression), ["ReleaseDraft"], "make"))
 		) {
 			report(
 				source,

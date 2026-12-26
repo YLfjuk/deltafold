@@ -5,47 +5,62 @@ import {
 	isIdentifier,
 	isPropertyAccessExpression,
 	isStringLiteralLikeNode,
-	isVariableDeclaration,
 	SyntaxKind,
 } from "typescript/ast";
 import type { Project } from "typescript/async";
 
 import type { TypeScript } from "@deltafold/typescript";
 import { ReleaseSource } from "../workspace/index.ts";
+import type { ModuleMap } from "./module-map.ts";
+import { readModuleMap, targetsOf } from "./module-map.ts";
 import type { Reader } from "./reader.ts";
 import { ask } from "./reader.ts";
-import { unwrap } from "./syntax.ts";
 
 const concurrency = 8;
 
-type Load = {
+type Call = {
+	/** The called function, or the function whose `resolve` is called. */
+	readonly callee: Node;
 	readonly specifier: StringLiteralLikeNode;
-	/** The local `require` to check for shadowing, unless `createRequire` made the function. */
-	readonly callee: Node | undefined;
 };
 
-const isCreateRequire = (node: Node) =>
-	(isIdentifier(node) && node.text === "createRequire") ||
-	(isPropertyAccessExpression(node) && node.name.text === "createRequire");
+type Loads = {
+	/** Calls of a name `require`, which can be a local function. */
+	readonly required: ReadonlyArray<Call & { readonly callee: Identifier }>;
+	/** Calls of other functions, which can come from `createRequire`. */
+	readonly others: ReadonlyArray<Call>;
+	/** Names `require` in any other use, such as `const load = require`. */
+	readonly passed: ReadonlyArray<Identifier>;
+	readonly strings: ReadonlyArray<StringLiteralLikeNode>;
+	readonly creates: boolean;
+};
 
-/** Finds `require("…")` and `require.resolve("…")`, also for a function from `createRequire`. */
-const loadsOf = (file: SourceFile): ReadonlyArray<Load> => {
-	if (!/require/i.test(file.text)) return [];
+const loaderPattern = /\brequire\b|createRequire/;
 
-	const created = new Set<string>();
-	const calls: Array<{ readonly callee: Identifier; readonly specifier: StringLiteralLikeNode }> =
-		[];
+/** Finds the calls that can load a module and the places where a loader can come from. */
+const loadsOf = (file: SourceFile): Loads => {
+	const required: Array<Loads["required"][number]> = [];
+	const others: Array<Call> = [];
+	const passed: Array<Identifier> = [];
+	const strings: Array<StringLiteralLikeNode> = [];
+	const direct = new Set<Node>();
+	let creates = false;
 
 	const visit = (node: Node): void => {
-		if (
-			isVariableDeclaration(node) &&
-			isIdentifier(node.name) &&
-			node.initializer !== undefined
-		) {
-			const value = unwrap(node.initializer);
+		if (isStringLiteralLikeNode(node)) strings.push(node);
 
-			if (isCallExpression(value) && isCreateRequire(value.expression))
-				created.add(node.name.text);
+		if ((isIdentifier(node) || isStringLiteralLikeNode(node)) && node.text === "createRequire")
+			creates = true;
+
+		if (isIdentifier(node) && node.text === "require") {
+			const { parent } = node;
+			// `require.main` and `require.cache` load nothing.
+			const inspected =
+				isPropertyAccessExpression(parent) &&
+				parent.expression === node &&
+				parent.name.text !== "resolve";
+
+			if (!direct.has(node) && !inspected) passed.push(node);
 		}
 
 		if (isCallExpression(node)) {
@@ -54,10 +69,14 @@ const loadsOf = (file: SourceFile): ReadonlyArray<Load> => {
 				isPropertyAccessExpression(target) && target.name.text === "resolve"
 					? target.expression
 					: target;
-			const [argument] = node.arguments;
+			const [specifier] = node.arguments;
 
-			if (isIdentifier(callee) && argument !== undefined && isStringLiteralLikeNode(argument))
-				calls.push({ callee, specifier: argument });
+			if (specifier !== undefined && isStringLiteralLikeNode(specifier)) {
+				if (isIdentifier(callee) && callee.text === "require") {
+					direct.add(callee);
+					required.push({ callee, specifier });
+				} else others.push({ callee, specifier });
+			}
 		}
 
 		node.forEachChild(visit);
@@ -65,11 +84,7 @@ const loadsOf = (file: SourceFile): ReadonlyArray<Load> => {
 
 	visit(file);
 
-	return calls.flatMap(({ callee, specifier }): ReadonlyArray<Load> => {
-		if (created.has(callee.text)) return [{ specifier, callee: undefined }];
-
-		return callee.text === "require" ? [{ specifier, callee }] : [];
-	});
+	return { required, others, passed, strings, creates };
 };
 
 const withoutExtension = (path: string) =>
@@ -94,11 +109,56 @@ const isAlias = ({ configFileName, program }: Project, specifier: string) => {
 	});
 };
 
+/** A package that contains a pending file, so its manifest can point to the file. */
+type Enclosing = { readonly directory: string; readonly manifest: ModuleMap };
+
+const enclosingPackages = (workspace: TypeScript.Workspace, pending: ReadonlyArray<string>) =>
+	Effect.gen(function* () {
+		const found = new Map<string, Enclosing | undefined>();
+
+		for (const path of pending) {
+			let directory = ReleaseSource.dirname(path);
+
+			while (!found.has(directory)) {
+				const text = yield* workspace
+					.read(ReleaseSource.join(directory, "package.json"))
+					.pipe(Effect.orElseSucceed(() => ""));
+				const manifest = readModuleMap(text.replace(/^\uFEFF/, ""));
+				found.set(directory, manifest && { directory, manifest });
+				directory = ReleaseSource.dirname(directory);
+			}
+		}
+
+		return [...found.values()].filter((entry) => entry !== undefined);
+	});
+
+/** Whether a function comes from another module that creates or wraps a loader. */
+const isImportedLoader = (reader: Reader, project: Project, file: SourceFile, callee: Node) =>
+	Effect.gen(function* () {
+		const name = isPropertyAccessExpression(callee) ? callee.name : callee;
+		const symbol = yield* ask(() => project.checker.getSymbolAtLocation(name));
+
+		if (symbol === undefined) return false;
+
+		const source = { path: reader.pathOf(file.fileName), file, project };
+		const [handle] = (yield* reader.chainOf(source, symbol)).at(-1)?.declarations ?? [];
+
+		if (handle === undefined || handle.path === file.path) return false;
+
+		const origin = yield* ask(() => project.program.getSourceFileByPath(handle.path));
+
+		return (
+			origin !== undefined &&
+			reader.pathOf(origin.fileName) !== undefined &&
+			loaderPattern.test(origin.text)
+		);
+	});
+
 /**
  * Finds the modules of the loaded projects that import or require each pending file. The
  * compiler does not resolve every specifier: it skips `require` in TypeScript files, and a
- * file that no config includes has no `paths`. An unresolved alias could name any pending
- * file, so it counts as an import of each one.
+ * file that no config includes has no `paths`. A specifier that could name a pending file
+ * counts as an import of it.
  */
 export const findImporters = (
 	workspace: TypeScript.Workspace,
@@ -110,6 +170,36 @@ export const findImporters = (
 		const importers = new Map(pending.map((path) => [path, new Set<string>()]));
 		const keys = pending.map((path) => ({ path, key: keyOf(workspace, path) }));
 
+		const packages = yield* enclosingPackages(workspace, pending);
+		const pathsOf = (matches: (key: string) => boolean) =>
+			keys.flatMap(({ key, path }) => (matches(key) ? path : []));
+
+		/** Follows the manifest of each package around the files, under all conditions. */
+		const mapped = (specifier: string) => {
+			const targets = new Set(
+				packages.flatMap(({ directory, manifest }) =>
+					targetsOf(manifest, specifier).map((target) =>
+						keyOf(workspace, ReleaseSource.join(directory, target)),
+					),
+				),
+			);
+
+			return pathsOf((key) => targets.has(key));
+		};
+
+		/** Matches by the last segment, for a path from an unknown directory. */
+		const similar = (specifier: string) => {
+			const path = withoutExtension(specifier.replaceAll("\\", "/").replace(/\/$/, ""));
+			const [, segment] = /\/([^/]+)$/.exec(path) ?? [];
+
+			if (/(?:^|\/)\.{1,2}$/.test(path))
+				return pending.filter((file) => /\/index\.[^/]+$/.test(file));
+
+			return segment === undefined
+				? []
+				: pathsOf((key) => key.endsWith(`/${workspace.canonical(segment)}`));
+		};
+
 		/** The pending files that a specifier could name when the compiler did not resolve it. */
 		const candidates = (project: Project, from: string, specifier: string) => {
 			if (/^\.{1,2}(?:\/|$)/.test(specifier)) {
@@ -118,19 +208,12 @@ export const findImporters = (
 					ReleaseSource.join(ReleaseSource.dirname(from), specifier),
 				);
 
-				return keys.flatMap(({ key, path }) => (key === target ? path : []));
+				return pathsOf((key) => key === target);
 			}
 
-			if (isAlias(project, specifier)) return pending;
-
-			// A package can import its own files by name, through its `exports`.
-			const [, segment] = /\/([^/]+)$/.exec(withoutExtension(specifier)) ?? [];
-
-			return segment === undefined
-				? []
-				: keys.flatMap(({ key, path }) =>
-						key.endsWith(`/${workspace.canonical(segment)}`) ? path : [],
-					);
+			return isAlias(project, specifier)
+				? pending
+				: [...similar(specifier), ...mapped(specifier)];
 		};
 
 		const scan = (project: Project, fileName: string) =>
@@ -141,26 +224,57 @@ export const findImporters = (
 				if (file === undefined || from === undefined) return;
 
 				const { checker, program } = project;
-				const isLocal = (callee: Node) =>
+				const isLocal = (name: Identifier) =>
 					Effect.map(
-						ask(() => checker.getSymbolAtLocation(callee)),
+						ask(() => checker.getSymbolAtLocation(name)),
 						(symbol) =>
 							symbol?.declarations.some(
 								({ kind, path }) =>
 									path === file.path && kind !== SyntaxKind.SourceFile,
 							) === true,
 					);
+				const { creates, others, passed, required, strings } = loadsOf(file);
 				const specifiers = file.imports.filter(isStringLiteralLikeNode);
+				const targets = new Set<string>();
+				let hasLoader = creates;
 
-				for (const { callee, specifier } of loadsOf(file)) {
-					if (callee === undefined || !(yield* isLocal(callee)))
-						specifiers.push(specifier);
+				for (const name of passed) hasLoader ||= !(yield* isLocal(name));
+
+				/** What a call could load when the directory it loads from is unknown. */
+				const loadable = ({ specifier: { text } }: Call) => [
+					...candidates(project, from, text),
+					...similar(text),
+				];
+
+				if (hasLoader) {
+					// Any call or path in the file can belong to the loader.
+					const imported = new Set<Node>(specifiers);
+
+					for (const call of [...required, ...others])
+						for (const path of loadable(call)) targets.add(path);
+
+					for (const string of strings)
+						if (!imported.has(string))
+							for (const path of similar(string.text)) targets.add(path);
+				} else {
+					for (const { callee, specifier } of required)
+						if (!(yield* isLocal(callee))) specifiers.push(specifier);
+
+					for (const call of others) {
+						const paths = loadable(call);
+
+						if (
+							paths.length > 0 &&
+							(yield* isImportedLoader(reader, project, file, call.callee))
+						)
+							for (const path of paths) targets.add(path);
+					}
 				}
 
-				if (specifiers.length === 0) return;
-
-				const symbols = yield* ask(() => checker.getSymbolAtLocation(specifiers));
-				const targets = new Set<string>();
+				const symbols =
+					specifiers.length === 0
+						? []
+						: yield* ask(() => checker.getSymbolAtLocation(specifiers));
 
 				for (const [index, specifier] of specifiers.entries()) {
 					const symbol = symbols[index];
@@ -169,9 +283,14 @@ export const findImporters = (
 						(yield* ask(() =>
 							program.getResolvedModuleFromModuleSpecifier(specifier, fileName),
 						).pipe(Effect.map((module) => module && [module.resolvedFileName])));
+					// The compiler can resolve to declarations while the program loads another file.
 					const paths =
-						resolved?.flatMap((path) => reader.pathOf(path) ?? []) ??
-						candidates(project, from, specifier.text);
+						resolved === undefined
+							? candidates(project, from, specifier.text)
+							: [
+									...resolved.flatMap((path) => reader.pathOf(path) ?? []),
+									...mapped(specifier.text),
+								];
 
 					for (const path of paths) targets.add(path);
 				}

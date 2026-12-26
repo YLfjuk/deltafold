@@ -496,11 +496,14 @@ declaration that cannot move, such as one that uses a local constant or
 `import.meta`.
 
 An id is the string passed to the factory. The identity of a change is `verified`
-only when compiler symbols lead from the factory to `Change.make`,
-`Change.define`, or `ReleaseChange.define`. A matching type is not proof: analysis
-finds a member in the namespace that its object evaluates to, and ignores
-type-only imports. Any other factory could change the id, so the consumer must
+only when compiler symbols lead from the factory to a public `make` or `define` of
+`Change` or `ReleaseChange`. A matching type is not proof, and neither is another
+function in the same package. Analysis finds a member in the namespace that its
+object evaluates to. Any other factory could change the id, so the consumer must
 evaluate the change and compare ids before it removes the file.
+
+A name must lead to one value. Analysis reports a name that a module declares twice,
+and a name that is used as a value but imported or exported as a type.
 
 A draft consumes a pending file only when all of these are true:
 
@@ -517,17 +520,27 @@ Discovery has limits:
 - Importers are found only in the projects that the compiler loads for the release
   files. A module in another project can import a pending file unnoticed.
 - An importer must name the file in an `import`, `export`, `import()`, `require`, or
-  `require.resolve`. A path computed at run time goes unnoticed. An alias that the
-  compiler does not resolve counts as an import of every pending file.
+  `require.resolve`. A path computed at run time goes unnoticed.
+- When it is unclear what a specifier names, analysis keeps the files it could name:
+    - An alias that the compiler does not resolve could name every pending file.
+    - In a file that uses `createRequire` or passes `require` on, paths can start at any
+      directory, so they match by their last segment.
+    - A package name follows the `exports` of a manifest above the pending file, under
+      every condition.
 - Hidden files and directories inside these directories are skipped.
 - A release file that no `tsconfig.json` includes does not get the options of nearby
   configs. An alias from `paths` is then unresolved, and analysis reports the
   declaration that uses it. Use relative imports, or name `.deltafold` in the
   config's `include`, because `**/*` skips directories that start with a dot.
+- In a module that no config includes, any unresolved name could be an alias. Without
+  Node types that includes `fs`, so write `node:fs`, which is never an alias.
 
 The evidence holds the exact text of each file that analysis relied on, with any
-byte order mark, every path its patterns matched, and the importers of each pending
-file. `changedPaths` compares it with the workspace and also finds new and removed
+byte order mark. That includes each module that a name passes through, also by
+`export *`. It also holds every path that the patterns matched, and the importers of
+each pending file.
+
+`changedPaths` compares the evidence with the workspace and also finds new and removed
 drafts. If there are pending files, it then opens a new compiler snapshot and
 compares their importers, so an unrelated edit does not make the evidence stale. If
 the compiler fails, nothing confirms the evidence: do not write or remove files.
