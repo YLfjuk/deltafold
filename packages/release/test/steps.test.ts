@@ -493,6 +493,17 @@ describe("file steps", () => {
 		}).pipe(memory.provide);
 	});
 
+	it.effect("reads a path inside a file as missing", () =>
+		Effect.gen(function* () {
+			const { metadata } = yield* stage([
+				Annotate.metadata(({ files }) =>
+					Effect.map(files.read("package.json/a.md"), (text) => ({ text })),
+				),
+			]);
+			expect(metadata.get(widgets.name)).toEqual({ text: null });
+		}),
+	);
+
 	it.effect("skips files, moves files, and drops changes that cancel out", () =>
 		Effect.gen(function* () {
 			const staged = yield* stage(
@@ -537,6 +548,7 @@ describe("file steps", () => {
 	it.effect.each([
 		["an existing file", File.create({ path: "blog/widgets-next.md", content: "" })],
 		["another case", File.create({ path: "Note.md", content: "" })],
+		["a path inside a file", File.create({ path: "blog/widgets-next.md/a.md", content: "" })],
 		["a path inside a staged file", File.create({ path: "note.md/a.md", content: "" })],
 		["a staged file", File.rename({ files: "blog/*", to: "note.md" })],
 		["a case-only rename", File.rename({ files: "blog/*", to: "blog/Widgets-next.md" })],

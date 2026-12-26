@@ -26,10 +26,11 @@ const same = (left: string, right: string) => left.toLowerCase() === right.toLow
 const inside = (directory: string, path: string) =>
 	path.toLowerCase().startsWith(`${directory.toLowerCase()}/`);
 
+/** Outermost first. */
 const ancestors = (path: string): ReadonlyArray<string> => {
 	const parent = dirname(path);
 
-	return parent === "" ? [] : [parent, ...ancestors(parent)];
+	return parent === "" ? [] : [...ancestors(parent), parent];
 };
 
 export const refuse = (
@@ -45,11 +46,25 @@ export const refuse = (
 		step,
 	});
 
-const isFile = (fs: FileSystem.FileSystem, location: Paths, path: string) =>
-	fs.stat(location.toFs(path)).pipe(
-		Effect.map(({ type }) => type !== "Directory"),
-		Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
+/** What a path reaches. `"DeadLink"` is a link whose target is missing. */
+const kindOf = (fs: FileSystem.FileSystem, location: Paths, path: string) => {
+	const fsPath = location.toFs(path);
+	const unreachable = () =>
+		Effect.map(Effect.isSuccess(fs.readLink(fsPath)), (isLink) =>
+			isLink ? ("DeadLink" as const) : ("Missing" as const),
+		);
+
+	return fs.stat(fsPath).pipe(
+		Effect.map(({ type }) => type),
+		// A path below a file is `NotFound` on Windows and `BadResource` elsewhere.
+		Effect.catchReasons("PlatformError", {
+			NotFound: unreachable,
+			BadResource: unreachable,
+		}),
 	);
+};
+
+const notFiles = new Set<string>(["Directory", "DeadLink", "Missing"]);
 
 /**
  * Workspace files with edits on top. Edits stay in memory, and disk contents are read once, so
@@ -107,8 +122,11 @@ export const makeOverlay = (
 			Effect.gen(function* () {
 				if (reads.has(path)) return reads.get(path) ?? null;
 
-				const fsPath = location.toFs(path);
-				const text = (yield* fs.exists(fsPath)) ? yield* fs.readFileString(fsPath) : null;
+				const kind = yield* kindOf(fs, location, path);
+				const text =
+					kind === "Missing" || kind === "DeadLink"
+						? null
+						: yield* fs.readFileString(location.toFs(path));
 				reads.set(path, text);
 
 				return text;
@@ -128,7 +146,9 @@ export const makeOverlay = (
 				const exclude = [...excluded, ...skipped];
 				const found = yield* globAll(fs, location, patterns, exclude);
 				// `**` also matches directories, and a link can lead nowhere.
-				const matched = yield* Effect.filter(found, (path) => isFile(fs, location, path));
+				const matched = yield* Effect.filter(found, (path) =>
+					Effect.map(kindOf(fs, location, path), (kind) => !notFiles.has(kind)),
+				);
 				const except = found.filter((path) => !matched.includes(path));
 				const staged = [...entries.keys()].filter((path) =>
 					matchesGlob(path, patterns, exclude),
@@ -235,24 +255,24 @@ export const makeOverlay = (
 
 				if (entries.has(path)) return yield* conflict("already exists.");
 
-				const fsPath = location.toFs(path);
-
-				if (yield* fs.exists(fsPath)) {
-					if (!vacated.has(path)) return yield* conflict("already exists.");
-				} else if (yield* Effect.isSuccess(fs.readLink(fsPath))) {
-					return yield* conflict("is a link to a missing file.");
-				}
-
 				for (const parent of ancestors(path)) {
-					const fsParent = location.toFs(parent);
+					const kind = yield* kindOf(fs, location, parent);
 
-					if (!(yield* fs.exists(fsParent))) continue;
+					if (kind === "Missing") break;
 
-					if ((yield* fs.stat(fsParent)).type !== "Directory")
+					if (kind === "DeadLink")
+						return yield* conflict(`is inside ${parent}, a link to nothing.`, parent);
+
+					if (kind !== "Directory")
 						return yield* conflict(`cannot be inside the file ${parent}.`, parent);
-
-					break;
 				}
+
+				const kind = yield* kindOf(fs, location, path);
+
+				if (kind === "DeadLink") return yield* conflict("is a link to nothing.");
+
+				if (kind !== "Missing" && !vacated.has(path))
+					return yield* conflict("already exists.");
 
 				yield* disk(path);
 				return yield* claim(step, path);

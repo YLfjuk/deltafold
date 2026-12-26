@@ -9,6 +9,15 @@ const notFound = (method: string, path: string) =>
 		pathOrDescriptor: path,
 	});
 
+const notDirectory = (method: string, path: string) =>
+	PlatformError.systemError({
+		_tag: "BadResource",
+		module: "FileSystem",
+		method,
+		description: "Not a directory",
+		pathOrDescriptor: path,
+	});
+
 const info = (type: FileSystem.File.Type): FileSystem.File.Info => ({
 	type,
 	mtime: Option.none(),
@@ -75,7 +84,12 @@ export const memoryFs = (
 
 		return entries;
 	};
+	// POSIX reports a path below a file as an error of its own, not as a missing file.
+	const isBelowFile = (path: string) =>
+		path.split("/").some((_, index, parts) => files.has(parts.slice(0, index).join("/")));
 	const stat = (path: string) => {
+		if (isBelowFile(path)) return Effect.fail(notDirectory("stat", path));
+
 		if (files.has(path)) return Effect.succeed(info("File"));
 
 		return children(path).size > 0
@@ -97,7 +111,10 @@ export const memoryFs = (
 	const fs = FileSystem.makeNoop({
 		glob,
 		stat,
-		exists: (path) => Effect.succeed(files.has(path)),
+		exists: (path) =>
+			isBelowFile(path)
+				? Effect.fail(notDirectory("access", path))
+				: Effect.succeed(files.has(path)),
 		realPath: (path) => Effect.succeed(options.links?.get(path) ?? path),
 		readFileString: (path) => {
 			options.beforeRead?.(path);

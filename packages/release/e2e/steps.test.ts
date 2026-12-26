@@ -150,6 +150,7 @@ describe("staging on disk", () => {
 					["PathConflict", at("widgets/src")],
 					["PathConflict", at("note.md/a.md")],
 					["PathConflict", at("dangling")],
+					["PathConflict", at("dangling/b.md")],
 				] as const;
 
 				for (const [reason, step] of cases)
