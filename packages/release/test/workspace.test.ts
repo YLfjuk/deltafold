@@ -1228,6 +1228,102 @@ describe("ReleaseFiles.prepare after Workspace.resolve", () => {
 		}).pipe(provide);
 	});
 
+	describe("when only a glob finds the other manifest", () => {
+		const own = groupOf([widgets]);
+		const copyManifest = `${root}/docs/copy/package.json`;
+		const prepareScanned = Effect.gen(function* () {
+			const { input, snapshot } = yield* Workspace.resolve(
+				workspaceOf([{ dir: "packages/widgets", package: widgets }]),
+				own,
+				{
+					packages: [{ package: widgets, changes: [timeout] }],
+					manifests: ["docs/**/*.json"],
+				},
+			);
+			const plan = Result.getOrThrow(ReleasePlan.calculate(ReleaseDraft.make(own, input)));
+
+			return yield* ReleaseFiles.prepare(plan, { pending, snapshot });
+		});
+
+		it.effect("is stale when it becomes the edited file after preparation", () => {
+			const links = new Map<string, string>();
+			const { files: written, provide } = memoryFs(mixedFiles, { links });
+
+			return Effect.gen(function* () {
+				const prepared = yield* prepareScanned;
+				links.set(docsManifest, widgetsManifest);
+
+				expect(yield* Effect.flip(ReleaseFiles.apply(prepared))).toMatchObject({
+					_tag: "@deltafold/release/StalePlan",
+					paths: ["docs/package.json"],
+				});
+				expect(Object.fromEntries(written)).toEqual(mixedFiles);
+			}).pipe(provide);
+		});
+
+		it.effect("accepts two scanned paths to one file that it does not edit", () => {
+			const { provide } = memoryFs(
+				{ ...mixedFiles, [copyManifest]: mixedFiles[docsManifest] },
+				{ links: new Map([[copyManifest, docsManifest]]) },
+			);
+
+			return Effect.gen(function* () {
+				const { written } = yield* ReleaseFiles.apply(yield* prepareScanned);
+
+				expect(written).toContain("packages/widgets/package.json");
+			}).pipe(provide);
+		});
+	});
+
+	it.effect("does not restore a manifest that leads to another file", () => {
+		const links = new Map<string, string>();
+		const { provide } = memoryFs(mixedFiles, {
+			links,
+			failWrite: parserManifest,
+			beforeWrite: (path) => {
+				if (path === parserManifest) links.set(coreManifest, "elsewhere/Cargo.toml");
+			},
+		});
+		const own = groupOf([core, parser]);
+
+		return Effect.gen(function* () {
+			const { input, snapshot } = yield* Workspace.resolve(mixed, own, {
+				packages: [{ package: core, changes: [timeout] }],
+			});
+			const plan = Result.getOrThrow(ReleasePlan.calculate(ReleaseDraft.make(own, input)));
+			const prepared = yield* ReleaseFiles.prepare(plan, { pending, snapshot });
+
+			expect(yield* Effect.flip(ReleaseFiles.apply(prepared))).toMatchObject({
+				path: "crates/parser/Cargo.toml",
+				restored: expect.not.arrayContaining(["crates/core/Cargo.toml"]),
+				unrestored: [
+					{
+						path: "crates/core/Cargo.toml",
+						cause: { _tag: "@deltafold/release/ChangedDuringApply" },
+					},
+				],
+			});
+		}).pipe(provide);
+	});
+
+	it.effect("applies a release prepared before manifest files were recorded", () => {
+		const { provide } = memoryFs(mixedFiles);
+		const own = groupOf([widgets]);
+
+		return Effect.gen(function* () {
+			const { input, snapshot } = yield* Workspace.resolve(mixed, own, {
+				packages: [{ package: widgets, changes: [timeout] }],
+			});
+			const plan = Result.getOrThrow(ReleasePlan.calculate(ReleaseDraft.make(own, input)));
+			const prepared = yield* ReleaseFiles.prepare(plan, { pending, snapshot });
+			const { written } = yield* ReleaseFiles.apply(
+				Struct.omit(prepared, ["manifestFiles", "followUps"]),
+			);
+
+			expect(written).toContain("packages/widgets/package.json");
+		}).pipe(provide);
+	});
+
 	it.effect("notices a registration changed between discovery and resolution", () => {
 		const { files: written, provide } = memoryFs({ ...mixedFiles, [registration]: "" });
 

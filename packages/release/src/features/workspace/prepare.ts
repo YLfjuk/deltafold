@@ -174,11 +174,9 @@ export const prepare = (
 			}
 		}
 
-		for (const path of yield* movedFiles(
-			fs,
-			location,
-			options.snapshot?.manifestFiles ?? new Map(),
-		)) {
+		const resolvedFiles = options.snapshot?.manifestFiles ?? new Map<string, FileKeys>();
+
+		for (const path of yield* movedFiles(fs, location, resolvedFiles)) {
 			issues.push(
 				issue(
 					"StaleSource",
@@ -713,12 +711,17 @@ export const prepare = (
 			// A requirement or policy can name a registered manifest by another path.
 			const pathByFile = new Map<string, string>();
 
-			for (const path of new Set([...handlers.keys(), ...editedManifests])) {
+			const owned = new Set([...handlers.keys(), ...editedManifests]);
+
+			for (const path of new Set([...owned, ...resolvedFiles.keys()])) {
 				const keys = yield* fileKeys(fs, location, path);
 				const original = keys.map((key) => pathByFile.get(key)).find(Predicate.isString);
 				manifestFiles.set(path, keys);
 
-				for (const key of keys) pathByFile.set(key, original ?? path);
+				// Two paths to a file that this release does not edit are harmless.
+				if (owned.has(path)) {
+					for (const key of keys) pathByFile.set(key, original ?? path);
+				}
 
 				if (original !== undefined) {
 					issues.push(

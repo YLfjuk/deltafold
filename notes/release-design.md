@@ -415,7 +415,8 @@ the registered model. The order of the list does not matter. Each package needs 
 own manifest file, and a requirement of a registered package cannot name another one.
 Files are compared by real path and inode, so links and hard links count as the same
 file. The snapshot and the prepared release record which file each manifest path
-reached. Preparation and apply refuse as stale when a path leads to another file. A format can store several facts in one value, so preparation
+reached, including manifests that only a glob found. Preparation and apply refuse as
+stale when a path leads to another file, and recovery does not restore through it. A format can store several facts in one value, so preparation
 reads each edited manifest back. It refuses when the name, privacy, version, or
 dependencies differ from the plan. Follow-ups such as lockfile updates are reported, never
 run.
