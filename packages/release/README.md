@@ -611,11 +611,16 @@ and tags after a code block that:
 - closes with the marker that opened it, such as ` ``` `, and has no other
   marker inside
 
-It also stamps tags after an HTML element such as `<code>...</code>` that has no
-attributes, blank lines, or other HTML inside, and after `<br>`, `<hr>`, `<li>`, and `<p>`.
+It also stamps tags after `<br>`, `<hr>`, `<li>`, and `<p>`, and after a simple HTML
+element such as `<code>...</code>`:
+
+- It has no attributes, and no blank lines, square brackets, backslashes, or other HTML
+  inside.
+- Its end tag is on the line of its start tag, or starts a later line.
+
 Tags stay after any other HTML, including a placeholder such as `<name>` outside
-backticks. They also stay near stray or escaped backticks, and in a comment where only
-some lines start with `*`.
+backticks. They also stay near stray or escaped backticks, after a link with a title or
+unusual address, and in a comment where only some lines start with `*`.
 
 Check the notices and stamp the real tags that stay yourself. To avoid this, put `@since`
 before the examples.

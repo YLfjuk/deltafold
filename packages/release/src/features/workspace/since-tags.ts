@@ -12,10 +12,13 @@ const sinceNext = /^([ \t]*)((?:@\w+[ \t]+)*?@since[ \t]+)@next(?=\s|\*\/|$)/;
 const fenceLine = /^([ \t]*)(@example[ \t]+)?(`{3,}|~{3,}(?!~))([^`]*)$/;
 const codeSpan = /(`+)(?!`)[^]*?[^`]\1(?!`)/g;
 
+/** Whether Markdown reads the line as blank. Other whitespace, such as U+00A0, is text. */
+const isBlank = (line: string) => /^[ \t]*[\r\n]*$/.test(line);
+
 /** The indentation that every line without a `*` shares. */
 const sharedIndent = (lines: ReadonlyArray<string>) => {
 	const indents = lines
-		.filter((line) => /\S/.test(line) && !/^\s*\*/.test(line))
+		.filter((line) => !isBlank(line) && !/^\s*\*/.test(line))
 		.map((line) => /^[ \t]*/.exec(line)?.[0] ?? "");
 	const shared = indents.reduce(
 		(shortest, indent) => (indent.length < shortest.length ? indent : shortest),
@@ -28,20 +31,22 @@ const sharedIndent = (lines: ReadonlyArray<string>) => {
 const countOf = (text: string, pattern: RegExp) => [...text.matchAll(pattern)].length;
 
 /** The start of any HTML. The groups match only a tag without attributes. */
-const htmlStart = /<(?=[a-z/!?])(?:(\/?)([a-z][a-z\d-]*)[ \t]*\/?>)?/gi;
+const htmlStart = /<(?=[^\s<=`])(?:(\/?)([a-z][a-z\d-]*)[ \t]*(\/?)>)?/gi;
 /** Elements that need no end tag. */
 const endless = /^(?:br|hr|li|p)$/i;
+/** An escape or a link can make an HTML end tag plain text. */
+const hidesEnd = /[\\[\]]/;
+/** A link with more than a plain address or name, which can hold a backtick. */
+const complexLink = /\](?=[([])(?!\([^\s()<>`]*\)|\[[^\]`]*\])/;
 
 /** Whether some of the lines start with `*` and others do not. */
 const mixesStars = (lines: ReadonlyArray<string>) => {
 	const starred = lines
-		.filter((line) => /\S/.test(line) && !/^\s*\**\/$/.test(line.trimEnd()))
+		.filter((line) => !isBlank(line) && !/^\s*\**\/$/.test(line.trimEnd()))
 		.map((line) => /^[ \t]*\*(?!\/)/.test(line));
 
 	return starred.includes(true) && starred.includes(false);
 };
-
-const isBlank = (line: string) => /^\*?$/.test(line.trim());
 
 /**
  * Whether the lines after a marker close its block for certain. A blank line can end a caption
@@ -50,7 +55,7 @@ const isBlank = (line: string) => /^\*?$/.test(line.trim());
 const closeOneBlock = (lines: ReadonlyArray<string>) => {
 	const markers = lines.flatMap((line, index) => (/`{3}|~{3}/.test(line) ? [index] : []));
 
-	return markers.length === 1 && !lines.slice(0, markers[0]).some(isBlank);
+	return markers.length === 1 && lines.slice(0, markers[0]).every((line) => /[^\s*]/.test(line));
 };
 
 /**
@@ -78,7 +83,7 @@ const stampComment = (comment: string, version: string, budget: Budget) => {
 			const line = lines[at] ?? "";
 			budget.left -= line.length + 1;
 
-			if (isBlank(line)) return false;
+			if (isBlank(commentLine.exec(line)?.[2] ?? "")) return false;
 
 			if (line.includes("`")) return true;
 		}
@@ -91,7 +96,7 @@ const stampComment = (comment: string, version: string, budget: Budget) => {
 			const lead = star === "" && line.startsWith(shared) ? shared : star;
 			const rest = star === "" ? line.slice(lead.length) : afterStar;
 			// More space than this starts an indented code block. One space after `*` is usual.
-			const shallow = star === "" ? /^ {0,3}$/ : /^(?: {0,4}|\t)$/;
+			const shallow = star === "" ? /^ {0,3}$/ : /^ {0,4}$/;
 			// A code span can take this much longer to find on a line with backticks.
 			budget.left -= stepCost + rest.length * (1 + countOf(rest, /`/g));
 
@@ -99,19 +104,19 @@ const stampComment = (comment: string, version: string, budget: Budget) => {
 
 			if (/`{3}|~{3}/.test(rest)) {
 				const [, indent = "", example, marker, info = ""] =
-					fenceLine.exec(rest.replace(/\*\/$/, "").trimEnd()) ?? [];
+					fenceLine.exec(rest.replace(/(?:\*\/|[\r\n]+)$/, "")) ?? [];
 				const isPlain =
 					marker !== undefined &&
 					shallow.test(indent) &&
 					!(hasList && indent.length > (star === "" ? 0 : 1));
-				const isEnd = marker === block && example === undefined && info.trim() === "";
+				const isEnd = marker === block && example === undefined && /^[ \t]*$/.test(info);
 				// Text that starts on the line of `/**` or `@example` can be a caption.
 				const isStart =
 					block === undefined &&
 					!mayOpenSpan &&
 					!hasHtml &&
 					((example === undefined && index > 0) ||
-						(/^\s*\S*$/.test(info) && closeOneBlock(lines.slice(index + 1))));
+						(/^\s*(?:\S+\s*)?$/.test(info) && closeOneBlock(lines.slice(index + 1))));
 				isUnclear = !isPlain || !(isEnd || isStart);
 				block = block === undefined ? marker : undefined;
 
@@ -133,25 +138,43 @@ const stampComment = (comment: string, version: string, budget: Budget) => {
 			const [, indent = "", tag] = sinceNext.exec(rest) ?? [];
 			const isTag =
 				tag !== undefined &&
-				shallow.test(indent) &&
+				(shallow.test(indent) || (star !== "" && indent === "\t")) &&
 				element === undefined &&
 				!(mayOpenSpan && closesSpan(index));
 			hasList ||= /^[ \t>]*(?:[-*+]|\d+[.)])(?:\s|$)/.test(rest);
-			mayOpenSpan = /\S/.test(rest) && (mayOpenSpan || prose.includes("`"));
-			// After a blank line, an end tag can be part of an indented code block.
-			isUnclear = element !== undefined && !/\S/.test(rest);
+			mayOpenSpan = !isBlank(rest) && (mayOpenSpan || prose.includes("`"));
+			isUnclear = complexLink.test(rest);
+			let startsHere = false;
+			let from = 0;
 
-			for (const [, slash, name] of prose.matchAll(htmlStart)) {
-				const isEnd = slash === "/" && name?.toLowerCase() === element;
-				const isStart = slash === "" && element === undefined;
+			for (const {
+				0: html,
+				1: slash,
+				2: name = "",
+				3: selfClose,
+				index: at,
+			} of prose.matchAll(htmlStart)) {
 				hasHtml = true;
 				isUnclear ||= mayOpenSpan;
 
-				if (element === undefined && endless.test(name ?? "")) continue;
+				if (element === undefined && endless.test(name)) continue;
 
-				isUnclear ||= !(isEnd || isStart);
-				element = isStart ? name?.toLowerCase() : undefined;
+				// On a later line, text before an end tag can make it part of an example.
+				const inside = prose.slice(from, at);
+				const isEnd =
+					slash === "/" &&
+					selfClose === "" &&
+					name.toLowerCase() === element &&
+					(startsHere ? !hidesEnd.test(inside) : shallow.test(inside));
+				startsHere = slash === "" && element === undefined;
+				isUnclear ||= !(isEnd || startsHere);
+				element = startsHere ? name.toLowerCase() : undefined;
+				from = at + html.length;
 			}
+
+			// After a blank line, an end tag can be part of an indented code block.
+			isUnclear ||=
+				element !== undefined && (hidesEnd.test(prose.slice(from)) || !/\S/.test(rest));
 
 			// Backticks can be plain text after HTML, and then the HTML between them counts.
 			isUnclear ||= hasHtml && countOf(rest, htmlStart) !== countOf(prose, htmlStart);

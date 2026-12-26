@@ -578,14 +578,20 @@ end:
 - A fenced block outside lists and quotes, with two identical fences, no other fence between
   them, and no HTML before it. It can open on the line of `/**` or `@example` when it has no
   blank line and no fence follows it.
-- An HTML element without attributes, blank lines, or other HTML inside. `<br>`, `<hr>`, `<li>`,
-  and `<p>` need no end tag. Any other HTML has an unclear end.
+- An HTML element without attributes, and without blank lines, square brackets, backslashes, or
+  other HTML inside. Its end tag is on the line of its start tag or starts a later line. Anywhere
+  else, Markdown can read the end tag as text. `<br>`, `<hr>`, `<li>`, and `<p>` need no end tag.
+  Any other HTML has an unclear end.
 
 Backticks have narrower rules. A tag stays when an unpaired or escaped backtick before it and
 another one after it, in the same paragraph, could make a code span. Such a backtick just before
 a block, or inside a `~~~` block, makes the block's end unclear. So does HTML that may be in a
-code span. In a comment where only some lines start with `*`, a `*` can be a list item, so all
-its tags stay.
+code span. A link's title or address can hold a backtick, so tags stay after a link with more
+than a plain address.
+
+Only spaces and tabs make a line blank or can follow a closing fence. Markdown reads other
+whitespace, such as U+00A0, as text. In a comment where only some lines start with `*`, a `*` can
+be a list item, so all its tags stay.
 
 An unchanged example matters more than a stamped tag, so some real tags stay. Every tag it
 leaves is reported as `SkippedTags`.

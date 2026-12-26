@@ -753,6 +753,17 @@ describe("Replace.since", () => {
 		["between code spans", "/**\n * `a` b\n * @since @next\n * @see `c`\n */"],
 		["after an escaped backtick", "/**\n * Use \\` here.\n * @since @next\n *\n * `a`\n */"],
 		["after HTML code", "/**\n * <code>\n * a\n * </code>\n * @since @next\n */"],
+		["after HTML code on one line", "/**\n * Use <code>a</code > here.\n * @since @next\n */"],
+		["after a link", "/**\n * [`a`](https://b.c), `d`\n * @since @next\n * @see `e`\n */"],
+		[
+			"after spaces and a tab behind a marker",
+			"/**\n * ```\n * a\n * ``` \t\n * @since @next\n */",
+		],
+		[
+			"after a blank line with spaces",
+			"/**\n * Use ` here.\n *  \t\n * @since @next\n * `a`\n */",
+		],
+		["after U+00A0 in text", "/**\n * a\u00A0`b`\u00A0\n * @since @next\n */"],
 		["after HTML on one line", "/**\n * <b>a</b> and `c`, if b < c\n * @since @next\n */"],
 		["after HTML in a code span", "/**\n * Use `<code>` here.\n * @since @next\n */"],
 		["after HTML paragraphs", "/**\n * a<br />\n * <p>\n * b\n * @since @next\n */"],
@@ -906,6 +917,60 @@ describe("Replace.since", () => {
 			"HTML code with an end in an indented code block",
 			"/**\n * a <code>\n *\n *     </code>\n * @since @next\n * </code>\n */",
 			[5],
+		],
+		...(
+			[
+				["an escaped end", "\\</code>"],
+				["an end with a slash", "</code />"],
+				["an end in a link's address", "[a](</code>)"],
+				["an end in a link's title", '[a](b "</code>")'],
+				["an end in a list item's code block", "-     </code>"],
+				["an end in a code block after a heading", "===\n *     </code>"],
+			] as const
+		).map(([name, end]) => {
+			const source = `/**\n * Example <code>\n * ${end}\n * @since @next\n * </code>\n */`;
+
+			return [`HTML code with ${name}`, source, [end.includes("\n") ? 5 : 4]] as const;
+		}),
+		[
+			"a code block after U+00A0 behind a marker",
+			"/**\n * ~~~md\n * a\n * ~~~\u00A0\n * @since @next\n * ~~~\n */",
+			[5],
+		],
+		[
+			"a code block after U+2003 behind a marker",
+			"/**\n * ```md\n * a\n * ```\u2003\n * @since @next\n * ```\n */",
+			[5],
+		],
+		[
+			"a code span after a line with U+00A0",
+			"/**\n * Use `a\n * \u00A0\n * @since @next\n * b` here.\n */",
+			[4],
+		],
+		[
+			"a code span before a line with U+00A0",
+			"/**\n * Use `a\n * @since @next\n * \u00A0\n * b` here.\n */",
+			[3],
+		],
+		[
+			"a code span after a backtick in a link's address",
+			"/**\n * [a](`) b `\n * @since @next\n * c `\n */",
+			[3],
+		],
+		[
+			"HTML code after a backtick in a link's address",
+			"/**\n * [a](`) <code> `\n * @since @next\n * </code>\n */",
+			[3],
+		],
+		[
+			"HTML code after a backtick in an email address",
+			"/**\n * <1`@b.c> <code> `\n * @since @next\n * </code>\n */",
+			[3],
+		],
+		[
+			"a code block after a marker behind a tab",
+			"/**\n *\t```\n * ```\n * @since @next\n * ```\n */",
+			[4],
 		],
 		["text in a comment with some stars", "/**\n * a\n @since @next\n */", [3]],
 		["preformatted HTML", "/**\n * <pre>\n * @since @next\n * </pre>\n */", [3]],
