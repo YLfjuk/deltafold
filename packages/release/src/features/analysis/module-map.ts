@@ -220,6 +220,8 @@ const sourcePairsOf = (value: unknown) => {
 				.filter(
 					(compiled) =>
 						/\.[cm]?jsx?$/i.test(compiled) &&
+						(/^\.\/.+\//.test(compiled) ||
+							moduleNameOf(source) === moduleNameOf(compiled)) &&
 						buildNamesOf(source).some((name) => buildNamesOf(compiled).includes(name)),
 				)
 				.map((compiled) => ({ source, compiled })),
@@ -239,23 +241,28 @@ export const sourcesFor = (manifest: ModuleMap, specifier: string, target: strin
 	);
 };
 
-/**
- * The targets of a specifier when all of them are one module: its formats, its declarations,
- * and its source in `src`. Otherwise a condition decides which module loads, so it gives none.
- */
-export const entryTargetsOf = (manifest: ModuleMap, specifier: string) => {
-	const targets = selectedTargetsOf(manifest, specifier).flatMap((forms) =>
-		forms.map(({ path }) => path),
-	);
-	const [, second, ...others] = new Set(targets.map(moduleNameOf));
+/** A compiled target and the declarations beside it, which describe it. */
+const withDeclarations = (target: string) => {
+	const [, stem, format] = /^(.*)\.([cm]?)jsx?$/.exec(target) ?? [];
 
-	return second === undefined ||
-		(others.length === 0 &&
-			sourcePairsOf(selectedRuleOf(manifest, specifier)?.value).some(({ source }) =>
-				source.startsWith("./src/"),
-			))
-		? targets
-		: [];
+	return stem === undefined ? [target] : [target, `${stem}.d.${format ?? ""}ts`];
+};
+
+/**
+ * The files that the compiler can read for a specifier. They are `proven` when only one file
+ * can load and the others are the declarations beside it. With two files that can load, a
+ * condition decides between them, and nothing shows that they do the same. That is also true
+ * for a source and its build, and for two formats.
+ */
+export const entryFilesOf = (manifest: ModuleMap, specifier: string) => {
+	const targets = selectedTargetsOf(manifest, specifier).flatMap(([first]) => first?.path ?? []);
+	const [target, ...others] = new Set(targets.filter((path) => !isDeclarationFile(path)));
+	const files = target === undefined ? [] : withDeclarations(target);
+
+	return {
+		files: targets.flatMap(withDeclarations),
+		isProven: others.length === 0 && targets.every((path) => files.includes(path)),
+	};
 };
 
 const hasNull = (value: unknown): boolean =>
@@ -291,6 +298,9 @@ export const mappingsOf = ({ exports, imports, main, name }: ModuleMap) => {
 	);
 };
 
+export const packageNameOf = (specifier: string) =>
+	/^(?:@[^/]+\/)?[^/]+/.exec(specifier)?.[0] ?? specifier;
+
 /** Whether a specifier starts like an alias, whatever the project. */
 export const hasAliasPrefix = (specifier: string) => /^(?:#|@\/|~)/.test(specifier);
 
@@ -304,45 +314,67 @@ export const matchesPaths = ({ program }: Project, specifier: string) =>
 			: specifier.startsWith(start) && specifier.endsWith(end);
 	});
 
+/** The pattern in `paths` that the compiler uses: an exact one, or the one with the longest start. */
+const selectedPatternOf = (patterns: ReadonlyArray<string>, specifier: string) => {
+	if (patterns.includes(specifier)) return { pattern: specifier, captured: "" };
+
+	let selected: { readonly pattern: string; readonly captured: string } | undefined;
+	let longest = -1;
+
+	for (const pattern of patterns) {
+		const [start = "", end, ...rest] = pattern.split("*");
+
+		if (
+			end !== undefined &&
+			rest.length === 0 &&
+			start.length > longest &&
+			specifier.length >= start.length + end.length &&
+			specifier.startsWith(start) &&
+			specifier.endsWith(end)
+		) {
+			longest = start.length;
+			selected = {
+				pattern,
+				captured: specifier.slice(start.length, specifier.length - end.length),
+			};
+		}
+	}
+
+	return selected;
+};
+
+/** The code files that the compiler tries for a path, other than an entry of a manifest. */
+const compiledFrom = (path: string) =>
+	["ts", "tsx", "js", "jsx"]
+		.flatMap((extension) => [`${path}.${extension}`, `${path}/index.${extension}`])
+		.concat(path, path.replace(/\.([cm]?)js(x?)$/, ".$1ts$2"), path.replace(/\.js$/, ".tsx"));
+
 /**
  * Whether the `paths` of a project give a file that a specifier resolves to. The compiler also
- * resolves names by a manifest, so the file must be where a pattern puts it. `config` is the
- * path of the project's config. A declaration file does not show what loads.
+ * resolves names by a manifest when its pattern leads nowhere, so the file must be where that
+ * pattern puts it. `config` is the path of the project's config. A declaration file does not
+ * show what loads.
  */
 export const resolvesByPaths = (
 	{ program }: Project,
 	config: string | undefined,
 	specifier: string,
 	resolved: ReadonlyArray<string>,
-) =>
-	config !== undefined &&
-	Object.entries(program.getCompilerOptions().paths ?? {}).some(([pattern, targets]) => {
-		const [start = "", end] = pattern.split("*");
+) => {
+	const paths = program.getCompilerOptions().paths ?? {};
+	const selected = selectedPatternOf(Object.keys(paths), specifier);
 
-		if (
-			end === undefined
-				? specifier !== pattern
-				: !specifier.startsWith(start) || !specifier.endsWith(end)
-		)
-			return false;
+	if (config === undefined || selected === undefined) return false;
 
-		const captured = specifier.slice(start.length, specifier.length - (end ?? "").length);
-
-		return targets.some((target) => {
-			const name = moduleNameOf(
-				ReleaseSource.join(
-					ReleaseSource.dirname(config),
-					target.replace("*", () => captured),
-				),
-			);
-
-			return resolved.some(
-				(file) =>
-					!isDeclarationFile(file) &&
-					[name, `${name}/index`].includes(moduleNameOf(file)),
-			);
-		});
-	});
+	return (paths[selected.pattern] ?? []).some((target) =>
+		compiledFrom(
+			ReleaseSource.join(
+				ReleaseSource.dirname(config),
+				target.replace("*", () => selected.captured),
+			),
+		).some((file) => !isDeclarationFile(file) && resolved.includes(file)),
+	);
+};
 
 /** Whether a specifier looks like an alias from `paths` or a package's `imports`. */
 export const isAliasLike = (project: Project, specifier: string) =>

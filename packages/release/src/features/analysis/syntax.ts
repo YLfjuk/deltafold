@@ -53,8 +53,11 @@ import {
 
 import type { Location } from "./contract.ts";
 
-/** Whether a specifier names a path from the module that contains it. */
-export const isRelative = (specifier: string) => /^\.{1,2}(?:\/|$)/.test(specifier);
+/**
+ * Whether a specifier names a path from the module that contains it. Windows also takes a
+ * backslash, and analysis does not know which system runs the module.
+ */
+export const isRelative = (specifier: string) => /^\.{1,2}(?:[\\/]|$)/.test(specifier);
 
 export const withoutByteOrderMark = (text: string) =>
 	text.startsWith("\uFEFF") ? text.slice(1) : text;

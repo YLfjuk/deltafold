@@ -499,14 +499,19 @@ An id is the string passed to the factory. The identity of a change is `verified
 when compiler symbols lead from the factory to a public `make` or `define` of `Change`
 or `ReleaseChange`. The package's manifest must map the import to its public module.
 Only the rule that Node selects counts: an exact name, then the pattern with the longest
-start. A pattern has one wildcard, which is not empty. All targets of that rule must be
-one module: its formats, its declarations, and a source in `src` that has the path of
-the build, under a condition that no runtime sets. Otherwise a condition decides which
-module loads. The file must be the exact target, or the declarations beside a compiled
-target, because an alias can give another file the same name. A matching type is not
-proof, and neither is another function in the same package. Analysis finds a member in
-the namespace that its object evaluates to. Any other factory could change the id, so
-the consumer must evaluate the change and compare ids before it removes the file.
+start. A pattern has one wildcard, which is not empty. The rule must name one file that
+can load, whatever its conditions. It can also name the declarations beside that file.
+The compiler must read that file or the declarations beside it, because an alias can
+give another file the same name. With two files, such as a source and its build or two
+formats, a condition decides which one loads, and nothing shows that they do the same.
+The published packages name one file for each entry. In a workspace that has their
+source, each entry names two, so its changes are not verified. The same rule holds for
+each import between a change and its id or factory, when a manifest maps it. Analysis
+still reads a draft or a version index that depends on a condition, and then it verifies
+no change. A matching type is not proof, and neither is another function in the same
+package. Analysis finds a member in the namespace that its object evaluates to. Any
+other factory could change the id, so the consumer must evaluate the change and compare
+ids before it removes the file.
 
 A name must lead to one value. Analysis follows the exports that exist when the program
 runs, so it ignores `export type`. It reports a name that a module declares twice, a
@@ -569,16 +574,22 @@ find:
 - Analysis does not know which condition of `exports` or `imports` applies, and Node does
   not try another target when one is missing. So a copied declaration needs every file and
   every package that the selected rule names. Only a source can stand for a missing file:
-  a TypeScript file under a condition that no runtime sets, with the same path below the
-  first directory, such as `src/a.ts` for `dist/a.js`. A `null` target blocks the name.
-  Analysis does not report a rule that has no target for the way the module loads it, such
-  as `import` alone for a `require`.
+  a TypeScript file under a condition that is not a known runtime condition, with the same
+  path below the first directory, such as `src/a.ts` for `dist/a.js`. A `null` target
+  blocks the name. Analysis does not report a rule that has no target for the way the
+  module loads it, such as `import` alone for a `require`. When a project maps the name
+  with `paths`, the manifest decides unless the compiler found the file where its selected
+  pattern puts it. Analysis reads the pattern from the directory of the project's own
+  config, so it can report a copied declaration without need when `paths` comes from an
+  extended config in another directory.
 - A string in JSON that a module loads counts as a string of that module, because the
   module can give it to a loader. That includes keys, and JSON that other JSON names. The
-  values that are patterns, declaration files, or the name of the package itself do not
-  have to lead to a file. A path in a key of a `package.json` or in a longer string, such
-  as a command, is followed when it leads to a file. JSON that a program reads in another
-  way counts only when a relative path that ends in `.json` names it.
+  JSON counts also when the compiler reads declarations in its place. A path can have
+  backslashes, as on Windows. The values that are patterns, declaration files, or the name
+  of the package itself do not have to lead to a file. A path in a key of a `package.json`
+  or in a longer string, such as a command, is followed when it leads to a file. JSON that
+  a program reads in another way counts only when a relative path that ends in `.json`
+  names it.
 
 A `require` can name another package. Analysis looks for it in this order:
 

@@ -35,7 +35,7 @@ import * as PackageConfig from "../../configs/package.ts";
 import type { Location } from "./contract.ts";
 import { SourceChanged } from "./evidence.ts";
 import type { ModuleMap } from "./module-map.ts";
-import { entryTargetsOf, readModuleMap } from "./module-map.ts";
+import { entryFilesOf, packageNameOf, readModuleMap } from "./module-map.ts";
 import {
 	literalText,
 	memberAccess,
@@ -49,6 +49,7 @@ import {
 	isTypeOnlyAlias,
 	typeKinds,
 	withoutByteOrderMark,
+	isRelative,
 } from "./syntax.ts";
 
 /** The compiler stopped answering, so there is no analysis. */
@@ -124,13 +125,6 @@ const publicModules = new Map([
 	[PackageConfig.name, PackageConfig.name],
 ]);
 const changeNamespaces = ["Change", "ReleaseChange"];
-
-/** A target of a manifest, and the declarations that describe it when it is compiled. */
-const withDeclarations = (target: string) => {
-	const [, stem, format] = /^(.*)\.([cm]?)jsx?$/.exec(target) ?? [];
-
-	return stem === undefined ? [target] : [target, `${stem}.d.${format ?? ""}ts`];
-};
 
 const namespaceKinds: ReadonlySet<SyntaxKind> = new Set([
 	SyntaxKind.ModuleDeclaration,
@@ -212,6 +206,9 @@ export const makeReader = (workspace: TypeScript.Workspace, files: Map<string, s
 	const repeated = new WeakMap<SourceFile, ReadonlySet<string>>();
 	/** The public modules of deltafold and this package that sources import, by project. */
 	const entries = new Map<Project, Map<number, Symbol>>();
+	/** The modules that an import reaches only under some conditions, by canonical path. */
+	const unproven = new Set<string>();
+	let usesUnproven = false;
 	const exportedValues = new Map<Project, Map<string, ReadonlyArray<Symbol>>>();
 
 	for (const path of files.keys()) names.set(workspace.canonical(workspace.absolute(path)), path);
@@ -260,32 +257,65 @@ export const makeReader = (workspace: TypeScript.Workspace, files: Map<string, s
 			return file === undefined ? undefined : yield* accept(project, file);
 		});
 
-	/**
-	 * Remembers a public module of deltafold or this package, which holds the genuine
-	 * factories. An alias can give another file the same specifier, so the package's own
-	 * manifest must map the specifier to the module.
-	 */
-	const recordEntry = (source: Source, specifier: string, module: Symbol) =>
+	/** The package that a file belongs to. A directory can have a manifest without a name. */
+	const namedPackageAt = (path: string): Effect.Effect<Package | undefined> =>
 		Effect.gen(function* () {
-			const owner = publicModules.get(specifier);
+			const found = yield* packageAt(path);
+
+			return found === undefined || found.manifest?.name !== undefined
+				? found
+				: yield* namedPackageAt(found.directory);
+		});
+
+	/**
+	 * Checks the module that a specifier in `from` leads to against the manifest that maps it.
+	 * When another file can load in its place, or an alias leads elsewhere, the module proves
+	 * nothing. It also remembers the public modules of deltafold and this package, which hold
+	 * the genuine factories.
+	 */
+	const checkModule = (
+		source: Source,
+		from: string,
+		specifier: string,
+		module: Symbol,
+	): Effect.Effect<void> =>
+		Effect.gen(function* () {
 			const handle = sourceHandleOf(module);
 
-			if (owner === undefined || handle === undefined) return;
+			if (handle === undefined || isRelative(specifier)) return;
 
-			const found = yield* packageAt(handle.path);
+			const isPrivate = specifier.startsWith("#");
+			const found = yield* isPrivate ? packageAt(from) : namedPackageAt(handle.path);
+			const manifest = found?.manifest;
 
-			if (found?.manifest?.name !== owner) return;
+			if (
+				found === undefined ||
+				manifest === undefined ||
+				(!isPrivate && manifest.name !== packageNameOf(specifier))
+			)
+				return;
+
+			const { files: targets, isProven } = entryFilesOf(manifest, specifier);
+			const [target] = targets;
+
+			if (target === undefined) return;
+
+			// Only `imports` can lead to another package.
+			if (isPrivate && isProven && !/^[.#]/.test(target)) {
+				yield* checkModule(source, from, target, module);
+
+				return;
+			}
 
 			const file = workspace.canonical(handle.path);
-			const isEntry = entryTargetsOf(found.manifest, specifier)
-				.flatMap(withDeclarations)
-				.some(
-					(target) =>
-						workspace.canonical(`${found.directory}/${target.replace(/^\.\//, "")}`) ===
-						file,
-				);
+			const isEntry = targets.some(
+				(path) =>
+					workspace.canonical(`${found.directory}/${path.replace(/^\.\//, "")}`) === file,
+			);
 
-			if (!isEntry) return;
+			if (!isEntry || !isProven) unproven.add(file);
+
+			if (!isEntry || publicModules.get(specifier) !== manifest.name) return;
 
 			const known = entries.get(source.project) ?? new Map<number, Symbol>();
 			known.set(module.id, module);
@@ -327,7 +357,14 @@ export const makeReader = (workspace: TypeScript.Workspace, files: Map<string, s
 
 				const target = yield* ask(() => checker.getSymbolAtLocation(specifier));
 
-				if (target !== undefined) yield* recordEntry(source, specifier.text, target);
+				if (target !== undefined) {
+					yield* checkModule(source, file.fileName, specifier.text, target);
+					const path = sourceHandleOf(target)?.path;
+
+					// The names of this module are those of the next one.
+					if (path !== undefined && unproven.has(workspace.canonical(file.fileName)))
+						unproven.add(workspace.canonical(path));
+				}
 
 				stars.push({ module: target, typeOnly: statement.isTypeOnly });
 			}
@@ -387,7 +424,8 @@ export const makeReader = (workspace: TypeScript.Workspace, files: Map<string, s
 
 			const module = yield* ask(() => source.project.checker.getSymbolAtLocation(specifier));
 
-			if (module !== undefined) yield* recordEntry(source, specifier.text, module);
+			if (module !== undefined)
+				yield* checkModule(source, node.getSourceFile().fileName, specifier.text, module);
 
 			return { node, module };
 		});
@@ -655,6 +693,27 @@ export const makeReader = (workspace: TypeScript.Workspace, files: Map<string, s
 			return member === undefined ? undefined : yield* valueChainOf(source, member);
 		});
 
+	/** Remembers when a value comes through a module that proves nothing. */
+	const noted = (chain: ReadonlyArray<Symbol>) => {
+		usesUnproven ||= chain.some(({ declarations }) =>
+			declarations.some(({ path }) => unproven.has(workspace.canonical(path))),
+		);
+
+		return chain;
+	};
+
+	/** Runs a lookup by itself, and tells whether every module that it used is proven. */
+	const traced = <A, E, R>(lookup: Effect.Effect<A, E, R>) =>
+		Effect.gen(function* () {
+			const before = usesUnproven;
+			usesUnproven = false;
+			const value = yield* lookup;
+			const isProven = !usesUnproven;
+			usesUnproven = before;
+
+			return { value, isProven };
+		});
+
 	/**
 	 * The symbols from a reference to the value it reads. The type checker finds a member
 	 * through the type of its object, which another object can share, so this finds it in the
@@ -671,7 +730,7 @@ export const makeReader = (workspace: TypeScript.Workspace, files: Map<string, s
 			if (isIdentifier(node)) {
 				const symbol = yield* symbolAt(source, node);
 
-				return symbol === undefined ? [] : yield* valueChainOf(source, symbol);
+				return symbol === undefined ? [] : noted(yield* valueChainOf(source, symbol));
 			}
 
 			if (!isPropertyAccessExpression(node)) return [];
@@ -680,7 +739,7 @@ export const makeReader = (workspace: TypeScript.Workspace, files: Map<string, s
 
 			return namespace === undefined
 				? []
-				: ((yield* memberOf(source, namespace, node.name.text)) ?? []);
+				: noted((yield* memberOf(source, namespace, node.name.text)) ?? []);
 		});
 
 	/** The member `name` of what `evaluate` found. */
@@ -946,7 +1005,9 @@ export const makeReader = (workspace: TypeScript.Workspace, files: Map<string, s
 		chainOf,
 		resolve,
 		typePathsOf,
-		follow,
+		// What a description shows does not decide an id.
+		follow: (source: Source, reference: Identifier) =>
+			Effect.map(traced(follow(source, reference)), ({ value }) => value),
 		record,
 		declarationOf,
 		valueOf,
@@ -955,6 +1016,9 @@ export const makeReader = (workspace: TypeScript.Workspace, files: Map<string, s
 		packageOf,
 		isOwn,
 		isOwnMake,
+		traced,
+		/** Whether a lookup outside `traced` used a module that proves nothing. */
+		usesUnproven: () => usesUnproven,
 	};
 };
 

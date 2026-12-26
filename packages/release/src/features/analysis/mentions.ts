@@ -179,7 +179,7 @@ export const namesFile = (text: string) => /[^./]/.test(text);
 export const couldLoad = ({ position, text }: Literal) =>
 	position !== "static" &&
 	(namesFile(text) || isRelative(text)) &&
-	(position === "call" || text.includes("/") || !/\s/.test(text));
+	(position === "call" || text.includes("/") || isRelative(text) || !/\s/.test(text));
 
 const isExternal = (text: string) => /^(?!file:)[a-z][a-z\d+.-]+:/i.test(text);
 
@@ -229,7 +229,7 @@ export const couldName = ({ position, text }: Literal, file: Named) => {
 /** Whether a string ends with the name of a file, below a directory that could be a link. */
 export const endsLike = (text: string, file: Named) =>
 	!isExternal(text) &&
-	text.includes("/") &&
+	(text.includes("/") || isRelative(text)) &&
 	namesFile(text) &&
 	splitsOf(tailOf(text)).some(
 		({ extension, stem }) =>
@@ -237,15 +237,25 @@ export const endsLike = (text: string, file: Named) =>
 			file.forms.some((form) => form.endsWith(`/${stem.slice(stem.lastIndexOf("/") + 1)}`)),
 	);
 
+/** The text of a JSON file with the characters that its escapes stand for. */
+const unescaped = (text: string) =>
+	text.replace(/\\(?:u([\da-f]{4})|([\s\S]))/gi, (_, code?: string, character = "") => {
+		if (code !== undefined) return String.fromCharCode(Number.parseInt(code, 16));
+
+		return /[bfnrt]/.test(character) ? " " : character;
+	});
+
 /**
  * The parts of a manifest that can be paths: each word, also inside a command, and each whole
  * string, because a path can have a space.
  */
 export const tokensOf = (text: string) =>
-	[
-		...text.split(/[\s"'`,;=&|()<>]+/),
-		...Array.from(text.matchAll(/"([^"\n]+)"/g), ([, string = ""]) => string),
-	].flatMap((token) => (token === "" ? [] : spellingsOf(token)));
+	(text.includes("\\") ? [text, unescaped(text)] : [text])
+		.flatMap((source) => [
+			...source.split(/[\s"'`,;=&|()<>]+/),
+			...Array.from(source.matchAll(/"([^"\n]+)"/g), ([, string = ""]) => string),
+		])
+		.flatMap((token) => (token === "" ? [] : spellingsOf(token)));
 
 const valuesOf = (value: unknown): ReadonlyArray<string> => {
 	if (typeof value === "string") return [value];

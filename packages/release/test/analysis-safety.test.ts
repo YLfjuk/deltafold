@@ -2,6 +2,8 @@ import { describe, expect, layer } from "@effect/vitest";
 import { Effect, PlatformError } from "effect";
 
 import { TypeScript } from "@deltafold/typescript";
+import coreManifest from "../../deltafold/package.json" with { type: "json" };
+import releaseManifest from "../package.json" with { type: "json" };
 import { HiddenSearchLimit, makeHiddenFiles } from "../src/features/analysis/hidden-files.ts";
 import { analyze, changedPaths, consumption } from "../src/features/analysis/index.ts";
 import { makeRuntimeFiles } from "../src/features/analysis/runtime-files.ts";
@@ -769,12 +771,41 @@ export const item = api.ReleaseChange.make("a", { bump: "patch" })\`Text.\`;
 				},
 				{ source: "./private/release.ts", default: "./dist/release.js" },
 				{ source: "./src/release.ts", default: "./private/release.ts" },
+				{
+					custom: "./private/release.ts",
+					source: "./src/release.ts",
+					default: "./src/release.js",
+				},
+				{
+					source: "./src/release.ts",
+					browser: "./private/release.ts",
+					default: "./src/release.js",
+				},
+				{
+					source: "./src/release.ts",
+					custom: "./private/release.ts",
+					default: "./dist/release.js",
+				},
 				["./release.ts", "./private/release.ts"],
 			].map(
 				(targets) =>
 					[
 						`that only one target has in ${JSON.stringify(targets)}`,
 						"private/release",
+						{ "./release": targets },
+						"unverified",
+					] as const,
+			),
+			...[
+				{ development: "./src/release.ts", default: "./dist/release.js" },
+				{ team: "./src/release.ts", default: "./dist/release.js" },
+				{ browser: "./src/release.ts", default: "./src/release.js" },
+				{ source: "./src/release.ts", default: "./dist/release.js" },
+			].map(
+				(targets) =>
+					[
+						`that is the source in ${JSON.stringify(targets)}`,
+						"src/release",
 						{ "./release": targets },
 						"unverified",
 					] as const,
@@ -808,7 +839,7 @@ export const item = api.ReleaseChange.make("a", { bump: "patch" })\`Text.\`;
 		] as const) {
 			it.effect(`gives ${expected} for a wrapper behind an alias ${name}`, () =>
 				Effect.gen(function* () {
-					const directory = target.includes("/") ? "private/" : "";
+					const directory = target.slice(0, target.lastIndexOf("/") + 1);
 					const result = yield* outcome({
 						"tsconfig.json": JSON.stringify({
 							compilerOptions: {
@@ -841,8 +872,42 @@ export const item = Change.make("a")\`Text.\`;
 			);
 		}
 
-		for (const [alias, target] of [
-			["src/release.ts", { source: "./src/release.ts", default: "./dist/release.js" }],
+		for (const [alias, target, expected] of [
+			["src/release.ts", "./src/release.ts", "consume"],
+			["dist/release.js", "./dist/release.js", "consume"],
+			["dist/release.d.ts", "./dist/release.js", "consume"],
+			["dist/release.d.mts", "./dist/release.mjs", "consume"],
+			[
+				"dist/release.d.ts",
+				{ types: "./dist/release.d.ts", default: "./dist/release.js" },
+				"consume",
+			],
+			[
+				"release.ts",
+				{ browser: "./release.ts", team: "./release.ts", default: "./release.ts" },
+				"consume",
+			],
+			// Nothing shows that two files do the same.
+			[
+				"src/release.ts",
+				{ team: "./src/release.ts", default: "./dist/release.js" },
+				"unverified",
+			],
+			[
+				"src/release.ts",
+				{ browser: "./src/release.ts", default: "./src/release.js" },
+				"unverified",
+			],
+			[
+				"dist/release.d.ts",
+				{ import: "./dist/release.mjs", default: "./dist/release.js" },
+				"unverified",
+			],
+			[
+				"types/release.d.ts",
+				{ types: "./types/release.d.ts", default: "./dist/release.js" },
+				"unverified",
+			],
 			[
 				"src/release.ts",
 				{
@@ -851,44 +916,250 @@ export const item = Change.make("a")\`Text.\`;
 					import: "./dist/release.mjs",
 					default: "./dist/release.cjs",
 				},
+				"unverified",
 			],
-			[
-				"src/release/index.ts",
-				{ source: "./src/release/index.ts", default: "./dist/release.js" },
-			],
-			["release.ts", { browser: "./release.ts", default: "./release.ts" }],
 		] as const) {
-			it.effect(`gives consume for a public source in ${JSON.stringify(target)}`, () =>
-				Effect.gen(function* () {
-					const result = yield* outcome({
-						"tsconfig.json": JSON.stringify({
-							compilerOptions: {
-								module: "preserve",
-								allowImportingTsExtensions: true,
-								noEmit: true,
-								paths: { "deltafold/release": [`./packages/deltafold/${alias}`] },
-							},
-							include: [".deltafold/**/*"],
-						}),
-						"packages/deltafold/package.json": JSON.stringify({
-							name: "deltafold",
-							exports: { "./release": target },
-						}),
-						[`packages/deltafold/${alias}`]:
-							'export * as Change from "deltafold-change";\n',
-						"node_modules/deltafold-change/package.json":
-							'{ "name": "deltafold-change", "types": "./index.d.ts" }',
-						"node_modules/deltafold-change/index.d.ts": genuine,
-						[a]: `import { Change } from "deltafold/release";
+			it.effect(
+				`gives ${expected} for ${alias} as an entry of ${JSON.stringify(target)}`,
+				() =>
+					Effect.gen(function* () {
+						const result = yield* outcome({
+							"tsconfig.json": JSON.stringify({
+								compilerOptions: {
+									module: "preserve",
+									allowImportingTsExtensions: true,
+									allowJs: true,
+									noEmit: true,
+									paths: {
+										"deltafold/release": [`./packages/deltafold/${alias}`],
+									},
+								},
+								include: [".deltafold/**/*"],
+							}),
+							"packages/deltafold/package.json": JSON.stringify({
+								name: "deltafold",
+								exports: { "./release": target },
+							}),
+							...Object.fromEntries(
+								(typeof target === "string" ? [target] : Object.values(target)).map(
+									(path) => [
+										`packages/deltafold/${path.slice(2)}`,
+										"export {};\n",
+									],
+								),
+							),
+							[`packages/deltafold/${alias}`]:
+								'export * as Change from "deltafold-change";\n',
+							"node_modules/deltafold-change/package.json":
+								'{ "name": "deltafold-change", "types": "./index.d.ts" }',
+							"node_modules/deltafold-change/index.d.ts": genuine,
+							[a]: `import { Change } from "deltafold/release";
 export const item = Change.make("a")\`Text.\`;
 `,
+							[next]: select(importItem),
+						});
+
+						expect(result.files).toEqual({ [a]: expected });
+					}),
+			);
+		}
+
+		for (const { exports, name, publishConfig } of [coreManifest, releaseManifest]) {
+			for (const [shape, map, expected] of [
+				["published", publishConfig.exports, "consume"],
+				["workspace", exports, "unverified"],
+			] as const) {
+				it.effect(`gives ${expected} for the ${shape} exports of ${name}`, () =>
+					Effect.gen(function* () {
+						const namespace = name === "deltafold" ? "Change" : "ReleaseChange";
+						const result = yield* outcome({
+							[`node_modules/${name}/package.json`]: JSON.stringify({
+								name,
+								type: "module",
+								exports: map,
+							}),
+							[`node_modules/${name}/dist/index.js`]: "export {};\n",
+							[`node_modules/${name}/src/index.ts`]: 'export * from "../index.js";\n',
+							[`node_modules/${name}/dist/index.d.ts`]: `export * from "../index.js";\n`,
+							[a]: `import { ${namespace} } from "${name}";
+export const item = ${namespace}.make("a", { bump: "patch" })\`Text.\`;
+`,
+							[next]: select(importItem),
+						});
+
+						expect(result.ids).toEqual(["a"]);
+						expect(result.files).toEqual({ [a]: expected });
+					}),
+				);
+			}
+		}
+
+		const factory = 'export { Change } from "deltafold";\n';
+		const prefixing =
+			'import { Change as Genuine } from "deltafold";\nexport const Change = { make: (id: string) => Genuine.make("prefix/" + id) };\n';
+		const useFactory = `import { Change } from "../../tools/use.ts";
+export const item = Change.make("a")\`Text.\`;
+`;
+		const conditional = { browser: "./tools/wrapper.ts", default: "./tools/factory.ts" };
+
+		// Every import on the way to an id must lead to one file.
+		for (const [name, imports, files, expected] of [
+			["a factory of one file", { "#factory": "./tools/factory.ts" }, {}, "consume"],
+			["a factory of another package", { "#factory": "deltafold" }, {}, "consume"],
+			["a factory with a condition", { "#factory": conditional }, {}, "unverified"],
+			[
+				"a factory of another package with a condition",
+				{ "#factory": { browser: "./tools/wrapper.ts", default: "deltafold" } },
+				{},
+				"unverified",
+			],
+			[
+				"a factory behind a star",
+				{ "#factory": "./tools/star.ts", "#inner": conditional },
+				{ "tools/star.ts": 'export * from "#inner";\n' },
+				"unverified",
+			],
+			[
+				"a factory behind a star of a file with a condition",
+				{ "#factory": { browser: "./tools/wrapper.ts", default: "./tools/star.ts" } },
+				{ "tools/star.ts": 'export * from "./factory.ts";\n' },
+				"unverified",
+			],
+			[
+				"a factory in an object",
+				{ "#inner": conditional },
+				{
+					"tools/object.ts":
+						'import { Change } from "#inner";\nexport const all = { Change };\n',
+					[a]: `import { all } from "../../tools/object.ts";
+export const item = all.Change.make("a")\`Text.\`;
+`,
+				},
+				"unverified",
+			],
+			[
+				"an id with a condition",
+				{ "#ids": { browser: "./tools/b.ts", default: "./tools/a.ts" } },
+				{
+					"tools/a.ts": 'export const id = "a";\n',
+					"tools/b.ts": 'export const id = "b";\n',
+					"tools/use.ts": 'export { id } from "#ids";\n',
+					[a]: `import { Change } from "deltafold";
+import { id } from "../../tools/use.ts";
+export const item = Change.make(id)\`Text.\`;
+`,
+				},
+				"unverified",
+			],
+			[
+				"a package in the draft with a condition",
+				{
+					"#widgets": {
+						browser: "./tools/other.ts",
+						default: "./tools/widgets.ts",
+					},
+				},
+				{
+					"tools/widgets.ts":
+						'export { widgets } from "../packages/widgets/.deltafold/package.ts";\n',
+					"tools/other.ts":
+						'export { react as widgets } from "../packages/react/.deltafold/package.ts";\n',
+					[a]: 'import { Change } from "deltafold";\nexport const item = Change.make("a")`Text.`;\n',
+					[next]: `import { ReleaseDraft } from "@deltafold/release";
+import { group } from "../release.ts";
+import { widgets } from "#widgets";
+import { item } from "../changes/a.ts";
+export const next = ReleaseDraft.make(group, { packages: [{ package: widgets, changes: [item] }] });
+`,
+				},
+				"unverified",
+			],
+			// What a description shows does not decide the id.
+			[
+				"a text with a condition",
+				{ "#text": { browser: "./tools/b.ts", default: "./tools/a.ts" } },
+				{
+					"tools/a.ts": 'export const text = "a";\n',
+					"tools/b.ts": 'export const text = "b";\n',
+					"tools/use.ts": 'export { text } from "#text";\n',
+					[a]: `import { Change } from "deltafold";
+import { text } from "../../tools/use.ts";
+export const item = Change.make("a")\`\${text}\`;
+`,
+				},
+				"consume",
+			],
+		] satisfies ReadonlyArray<
+			readonly [name: string, imports: object, files: Files, expected: string]
+		>) {
+			it.effect(`gives ${expected} for a change with ${name}`, () =>
+				Effect.gen(function* () {
+					const result = yield* outcome({
+						"package.json": JSON.stringify({ name: "acme", type: "module", imports }),
+						"tools/factory.ts": factory,
+						"tools/wrapper.ts": prefixing,
+						...("#factory" in imports && {
+							"tools/use.ts": 'export { Change } from "#factory";\n',
+						}),
+						[a]: useFactory,
 						[next]: select(importItem),
+						...files,
 					});
 
-					expect(result.files).toEqual({ [a]: "consume" });
+					expect(result.reasons).toEqual([]);
+					expect(result.files).toEqual({ [a]: expected });
 				}),
 			);
 		}
+
+		// The genuine function is also public under a name that always leads to one file.
+		it.effect("gives unverified for a genuine function behind an entry with a condition", () =>
+			Effect.gen(function* () {
+				const result = yield* outcome({
+					"node_modules/deltafold/package.json": JSON.stringify({
+						name: "deltafold",
+						type: "module",
+						exports: {
+							".": "./index.js",
+							"./release": { browser: "./wrapper.js", default: "./entry.js" },
+						},
+					}),
+					"node_modules/deltafold/entry.d.ts": 'export * as Change from "./change.js";\n',
+					[a]: `import { Change } from "deltafold/release";
+export const item = Change.make("a")\`Text.\`;
+`,
+					[next]: select(importItem),
+				});
+
+				expect(result.files).toEqual({ [a]: "unverified" });
+			}),
+		);
+
+		// A change from a proven package is not enough when the package of the draft is not.
+		it.effect("gives unverified for a change that an unproven draft assigns", () =>
+			Effect.gen(function* () {
+				const analysis = yield* analyzeFiles({
+					"node_modules/@deltafold/release/package.json": JSON.stringify({
+						name: "@deltafold/release",
+						type: "module",
+						exports: releaseManifest.exports,
+					}),
+					"node_modules/@deltafold/release/dist/index.js": "export {};\n",
+					"node_modules/@deltafold/release/dist/index.d.ts":
+						'export * from "../index.js";\n',
+					[a]: `import { Change } from "deltafold";
+export const item = Change.make("a")\`Text.\`;
+`,
+					[next]: select(importItem),
+				});
+
+				expect(problems(analysis)).toEqual({ issues: [], uncertain: [] });
+				expect(analysis.drafts).toHaveLength(1);
+				expect(consumption(analysis, next)).toMatchObject([
+					{ action: "retain", reason: "unverified" },
+				]);
+			}),
+		);
 
 		it.effect("rejects an index whose version two star exports define", () =>
 			Effect.gen(function* () {
@@ -4858,6 +5129,17 @@ export const later = ReleaseDraft.make(group, { packages: [] });
 							{ "docs/more.json": '{ "run": "./child.cjs" }' },
 						],
 						["a file in a key", '{ "./child.cjs": true }', {}],
+						["a file with a backslash", '{ "run": ".\\\\child.cjs" }', {}],
+						["a file with an escape", '{ "run": "\\u002e\\/child.cjs" }', {}],
+						[
+							"a file through JSON with declarations",
+							'{ "next": "#typed" }',
+							{
+								"docs/typed.json": '{ "run": "./child.cjs" }',
+								"docs/typed.d.ts":
+									"declare const typed: object;\nexport default typed;\n",
+							},
+						],
 					] as const
 				).map(
 					([gives, settings, extra]) =>
@@ -4865,7 +5147,7 @@ export const later = ReleaseDraft.make(group, { packages: [] });
 							`a helper with JSON by ${by} that gives ${gives}`,
 							{
 								"docs/package.json":
-									'{ "imports": { "#child": "./child.cjs", "#more": "./more.json" } }',
+									'{ "imports": { "#child": "./child.cjs", "#more": "./more.json", "#typed": { "types": "./typed.d.ts", "default": "./typed.json" } } }',
 								"docs/settings.json": settings,
 								"docs/child.cjs": durable,
 								...extra,
@@ -4903,6 +5185,18 @@ export const later = ReleaseDraft.make(group, { packages: [] });
 							{ "#child": { types: "./child.d.cts", default: "./child.cjs" } },
 							{ "#*": ["./docs/*"] },
 						],
+						[
+							{ "#child": { types: "./dev/child.cts", default: "./child.cjs" } },
+							{ "#child": ["./missing.cts"], "#*": ["./docs/dev/*"] },
+						],
+						[
+							{ "#child": { types: "./dev/child.cts", default: "./child.cjs" } },
+							{ "#c*": ["./missing/*"], "#*": ["./docs/dev/c*"] },
+						],
+						[
+							{ "#child": { types: "./dev/child.cts", default: "./child.cjs" } },
+							{ "#*": ["./docs/dev/*"] },
+						],
 					] as const
 				).map(
 					([imports, paths], index) =>
@@ -4922,6 +5216,7 @@ export const later = ReleaseDraft.make(group, { packages: [] });
 								"docs/package.json": JSON.stringify({ imports }),
 								"docs/child.cjs": durable,
 								"docs/child.d.cts": "export declare const guide: string;\n",
+								"docs/dev/child.cts": 'export const guide = "text";\n',
 								"docs/other.cjs": durable,
 								"docs/helper.cts": `${call}\nexport const guide = "text";\n`,
 							},

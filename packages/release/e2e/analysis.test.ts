@@ -21,7 +21,8 @@ it.effect(
 			});
 
 			expect(analysis).toMatchObject({
-				changes: [{ id: "rename-timeout", identity: "verified" }],
+				// In this workspace, a source and a build can both load.
+				changes: [{ id: "rename-timeout", identity: "unverified" }],
 				pending: [
 					{
 						path: `${widgets}/changes/timeout.ts`,

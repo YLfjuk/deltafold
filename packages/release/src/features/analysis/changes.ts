@@ -39,7 +39,9 @@ const readFactory = (context: Context, source: Source, expression: Expression) =
 		}
 
 		const [argument] = call.arguments;
-		const id = argument === undefined ? undefined : yield* reader.stringOf(source, argument);
+		const { isProven, value: id } = yield* reader.traced(
+			argument === undefined ? Effect.undefined : reader.stringOf(source, argument),
+		);
 
 		if (id === undefined) {
 			report(
@@ -52,9 +54,9 @@ const readFactory = (context: Context, source: Source, expression: Expression) =
 			return undefined;
 		}
 
-		const identity: Change["identity"] = (yield* reader.isOwnMake(source, call.expression))
-			? "verified"
-			: "unverified";
+		const make = yield* reader.traced(reader.isOwnMake(source, call.expression));
+		const identity: Change["identity"] =
+			isProven && make.isProven && make.value ? "verified" : "unverified";
 
 		return { id, identity };
 	});

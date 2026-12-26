@@ -328,15 +328,11 @@ export const makeGraph = (
 					});
 
 				for (const specifier of module?.specifiers ?? specifiersIn(text)) {
-					const paths = pathsIn(reader, specifier.paths);
+					const { isErased, paths, text: name } = specifier;
 
-					// Most imports lead to code, and then there is nothing to resolve.
-					if (
-						!specifier.isErased &&
-						!hasCodeExtension(specifier.text) &&
-						(paths === undefined || paths.length === 0 || paths.some(isJson))
-					)
-						add((yield* runtime.resolve(path, specifier.text, paths)).files);
+					// The compiler can find declarations or a source where Node loads JSON.
+					if (!isErased && !(isRelative(name) && hasCodeExtension(name)))
+						add((yield* runtime.resolve(path, name, pathsIn(reader, paths))).files);
 				}
 
 				for (const name of own.names)
@@ -509,6 +505,7 @@ export const makeGraph = (
 					if (
 						position !== "call" &&
 						!name.includes("/") &&
+						!isRelative(name) &&
 						!hasAliasPrefix(name) &&
 						!(mayLoad && couldLoad(literal))
 					)

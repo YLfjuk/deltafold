@@ -278,7 +278,10 @@ export const analyze = Effect.fn("deltafold.release.analyze")(function* (options
 
 	if (changed.length > 0) return yield* new SourceChanged({ paths: changed });
 
-	const found = [...changes.values()];
+	// A draft that depends on a condition can assign other changes than it shows.
+	const found = Array.from(changes.values(), (change) =>
+		reader.usesUnproven() ? { ...change, identity: "unverified" as const } : change,
+	);
 
 	return {
 		changes: found,

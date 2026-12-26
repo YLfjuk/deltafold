@@ -17,9 +17,8 @@ import {
 	spellingsOf,
 	tailOf,
 } from "./mentions.ts";
-import { mappingsOf, readModuleMap } from "./module-map.ts";
+import { mappingsOf, packageNameOf, readModuleMap } from "./module-map.ts";
 import type { RuntimeFiles } from "./runtime-files.ts";
-import { packageNameOf } from "./runtime-files.ts";
 import { isDeclarationFile, isRelative, withoutByteOrderMark } from "./syntax.ts";
 import type { WorkspaceScan } from "./workspace-scan.ts";
 import { canonicalPath, scanWorkspace } from "./workspace-scan.ts";
@@ -32,7 +31,7 @@ export const hasCodeExtension = (path: string) => extensionPattern.test(path);
 
 export const isCode = (path: string) => hasCodeExtension(path) && !isDeclarationFile(path);
 
-const isIndexName = (text: string) => /^(?:\.{0,2}\/)*(?:\.{1,2}|index(?:\.\w+)?)?$/.test(text);
+const isIndexName = (text: string) => /^(?:\.{0,2}[\\/]+)*(?:\.{1,2}|index(?:\.\w+)?)?$/.test(text);
 
 /**
  * Finds the strings that could lead to a removable file: a pending file or a draft. It does
@@ -120,8 +119,8 @@ export const makeReferences = (
 
 		/** Most files mention no name of a removable file, so they need no closer look. */
 		const isRelevant = (text: string) =>
-			// A URL can escape any character of a name.
-			/%[\da-f]{2}/i.test(text) ||
+			// A URL and a string can escape any character of a name.
+			/%[\da-f]{2}|\\u[\da-f]{4}/i.test(text) ||
 			names.some((name) => text.includes(name)) ||
 			[...aliases.keys()].some((name) => text.includes(name)) ||
 			(hasIndex && /["'`]\.{1,2}\/?["'`]/.test(text));

@@ -676,6 +676,36 @@ layer(NodeFileSystem.layer)("analyze on disk", (it) => {
 			},
 			{ "tools/more.json": '{ "./link/timeout": true }' },
 		],
+		[
+			"a value with backslashes",
+			'{ "./other.cjs": ".\\\\other.cjs" }',
+			{},
+			{ "tools/settings.json": '{ "./other.cjs": ".\\\\link\\\\timeout.ts" }' },
+		],
+		[
+			"a key with backslashes",
+			'{ "./other.cjs": true }',
+			{},
+			{ "tools/settings.json": '{ ".\\\\link\\\\timeout": true }' },
+		],
+		[
+			"a key of a manifest with escapes",
+			'{ "next": "./package.json" }',
+			{ "tools/package.json": '{ "run": { "./other.cjs": true } }' },
+			{ "tools/package.json": '{ "run": { ".\\/link\\/timeout.ts": true } }' },
+		],
+		[
+			"a key of a manifest with an escaped letter",
+			'{ "next": "./package.json" }',
+			{ "tools/package.json": '{ "run": { "./other.cjs": true } }' },
+			{ "tools/package.json": '{ "run": { "\\u002e/link/timeout.ts": true } }' },
+		],
+		[
+			"a quoted path in a command",
+			'{ "run": "node ./other.cjs" }',
+			{},
+			{ "tools/settings.json": '{ "run": "node \\".\\\\link\\\\timeout.ts\\"" }' },
+		],
 	] as const) {
 		it.effect(`keeps a file that a module loads through a link in ${name}`, () =>
 			Effect.gen(function* () {
@@ -705,6 +735,67 @@ layer(NodeFileSystem.layer)("analyze on disk", (it) => {
 				);
 			}),
 		);
+	}
+
+	for (const [specifier, target, types] of [
+		["#settings", "settings.json", "settings.d.ts"],
+		["#settings.js", "settings.json", "settings.d.ts"],
+		["#settings", "settings.json", "settings.ts"],
+		["./settings.json", "settings.json", "settings.d.json.ts"],
+	] as const) {
+		for (const load of ["import(cfg.run)", "createRequire(import.meta.url)(cfg.run)"]) {
+			it.effect(`keeps a file that ${load} gets from ${specifier} beside ${types}`, () =>
+				Effect.gen(function* () {
+					const root = yield* fixture({
+						[pendingPath]: timeout,
+						[draftPath]: draft(`../../${pendingPath}`),
+						"tools/tsconfig.json": JSON.stringify({
+							compilerOptions: {
+								module: "nodenext",
+								allowArbitraryExtensions: true,
+								resolveJsonModule: false,
+								noEmit: true,
+							},
+							include: ["use.ts"],
+						}),
+						"tools/package.json": JSON.stringify({
+							type: "module",
+							imports: {
+								[specifier]: { types: `./${types}`, default: `./${target}` },
+							},
+						}),
+						[`tools/${target}`]: '{ "run": "./other.cjs" }',
+						[`tools/${types}`]:
+							"declare const settings: { run: string };\nexport default settings;\n",
+						"tools/other.cjs": "exports.run = 1;\n",
+						"tools/use.ts": `import { createRequire } from "node:module";
+import cfg from "${specifier}" with { type: "json" };
+export const loaded = ${load};
+export const load = createRequire;
+`,
+					});
+					yield* link(root, ["packages/widgets/.deltafold/changes", "tools/link"]);
+					yield* Effect.gen(function* () {
+						const workspace = yield* TypeScript.Workspace;
+						const before = yield* analyze({ packages });
+						expect(consumption(before, draftPath)).toMatchObject([
+							{ action: "consume" },
+						]);
+
+						yield* write(root, {
+							[`tools/${target}`]: '{ "run": "./link/timeout.ts" }',
+						});
+						expect(yield* changedPaths(workspace, before.evidence)).not.toEqual([]);
+						expect(consumption(yield* analyze({ packages }), draftPath)).toMatchObject([
+							{ action: "retain" },
+						]);
+					}).pipe(
+						// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
+						Effect.provide(TypeScriptNode.layer({ root })),
+					);
+				}),
+			);
+		}
 	}
 
 	it.effect("agrees with Node about each name that a manifest maps", () =>

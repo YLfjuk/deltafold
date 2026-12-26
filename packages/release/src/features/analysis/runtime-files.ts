@@ -6,6 +6,7 @@ import { spellingsOf } from "./mentions.ts";
 import type { ModuleMap } from "./module-map.ts";
 import {
 	isBlocked,
+	packageNameOf,
 	readModuleMap,
 	rulesOf,
 	selectedTargetsOf,
@@ -75,9 +76,6 @@ const nothing = { files: [], inputs: [], isIncomplete: false } as const;
 /** Whether a real path is in the workspace, and not in an installed package. */
 const isWorkspacePath = (path: string) =>
 	!/^(?:\/|[A-Za-z]:)/.test(path) && !path.split("/").includes("node_modules");
-
-export const packageNameOf = (specifier: string) =>
-	/^(?:@[^/]+\/)?[^/]+/.exec(specifier)?.[0] ?? specifier;
 
 const inputsOf = ({ directory, manifest }: Package, specifier: string): ReadonlyArray<Input> => {
 	// An exact key wins over a pattern, whatever their order.
@@ -592,7 +590,7 @@ export const makeRuntimeFiles = (
 					const found = yield* locate(
 						name,
 						new Set(),
-						isRelative(specifier) && /(?:^|\/)\.{0,2}$/.test(specifier),
+						isRelative(specifier) && /(?:^|[\\/])\.{0,2}$/.test(specifier),
 					);
 					inputs.push(...found.inputs);
 
