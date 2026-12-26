@@ -42,5 +42,6 @@ export default defineConfig({
 	},
 	test: {
 		include: ["test/**/*.test.ts", "e2e/*.test.ts"],
+		globalSetup: ["test/setup.ts"],
 	},
 });

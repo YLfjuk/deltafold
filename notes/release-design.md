@@ -38,9 +38,9 @@ types of each call. The `Release.Definition` contract is structural and only
 requires `make(version, metadata)`.
 
 `Definitions<C, R>` holds optional `change` and `release` factories for named
-metadata types. `Definitions.Any` accepts any of them, but its factories cannot be
-called. `Definitions.make` returns its argument with the exact type, and plain
-objects are equivalent. It binds nothing, assumes no version format, and validates nothing at run time.
+metadata types. `Definitions.make` returns its argument with the exact type, and
+plain objects are equivalent. It binds nothing, assumes no version format, and
+validates nothing at run time.
 
 `@deltafold/release` owns `DependencyMetadata` and `DependencyRecord` and exports
 them from its root. `ReleaseChangelog` re-exports both.

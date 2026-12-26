@@ -56,8 +56,7 @@
 	"scripts": {
 		"build": "vp pack",
 		"typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.e2e.json",
-		"test": "vp test run",
-		"bench:types": "node --conditions=@deltafold/dev.src bench/definitions.ts --checker tsgo"
+		"test": "vp test run"
 	},
 	"devDependencies": {
 		"@arethetypeswrong/core": "catalog:",

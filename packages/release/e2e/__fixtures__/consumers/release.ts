@@ -1,13 +1,12 @@
-import { ReleaseChange } from "@deltafold/release";
-import type { DependencyMetadata, DependencyRecord } from "@deltafold/release";
+import type { DependencyMetadata, DependencyRecord, ReleaseChange } from "@deltafold/release";
 import { ReleaseChangelog } from "@deltafold/release/changelog";
-import { Definitions, Release, Version } from "deltafold";
+import { Change, Definitions, Release, Version } from "deltafold";
 import { Changelog } from "deltafold/changelog";
 
 type Equals<X, Y> = [X] extends [Y] ? ([Y] extends [X] ? true : false) : false;
 
 const version = Version.make("1.0.1", { changes: [] });
-const ProjectChange = ReleaseChange.define();
+const ProjectChange = Change.define<ReleaseChange.Metadata>();
 const ProjectRelease = Release.define<DependencyMetadata>();
 
 export const definitions = Definitions.make({ change: ProjectChange, release: ProjectRelease });
@@ -40,5 +39,7 @@ export const metadata: ReleaseChangelog.DependencyMetadata = { dependencies: "@a
 ProjectRelease.make(version, { dependencies: [{ dependency: "@acme/core", version: "2.0.0" }] });
 // @ts-expect-error `dependencies` lists records.
 ProjectRelease.make(version, { dependencies: "@acme/core" });
+// @ts-expect-error a release change needs a bump.
+definitions.change.make("fix-headers", {});
 // @ts-expect-error "huge" is not a bump.
 definitions.change.make("fix-headers", { bump: "huge" });

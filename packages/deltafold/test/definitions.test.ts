@@ -63,7 +63,7 @@ describe("Definitions", () => {
 
 		expect(definitions).toBe(plain);
 		expectTypeOf(definitions).toEqualTypeOf(plain);
-		expectTypeOf(plain).toExtend<Definitions.Any>();
+		expectTypeOf(plain).toExtend<Definitions.Definitions<any, any>>();
 	});
 
 	it("accepts partial definitions without adding the missing key", () => {

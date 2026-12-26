@@ -2,12 +2,8 @@
 	"$schema": "https://turborepo.com/schema.json",
 	"extends": ["//"],
 	"tasks": {
-		"bench:types": {
-			"dependsOn": ["transit"],
-			"outputs": []
-		},
 		"test": {
-			"dependsOn": ["$TURBO_EXTENDS$", "build", "bench:types"]
+			"dependsOn": ["$TURBO_EXTENDS$", "build"]
 		}
 	}
 }

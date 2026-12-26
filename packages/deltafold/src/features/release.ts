@@ -36,7 +36,8 @@ export type Definition<M> = {
 };
 
 /**
- * A `Definition` whose `make` also keeps the literal types of each call's metadata.
+ * What `define` returns: a `Definition` whose `make` also keeps the literal types of
+ * each call's metadata. Annotate parameters with `Definition` instead.
  *
  * @since @next
  */

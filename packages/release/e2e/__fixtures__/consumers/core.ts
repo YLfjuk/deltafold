@@ -24,7 +24,6 @@ export const declared: Release.Release<Metadata> = release;
 
 type Wider = { readonly channel: string };
 
-export const unspecified: Definitions.Any = definitions;
 export const narrower: Release.Factory<Metadata> = Release.define<Wider>();
 
 // @ts-expect-error the release definition was not given.
@@ -45,21 +44,17 @@ export const wider: Release.Definition<Wider> = ProjectRelease;
 export const widerFactory: Release.Factory<Wider> = ProjectRelease;
 // @ts-expect-error the literal channel is "beta".
 export const channel: "stable" = release.metadata.channel;
-// @ts-expect-error the metadata type is unknown here.
-unspecified.release?.make(version, { channel: "beta" });
-// @ts-expect-error the metadata type is unknown here.
-unspecified.change?.make("add-retries", { breaking: true });
 // @ts-expect-error a callable annotation names its metadata types.
 export type Unspecified = Definitions.Definitions;
 Definitions.make({
+	// @ts-expect-error change metadata is an object.
 	change: {
-		// @ts-expect-error change metadata is an object.
 		make: (id: string, metadata: string) => Change.make(id, { length: metadata.length }),
 	},
 });
 Definitions.make({
+	// @ts-expect-error the factory takes a string date but releases a number.
 	release: {
-		// @ts-expect-error the factory takes a string date but releases a number.
 		make: (target: Version.Version, metadata: { readonly date: string }) =>
 			Release.make(target, { date: metadata.date.length }),
 	},
