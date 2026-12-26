@@ -2,8 +2,9 @@ import { Effect } from "effect";
 
 import type { TypeScript } from "@deltafold/typescript";
 import { ReleaseSource } from "../workspace/index.ts";
+import { spellingsOf } from "./mentions.ts";
 import type { ModuleMap } from "./module-map.ts";
-import { readModuleMap, targetsOf } from "./module-map.ts";
+import { readModuleMap, rulesOf, targetsOf } from "./module-map.ts";
 import { isDeclarationFile, isRelative, withoutByteOrderMark } from "./syntax.ts";
 
 /** A file that can load. A module behind a link can load relative to either path. */
@@ -13,14 +14,23 @@ export type Loadable = {
 	readonly real: string;
 };
 
+type Input = { readonly path: string; readonly rule: string };
+
 /** What a specifier leads to at run time. */
-type Resolved = {
+export type Resolved = {
 	readonly files: ReadonlyArray<Loadable>;
+	/** The manifest entries that decide which of the files loads. */
+	readonly inputs: ReadonlyArray<Input>;
 	/**
 	 * `outside` is an installed package or a module of Node. `absent` is a workspace file that
 	 * analysis cannot find, such as one that a build creates. `unknown` could be anything.
 	 */
 	readonly status: "found" | "outside" | "absent" | "unknown";
+};
+
+type Located = {
+	readonly files: ReadonlyArray<string>;
+	readonly inputs: ReadonlyArray<Input>;
 };
 
 type Package = {
@@ -51,14 +61,16 @@ export const isBuiltin = (specifier: string) =>
 const isWorkspacePath = (path: string) =>
 	!/^(?:\/|[A-Za-z]:)/.test(path) && !path.split("/").includes("node_modules");
 
-const packageNameOf = (specifier: string) =>
+export const packageNameOf = (specifier: string) =>
 	/^(?:@[^/]+\/)?[^/]+/.exec(specifier)?.[0] ?? specifier;
 
-/** The paths that manifests give a specifier, under every condition. */
-const mapped = (packages: ReadonlyArray<Package>, specifier: string) =>
-	packages.flatMap(({ directory, manifest }) =>
-		targetsOf(manifest, specifier).map((target) => ReleaseSource.join(directory, target)),
-	);
+const inputsOf = ({ directory, manifest }: Package, specifier: string): ReadonlyArray<Input> => {
+	const rules = rulesOf(manifest, specifier).map(({ value }) => value);
+
+	return rules.length === 0
+		? []
+		: [{ path: ReleaseSource.join(directory, "package.json"), rule: JSON.stringify(rules) }];
+};
 
 /** The sources that a compiled path can stand for. */
 const sourcesOf = (path: string) => {
@@ -87,13 +99,15 @@ const compiledOf = (path: string) => {
 export const makeRuntimeFiles = (
 	workspace: TypeScript.Workspace,
 	removable: ReadonlyArray<string>,
+	/** Whether a package can load relative to its link in `node_modules`. */
+	preservesLinks: boolean,
 ) => {
 	const texts = new Map<string, string | undefined>();
 	const reals = new Map<string, string | undefined>();
 	const spellings = new Map(
 		removable.map((path) => [workspace.canonical(workspace.absolute(path)), path]),
 	);
-	const located = new Map<string, ReadonlyArray<string>>();
+	const located = new Map<string, Located>();
 
 	const textOf = (path: string) =>
 		Effect.gen(function* () {
@@ -167,26 +181,29 @@ export const makeRuntimeFiles = (
 	const locate = (
 		path: string,
 		visited: ReadonlySet<string> = new Set(),
-	): Effect.Effect<ReadonlyArray<string>> =>
+	): Effect.Effect<Located> =>
 		Effect.gen(function* () {
 			// A manifest can point back to its own directory.
-			if (isDeclarationFile(path) || visited.has(path)) return [];
+			if (isDeclarationFile(path) || visited.has(path)) return { files: [], inputs: [] };
 
 			const known = located.get(path);
 
 			if (known !== undefined) return known;
 
-			let found = yield* existing([path]);
+			let files = yield* existing([path]);
+			let inputs: Located["inputs"] = [];
 
-			if (found.length === 0) found = yield* existing(sourcesOf(path));
+			if (files.length === 0) files = yield* existing(sourcesOf(path));
 
-			if (found.length === 0) {
+			if (files.length === 0) {
 				const [directory] = yield* packageAt(path);
 				const main = directory?.manifest.main;
-				found = [
-					...(typeof main === "string"
+				const entry =
+					typeof main === "string"
 						? yield* locate(ReleaseSource.join(path, main), new Set(visited).add(path))
-						: []),
+						: undefined;
+				files = [
+					...(entry?.files ?? []),
 					...(yield* existing(
 						extensions.flatMap((extension) => [
 							`${path}.${extension}`,
@@ -194,8 +211,20 @@ export const makeRuntimeFiles = (
 						]),
 					)),
 				];
+				inputs = [
+					...(directory === undefined
+						? []
+						: [
+								{
+									path: ReleaseSource.join(path, "package.json"),
+									rule: JSON.stringify({ main }),
+								},
+							]),
+					...(entry?.inputs ?? []),
+				];
 			}
 
+			const found = { files, inputs };
 			located.set(path, found);
 
 			return found;
@@ -241,7 +270,7 @@ export const makeRuntimeFiles = (
 					);
 					const text = yield* textOf(path);
 
-					if (text !== undefined) return { path: yield* realPath(path), text };
+					if (text !== undefined) return { path, real: yield* realPath(path), text };
 				} while (ReleaseSource.dirname(directory) !== directory);
 
 				return undefined;
@@ -254,10 +283,17 @@ export const makeRuntimeFiles = (
 
 				if (installed !== undefined) {
 					// Cleanup must not depend on a link that cannot be followed.
-					if (installed.path === undefined) return undefined;
+					if (installed.real === undefined) return undefined;
 
-					if (isWorkspacePath(installed.path))
-						return yield* packageAt(ReleaseSource.dirname(installed.path));
+					if (isWorkspacePath(installed.real)) {
+						const paths = preservesLinks
+							? [installed.path, installed.real]
+							: [installed.real];
+
+						return (yield* Effect.forEach(new Set(paths), (path) =>
+							packageAt(ReleaseSource.dirname(path)),
+						)).flat();
+					}
 				}
 
 				const all = (yield* workspacePackages) ?? [];
@@ -274,7 +310,8 @@ export const makeRuntimeFiles = (
 		/** Finds the workspace files of a package, which can be a link. */
 		const resolvePackage = (from: string, specifier: string) =>
 			Effect.gen(function* () {
-				if (isBuiltin(specifier)) return { files: [], status: "outside" } as const;
+				if (isBuiltin(specifier))
+					return { files: [], inputs: [], status: "outside" } as const;
 
 				const name = packageNameOf(specifier);
 				const owners = yield* ownersOf(from, name);
@@ -282,25 +319,32 @@ export const makeRuntimeFiles = (
 				if (owners === undefined)
 					return {
 						files: [],
+						inputs: [],
 						status: (yield* workspacePackages) === undefined ? "absent" : "unknown",
 					} as const;
 
-				if (owners.length === 0) return { files: [], status: "outside" } as const;
+				if (owners.length === 0)
+					return { files: [], inputs: [], status: "outside" } as const;
 
-				const paths = mapped(
-					owners.map((owner) => ({ ...owner, manifest: { ...owner.manifest, name } })),
-					specifier,
-				);
-				const files = (yield* Effect.forEach(paths, (path) => locate(path))).flat();
+				const files: Array<string> = [];
+				const inputs: Array<Input> = [];
 
-				return { files, status: files.length > 0 ? "found" : "absent" } as const;
+				for (const owner of owners) {
+					const manifest = { ...owner.manifest, name };
+					inputs.push(...inputsOf({ ...owner, manifest }, specifier));
+
+					for (const target of targetsOf(manifest, specifier)) {
+						const found = yield* locate(ReleaseSource.join(owner.directory, target));
+						files.push(...found.files);
+						inputs.push(...found.inputs);
+					}
+				}
+
+				return { files, inputs, status: files.length > 0 ? "found" : "absent" } as const;
 			});
 
-		/**
-		 * Finds the files that a specifier in `from` can load. `resolved` holds the files that
-		 * the compiler found in the workspace. It is `undefined` when the compiler found nothing.
-		 */
-		const resolve = (
+		/** Finds the files that a specifier can load exactly as it is written. */
+		const resolveExact = (
 			from: string,
 			specifier: string,
 			resolved: ReadonlyArray<string> | undefined,
@@ -310,6 +354,7 @@ export const makeRuntimeFiles = (
 				const known = resolved ?? [];
 				const names = known.flatMap(compiledOf);
 				const files = new Set(known.filter((path) => !isDeclarationFile(path)));
+				const inputs: Array<Input> = [];
 				// A linked module can load relative to its own path or to the real one.
 				const origins = [...new Set([from, yield* identify(from)])];
 				let status: Resolved["status"] = "absent";
@@ -336,7 +381,10 @@ export const makeRuntimeFiles = (
 							];
 					const next = new Set(visited).add(specifier);
 
-					for (const { directory, manifest } of packages) {
+					for (const owner of packages) {
+						const { directory, manifest } = owner;
+						inputs.push(...inputsOf(owner, specifier));
+
 						for (const target of targetsOf(manifest, specifier)) {
 							// Only `imports` can lead to another package.
 							if (!specifier.startsWith("#") || isRelative(target)) {
@@ -344,7 +392,8 @@ export const makeRuntimeFiles = (
 
 								if (resolved === undefined) status = "absent";
 							} else if (!next.has(target)) {
-								const found = yield* resolve(from, target, undefined, next);
+								const found = yield* resolveExact(from, target, undefined, next);
+								inputs.push(...found.inputs);
 
 								for (const { path } of found.files) files.add(path);
 
@@ -364,6 +413,7 @@ export const makeRuntimeFiles = (
 							continue;
 
 						const found = yield* resolvePackage(origin, specifier);
+						inputs.push(...found.inputs);
 
 						// The compiler can give the path of a link instead of its target.
 						if (
@@ -376,7 +426,12 @@ export const makeRuntimeFiles = (
 					}
 				}
 
-				for (const name of names) for (const file of yield* locate(name)) files.add(file);
+				for (const name of names) {
+					const found = yield* locate(name);
+					inputs.push(...found.inputs);
+
+					for (const file of found.files) files.add(file);
+				}
 
 				const targets = yield* Effect.forEach(files, (path) =>
 					Effect.map(identify(path), (real) => ({ path, real })),
@@ -386,7 +441,30 @@ export const makeRuntimeFiles = (
 				if (local.length > 0) status = "found";
 				else if (targets.length > 0) status = "outside";
 
-				return { files: local, status };
+				return { files: local, inputs, status };
+			});
+
+		/**
+		 * Finds the files that a specifier in `from` can load. `resolved` holds the files that
+		 * the compiler found in the workspace. It is `undefined` when the compiler found nothing.
+		 */
+		const resolve = (
+			from: string,
+			specifier: string,
+			resolved: ReadonlyArray<string> | undefined,
+		) =>
+			Effect.gen(function* () {
+				const exact = yield* resolveExact(from, specifier, resolved);
+
+				if (exact.status === "found" || resolved !== undefined) return exact;
+
+				for (const spelling of spellingsOf(specifier).slice(1)) {
+					const found = yield* resolveExact(from, spelling, undefined);
+
+					if (found.status === "found" || found.status === "outside") return found;
+				}
+
+				return exact;
 			});
 
 		return {
@@ -394,8 +472,6 @@ export const makeRuntimeFiles = (
 			identify,
 			resolve,
 			packagesAround,
-			/** The paths that the manifests around the removable files give a specifier. */
-			mapped: (specifier: string) => mapped([...homes.values()], specifier),
 		};
 	});
 };

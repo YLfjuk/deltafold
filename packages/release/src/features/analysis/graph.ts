@@ -8,12 +8,12 @@ import { ReleaseSource } from "../workspace/index.ts";
 import type { References } from "./contract.ts";
 import type { Target } from "./evidence.ts";
 import { loadsOf } from "./loads.ts";
-import { literalsOf, namesFile, passesLoader } from "./mentions.ts";
+import { literalsOf, namesFile, passesLoader, spellingsOf } from "./mentions.ts";
 import { hasAliasPrefix, isAliasLike } from "./module-map.ts";
 import type { Reader } from "./reader.ts";
 import { ask } from "./reader.ts";
 import { isCode, makeReferences } from "./references.ts";
-import type { Loadable } from "./runtime-files.ts";
+import type { Loadable, Resolved } from "./runtime-files.ts";
 import { isBuiltin, makeRuntimeFiles } from "./runtime-files.ts";
 import {
 	isAmbient,
@@ -27,7 +27,7 @@ import { canonicalPath } from "./workspace-scan.ts";
 
 const concurrency = 8;
 /** More link paths to one file than this are taken for a circular link. */
-const maximumRoutes = 8;
+const maximumRoutes = 16;
 
 type Specifier = {
 	readonly text: string;
@@ -41,6 +41,7 @@ type Specifier = {
 type Load = {
 	readonly specifier: string;
 	readonly files: ReadonlyArray<Loadable>;
+	readonly inputs: Resolved["inputs"];
 	/** Whether it could load a file that analysis cannot find. */
 	readonly isMissing: boolean;
 	/** Whether the module itself loads it. Otherwise it is a string that a loader could use. */
@@ -93,7 +94,11 @@ export const makeGraph = (
 	removable: ReadonlyArray<string>,
 ) =>
 	Effect.gen(function* () {
-		const runtime = yield* makeRuntimeFiles(workspace, removable);
+		const runtime = yield* makeRuntimeFiles(
+			workspace,
+			removable,
+			projects.some(({ program }) => program.getCompilerOptions().preserveSymlinks === true),
+		);
 		const references = yield* makeReferences(workspace, runtime, removable);
 		const isListed = new Set(removable);
 
@@ -186,23 +191,28 @@ export const makeGraph = (
 		 * The removable files that a specifier loads, and those that it could name when nothing
 		 * resolves it.
 		 */
-		const reachedBy = (module: Scanned | string, { paths, text }: Specifier) =>
+		const reachedBy = (
+			origin: Loadable,
+			module: Scanned | undefined,
+			{ isErased, paths, text }: Specifier,
+		) =>
 			Effect.gen(function* () {
-				const from = typeof module === "string" ? module : module.from;
-
 				// Most relative paths lead to a file that analysis already knows, and not to a link.
-				if (paths === undefined && isRelative(text)) {
-					const target = ReleaseSource.join(ReleaseSource.dirname(from), text);
+				if (paths === undefined && origin.path === origin.real && isRelative(text)) {
+					const target = ReleaseSource.join(ReleaseSource.dirname(origin.path), text);
 
 					if (references.scan?.paths.has(target) === true && !isListed.has(target))
-						return { loaded: [], possible: [] };
+						return { loaded: [], possible: [], next: [] };
 				}
 
 				const { files, status } = yield* runtime.resolve(
-					from,
+					origin.path,
 					text,
 					pathsIn(reader, paths),
 				);
+				// An import can lead to a file that the search skips, such as one in a hidden
+				// directory, or to a known file through a link.
+				const next = isErased ? [] : files.filter((file) => isCode(file.real));
 				const direct = yield* Effect.forEach(
 					pathsIn(reader, paths) ?? [],
 					runtime.identify,
@@ -211,22 +221,21 @@ export const makeGraph = (
 					isListed.has(path),
 				);
 
-				if (paths !== undefined) return { loaded, possible: [] };
-
-				if (isBuiltin(text)) return { loaded, possible: [] };
+				if (paths !== undefined || isBuiltin(text)) return { loaded, possible: [], next };
 
 				if (
-					typeof module !== "string" &&
+					module !== undefined &&
 					!isRelative(text) &&
 					(isAliasLike(module.project, text) ||
 						// Without a config, any name could be an alias.
 						(module.project.configFileName === undefined && status === "unknown"))
 				)
-					return { loaded, possible: removable };
+					return { loaded, possible: removable, next };
 
 				return {
 					loaded,
 					possible: status === "unknown" ? references.similarTo(text) : [],
+					next,
 				};
 			});
 
@@ -250,7 +259,7 @@ export const makeGraph = (
 					if (specifier.isErased) continue;
 
 					const { paths, text: name } = specifier;
-					const { files, status } = yield* runtime.resolve(
+					const { files, inputs, status } = yield* runtime.resolve(
 						path,
 						name,
 						pathsIn(reader, paths),
@@ -264,6 +273,7 @@ export const makeGraph = (
 					loads.push({
 						specifier: name,
 						files,
+						inputs,
 						isMissing:
 							status === "absent" ||
 							// A file outside every project often has optional packages.
@@ -277,17 +287,19 @@ export const makeGraph = (
 				for (const { position, text: name } of literalsOf(text)) {
 					if (position === "static" || !namesFile(name)) continue;
 
-					const isPath = isRelative(name) || (name.includes("/") && isCode(name));
+					const isPath =
+						isRelative(name) || (name.includes("/") && spellingsOf(name).some(isCode));
 
 					if (!isPath && position !== "call") continue;
 
-					const { files, status } = yield* runtime.resolve(path, name, undefined);
+					const { files, inputs, status } = yield* runtime.resolve(path, name, undefined);
 					const isLoaded = holdsLoader && position === "call";
 
 					if (files.length > 0 || (isLoaded && status === "absent"))
 						loads.push({
 							specifier: name,
 							files,
+							inputs,
 							isMissing:
 								files.length === 0 && references.candidates(name).length === 0,
 							isCertain: isLoaded,
@@ -305,6 +317,7 @@ export const makeGraph = (
 						loads.push({
 							specifier: name,
 							files: others.map((other) => ({ path: other, real: other })),
+							inputs: [],
 							isMissing: false,
 							isCertain: false,
 						});
@@ -343,6 +356,29 @@ export const makeGraph = (
 				return [...found].filter((other) => other !== path);
 			});
 
+		/** The code that a loader could reach from this module or the root, and the search skips. */
+		const hiddenIn = (path: string, text: string) =>
+			Effect.gen(function* () {
+				const holdsLoader = passesLoader(text);
+
+				if (!holdsLoader && !/\/\.(?!deltafold\b)\w/.test(text)) return [];
+
+				const found: Array<Loadable> = [];
+
+				for (const { position, text: name } of literalsOf(text)) {
+					const isLoaded = holdsLoader && position === "call" && namesFile(name);
+					const isPath =
+						position !== "static" && isRelative(name) && spellingsOf(name).some(isCode);
+
+					if ((!isLoaded && !isPath) || references.candidates(name).length > 0) continue;
+
+					for (const origin of new Set([path, "package.json"]))
+						found.push(...(yield* runtime.resolve(origin, name, undefined)).files);
+				}
+
+				return found.filter(({ real }) => isCode(real));
+			});
+
 		return {
 			/** The path that kept analysis from reading the whole workspace. */
 			unread: references.unread,
@@ -357,30 +393,72 @@ export const makeGraph = (
 				const modules = [...scans.values()].flatMap((scanned) => [...scanned.values()]);
 				const included = new Set(modules.map(({ from }) => from));
 
+				/** The files to read, by the path that leads to them, which can go through a link. */
+				const pending = new Map<string, string>();
+				const routes = new Map<string, number>();
+
+				for (const path of [...included, ...(references.scan?.paths ?? [])])
+					pending.set(path, path);
+
+				const follow = (files: ReadonlyArray<Loadable>) => {
+					for (const { path, real } of files) {
+						if (pending.has(path)) continue;
+
+						const count = (routes.get(real) ?? 0) + 1;
+						routes.set(real, count);
+
+						if (count <= maximumRoutes) pending.set(path, real);
+					}
+				};
+
 				for (const module of modules) {
 					for (const specifier of module.specifiers) {
-						const { loaded: found, possible } = yield* reachedBy(module, specifier);
+						const {
+							loaded: found,
+							next,
+							possible,
+						} = yield* reachedBy(
+							{ path: module.from, real: module.from },
+							module,
+							specifier,
+						);
 						note(importers, module.from, found);
 						note(mentions, module.from, possible);
+						follow(next);
 
 						if (found.some((path) => path !== module.from))
 							yield* reader.accept(module.project, module.file);
 					}
 				}
 
-				for (const path of new Set([...included, ...(references.scan?.paths ?? [])])) {
-					if (isDeclarationFile(path)) continue;
+				for (const [path, real] of pending) {
+					if (isDeclarationFile(real)) continue;
 
-					note(mentions, path, yield* mentionedIn(path));
+					const text = (yield* runtime.textOf(real)) ?? "";
 
-					if (included.has(path) || !isCode(path)) continue;
+					if (path === real || !pending.has(real))
+						note(mentions, real, yield* mentionedIn(real));
 
-					for (const specifier of specifiersIn((yield* runtime.textOf(path)) ?? "")) {
-						const { loaded: found, possible } = yield* reachedBy(path, specifier);
-						note(importers, path, found);
-						note(mentions, path, possible);
+					if (!isCode(real)) continue;
 
-						if (found.some((other) => other !== path)) yield* record(undefined, path);
+					follow(yield* hiddenIn(path, text));
+
+					// The loop above has read this module.
+					if (path === real && included.has(real)) continue;
+
+					const module = moduleAt(undefined, real);
+
+					for (const specifier of module?.specifiers ?? specifiersIn(text)) {
+						const {
+							loaded: found,
+							next,
+							possible,
+						} = yield* reachedBy({ path, real }, module, specifier);
+						note(importers, real, found);
+						note(mentions, real, possible);
+						follow(next);
+
+						if (found.some((other) => other !== real)) yield* record(undefined, real);
 					}
 				}
 
@@ -495,10 +573,12 @@ export const makeGraph = (
 
 					for (const path of paths) if (isCode(path)) targets.set(path, new Map());
 
-					const add = (path: string, specifier: string, target: string) =>
-						targets
-							.get(path)
-							?.set(JSON.stringify([specifier, target]), { specifier, target });
+					const add = (path: string, specifier: string, target: string, rule?: string) =>
+						targets.get(path)?.set(JSON.stringify([specifier, target, rule]), {
+							specifier,
+							target,
+							...(rule === undefined ? {} : { rule }),
+						});
 					const pending = new Set(targets.keys());
 					const routes = new Map<string, number>();
 
@@ -542,7 +622,7 @@ export const makeGraph = (
 						for (const project of modules.length === 0
 							? [undefined]
 							: modules.map((module) => module.project)) {
-							for (const { files, isMissing, specifier } of yield* loadsFrom(
+							for (const { files, inputs, isMissing, specifier } of yield* loadsFrom(
 								project,
 								path,
 							)) {
@@ -551,6 +631,9 @@ export const makeGraph = (
 
 									if (file.path !== file.real) pending.add(file.path);
 								}
+
+								for (const { path: manifest, rule } of inputs)
+									add(real, specifier, yield* runtime.identify(manifest), rule);
 
 								// The module stands for the file that is missing.
 								if (isMissing) add(real, specifier, real);

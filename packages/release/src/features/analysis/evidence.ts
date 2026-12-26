@@ -8,6 +8,8 @@ export type Target = {
 	readonly specifier: string;
 	/** Root-relative, or absolute outside the workspace. */
 	readonly target: string;
+	/** For a manifest, the entry that applies to the specifier, with its conditions in order. */
+	readonly rule?: string;
 };
 
 /** What an analysis read, by root-relative path. */

@@ -6,6 +6,7 @@ import { nameOf, tailOf } from "./mentions.ts";
 import { isDeclarationFile } from "./syntax.ts";
 
 const code = "*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}";
+const manifests = "{package,tsconfig,tsconfig.*,jsconfig,jsconfig.*}.json";
 
 /**
  * Wildcards skip hidden directories such as `.git`, and matching never enters
@@ -14,7 +15,8 @@ const code = "*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}";
 const patterns = [
 	`**/${code}`,
 	`**/.deltafold/**/${code}`,
-	"**/{package,tsconfig,tsconfig.*,jsconfig,jsconfig.*}.json",
+	`**/${manifests}`,
+	`**/.deltafold/**/${manifests}`,
 ];
 
 /** The key of a path, for comparisons on a disk that can ignore letter case. */

@@ -2,7 +2,7 @@ import { symlink } from "node:fs/promises";
 
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
 import { beforeAll, beforeEach, expect, layer } from "@effect/vitest";
-import { Effect, FileSystem } from "effect";
+import { Effect, FileSystem, Layer } from "effect";
 import type * as Compiler from "typescript/async";
 // Vitest hoists mocks only for `vi` imported from its own module.
 import { vi } from "vite-plus/test";
@@ -10,9 +10,9 @@ import { vi } from "vite-plus/test";
 import { TypeScript } from "@deltafold/typescript";
 import { TypeScriptNode } from "@deltafold/typescript/node";
 import { analyze, changedPaths, consumption } from "../src/features/analysis/index.ts";
+import { warmUp } from "./__fixtures__/memory-workspace.ts";
 import type { Files } from "./__fixtures__/release-workspace.ts";
 import { packages, problems, workspaceFiles } from "./__fixtures__/release-workspace.ts";
-import { warmUp } from "./__fixtures__/warm-up.ts";
 
 const events = vi.hoisted((): Array<string> => []);
 
@@ -110,14 +110,14 @@ const link = (root: string, [target, path]: readonly [target: string, path: stri
 	Effect.promise(() => symlink(`${root}/${target}`, `${root}/${path}`, "junction"));
 
 layer(NodeFileSystem.layer)("analyze on disk", (it) => {
-	// The first start on a machine can take seconds. This uses the original module, so the
-	// first test still sees the workspace load and start its own compiler.
+	// This uses the original module, so the tests still see the workspace load and start its
+	// own compiler.
 	beforeAll(async () => {
 		const { API } = await vi.importActual<typeof Compiler>("typescript/async");
 		const api = new API({ cwd: process.cwd() });
 
 		try {
-			await warmUp(api);
+			await Effect.runPromise(warmUp(api));
 		} finally {
 			await api.close();
 		}
@@ -127,23 +127,33 @@ layer(NodeFileSystem.layer)("analyze on disk", (it) => {
 		events.length = 0;
 	});
 
-	// This test comes first, because the module loads once per test file.
-	it.effect("loads the compiler only when there is a release file to read", () =>
-		Effect.gen(function* () {
-			const root = yield* fixture({});
-			yield* Effect.gen(function* () {
-				yield* analyze({ packages });
-				expect(events).toEqual([]);
-
-				yield* write(root, { [pendingPath]: timeout });
-				yield* analyze({ packages });
-				yield* analyze({ packages });
-				expect(events).toEqual(["load", "start"]);
-			}).pipe(
-				// oxlint-disable-next-line effecttsgo/strict-effect-provide -- the test observes this layer's lifetime
-				Effect.provide(TypeScriptNode.layer({ root })),
+	// These tests come first and in this order, because the module loads once per test file.
+	it.layer(Layer.unwrap(Effect.map(fixture({}), (root) => TypeScriptNode.layer({ root }))))(
+		"one workspace",
+		(shared) => {
+			shared.effect("loads no compiler without a release file", () =>
+				Effect.gen(function* () {
+					yield* analyze({ packages });
+					expect(events).toEqual([]);
+				}),
 			);
-		}),
+
+			shared.effect("loads and starts the compiler for the first release file", () =>
+				Effect.gen(function* () {
+					const { root } = yield* TypeScript.Workspace;
+					yield* write(root, { [pendingPath]: timeout });
+					yield* analyze({ packages });
+					expect(events).toEqual(["load", "start"]);
+				}),
+			);
+
+			shared.effect("uses the same compiler for the next analysis", () =>
+				Effect.gen(function* () {
+					yield* analyze({ packages });
+					expect(events).toEqual([]);
+				}),
+			);
+		},
 	);
 
 	it.effect("keeps a byte order mark in evidence and out of copied text", () =>
@@ -425,6 +435,29 @@ layer(NodeFileSystem.layer)("analyze on disk", (it) => {
 			["packages/linked", "node_modules/linked"],
 			["ConsumedImport"],
 		],
+		...(
+			[
+				["reports", "../../.deltafold/drafts/next.ts", ["ConsumedImport"]],
+				["accepts", "../../docs/other.cjs", []],
+			] as const
+		).map(
+			([verb, target, reasons]) =>
+				[
+					`${verb} a renamed package that loads a file relative to its link`,
+					{
+						...linkedTypes(""),
+						...helper("renamed/guide"),
+						"vendor/deep/tools/package.json":
+							'{ "name": "tools", "exports": { "./guide": "./index.cjs" } }',
+						"vendor/deep/tools/index.cjs": `require("${target}");\n`,
+						"vendor/.deltafold/drafts/next.ts": "export {};\n",
+						"vendor/docs/other.cjs": "exports.other = 1;\n",
+						"docs/other.cjs": "exports.other = 1;\n",
+					},
+					["vendor/deep/tools", "node_modules/renamed"],
+					reasons,
+				] as const,
+		),
 		[
 			"accepts a durable package when the compiler keeps link paths",
 			linkedTypes("exports.guide = 1;\n"),
@@ -539,6 +572,38 @@ layer(NodeFileSystem.layer)("analyze on disk", (it) => {
 		}),
 	);
 
+	it.effect("finds a hidden package behind a link that starts to require the file", () =>
+		Effect.gen(function* () {
+			const root = yield* fixture({
+				[pendingPath]: timeout,
+				[draftPath]: draft(`../../${pendingPath}`),
+				"src/use.ts": 'import "linked/guide";\n',
+				".private/helper/package.json":
+					'{ "name": "linked", "exports": { "./guide": "./index.cjs" } }',
+				".private/helper/index.cjs": "exports.guide = 1;\n",
+			});
+			yield* link(root, [".private/helper", "node_modules/linked"]);
+			yield* Effect.gen(function* () {
+				const workspace = yield* TypeScript.Workspace;
+				const before = yield* analyze({ packages });
+				expect(consumption(before, draftPath)).toMatchObject([{ action: "consume" }]);
+
+				yield* write(root, {
+					".private/helper/index.cjs": `require("../../${pendingPath}");\n`,
+				});
+				expect(yield* changedPaths(workspace, before.evidence)).toEqual([
+					".private/helper/index.cjs",
+				]);
+				expect(consumption(yield* analyze({ packages }), draftPath)).toMatchObject([
+					{ reason: "imported", subjects: [".private/helper/index.cjs"] },
+				]);
+			}).pipe(
+				// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
+				Effect.provide(TypeScriptNode.layer({ root })),
+			);
+		}),
+	);
+
 	it.effect("finds a link that moves to a package that loads a draft", () =>
 		Effect.gen(function* () {
 			const fs = yield* FileSystem.FileSystem;
@@ -560,6 +625,7 @@ layer(NodeFileSystem.layer)("analyze on disk", (it) => {
 				yield* link(root, [".config/unsafe", "node_modules/tools"]);
 				expect(yield* changedPaths(workspace, evidence)).toEqual([
 					".config/unsafe/index.cjs",
+					".config/unsafe/package.json",
 				]);
 			}).pipe(
 				// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
@@ -591,6 +657,7 @@ layer(NodeFileSystem.layer)("analyze on disk", (it) => {
 				yield* link(root, ["packages/two", "node_modules/linked"]);
 				expect(yield* changedPaths(workspace, evidence)).toEqual([
 					"packages/two/guide.cjs",
+					"packages/two/package.json",
 				]);
 			}).pipe(
 				// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root

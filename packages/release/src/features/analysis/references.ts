@@ -4,6 +4,7 @@ import type { TypeScript } from "@deltafold/typescript";
 import { ReleaseSource } from "../workspace/index.ts";
 import type { Literal } from "./mentions.ts";
 import {
+	captureOf,
 	couldName,
 	endsLike,
 	literalsOf,
@@ -11,10 +12,13 @@ import {
 	nameOf,
 	namesFile,
 	passesLoader,
+	spellingsOf,
 	tailOf,
 } from "./mentions.ts";
+import { mappingsOf, readModuleMap } from "./module-map.ts";
 import type { RuntimeFiles } from "./runtime-files.ts";
-import { isDeclarationFile, isRelative } from "./syntax.ts";
+import { packageNameOf } from "./runtime-files.ts";
+import { isDeclarationFile, isRelative, withoutByteOrderMark } from "./syntax.ts";
 import type { WorkspaceScan } from "./workspace-scan.ts";
 import { canonicalPath, scanWorkspace } from "./workspace-scan.ts";
 
@@ -28,8 +32,6 @@ const isIndexName = (text: string) => /^(?:\.{0,2}\/)*(?:\.{1,2}|index(?:\.\w+)?
 /** Whether a module gives `import()` anything but one string. */
 const computesImport = (text: string) =>
 	/\bimport\s*\(\s*(?!\)|["'`][^"'`$]*["'`]\s*[,)])/.test(text);
-
-const withoutQuery = (text: string) => text.replace(/(?!^)[?#].*$/, "");
 
 /**
  * Finds the strings that could lead to a removable file: a pending file or a draft. It does
@@ -55,6 +57,10 @@ export const makeReferences = (
 		let scan: WorkspaceScan | undefined;
 		/** The path that kept analysis from reading the whole workspace. */
 		let unread: string | undefined;
+		/** The removable files that a specifier leads to through a manifest. */
+		const aliases = new Map<string, Set<string>>();
+		const addAlias = (alias: string, path: string) =>
+			aliases.set(alias, (aliases.get(alias) ?? new Set()).add(path));
 
 		if (removable.length > 0) {
 			const found = yield* scanWorkspace(workspace).pipe(
@@ -72,18 +78,55 @@ export const makeReferences = (
 					{ concurrency },
 				);
 				unread = texts.find(({ text }) => text === undefined)?.path;
+
+				for (const { path, text } of texts) {
+					const manifest =
+						text !== undefined && /(?:^|\/)package\.json$/.test(path)
+							? readModuleMap(withoutByteOrderMark(text))
+							: undefined;
+
+					for (const { specifier, target } of manifest === undefined
+						? []
+						: mappingsOf(manifest)) {
+						const absolute = canonicalPath(
+							workspace,
+							ReleaseSource.join(ReleaseSource.dirname(path), target),
+						);
+
+						for (const file of files) {
+							const captured = captureOf(absolute, file);
+
+							if (captured === undefined) continue;
+
+							const name = workspace
+								.canonical(specifier)
+								.replace("*", () => captured);
+							const subpath = name.slice(packageNameOf(name).length);
+
+							// An install can give the package another name.
+							for (const alias of subpath === "" ? [name] : [name, subpath]) {
+								addAlias(alias, file.path);
+
+								// Without an extension in the target, the specifier has it.
+								if (specifier.includes("*") && !isCode(target))
+									addAlias(`${alias}.${file.extension}`, file.path);
+							}
+						}
+					}
+				}
 			}
 		}
 
 		/** Most files mention no name of a removable file, so they need no closer look. */
 		const isRelevant = (text: string) =>
 			names.some((name) => text.includes(name)) ||
+			[...aliases.keys()].some((name) => text.includes(name)) ||
 			(hasIndex && /["'`]\.{1,2}\/?["'`]/.test(text));
 
 		/** The removable files that a string outside an import could lead to from any directory. */
 		const namedBy = (literal: Literal, mayLoad: boolean) => {
 			const { position, text } = literal;
-			const spellings = [...new Set([text, withoutQuery(text)])].map(workspace.canonical);
+			const spellings = spellingsOf(text).map(workspace.canonical);
 
 			// Every directory can have an index, so its name alone needs a loader beside it.
 			if (!mayLoad && isIndexName(text)) return [];
@@ -95,7 +138,7 @@ export const makeReferences = (
 				// A link can give a directory another name, but then no known file fits the path.
 				return (
 					(position === "call" || isRelative(text)) &&
-					extensionPattern.test(withoutQuery(text)) &&
+					spellings.some((spelling) => extensionPattern.test(spelling)) &&
 					(mayLoad || !text.includes("/index.")) &&
 					spellings.some((spelling) => endsLike(spelling, file)) &&
 					spellings.every((spelling) => scan?.endingWith(spelling).length === 0)
@@ -115,11 +158,11 @@ export const makeReferences = (
 					const holdsLoader = passesLoader(text);
 
 					if (!isCode(path)) {
-						for (const file of isRelevant(folded) ? files : [])
+						for (const file of folded.includes("*") || isRelevant(folded) ? files : [])
 							if (
 								manifestNames(
 									folded,
-									ReleaseSource.dirname(path),
+									path,
 									(target) => canonicalPath(workspace, target),
 									file,
 								)
@@ -138,15 +181,12 @@ export const makeReferences = (
 
 						for (const file of namedBy(literal, mayLoad)) found.add(file.path);
 
-						for (const target of runtime.mapped(literal.text)) {
-							const form = canonicalPath(workspace, target).replace(
-								extensionPattern,
-								"",
-							);
-
-							for (const file of files)
-								if (file.forms.includes(form)) found.add(file.path);
-						}
+						for (const spelling of spellingsOf(workspace.canonical(literal.text)))
+							for (const name of [
+								spelling,
+								spelling.slice(packageNameOf(spelling).length),
+							])
+								for (const file of aliases.get(name) ?? []) found.add(file);
 
 						// A link or a manifest can lead to a file under a name that differs.
 						if (holdsLoader && literal.position === "call" && namesFile(literal.text)) {
@@ -166,11 +206,21 @@ export const makeReferences = (
 			/** The removable files that an import could mean when nothing resolves it. */
 			similarTo: (specifier: string) =>
 				files.flatMap((file) =>
-					endsLike(workspace.canonical(specifier), file) ? file.path : [],
+					spellingsOf(specifier).some((spelling) =>
+						endsLike(workspace.canonical(spelling), file),
+					)
+						? file.path
+						: [],
 				),
 
 			/** The files that a loader with any base could load for a path. */
 			candidates: (text: string) =>
-				namesFile(text) && tailOf(text) !== "" ? (scan?.endingWith(text) ?? []) : [],
+				namesFile(text) && tailOf(text) !== ""
+					? [
+							...new Set(
+								spellingsOf(text).flatMap((path) => scan?.endingWith(path) ?? []),
+							),
+						]
+					: [],
 		};
 	});

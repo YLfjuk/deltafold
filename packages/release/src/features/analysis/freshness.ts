@@ -9,8 +9,11 @@ import { isDeclarationFile } from "./syntax.ts";
 
 const without = (targets: ReadonlyArray<Target>, others: ReadonlyArray<Target>) =>
 	targets.filter(
-		({ specifier, target }) =>
-			!others.some((other) => other.specifier === specifier && other.target === target),
+		({ rule, specifier, target }) =>
+			!others.some(
+				(other) =>
+					other.specifier === specifier && other.target === target && other.rule === rule,
+			),
 	);
 
 /**

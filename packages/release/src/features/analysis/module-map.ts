@@ -32,9 +32,11 @@ const leavesOf = (value: unknown): ReadonlyArray<string> => {
 		: [];
 };
 
-const lookup = (mapping: object, key: string) =>
-	Object.entries(mapping).flatMap(([pattern, value]) => {
-		if (pattern === key) return leavesOf(value);
+type Rule = { readonly value: unknown; readonly captured: string | undefined };
+
+const lookup = (mapping: object, key: string): ReadonlyArray<Rule> =>
+	Object.entries(mapping).flatMap(([pattern, value]): ReadonlyArray<Rule> => {
+		if (pattern === key) return [{ value, captured: undefined }];
 
 		const [start = "", end] = pattern.split("*");
 
@@ -46,19 +48,19 @@ const lookup = (mapping: object, key: string) =>
 		)
 			return [];
 
-		const captured = key.slice(start.length, key.length - end.length);
-
-		return leavesOf(value).map((target) => target.replaceAll("*", () => captured));
+		return [{ value, captured: key.slice(start.length, key.length - end.length) }];
 	});
 
-/**
- * The files that a specifier can load through a package's `exports`, `main`, or `imports`,
- * relative to the package. It includes the targets of every condition and matching pattern.
- */
-export const targetsOf = (
+const hasPaths = (exports: unknown): exports is object =>
+	Predicate.isObject(exports) && Object.keys(exports).some((path) => path.startsWith("."));
+
+const mainOf = (main: unknown) => (typeof main === "string" ? main : "index.js");
+
+/** The entries of a manifest that apply to a specifier. */
+export const rulesOf = (
 	{ exports, imports, main, name }: ModuleMap,
 	specifier: string,
-): ReadonlyArray<string> => {
+): ReadonlyArray<Rule> => {
 	if (specifier.startsWith("#"))
 		return Predicate.isObject(imports) ? lookup(imports, specifier) : [];
 
@@ -68,14 +70,44 @@ export const targetsOf = (
 	const key = `.${specifier.slice(name.length)}`;
 
 	if (exports === undefined || exports === null)
-		return key === "." ? [typeof main === "string" ? main : "index.js"] : [key];
+		return [{ value: key === "." ? mainOf(main) : key, captured: undefined }];
 
-	const hasPaths =
-		Predicate.isObject(exports) && Object.keys(exports).some((path) => path.startsWith("."));
+	if (hasPaths(exports)) return lookup(exports, key);
 
-	if (hasPaths) return lookup(exports, key);
+	return key === "." ? [{ value: exports, captured: undefined }] : [];
+};
 
-	return key === "." ? leavesOf(exports) : [];
+/**
+ * The files that a specifier can load through a package's `exports`, `main`, or `imports`,
+ * relative to the package. It includes the targets of every condition and matching pattern.
+ */
+export const targetsOf = (manifest: ModuleMap, specifier: string): ReadonlyArray<string> =>
+	rulesOf(manifest, specifier).flatMap(({ captured, value }) =>
+		leavesOf(value).map((target) =>
+			captured === undefined ? target : target.replaceAll("*", () => captured),
+		),
+	);
+
+/** Every specifier that a manifest maps, with a target. Both can hold the wildcard `*`. */
+export const mappingsOf = ({ exports, imports, main, name }: ModuleMap) => {
+	const entries: Array<readonly [specifier: string, value: unknown]> = Predicate.isObject(imports)
+		? Object.entries(imports)
+		: [];
+
+	if (typeof name === "string") {
+		if (exports === undefined || exports === null) entries.push([name, mainOf(main)]);
+		else if (hasPaths(exports))
+			entries.push(
+				...Object.entries(exports).map(
+					([path, value]) => [`${name}${path.slice(1)}`, value] as const,
+				),
+			);
+		else entries.push([name, exports]);
+	}
+
+	return entries.flatMap(([specifier, value]) =>
+		leavesOf(value).map((target) => ({ specifier, target })),
+	);
 };
 
 /** Whether a specifier starts like an alias, whatever the project. */

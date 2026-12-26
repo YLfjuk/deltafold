@@ -37,12 +37,32 @@ const callPattern = new RegExp(
 // A default import can have the name `type`.
 const erasedPattern = /\b(?:import|export)\s+type\s+(?!from\b)[^"'`;]{0,5000}(["'`])([^"'`\n]+)\1/g;
 /**
- * Any use of `require` other than a direct call, which can give the name another meaning. A
- * word after it on the same line is prose in a comment.
+ * Any use of `require` other than a direct call, which can give the name another meaning.
+ * Reading its cache or comparing `require.main` does not. A word after it on the same line is
+ * prose in a comment.
  */
 const loaderPattern = new RegExp(
-	String.raw`createRequire|\brequire\b(?!(?:\.resolve)?${gap}\(${gap}["'\`]|-|[ \t]+(?!(?:as|in|instanceof|satisfies)\b)[A-Za-z])`,
+	String.raw`createRequire|(?<![!=]==?\s*(?=require\.main\s*[)&|?;]))\brequire\b(?!(?:\.resolve)?${gap}\(${gap}["'\`]|-|\.cache\b|\.main\s*[!=]==?|[ \t]+(?!(?:as|in|instanceof|satisfies)\b)[A-Za-z])`,
 );
+
+/**
+ * A string and the paths that it can stand for. An import can add a query or a fragment to a
+ * file, and a URL can escape characters.
+ */
+export const spellingsOf = (text: string): ReadonlyArray<string> => {
+	const plain = text.replace(/(?!^)[?#].*$/, "");
+	let decoded = plain;
+
+	if (plain.includes("%")) {
+		try {
+			decoded = decodeURIComponent(plain);
+		} catch {
+			// It is a file name with a percent sign.
+		}
+	}
+
+	return [...new Set([text, plain, decoded])];
+};
 
 /** Whether a module can create a loader, pass one on, or bind the name `require`. */
 export const passesLoader = (text: string) => loaderPattern.test(text);
@@ -177,18 +197,51 @@ export const endsLike = (text: string, file: Named) => {
 	);
 };
 
+/** What the wildcard `*` of an absolute path stands for in the path of a file, if it fits. */
+export const captureOf = (target: string, file: Named) => {
+	const { extension, stem } = split(target);
+
+	if (!allows(extension, file)) return undefined;
+
+	const [start = "", ...rest] = stem
+		.split("*")
+		.map((part) => part.replace(/[\\^$.|?+()[\]{}]/g, String.raw`\$&`));
+	const pattern = new RegExp(
+		`^${start}${rest.map((part, index) => `${index === 0 ? "(.+)" : String.raw`\1`}${part}`).join("")}$`,
+	);
+
+	for (const form of file.forms) {
+		const match = pattern.exec(form);
+
+		if (match !== null) return match[1] ?? "";
+	}
+
+	return undefined;
+};
+
 /**
  * Whether a manifest names a file. Its paths start at its own directory. A command in a
  * script can start elsewhere, so a longer path also counts by its end.
  */
 export const manifestNames = (
 	text: string,
-	directory: string,
+	path: string,
 	absolute: (path: string) => string,
 	file: Named,
-) =>
-	text.split(/[\s"'`,;=&|()<>]+/).some((token) => {
-		if (token === "" || token.includes("*") || isExternal(token)) return false;
+) => {
+	const directory = ReleaseSource.dirname(path);
+
+	return text.split(/[\s"'`,;=&|()<>]+/).some((token) => {
+		if (token === "" || isExternal(token)) return false;
+
+		// In a config, a wildcard with more text beside it can give a file another name. For
+		// a package, analysis knows the names.
+		if (token.includes("*"))
+			return (
+				!path.endsWith("package.json") &&
+				/^[^*]*(?:[^*/]\*|\*[^*./])[^*/]*$/.test(token) &&
+				captureOf(absolute(ReleaseSource.join(directory, token)), file) !== undefined
+			);
 
 		const { extension, stem } = split(tailOf(token));
 		const target = split(absolute(ReleaseSource.join(directory, token)));
@@ -199,3 +252,4 @@ export const manifestNames = (
 				(stem.includes("/") && file.forms.some((form) => form.endsWith(`/${stem}`))))
 		);
 	});
+};
