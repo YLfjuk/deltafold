@@ -43,10 +43,16 @@ export type Selection<
 	E,
 	Coordination extends Mode = "shared",
 > = SelectionFields<M, StrategyOf<Setting<R, "versioning">, Shared>, E> &
+	RequiredOverride<Setting<E, "version">> &
 	// Check each possible strategy before combining its input with the others.
 	Types.UnionToIntersection<
 		MemberInput<Setting<R, "versioning">, Setting<E, "version">, Shared, E, Coordination>
 	>;
+
+// Otherwise a selection without the override could use the input rules of one with it.
+type RequiredOverride<Override> = undefined extends Override
+	? unknown
+	: { readonly version: unknown };
 
 type MemberInput<
 	S,
@@ -69,9 +75,15 @@ type RegisteredInput<S, Shared, E, Coordination extends Mode> = S extends Versio
 				readonly input?: SharedInputError<NameOf<PackageOf<E>>>;
 			};
 
-type SelectionFields<M extends object, Strategy, E> = {
-	// Inference reads the whole entry, not its package.
-	readonly package: PackageOf<NoInfer<E>>;
+type OverrideOf<M extends object, Strategy> = VersionStrategy.VersionStrategy<
+	M,
+	VersionStrategy.VersionOf<Strategy>,
+	VersionStrategy.InputOf<Strategy>,
+	VersionStrategy.DetailsOf<Strategy>
+>;
+
+type SelectionBase<M extends object, P> = {
+	readonly package: P;
 	/**
 	 * Select a recorded version by id. If omitted, the planner uses the plan's
 	 * `previous` map or the sole head of the history.
@@ -79,18 +91,15 @@ type SelectionFields<M extends object, Strategy, E> = {
 	readonly previous?: Version.Version | string;
 	/** Omitted means no changes. */
 	readonly changes?: ReadonlyArray<Change.Change<M>>;
+};
+
+// Inference reads the whole entry, not its package.
+type SelectionFields<M extends object, Strategy, E> = SelectionBase<M, PackageOf<NoInfer<E>>> & {
 	/**
 	 * An exact version for this run, decoded by the package's scheme, or a strategy that
 	 * keeps the registered strategy's version and input types.
 	 */
-	readonly version?:
-		| string
-		| VersionStrategy.VersionStrategy<
-				M,
-				VersionStrategy.VersionOf<Strategy>,
-				VersionStrategy.InputOf<Strategy>,
-				VersionStrategy.DetailsOf<Strategy>
-		  >;
+	readonly version?: string | OverrideOf<M, Strategy>;
 };
 
 /** @since 0.0.1 */
@@ -99,6 +108,19 @@ export type Entry<Rs extends ReadonlyArray<Member<any>>> =
 	| { readonly package: PackageOf<Rs[number]> };
 
 type Checked<
+	M extends object,
+	Rs extends ReadonlyArray<Member<M>>,
+	Shared,
+	E,
+	Coordination extends Mode,
+> = E extends unknown
+	? // `EntryOf` accepts the packages of every group in a union, so check each group here.
+		[PackageOf<E>] extends [PackageOf<Rs[number]>]
+		? CheckedMember<M, Rs, Shared, E, Coordination>
+		: Entry<Rs>
+	: never;
+
+type CheckedMember<
 	M extends object,
 	Rs extends ReadonlyArray<Member<M>>,
 	Shared,
@@ -160,6 +182,38 @@ type Settings<M extends object, V, I, D> = Options<M, V, I, D> & {
 	readonly requirements?: ReadonlyArray<Requirement>;
 };
 
+// Splitting by override keeps each kind of selection with its own input rules.
+type RegisteredSelection<M extends object, Shared, R, Coordination extends Mode> = R extends unknown
+	? | (true extends RequiresInput<Setting<R, "versioning">> ? never : PackageOf<R>)
+		| SelectionWith<M, Shared, R, undefined, Coordination>
+		| SelectionWith<M, Shared, R, string, Coordination>
+		| SelectionWith<
+				M,
+				Shared,
+				R,
+				OverrideOf<M, StrategyOf<Setting<R, "versioning">, Shared>>,
+				Coordination
+		  >
+	: never;
+
+type SelectionWith<
+	M extends object,
+	Shared,
+	R,
+	Override,
+	Coordination extends Mode,
+> = SelectionBase<M, PackageOf<R>> &
+	(undefined extends Override ? { readonly version?: never } : { readonly version: Override }) &
+	Types.UnionToIntersection<
+		MemberInput<
+			Setting<R, "versioning">,
+			Override,
+			Shared,
+			{ package: PackageOf<R> },
+			Coordination
+		>
+	>;
+
 type SettingsOf<G> =
 	G extends ReleaseGroup<infer M, infer V, infer I, infer D, any, any, any>
 		? Settings<M, V, I, D>
@@ -175,6 +229,27 @@ export type EntryOf<G extends ReleaseGroup> = G extends unknown
 	? Entry<G["config"]["packages"]>
 	: never;
 
+type SelectionCheck<G> =
+	G extends ReleaseGroup<infer M, infer V, infer I, infer D, infer Rs, any, infer Coordination>
+		? (
+				selection: RegisteredSelection<
+					M,
+					VersionStrategy.VersionStrategy<M, V, I, D>,
+					Rs[number],
+					Coordination
+				>,
+			) => void
+		: never;
+
+/**
+ * Any valid selection from `G`. When `G` is a union of groups, the selection is valid for
+ * each of them.
+ *
+ * @since @next
+ */
+export type SelectionOf<G extends ReleaseGroup> =
+	SelectionCheck<G> extends (selection: infer S) => void ? S : never;
+
 /**
  * Options replace the configured value at the same level; arrays such as `replacements`
  * replace rather than merge, and an empty array disables them. `requirements` is an
@@ -187,10 +262,18 @@ export type EntryOf<G extends ReleaseGroup> = G extends unknown
  */
 export type Input<
 	G extends ReleaseGroup,
-	Ps extends ReadonlyArray<unknown> = ReadonlyArray<EntryOf<G>>,
-> = Types.UnionToIntersection<SettingsOf<G>> & {
-	readonly packages: Ps;
-} & Types.UnionToIntersection<PackagesOf<G, Ps>>;
+	Ps extends ReadonlyArray<unknown> = ReadonlyArray<SelectionOf<G>>,
+> = Types.UnionToIntersection<SettingsOf<G>> & { readonly packages: Ps };
+
+/**
+ * Checks each selection in `Ps` against its registration in every group in `G`.
+ *
+ * @since @next
+ */
+export type Checks<
+	G extends ReleaseGroup,
+	Ps extends ReadonlyArray<unknown>,
+> = Types.UnionToIntersection<PackagesOf<G, Ps>>;
 
 /**
  * What to release from one group. Drafts are plain data, so change one by copying it, as in
@@ -200,7 +283,7 @@ export type Input<
  */
 export type ReleaseDraft<
 	G extends ReleaseGroup = ReleaseGroup,
-	Ps extends ReadonlyArray<unknown> = ReadonlyArray<EntryOf<G>>,
+	Ps extends ReadonlyArray<unknown> = ReadonlyArray<SelectionOf<G>>,
 > = Types.UnionToIntersection<SettingsOf<G>> & {
 	readonly _tag: "ReleaseDraft";
 	readonly group: G;
@@ -208,7 +291,8 @@ export type ReleaseDraft<
 };
 
 /**
- * Checks types only. `ReleasePlan.calculate` reports invalid selections and input.
+ * Copies the own properties of `input` and checks types only. `ReleasePlan.calculate` reports
+ * invalid selections and input.
  *
  * @example
  * ```ts
@@ -222,7 +306,7 @@ export type ReleaseDraft<
  */
 export const make = <G extends ReleaseGroup, const Ps extends ReadonlyArray<EntryOf<G>>>(
 	group: G,
-	input: Input<G, Ps>,
+	input: Input<G, Ps> & Checks<G, Ps>,
 ): ReleaseDraft<G, Ps> => ({
 	...input,
 	_tag: "ReleaseDraft",

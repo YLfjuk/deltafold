@@ -17,7 +17,7 @@ import {
 } from "./dependents.ts";
 import { registrationOf, selectMembers } from "./members.ts";
 import type { SelectionInput } from "./members.ts";
-import type { EntryOf, Input, ReleaseDraft } from "./release-draft.ts";
+import type { Checks, EntryOf, ReleaseDraft } from "./release-draft.ts";
 import type {
 	Files,
 	Member,
@@ -26,6 +26,7 @@ import type {
 	ReleaseGroup,
 	Replacement,
 } from "./release-group.ts";
+import { validateGroup } from "./validate-group.ts";
 
 /** @since 0.0.1 */
 export type PlannedVersion<D = unknown> = {
@@ -287,6 +288,8 @@ const versionsOf = (planned: ReadonlyArray<PlannedVersion>) =>
 
 const buildPlan = (draft: LooseDraft): ReleasePlan => {
 	const { id, config } = draft.group;
+	validateGroup(id, config);
+
 	const registrations = config.packages.map(registrationOf);
 	const members = registrations.map((registration) => registration.package.name);
 	const selections = selectMembers(id, registrations, draft, (name, version) => {
@@ -773,7 +776,7 @@ const buildPlan = (draft: LooseDraft): ReleasePlan => {
  * @since @next
  */
 export const calculate = <G extends ReleaseGroup, const Ps extends ReadonlyArray<EntryOf<G>>>(
-	draft: ReleaseDraft<G, Ps> & Input<G, Ps>,
+	draft: ReleaseDraft<G, Ps> & Checks<G, Ps>,
 ): Result.Result<PlanOf<G>, PlanError> =>
 	Result.try({
 		// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the planner checks loosely typed values that the public types already constrain

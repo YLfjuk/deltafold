@@ -45,14 +45,29 @@ bench("ReleaseGroup.make", () =>
 
 bench("ReleaseDraft.make", () =>
 	ReleaseDraft.make(group, { packages: [{ package: core, changes: [fix] }] })).types([
-	1182,
+	1174,
 	"instantiations",
 ]);
 
-bench("ReleasePlan.calculate", () => ReleasePlan.calculate(draft)).types([658, "instantiations"]);
+bench("ReleasePlan.calculate", () => ReleasePlan.calculate(draft)).types([650, "instantiations"]);
+
+// The other cases reuse a group and draft that are already checked.
+bench("new group to plan", () => {
+	const site = packageAt("@acme/site");
+	const docs = packageAt("@acme/docs");
+	const pages = ReleaseGroup.make("pages", {
+		packages: [site, { package: docs, versioning: "independent" }],
+		definitions: { change: ProjectChange },
+		versioning: { strategy },
+	});
+
+	return ReleasePlan.calculate(
+		ReleaseDraft.make(pages, { packages: [{ package: site, changes: [fix] }] }),
+	);
+}).types([2867, "instantiations"]);
 
 bench("edited draft", () =>
 	ReleasePlan.calculate({
 		...draft,
 		packages: [...draft.packages, { package: widgets, changes: [fix] }],
-	})).types([1808, "instantiations"]);
+	})).types([1754, "instantiations"]);

@@ -99,6 +99,14 @@ export const structural = ReleaseGroup.make("widgets", {
 	definitions: { change: ProjectChange },
 });
 export const annotated: ReleaseDraft.ReleaseDraft<typeof group> = draft;
+export const annotatedResult = ReleasePlan.calculate(annotated);
+export const input: ReleaseDraft.Input<typeof group> = {
+	packages: [
+		{ package: widgets, changes: [retries] },
+		{ package: site, input: { step: 8 } },
+	],
+};
+export const inputResult = ReleasePlan.calculate(ReleaseDraft.make(group, input));
 
 export const planResolved = (
 	resolved: ReleaseFiles.Resolved<
@@ -120,10 +128,27 @@ export const mappedDraft = ReleaseDraft.make(mapped, {
 	packages: [{ package: adapter, input: { step: 2 } }],
 });
 
+const other = ReleaseGroup.make("other", {
+	packages: [adapter, stranger],
+	definitions,
+	versioning: { strategy },
+});
+
+for (const either of [group, other]) {
+	const empty = ReleaseDraft.make(either, { packages: [] });
+	ReleasePlan.calculate({ ...empty, packages: [{ package: adapter, changes: [retries] }] });
+	// @ts-expect-error only one of the groups contains this package.
+	ReleaseDraft.make(either, { packages: [widgets] });
+	// @ts-expect-error only one of the groups contains this package.
+	ReleasePlan.calculate({ ...empty, packages: [{ package: widgets, changes: [retries] }] });
+}
+
 // @ts-expect-error the group does not contain this package.
 ReleaseDraft.make(group, { packages: [stranger] });
 // @ts-expect-error the build strategy requires a step.
 ReleaseDraft.make(group, { packages: [{ package: site, changes: [retries] }] });
+// @ts-expect-error annotated input still requires a step.
+export const missing: ReleaseDraft.Input<typeof group> = { packages: [{ package: site }] };
 // @ts-expect-error a bare package cannot supply the step.
 ReleaseDraft.make(group, { packages: [site] });
 // @ts-expect-error every mapped registration requires a step.

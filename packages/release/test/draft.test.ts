@@ -146,6 +146,39 @@ describe("editing a draft", () => {
 		expect(reason(ReleasePlan.calculate(unset))).toBe("InvalidInput");
 	});
 
+	it("requires input from every branch of a conditional exact target", () => {
+		for (const exact of [true, false]) {
+			const selected = exact
+				? { package: site, version: "9", changes: [headers] }
+				: { package: site, changes: [headers] };
+			// @ts-expect-error The branch without a version needs a step.
+			const made = ReleaseDraft.make(group, { packages: [selected] });
+			// @ts-expect-error The branch without a version needs a step.
+			const copied = ReleasePlan.calculate({ ...draft, packages: [selected] });
+
+			expect(made.packages).toEqual([selected]);
+			expect(reason(copied)).toBe(exact ? undefined : "InvalidInput");
+
+			const complete = exact
+				? { package: site, version: "9", changes: [headers] }
+				: { package: site, changes: [headers], input: { step: 1 } };
+			expect(ids(ReleasePlan.calculate({ ...draft, packages: [complete] }))).toEqual([
+				exact ? "site@9" : "site@8",
+			]);
+		}
+	});
+
+	it("checks a copied group again", () => {
+		const { config } = group;
+		const calculate = (copy: typeof group) =>
+			reason(ReleasePlan.calculate({ ...draft, group: copy }));
+		const twice = { ...group, config: { ...config, packages: [widgets, widgets] as const } };
+
+		expect(reason(ReleasePlan.calculate({ ...draft, group: twice }))).toBe("DuplicatePackage");
+		expect(calculate({ ...group, id: " " })).toBe("GroupId");
+		expect(calculate({ ...group })).toBeUndefined();
+	});
+
 	it("does not let input data replace the attached group or tag", () => {
 		const other = ReleaseGroup.make("other", { ...group.config, packages: [stranger] });
 		const input = { packages: [widgets], group: other, _tag: "ReleasePlan" };
@@ -186,6 +219,91 @@ describe("editing a draft", () => {
 				"site/package.json": manifest("site", "7"),
 			}).provide,
 		);
+	});
+});
+
+describe("annotated drafts and input", () => {
+	it("calculates a draft annotated with only its group", () => {
+		const annotated: ReleaseDraft.ReleaseDraft<typeof group> = draft;
+
+		expect(ids(ReleasePlan.calculate(annotated))).toEqual(["widgets@1.5.3", "react@1.5.3"]);
+		expect(ids(ReleasePlan.calculate({ ...annotated, version: "2.0.0" }))).toEqual([
+			"widgets@2.0.0",
+			"react@2.0.0",
+		]);
+	});
+
+	it("keeps each member's input rules in annotated input", () => {
+		type Input = ReleaseDraft.Input<typeof group>;
+		const input: Input = {
+			packages: [
+				{
+					package: widgets,
+					version: semver,
+					input: { pre: { tag: "beta", continue: false } },
+				},
+				{ package: react, version: "4.0.0" },
+				{ package: site, changes: [headers], input: { step: 2 } },
+			],
+		};
+		// @ts-expect-error A bare package has no step.
+		const bare: Input = { packages: [site] };
+		// @ts-expect-error The build strategy needs a step.
+		const missing: Input = { packages: [{ package: site, changes: [headers] }] };
+		// @ts-expect-error Shared members take the draft's input.
+		const shared: Input = { packages: [{ package: widgets, input: {} }] };
+		// @ts-expect-error The group does not contain this package.
+		const outside: Input = { packages: [stranger] };
+
+		expect(ids(ReleasePlan.calculate(ReleaseDraft.make(group, input)))).toEqual([
+			"react@4.0.0",
+			"site@9",
+		]);
+		expect([bare, missing, shared, outside]).toHaveLength(4);
+	});
+});
+
+describe("groups with different packages", () => {
+	const versioning = { strategy: semver };
+	const definitions = { change: ProjectChange };
+	const first = ReleaseGroup.make("first", {
+		packages: [widgets, react],
+		definitions,
+		versioning,
+	});
+	const second = ReleaseGroup.make("second", {
+		packages: [site, react],
+		definitions,
+		versioning,
+	});
+
+	it("accepts a package that every possible group contains", () => {
+		for (const either of [first, second]) {
+			const changed = [{ package: react, version: "4.0.0", changes: [headers] }];
+			const made = ReleaseDraft.make(either, { packages: changed });
+			const annotated: ReleaseDraft.ReleaseDraft<typeof first | typeof second> = made;
+
+			expect(ids(ReleasePlan.calculate(made))).toEqual(["react@4.0.0"]);
+			expect(ids(ReleasePlan.calculate(annotated))).toEqual(["react@4.0.0"]);
+			expect(ReleaseDraft.make(either, { packages: [react] }).packages).toEqual([react]);
+		}
+	});
+
+	it("rejects a package that one possible group does not contain", () => {
+		for (const either of [first, second]) {
+			const empty = ReleaseDraft.make(either, { packages: [] });
+			const expected = either === first ? undefined : "OutsideGroup";
+			const wrapped = [{ package: widgets, version: "2.0.0" }];
+
+			// @ts-expect-error Only the first group contains this package.
+			ReleaseDraft.make(either, { packages: [widgets] });
+			// @ts-expect-error Only the first group contains this package.
+			ReleaseDraft.make(either, { packages: wrapped });
+			// @ts-expect-error Only the first group contains this package.
+			expect(reason(ReleasePlan.calculate({ ...empty, packages: [widgets] }))).toBe(expected);
+			// @ts-expect-error Only the first group contains this package.
+			expect(reason(ReleasePlan.calculate({ ...empty, packages: wrapped }))).toBe(expected);
+		}
 	});
 });
 

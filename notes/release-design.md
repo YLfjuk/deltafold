@@ -122,9 +122,10 @@ tag. Edit a draft by copying it.
 `ReleasePlan.calculate(draft)` is the only way to calculate a plan. It is pure
 and returns a `Result` with the plan or a `PlanError`. Its parameter repeats the
 type checks of `ReleaseDraft.make`, so an edited copy still needs registered
-packages and every required strategy input. A successful plan keeps the group at
-`plan.group` and the tag `"ReleasePlan"`. When a draft's group is a union of
-group types, the draft must be valid for each of them.
+packages and every required strategy input. It also validates the group again,
+because a copied group skips `ReleaseGroup.make`. A successful plan keeps the
+group at `plan.group` and the tag `"ReleasePlan"`. When a draft's group is a
+union of group types, the draft must be valid for each of them.
 
 For planning in memory, register packages directly with `packages: [widgets,
 widgetsReact, { package: tools, versioning: toolsStrategy }]`. Omission from the

@@ -66,7 +66,8 @@ const result = ReleasePlan.calculate(draft);
 
 A draft holds one group and what you want to release from it. It is plain data, so
 you can copy it to try another plan. The copy is checked against the group again,
-and the first draft does not change.
+and the first draft does not change. To name the type of any draft for a group, use
+`ReleaseDraft.ReleaseDraft<typeof group>`.
 
 ```ts
 const beta = ReleasePlan.calculate({
@@ -381,6 +382,10 @@ Upgrade `deltafold` and `@deltafold/release` together. Import `ReleaseGroup`,
 | `action === "cross-group"`                         | `decision.external` on `plan.dependents`                                                    |
 | `participant.dependencies: string[]`               | `participant.dependencies: ReadonlyArray<VersionStrategy.DependencyReason>`                 |
 | `planned.dependencies: DependencyUpdate[]`         | `planned.dependencies: ReadonlyArray<ReleasePlan.PlannedDependency>` (optional `from`/`to`) |
+
+`ReleaseGroup.make` throws a `PlanError` for an invalid group, such as one with a
+duplicate package. `Release.plan` returned that error in its `Result`, so catch it
+if you build groups from dynamic data.
 
 Update existing generated modules that call `Version.withMetadata` to use
 `Release.make`, and replace `field` on recorded dependency metadata with `kind`
