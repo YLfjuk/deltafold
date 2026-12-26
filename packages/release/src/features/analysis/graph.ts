@@ -26,7 +26,10 @@ import {
 import { canonicalPath } from "./workspace-scan.ts";
 
 const concurrency = 8;
-/** More link paths to one file than this are taken for a circular link. */
+/**
+ * More link paths to one file than this are taken for a circular link. Analysis then reports
+ * that it could not read everything, because a path that it skips could lead anywhere.
+ */
 const maximumRoutes = 16;
 
 type Specifier = {
@@ -101,6 +104,8 @@ export const makeGraph = (
 		);
 		const references = yield* makeReferences(workspace, runtime, removable);
 		const isListed = new Set(removable);
+		/** The first file with too many link paths to follow. */
+		let overlinked: string | undefined;
 
 		const scan = (project: Project, fileName: string) =>
 			Effect.gen(function* () {
@@ -380,8 +385,11 @@ export const makeGraph = (
 			});
 
 		return {
-			/** The path that kept analysis from reading the whole workspace. */
-			unread: references.unread,
+			/**
+			 * The path that kept analysis from following everything. Call it after `references`
+			 * and `targetsOf`, which follow links.
+			 */
+			unread: () => references.unread ?? overlinked,
 
 			/** What leads to each removable file, with an entry for every file. */
 			references: Effect.gen(function* () {
@@ -408,6 +416,7 @@ export const makeGraph = (
 						routes.set(real, count);
 
 						if (count <= maximumRoutes) pending.set(path, real);
+						else overlinked ??= real;
 					}
 				};
 
@@ -587,7 +596,12 @@ export const makeGraph = (
 						const count = (routes.get(real) ?? 0) + 1;
 						routes.set(real, count);
 
-						if (!targets.has(real) || count > maximumRoutes) continue;
+						if (!targets.has(real)) continue;
+
+						if (count > maximumRoutes) {
+							overlinked ??= real;
+							continue;
+						}
 
 						const modules = [...scans].flatMap(([project, scanned]) => {
 							const module = scanned.get(canonicalPath(workspace, real));

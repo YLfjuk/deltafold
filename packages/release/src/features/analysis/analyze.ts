@@ -256,20 +256,20 @@ export const analyze = Effect.fn("deltafold.release.analyze")(function* (options
 	}
 
 	const references = yield* graph.references;
-	const { unread } = graph;
+	const targets = yield* graph.targetsOf([...files.keys()]);
+	const unread = graph.unread();
 	const leadingTo = (path: string) => references.get(path) ?? { importers: [], mentions: [] };
 
 	if (unread !== undefined) {
 		uncertain.add(unread);
 		issues.push({
 			reason: "UnreadWorkspace",
-			message: `Cannot search the workspace for references, because ${unread} is a link or cannot be read.`,
+			message: `Cannot search the workspace for references, because ${unread} is a link, cannot be read, or has too many links to it.`,
 			subjects: [unread],
 			location: { path: unread },
 		});
 	}
 
-	const targets = yield* graph.targetsOf([...files.keys()]);
 	const changed = yield* changedFiles(workspace, inputs);
 
 	if (changed.length > 0) return yield* new SourceChanged({ paths: changed });

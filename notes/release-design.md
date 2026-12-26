@@ -593,8 +593,9 @@ The search follows these rules:
   `"./changes/*": "./.deltafold/changes/fix-*.cts"`, the string `acme/changes/http` counts as
   `fix-http.cts`. In a config, such a wildcard keeps each file that it matches. A plain
   wildcard such as `changes/*` keeps the name, so it does not count.
-- If a file cannot be read or a matched file is a link, the search is incomplete. Analysis
-  reports `UnreadWorkspace` and keeps every pending file.
+- If a file cannot be read or a matched file is a link, the search is incomplete. The same is
+  true when more than 16 paths through links lead to one file, as a circular link does.
+  Analysis reports `UnreadWorkspace` and keeps every pending file.
 
 An analysis reads each file once for the search, and so does `changedPaths`. In this
 repository, that is 541 files. Reading them and following their imports takes about two seconds.

@@ -83,3 +83,14 @@ export const warmUp = (api: API) => {
 		Effect.provide(workspace.layer),
 	);
 };
+
+/** Runs `warmUp` on a compiler process of its own. */
+export const warmUpProcess = async (start: () => API) => {
+	const api = start();
+
+	try {
+		await Effect.runPromise(warmUp(api));
+	} finally {
+		await api.close();
+	}
+};

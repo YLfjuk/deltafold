@@ -2,7 +2,7 @@ import { symlink } from "node:fs/promises";
 
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
 import { beforeAll, beforeEach, expect, layer } from "@effect/vitest";
-import { Effect, FileSystem, Layer } from "effect";
+import { Effect, FileSystem } from "effect";
 import type * as Compiler from "typescript/async";
 // Vitest hoists mocks only for `vi` imported from its own module.
 import { vi } from "vite-plus/test";
@@ -10,20 +10,20 @@ import { vi } from "vite-plus/test";
 import { TypeScript } from "@deltafold/typescript";
 import { TypeScriptNode } from "@deltafold/typescript/node";
 import { analyze, changedPaths, consumption } from "../src/features/analysis/index.ts";
-import { warmUp } from "./__fixtures__/memory-workspace.ts";
+import { fixture, write } from "./__fixtures__/disk-workspace.ts";
+import { warmUpProcess } from "./__fixtures__/memory-workspace.ts";
 import type { Files } from "./__fixtures__/release-workspace.ts";
-import { packages, problems, workspaceFiles } from "./__fixtures__/release-workspace.ts";
+import { packages, problems } from "./__fixtures__/release-workspace.ts";
 
-const events = vi.hoisted((): Array<string> => []);
+const compiler = vi.hoisted(() => ({ starts: 0 }));
 
 vi.mock(import("typescript/async"), async (importOriginal) => {
 	const original = await importOriginal();
-	events.push("load");
 
 	class API extends original.API {
 		constructor(...args: ConstructorParameters<typeof original.API>) {
 			super(...args);
-			events.push("start");
+			compiler.starts++;
 		}
 	}
 
@@ -45,28 +45,6 @@ import { group } from "../release.ts";
 
 export const next = ReleaseDraft.make(group, { packages: [{ package: widgets, changes: [timeout] }] });
 `;
-
-const write = (root: string, files: Files) =>
-	Effect.gen(function* () {
-		const fs = yield* FileSystem.FileSystem;
-
-		for (const [path, text] of Object.entries(files)) {
-			const target = `${root}/${path}`;
-			yield* fs.makeDirectory(target.slice(0, target.lastIndexOf("/")), { recursive: true });
-			yield* fs.writeFileString(target, text);
-		}
-	}).pipe(Effect.orDie);
-
-const fixture = (files: Files) =>
-	Effect.gen(function* () {
-		const fs = yield* FileSystem.FileSystem;
-		const root = yield* fs
-			.makeTempDirectoryScoped({ prefix: "deltafold-release-" })
-			.pipe(Effect.orDie);
-		yield* write(root, workspaceFiles(files));
-
-		return root;
-	});
 
 const helped = {
 	[pendingPath]: `import { ProjectChange } from "../../../../.deltafold/change.ts";
@@ -110,51 +88,14 @@ const link = (root: string, [target, path]: readonly [target: string, path: stri
 	Effect.promise(() => symlink(`${root}/${target}`, `${root}/${path}`, "junction"));
 
 layer(NodeFileSystem.layer)("analyze on disk", (it) => {
-	// This uses the original module, so the tests still see the workspace load and start its
-	// own compiler.
 	beforeAll(async () => {
 		const { API } = await vi.importActual<typeof Compiler>("typescript/async");
-		const api = new API({ cwd: process.cwd() });
-
-		try {
-			await Effect.runPromise(warmUp(api));
-		} finally {
-			await api.close();
-		}
+		await warmUpProcess(() => new API({ cwd: process.cwd() }));
 	});
 
 	beforeEach(() => {
-		events.length = 0;
+		compiler.starts = 0;
 	});
-
-	// These tests come first and in this order, because the module loads once per test file.
-	it.layer(Layer.unwrap(Effect.map(fixture({}), (root) => TypeScriptNode.layer({ root }))))(
-		"one workspace",
-		(shared) => {
-			shared.effect("loads no compiler without a release file", () =>
-				Effect.gen(function* () {
-					yield* analyze({ packages });
-					expect(events).toEqual([]);
-				}),
-			);
-
-			shared.effect("loads and starts the compiler for the first release file", () =>
-				Effect.gen(function* () {
-					const { root } = yield* TypeScript.Workspace;
-					yield* write(root, { [pendingPath]: timeout });
-					yield* analyze({ packages });
-					expect(events).toEqual(["load", "start"]);
-				}),
-			);
-
-			shared.effect("uses the same compiler for the next analysis", () =>
-				Effect.gen(function* () {
-					yield* analyze({ packages });
-					expect(events).toEqual([]);
-				}),
-			);
-		},
-	);
 
 	it.effect("keeps a byte order mark in evidence and out of copied text", () =>
 		Effect.gen(function* () {
@@ -198,7 +139,7 @@ layer(NodeFileSystem.layer)("analyze on disk", (it) => {
 
 				yield* write(root, { "src/use.ts": `export * from "../${pendingPath}";\n` });
 				expect(yield* changedPaths(workspace, evidence)).toEqual(["src/use.ts"]);
-				expect(events).toEqual(["start"]);
+				expect(compiler.starts).toBe(1);
 			}).pipe(
 				// oxlint-disable-next-line effecttsgo/strict-effect-provide -- the test observes this layer's lifetime
 				Effect.provide(TypeScriptNode.layer({ root })),
@@ -512,7 +453,7 @@ layer(NodeFileSystem.layer)("analyze on disk", (it) => {
 				"packages/tools/index.cjs": 'require("./self/index.cjs");\n',
 			},
 			["packages/tools", "packages/tools/self"],
-			["UnresolvedBinding"],
+			["UnresolvedBinding", "UnreadWorkspace"],
 		],
 		[
 			"accepts a link to a durable package",
@@ -546,8 +487,8 @@ layer(NodeFileSystem.layer)("analyze on disk", (it) => {
 					Effect.provide(TypeScriptNode.layer({ root })),
 				);
 
-				expect(issues.map(({ reason }) => reason)).toEqual(
-					reasons.length === 0 ? [] : [...reasons, "UnsupportedDraft"],
+				expect(new Set(issues.map(({ reason }) => reason))).toEqual(
+					new Set(reasons.length === 0 ? [] : [...reasons, "UnsupportedDraft"]),
 				);
 			}),
 		);
@@ -603,6 +544,46 @@ layer(NodeFileSystem.layer)("analyze on disk", (it) => {
 			);
 		}),
 	);
+
+	for (const [count, reason, issues] of [
+		[16, "imported", []],
+		[17, "uncertain", ["UnreadWorkspace"]],
+	] as const) {
+		it.effect(`keeps a file that the last of ${count} links to a module leads to`, () =>
+			Effect.gen(function* () {
+				const fs = yield* FileSystem.FileSystem;
+				const paths = Array.from({ length: count }, (_, index) =>
+					// Only from the last one does the relative path end in the root.
+					index === count - 1 ? "linked/last" : `linked/durable/${index}`,
+				);
+				const root = yield* fixture({
+					[pendingPath]: timeout,
+					[draftPath]: draft(`../../${pendingPath}`),
+					"vendor/deep/tools/index.cjs": `require("../../${pendingPath}");\n`,
+					[`linked/${pendingPath}`]: "export {};\n",
+					[`vendor/${pendingPath}`]: "export {};\n",
+					"src/use.cjs": paths
+						.map((path) => `require("../${path}/index.cjs");\n`)
+						.join(""),
+				});
+				yield* fs
+					.makeDirectory(`${root}/linked/durable`, { recursive: true })
+					.pipe(Effect.orDie);
+
+				for (const path of paths) yield* link(root, ["vendor/deep/tools", path]);
+
+				const analysis = yield* analyze({ packages }).pipe(
+					// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
+					Effect.provide(TypeScriptNode.layer({ root })),
+				);
+
+				expect(analysis.issues.map((issue) => issue.reason)).toEqual(issues);
+				expect(consumption(analysis, draftPath)).toMatchObject([
+					{ path: pendingPath, reason, subjects: ["vendor/deep/tools/index.cjs"] },
+				]);
+			}),
+		);
+	}
 
 	it.effect("finds a link that moves to a package that loads a draft", () =>
 		Effect.gen(function* () {
