@@ -98,11 +98,37 @@ describe("Definitions", () => {
 		expect(selected.map((definitions) => Definitions.make(definitions))).toEqual(selected);
 	});
 
+	it("keeps the metadata types of factories written inline", () => {
+		const referenced = Definitions.make({
+			change: { make: ProjectChange.make },
+			release: { make: ProjectRelease.make },
+		});
+		const forwarded = Definitions.make({
+			release: {
+				make: (target: Version.Version, metadata: ReleaseMetadata) =>
+					ProjectRelease.make(target, metadata),
+			},
+		});
+
+		expect(referenced.release.make).toBe(ProjectRelease.make);
+		expectTypeOf(referenced.change.make).toEqualTypeOf(ProjectChange.make);
+		expectTypeOf(referenced.release.make).toEqualTypeOf(ProjectRelease.make);
+		expectTypeOf(forwarded.release.make).returns.toEqualTypeOf<
+			Release.Release<ReleaseMetadata>
+		>();
+		// @ts-expect-error the referenced factory still checks its metadata.
+		referenced.release.make(v1, { channel: 1 });
+		// @ts-expect-error the forwarding factory still checks its metadata.
+		forwarded.release.make(v1, { channel: 1 });
+	});
+
 	it("rejects unknown keys and incompatible factories", () => {
 		// @ts-expect-error `releases` is not a definition.
 		Definitions.make({ change: ProjectChange, releases: ProjectRelease });
 		// @ts-expect-error a change factory does not create releases.
 		Definitions.make({ release: ProjectChange });
+		// @ts-expect-error an unknown key is rejected even when it is undefined.
+		Definitions.make({ change: ProjectChange, releases: undefined });
 		// @ts-expect-error a definition needs `make`.
 		Definitions.make({ change: {} });
 		const mismatched = {

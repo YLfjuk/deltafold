@@ -13,17 +13,17 @@ export type Definitions<C extends object, R> = {
 	readonly release?: Release.Definition<R>;
 };
 
-type ChangeOf<F> = F extends Change.Definition<infer M> ? Change.Definition<M> : never;
-
-type ReleaseOf<F> = F extends Release.Definition<infer M> ? Release.Definition<M> : never;
+type CheckChange<F> = F extends Change.Definition<infer _M> ? unknown : never;
+type CheckRelease<F> = F extends Release.Definition<infer _M> ? unknown : never;
 
 type Checked<D> = {
-	readonly [K in KeyOfUnion<D>]?: K extends "change"
-		? ChangeOf<ValueOfUnion<D, K>>
-		: K extends "release"
-			? ReleaseOf<ValueOfUnion<D, K>>
-			: never;
-};
+	readonly change?: CheckChange<ValueOfUnion<D, "change">>;
+	readonly release?: CheckRelease<ValueOfUnion<D, "release">>;
+} & Readonly<Record<Exclude<KeyOfUnion<D>, "change" | "release">, never>>;
+
+// Valid definitions add nothing to the parameter type. A factory type there, or in the
+// constraint of `D`, would replace the metadata types of a factory written inline.
+type Validate<D> = [D] extends [Checked<D>] ? unknown : Checked<D>;
 
 /**
  * Returns `definitions` unchanged, with its exact type. Unknown keys are type errors, and
@@ -39,5 +39,4 @@ type Checked<D> = {
  *
  * @since @next
  */
-export const make = <const D extends Definitions<any, any>>(definitions: D & Checked<D>): D =>
-	definitions;
+export const make = <const D extends object>(definitions: D & Validate<D>): D => definitions;
