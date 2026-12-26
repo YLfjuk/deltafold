@@ -598,7 +598,8 @@ It fails with `PrepareError` if a versions directory leads outside the workspace
 
 `staged.notices` lists steps that matched no files or replaced nothing, and
 `@since @next` mentions that `Replace.since` left alone, such as those in strings and
-code examples. Notices are information and never fail a release.
+code examples. Notices are information and never fail a release. `Replace.since` expects
+source without syntax errors, and leaves a tag when it cannot tell what the text is.
 
 Callbacks are ordinary code, and `stage` cannot stop one from writing a file. Return
 new content from them and leave the writing to deltafold.

@@ -560,12 +560,16 @@ infer the group's types inside nested step callbacks, so a step takes its own `d
 to type what it reads. A step declared on its own is typed as scoped unless it is annotated.
 Metadata arrays are read-only for every reader, because steps can add frozen ones.
 
-`Replace.since` reads text and is not a TypeScript parser. It follows strings, templates,
-comments, and regular expressions, and stops at the first character that it could read in two
-ways. In `.tsx` files it also skips a comment that could be JSX text: an element counts as
-closed only when the tag that closes it is certainly code. In a comment it leaves tags that
-Markdown could show as code, such as those in fenced or indented blocks. Every tag it leaves is
-reported as `SkippedTags`.
+`Replace.since` is not a TypeScript parser, and it assumes source without syntax errors. A
+slash can divide or start a regular expression, and in `.tsx` files `<` can compare or open an
+element. It follows both readings of each and drops a reading that cannot reach the end of the
+file. It stamps a tag only in a doc comment that all remaining readings agree on. In a file
+with syntax errors, that can still be the wrong text.
+
+It leaves the whole file when no reading remains, when the file contains U+2028 or U+2029, when
+an element's name contains a Unicode escape, or when the file takes more than a fixed amount of
+work. In a comment it leaves tags that Markdown could show as code, such as those in fenced or
+indented blocks. Every tag it leaves is reported as `SkippedTags`.
 
 When apply supports steps, it must also refuse a step that edits a pending change module,
 because apply removes those files. `stage` does not know the pending paths.

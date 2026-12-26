@@ -57,7 +57,7 @@ export function content({
  * Replaces `@since @next` with the package version in the doc comments of `.ts`, `.tsx`,
  * `.mts`, and `.cts` files. Other mentions, such as those in strings and code examples, stay as
  * they are, and so does a tag that cannot be told apart from one. `ReleaseFiles.stage` lists
- * both in a notice.
+ * both in a notice. The files must have no syntax errors.
  *
  * `files` defaults to `./src/**\/*`.
  *

@@ -749,6 +749,9 @@ describe("Replace.since", () => {
 		["after division", "const a = (b + c) / 2 / d;\n/** @since @next */"],
 		["after a URL string", 'const a = "https://a.b/`";\n/** @since @next */'],
 		["after a line comment", "// don't `\n/** @since @next */"],
+		["after a regex with a backtick", "if (a) /`/.test(b);\n/** @since @next */"],
+		["between a property and a slash", "a./* b */default / 2;\n/** @since @next */"],
+		["after a script's first line", "#!/usr/bin/env node 'a\n/** @since @next */"],
 		["inside a substitution", "const a = `${b(/** @since @next */ c)}`;"],
 	] as const)("stamps a tag: %s", ([, source]) =>
 		Effect.gen(function* () {
@@ -826,8 +829,24 @@ describe("Replace.since", () => {
 		["prose", "/** Write `@since @next` above new exports. */", [1]],
 		["a code block", "/**\n * ```ts\n * @since @next\n * ```\n */", [3]],
 		["an unclosed template", "const a = `\n/** @since @next */", [2]],
-		// A slash that could divide or start a regex decides whether the backtick opens a template.
-		["text after an unclear slash", "if (a) /`/.test(b);\n/** @since @next */", [2]],
+		["an unclosed string", 'const a = "b;\n/** @since @next */', [2]],
+		["a closing brace too many", "}\n/** @since @next */", [2]],
+		// Both slashes can divide, or start regular expressions that end at the comment.
+		[
+			"a comment that can be read in two ways",
+			"a = b / c; /** @since @next */ d = e / f;",
+			[1],
+		],
+		[
+			"a string after a property behind a comment",
+			'const b = a./* c */ default / 2; const d = "e/ /** @since @next */";',
+			[1],
+		],
+		[
+			"a template after a property behind a comment",
+			'const b = a./* c */ default / 2; const d = "e/ `";\nconst f = `\n/** @since @next */\n`;',
+			[3],
+		],
 		["another tag", "/** @since @next-major */", []],
 		["another version", "/** @since 1.0.0 */", []],
 	] as const)("leaves %s and reports its line", ([, source, skipped]) =>
@@ -886,6 +905,11 @@ export const After = () => <><p>/** @since @next */</p></>;
 			"a string after a comment in a closing tag",
 			'const a = [<p>b<//* c */p>, "\\\n/** @since @next */"];',
 		],
+		["a fragment's end in a regex", "const a = /[</>]/;\nconst b = <>/** @since @next */</>;"],
+		["a tag in a regex", "const a = /[</p>]/;\nconst b = <p>/** @since @next */</p>;"],
+		["a line comment before a name", "const a = < // b\r\n p>/** @since @next */</p>;"],
+		["an arrow in a regex", '/=>/>"/ /** @since @next */"'],
+		["an escape in a name", "const a = <\\u0070>/** @since @next */</p>;"],
 		["a comment before a name", "const a = </* b */p>/** @since @next */</p>;"],
 		["a tag in a template", "const a = `</p>`;\nconst b = <p>/** @since @next */</p>;"],
 		["a tag in a string", 'const a = "</p>";\nconst b = <p>/** @since @next */</p>;'],
@@ -953,6 +977,48 @@ export const After = () => <><p>/** @since @next */</p></>;
 	] as const)("stamps tags in comments with %s", ([, source]) =>
 		Effect.gen(function* () {
 			expect((yield* stamp(source)).text).toBe(source.replace("@next", "1.6.0"));
+		}),
+	);
+
+	it.effect.each([
+		["index.ts", 'const b = a./* c */ default / 2; const d = "e/ /** @since @next */";', [2]],
+		["index.ts", "const a = b // (\n/ 2 / `\n/** @since @next */`.length;", [4]],
+		["index.tsx", "const a = /[</>]/;\nconst b = <>/** @since @next */</>;", [3]],
+		["index.tsx", "const a = < // b\r\n p>/** @since @next */</p>;", [3]],
+	] as const)("stamps the ordinary tags around other text in %s: %s", ([name, source, skipped]) =>
+		Effect.gen(function* () {
+			const tagged = yield* stamp(
+				`/** @since @next */\n${source}\n/** @since @next */\nexport const z = 1;\n`,
+				name,
+			);
+			expect(tagged).toEqual({
+				text: `/** @since 1.6.0 */\n${source}\n/** @since 1.6.0 */\nexport const z = 1;\n`,
+				skipped,
+			});
+		}),
+	);
+
+	it.effect.each([
+		["nested braces", `const a = ${"1 / {b: ".repeat(5000)}1${"}".repeat(5000)};\n`],
+		["a long line in a comment", `/**\n * ${"- ".repeat(3000)}\`\`\`\n * @since @next\n */\n`],
+	] as const)("leaves the whole file when it takes too much work: %s", ([, costly]) =>
+		Effect.gen(function* () {
+			const tag = "/** @since @next */\n";
+			const source = `${tag}export const a = 1;\n${costly}${tag}export const z = 1;\n`;
+			const lines = source
+				.split("\n")
+				.flatMap((line, index) => (line.includes("@since @next") ? index + 1 : []));
+			const { text, skipped } = yield* stamp(source);
+			expect(text).toBe(source);
+			expect(skipped).toEqual(lines);
+			expect((yield* stamp(source.replace(costly, ""))).skipped).toEqual([]);
+		}),
+	);
+
+	it.effect("stamps tags in long files", () =>
+		Effect.gen(function* () {
+			const source = `${"a = b / {c: 1} / 2;\n".repeat(20_000)}/** @since @next */\n`;
+			expect((yield* stamp(source)).skipped).toEqual([]);
 		}),
 	);
 
