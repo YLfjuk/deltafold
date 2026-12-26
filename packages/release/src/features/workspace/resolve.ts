@@ -486,7 +486,7 @@ export const resolveWorkspace = <
 				requirements: options.requirements ?? [],
 			});
 
-		// A copy of a registered manifest must not speak for the package.
+		// Requirements of a registered package come only from its registered manifest.
 		for (const { path, manifest } of manifests) {
 			const owner = bindings.packages.get(manifest.name ?? "")?.files.manifest;
 

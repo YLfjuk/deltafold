@@ -12,7 +12,7 @@ pushes, or publishes packages.
 - [Plan in memory](#plan-in-memory)
 - [Configure a release group](#configure-a-release-group)
 - [Resolve, plan, and apply](#resolve-plan-and-apply)
-- [Register packages where they live](#register-packages-where-they-live)
+- [Register a workspace](#register-a-workspace)
 - [Render changelogs](#render-changelogs)
 - [Update existing projects](#update-existing-projects)
 - [License](#license)
@@ -247,7 +247,7 @@ export const group = ReleaseGroup.make("widgets", {
   editing manifests, `external: "edit"` to rewrite external manifest ranges
   without releasing them, or `ranges` to use one range handler for every
   dependent. The default is `Npm.ranges` from `@deltafold/release/npm`, or each
-  package's own handler in a [registered workspace](#register-packages-where-they-live).
+  package's own handler in a [registered workspace](#register-a-workspace).
 - `replacements` replaces literal tokens such as `@next` across matched files
   when the target package releases.
 
@@ -315,11 +315,11 @@ export const applySafely = runRelease.pipe(
 );
 ```
 
-## Register packages where they live
+## Register a workspace
 
-A workspace records where each package lives and how to edit its manifest. The
-release group then lists only which packages release together. Use a workspace in
-place of `files` on the group. `Workspace.resolve` refuses a member that has both.
+A workspace lists each package's directory and the adapter that edits its manifest.
+The release group then lists only which packages release together. Use a workspace
+in place of `files` on the group. `Workspace.resolve` refuses a member that has both.
 
 Create `.deltafold/package.ts` in each package directory, including the workspace
 root if it is a package. Export the model by name so that other code can import it,
@@ -429,8 +429,8 @@ is not enough.
 ### Support another ecosystem
 
 An adapter reads and edits one ecosystem's manifests and ranges. Its functions take
-text and return a `Result`, and they never touch the file system. This one handles
-`jsr.json` files, which declare no dependencies that a release would update:
+text and return a `Result`. They do not read or write files. This one handles
+`jsr.json` files and updates no dependencies in them:
 
 ```ts
 import { Result, Schema } from "effect";
@@ -455,7 +455,7 @@ export const Jsr: Adapter = {
 			text.includes(`"version": "${from}"`)
 				? Result.succeed(text.replace(`"version": "${from}"`, `"version": "${to}"`))
 				: Result.fail(`it does not contain "version": "${from}"`),
-		setRange: () => Result.fail("jsr.json declares no dependencies"),
+		setRange: () => Result.fail("this adapter edits no dependencies"),
 	}),
 	ranges: Npm.ranges,
 };
@@ -465,9 +465,9 @@ Leave out `setVersion` if the manifest does not manage the version. The release
 then starts from the selection's `previous` or the only head of the history, and
 the manifest's version is ignored.
 
-The most specific setting wins:
+If several settings apply, `Workspace.resolve` uses the first one in this order:
 
-| Setting  | Order, first match wins                                                                          |
+| Setting  | Order                                                                                            |
 | -------- | ------------------------------------------------------------------------------------------------ |
 | Manifest | The package's `manifest`, the package's `adapter`, the workspace `adapter`                       |
 | Ranges   | The policy's `ranges`, then the dependent's `ranges`, its `adapter`, and the workspace `adapter` |

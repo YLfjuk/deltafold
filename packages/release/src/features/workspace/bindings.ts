@@ -31,8 +31,8 @@ export const rootOf = ({ root }: { readonly root?: string | undefined }) =>
 	root === undefined ? {} : { root };
 
 /**
- * Copies what it reads, so a later change to the workspace object cannot redirect a plan.
- * Reports each duplicate package and path outside the root.
+ * Copies what it reads, so changing the workspace object later does not change which files a
+ * plan edits. Reports each duplicate package and path outside the root.
  */
 export const bind = (
 	workspace: Workspace,

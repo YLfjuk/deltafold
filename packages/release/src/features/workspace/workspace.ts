@@ -28,8 +28,8 @@ export type Config = {
 };
 
 /**
- * Where packages live and which adapter handles each one. Release groups decide separately
- * which packages release together.
+ * The directory and adapter of each package. A release group selects which packages release
+ * together.
  *
  * @since @next
  */

@@ -380,8 +380,8 @@ required edits (`MissingSource`), and unselected explicit dependents
 
 ## Workspaces and adapters
 
-Three choices stay separate. A workspace registers where packages live and which
-adapter handles each one. A release group selects which packages release together,
+Three choices stay separate. A workspace registers each package's directory and
+adapter. A release group selects which packages release together,
 and owns `initial`. The `manifests` globs find dependents that no package registers.
 Registering a package never releases it or adopts its manifest version.
 
@@ -397,14 +397,15 @@ handler without `setVersion` does not manage versions, so its manifest version i
 ignored and the previous version comes from the selection or the sole history head.
 
 A package's `manifest` wins over its `adapter`, which wins over the workspace
-`adapter`. Ranges follow the same order for the dependent, after an explicit `ranges`
-on the policy. `Workspace.resolve` returns that dispatch as `input.defaultRanges`,
-and planning passes it to the policy as `context.defaultRanges` on every pass. The
-planner itself never sees a workspace, an adapter, or a file system.
+`adapter`. An explicit `ranges` on the policy wins over the dependent's `ranges`,
+which follow the same order. `Workspace.resolve` returns one range handler that
+applies this order as `input.defaultRanges`. Planning passes it to the policy as
+`context.defaultRanges` on every pass. The planner takes no workspace, adapter, or
+file system.
 
 The snapshot holds the locations and handlers that resolution chose. Preparation
-uses those, so changing the workspace object afterwards cannot redirect an approved
-plan. Preparation refuses a different root, and changed registration modules or
+uses those, so changing the workspace object afterwards does not change which files
+an approved plan edits. Preparation refuses a different root, and changed registration modules or
 globs make the snapshot stale like any other source. `Workspace.resolve` refuses
 members that are unregistered, that also set `files`, or whose history differs from
 the registered model. Follow-ups such as lockfile updates are reported, never run.
