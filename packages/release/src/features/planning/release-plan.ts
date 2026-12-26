@@ -26,6 +26,7 @@ import type {
 	ReleaseGroup,
 	Replacement,
 } from "./release-group.ts";
+import type { Any } from "./steps/step.ts";
 import { validateGroup } from "./validate-group.ts";
 
 /** @since 0.0.1 */
@@ -100,6 +101,8 @@ export type ReleasePlan<M extends object = any, D = unknown, R = any> = {
 	/** Every range edit, including private and opted-in external dependents that do not release. */
 	readonly dependencyUpdates: ReadonlyArray<DependencyUpdate>;
 	readonly replacements: ReadonlyArray<Replacement>;
+	/** Copied from the group when the plan was made. */
+	readonly steps: ReadonlyArray<Any>;
 	/** File locations for members that registered them, copied when the plan was made. */
 	readonly files: ReadonlyMap<string, Files>;
 	/** The export name of generated version modules. */
@@ -730,6 +733,7 @@ const buildPlan = (draft: LooseDraft): ReleasePlan => {
 			match: rule.match,
 			versionOf: rule.versionOf,
 		})),
+		steps: [...(config.steps ?? [])],
 		files: new Map(
 			registrations.flatMap(({ package: pkg, files }) =>
 				files === undefined

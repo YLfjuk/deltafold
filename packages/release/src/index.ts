@@ -1,9 +1,13 @@
 export {
+	Annotate,
 	DependentsPolicy,
+	File,
 	heads,
 	ReleaseDraft,
 	ReleaseGroup,
 	ReleasePlan,
+	ReleaseStep,
+	Replace,
 } from "./features/planning/index.ts";
 /** @since 0.0.1 */
 export * as ReleaseChange from "./features/release-change.ts";

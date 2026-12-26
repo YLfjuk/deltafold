@@ -7,6 +7,8 @@ import type { Snapshot } from "./resolve.ts";
 export { apply } from "./apply.ts";
 export { prepare } from "./prepare.ts";
 export { resolve } from "./resolve.ts";
+export { stage } from "./stage.ts";
+export type { Notice, Staged, StagedChange, StagedGlob, StageOptions } from "./stage.ts";
 export type { ResolveOptions, Resolved, Snapshot, WithPrevious } from "./resolve.ts";
 
 /**

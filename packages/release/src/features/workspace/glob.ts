@@ -3,6 +3,19 @@ import type { FileSystem } from "effect";
 
 import type { Paths } from "./paths.ts";
 
+const filterOf = (pattern: string, exclude: ReadonlyArray<string>) =>
+	PathFilter.select([
+		PathFilter.include(pattern, { dot: false }),
+		...exclude.map((excluded) => PathFilter.exclude(excluded)),
+	]);
+
+/** Whether `globAll` would return the file if it were on disk. */
+export const matchesGlob = (
+	path: string,
+	patterns: ReadonlyArray<string>,
+	exclude: ReadonlyArray<string>,
+) => patterns.some((pattern) => !PathFilter.excludes(filterOf(pattern, exclude), path));
+
 /**
  * Returns sorted workspace-relative paths. The workspace root is the walk's `root`, so it
  * is never read as glob syntax. Wildcards skip names that start with `.` unless the
@@ -16,13 +29,7 @@ export const globAll = (
 ) =>
 	Effect.map(
 		Effect.forEach(patterns, (pattern) =>
-			fs.glob(
-				PathFilter.select([
-					PathFilter.include(pattern, { dot: false }),
-					...exclude.map((excluded) => PathFilter.exclude(excluded)),
-				]),
-				{ root: location.toFs("") },
-			),
+			fs.glob(filterOf(pattern, exclude), { root: location.toFs("") }),
 		),
 		(results) => Arr.sort([...new Set(results.flat())], Order.String),
 	);

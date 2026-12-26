@@ -67,17 +67,14 @@ calendar versions, and dependency-range policies for schemes other than SemVer.
 Do not generalize these in advance. A later breaking API change is acceptable
 when supported by real usage.
 
-## Rename replacements
+## Apply release steps
 
-Status: wanted after the release CLI; needs the owner's design approval first.
+Status: wanted. `ReleaseFiles.stage` previews [release steps](release-design.md#release-steps),
+including file renames.
 
-Replace a literal token in file names as well as contents, for example renaming
-`blog/v-next.md` to the released version. The proposed scope is a `kind:
-"path"` replacement for the file name only, in text files, prepared as a create
-and a remove so review, freshness checks, and restore still apply. It would
-refuse destinations that clash or already exist, and version ids that are not
-plain file names. Directory renames, regular expressions, and value formatting
-are out of scope.
+Write staged edits together with the generated modules and manifests, with the same
+freshness checks and restore. Refuse version ids that are not plain file names where a
+new path uses them, and steps that edit pending change modules.
 
 ## Release CLI init
 

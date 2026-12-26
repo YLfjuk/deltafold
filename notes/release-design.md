@@ -515,6 +515,47 @@ The group configuration example assumes its config file sits at the workspace
 root, so `configDirectory` there is the root. Reject conflicting replacements of the same occurrence. Broad regex or semantic
 symbol replacement is not required for the initial literal-token implementation.
 
+## Release steps
+
+`steps` on a group is a flat list of inert values. `ReleasePlan.calculate` copies it to
+`plan.steps` and runs none of it. `ReleaseFiles.stage(plan, { snapshot })` runs the steps
+in declaration order over an in-memory copy of the workspace files. It is a preview: it
+writes nothing, and a failed or interrupted run returns no edits.
+
+`ReleaseFiles.apply` does not write staged edits yet. Until it does,
+`ReleaseFiles.prepare` refuses a plan that has steps and `stage` refuses one that has
+`replacements`, both with `UnsupportedSteps`.
+
+A step runs once, or for each releasing package inside `ReleaseStep.each`, or for one
+package inside `ReleaseStep.for`. The `package` option is short for `ReleaseStep.for`
+around one step. Scopes do not nest. A step never adds a package to the release.
+
+`Staged` holds the results of every callback, so apply will not need to run them again:
+
+- `changes`: the file before and after all steps, and which steps changed it. A file
+  that ends as it began is left out.
+- `metadata`: the generated `dependencies` and the fields that steps set, by package.
+- `reads`, `globs`, and `files`: what the steps found on disk, for the freshness checks.
+  A glob keeps its matches on disk (`matched`) apart from what the step received
+  (`selected`), because earlier steps can add and move files.
+
+Steps cannot write to manifests, versions directories, or links to either. They cannot
+edit one file by two paths, and new paths cannot differ from another only in letter case.
+Only UTF-8 text can be edited.
+
+A step's type records its scope, what it reads, and the metadata it adds. The group
+checks the last two against its `definitions`. TypeScript cannot infer the group's
+types inside nested step callbacks, so a step takes its own `definitions` to type what it
+reads. A step declared on its own is typed as scoped unless it is annotated.
+
+`Replace.since` reads text and is not a TypeScript parser. It follows strings, templates,
+comments, and regular expressions, and stops at the first slash that it could read in two
+ways. In `.tsx` files it skips a comment that could be JSX text. Every tag it leaves is
+reported as `SkippedTags`.
+
+When apply supports steps, it must also refuse a step that edits a pending change module,
+because apply removes those files. `stage` does not know the pending paths.
+
 ## Flow and failure behavior
 
 Resolve sources into explicit inputs, validate membership and previous versions,

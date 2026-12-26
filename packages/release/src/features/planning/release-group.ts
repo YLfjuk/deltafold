@@ -1,6 +1,7 @@
 import type { Change, Definitions, Package } from "deltafold";
 import type * as VersionStrategy from "../../foundation/version-strategy.ts";
 import type { Policy, Requirement } from "./dependents-policy.ts";
+import type { Contribution, Reads, Scope, Step } from "./steps/step.ts";
 import { validateGroup } from "./validate-group.ts";
 
 type AnyPackage = Package.Package<any>;
@@ -121,6 +122,21 @@ export type Config<
 };
 
 /** @since @next */
+export type Steps<M extends object, R> = {
+	/**
+	 * What to edit and annotate in each release, in order. Planning does not run them:
+	 * `ReleaseFiles.stage` does. `ReleaseFiles.prepare` refuses a plan that has steps.
+	 */
+	readonly steps?: ReadonlyArray<
+		Step<"workspace", NoInfer<Reads<M, R>>, NoInfer<Contribution<R>>>
+	>;
+};
+
+// `make` checked these steps. The type fits any group, so a copied config needs no check for
+// steps it does not have.
+type CheckedSteps = { readonly steps?: ReadonlyArray<Step<Scope, unknown>> };
+
+/** @since @next */
 export type ReleaseGroup<
 	M extends object = any,
 	V = any,
@@ -133,7 +149,7 @@ export type ReleaseGroup<
 > = {
 	readonly _tag: "ReleaseGroup";
 	readonly id: string;
-	readonly config: Config<M, V, I, D, Rs, Limit, Coordination, R>;
+	readonly config: Config<M, V, I, D, Rs, Limit, Coordination, R> & CheckedSteps;
 };
 
 /**
@@ -166,9 +182,11 @@ export const make = <
 	R = unknown,
 >(
 	id: string,
-	config: Config<M, V, I, D, Rs, Limit, Coordination, R>,
+	config: Config<M, V, I, D, Rs, Limit, Coordination, R> & Steps<M, R>,
 ): ReleaseGroup<M, V, I, D, Rs, Limit, Coordination, R> => {
-	validateGroup(id, config);
+	// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the parameter's type checked every step against the definitions
+	const checked = config as Config<M, V, I, D, Rs, Limit, Coordination, R> & CheckedSteps;
+	validateGroup(id, checked);
 
-	return { _tag: "ReleaseGroup", id, config };
+	return { _tag: "ReleaseGroup", id, config: checked };
 };

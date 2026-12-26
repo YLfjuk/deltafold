@@ -55,6 +55,7 @@ describe("built declarations", () => {
 		["release.ts", ["deltafold", "release"]],
 		["plans.ts", ["deltafold", "release"]],
 		["workspace.ts", ["deltafold", "release"]],
+		["steps.ts", ["deltafold", "release"]],
 	])(
 		"type-check %s without workspace sources",
 		(fixture, packages) => {

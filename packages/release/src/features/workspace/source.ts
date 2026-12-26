@@ -3,6 +3,7 @@ import * as GenConfig from "../../configs/gen.ts";
 import { issue } from "../../foundation/error.ts";
 import type { Issue } from "../../foundation/error.ts";
 import type { ReleasePlan } from "../planning/index.ts";
+import { dependencyRecords } from "./dependency-records.ts";
 import * as paths from "./paths.ts";
 
 /**
@@ -399,17 +400,10 @@ export const render = (
 	];
 
 	if (annotated) {
-		const records = input.dependencies.map(({ dependency, kind, from, to, version }) => ({
-			dependency,
-			kind,
-			...(from === undefined ? {} : { from }),
-			...(to === undefined ? {} : { to }),
-			version,
-		}));
 		lines.push(
 			"",
 			`export const release = ${annotation}.make(${input.exportName}, {`,
-			`\tdependencies: ${JSON.stringify(records)},`,
+			`\tdependencies: ${JSON.stringify(dependencyRecords(input.dependencies))},`,
 			"});",
 		);
 	}
