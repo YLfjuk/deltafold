@@ -6,6 +6,7 @@ import { spellingsOf } from "./mentions.ts";
 import type { ModuleMap } from "./module-map.ts";
 import { readModuleMap, rulesOf, targetsOf } from "./module-map.ts";
 import { isDeclarationFile, isRelative, withoutByteOrderMark } from "./syntax.ts";
+import { anyCase } from "./workspace-scan.ts";
 
 /** A file that can load. A module behind a link can load relative to either path. */
 export type Loadable = {
@@ -95,7 +96,7 @@ const isAbsent = ({ cause }: TypeScript.ReadFailed) =>
 
 /** The sources that a compiled path can stand for. */
 const sourcesOf = (path: string) => {
-	const [, stem, format, jsx] = /^(.*)\.([cm]?)js(x?)$/.exec(path) ?? [];
+	const [, stem, format, jsx] = /^(.*)\.([cm]?)js(x?)$/i.exec(path) ?? [];
 
 	if (stem === undefined) return [];
 
@@ -106,7 +107,7 @@ const sourcesOf = (path: string) => {
 
 /** The compiled files that a declaration file describes. */
 const compiledOf = (path: string) => {
-	const [, stem, format] = /^(.*)\.d\.([cm]?)ts$/.exec(path) ?? [];
+	const [, stem, format] = /^(.*)\.d\.([cm]?)ts$/i.exec(path) ?? [];
 
 	if (stem === undefined) return [];
 
@@ -284,7 +285,7 @@ export const makeRuntimeFiles = (
 		const workspacePackages = yield* Effect.cached(
 			Effect.gen(function* () {
 				const paths = yield* workspace
-					.match(["**/package.json"])
+					.match([`**/${anyCase("package.json")}`])
 					.pipe(Effect.orElseSucceed((): ReadonlyArray<string> | undefined => undefined));
 
 				if (paths === undefined) return undefined;

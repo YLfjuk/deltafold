@@ -4,10 +4,11 @@ import type { TypeScript } from "@deltafold/typescript";
 import { ReleaseSource } from "../workspace/index.ts";
 import {
 	couldLoad,
+	isPackageManifest,
 	literalsOf,
+	loadsValues,
 	nameOf,
 	namesFile,
-	passesLoader,
 	spellingsOf,
 	tailOf,
 	tokensOf,
@@ -15,17 +16,21 @@ import {
 import { isCode } from "./references.ts";
 import type { Loadable, Resolved, RuntimeFiles } from "./runtime-files.ts";
 import { isRelative } from "./syntax.ts";
-import { canonicalPath } from "./workspace-scan.ts";
+import { anyCase, canonicalPath } from "./workspace-scan.ts";
 
-const endings =
-	"{.{ts,tsx,mts,cts,js,jsx,mjs,cjs},/index.{ts,tsx,mts,cts,js,jsx,mjs,cjs},/package.json}";
+// One wildcard keeps the pattern short. It also matches `.css`, so check the files afterwards.
+const code = ".[cmjtCMJT]*[sxSX]";
+const endings = `{${code},/${anyCase("index")}${code},/${anyCase("package.json")}}`;
+const extensionPattern = /\.[cm]?[jt]sx?$/i;
 /** Whether a name starts with a dot and is not `.` or `..`. */
 const isHidden = (segment: string) => /^\.(?!\.?$)/.test(segment) && segment !== ".deltafold";
 /** Where a name with a dot can start in a string. A URL can escape the dot. */
 const hiddenPattern = /[/\\"'`}]\.(?!\.?[/\\"'`])|%2e/i;
+/** Where a name from the `imports` of a manifest can start. */
+const privatePattern = /["'`]#[^"'`\s]/;
 /** Limits for one pattern. The walker takes a pattern with too many alternatives literally. */
-const maximumNames = 50;
-const maximumLength = 2000;
+const maximumNames = 40;
+const maximumLength = 6000;
 /** The characters that have a meaning in a pattern. */
 const patternCharacters = /[*?{}()[\]!|,\\]/;
 
@@ -41,7 +46,7 @@ const patternOf = (path: string, isFolded: boolean) =>
 
 		if (!isFolded || upper === character) return character;
 
-		return /[a-z]/.test(character) ? `[${character}${upper}]` : "?";
+		return /[a-z]/.test(character) ? anyCase(character) : "?";
 	}).join("");
 
 /** Files that a path leads to, and the manifest entries that select them. */
@@ -53,20 +58,19 @@ type Found = {
 /** Whether a file is in a directory that the search of the workspace skips. */
 const isInHidden = (path: string) => path.split("/").slice(0, -1).some(isHidden);
 
-/** The end of a path from its first hidden directory, without an extension. */
+/** The end of a path from its first hidden directory. */
 const hiddenTailOf = (text: string) => {
 	// A string such as `.ts` is an extension, and not a path.
 	if (!/[/\\]/.test(text)) return undefined;
 
-	const tail = tailOf(text).replace(/\.[cm]?[jt]sx?$/, "");
-	const segments = tail.split("/");
+	const segments = tailOf(text).split("/");
 
 	return segments.some(isHidden)
 		? segments.slice(segments.findIndex((segment) => segment.startsWith("."))).join("/")
 		: undefined;
 };
 
-type Name = { readonly tail: string; readonly pattern: string };
+type Name = { readonly tail: string; readonly stem: string; readonly pattern: string };
 
 /** Splits names into groups that each fit in one pattern. */
 const batchesOf = (names: ReadonlyArray<Name>) => {
@@ -134,19 +138,23 @@ export const makeHiddenFiles = (workspace: TypeScript.Workspace, runtime: Runtim
 				}
 
 				visited.push(path);
-				const holdsLoader = passesLoader(text);
+				const mayLoad = loadsValues(text);
 
-				if (holdsLoader && isInHidden(path)) bases.add(path);
+				if (mayLoad && isInHidden(path)) bases.add(path);
 
-				if (!holdsLoader && !hiddenPattern.test(text)) return [];
+				if (!mayLoad && !hiddenPattern.test(text) && !privatePattern.test(text)) return [];
 
 				const literals = literalsOf(text);
 				const files: Array<Loadable> = [];
 				const origins = new Set([path, "package.json"]);
 
-				if (holdsLoader)
-					for (const { position, text: name } of literals) {
-						if (position === "static" || hiddenTailOf(name) === undefined) continue;
+				if (mayLoad)
+					for (const name of new Set(
+						literals.flatMap((literal) =>
+							literal.position === "static" ? [] : spellingsOf(literal.text),
+						),
+					)) {
+						if (hiddenTailOf(name) === undefined) continue;
 
 						// The loader can start at this path, which can be a directory.
 						for (const origin of origins)
@@ -175,7 +183,12 @@ export const makeHiddenFiles = (workspace: TypeScript.Workspace, runtime: Runtim
 						if (tail !== undefined) tails.add(tail);
 					}
 
-					if (!isRelative(name) && !(holdsLoader && couldLoad(literal))) continue;
+					if (
+						!isRelative(name) &&
+						!name.startsWith("#") &&
+						!(mayLoad && couldLoad(literal))
+					)
+						continue;
 
 					for (const origin of origins)
 						files.push(...(yield* runtime.resolve(origin, name, undefined)).files);
@@ -197,7 +210,18 @@ export const makeHiddenFiles = (workspace: TypeScript.Workspace, runtime: Runtim
 			for (const tail of next) searched.add(tail);
 
 			for (const batch of batchesOf(
-				next.map((tail) => ({ tail, pattern: patternOf(tail, isFolded) })),
+				next.map((tail) => {
+					const stem = tail.replace(extensionPattern, "");
+					const pattern = patternOf(stem, isFolded);
+					const extension = patternOf(tail.slice(stem.length), isFolded);
+
+					// A directory can also have a name such as `file.js`.
+					return {
+						tail,
+						stem,
+						pattern: extension === "" ? pattern : `${pattern}{,${extension}}`,
+					};
+				}),
 			)) {
 				const names = batch.map(({ pattern }) => pattern);
 				const name = names.length === 1 ? names.join("") : `{${names.join(",")}}`;
@@ -206,7 +230,10 @@ export const makeHiddenFiles = (workspace: TypeScript.Workspace, runtime: Runtim
 					[`**/{,.deltafold/**/}${name}${endings}`],
 					{ complete: true },
 				)) {
-					const isManifest = path.endsWith("/package.json");
+					const isManifest = isPackageManifest(path);
+
+					if (!isManifest && !isCode(path)) continue;
+
 					const loaded = isManifest
 						? yield* runtime.resolve(path, ".", undefined)
 						: { files: [{ path, real: path }], inputs: [] };
@@ -216,8 +243,14 @@ export const makeHiddenFiles = (workspace: TypeScript.Workspace, runtime: Runtim
 						: nameOf(path, absolute).forms;
 
 					// A pattern can match more than its path.
-					for (const { tail } of batch)
-						if (stems.some((stem) => stem.endsWith(`/${tail}`))) {
+					for (const { stem, tail } of batch)
+						if (
+							stems.some(
+								(other) =>
+									other.endsWith(`/${tail}`) ||
+									(!isManifest && other.endsWith(`/${stem}`)),
+							)
+						) {
 							add(tail, loaded);
 							results.push({ from: path, files: loaded.files });
 						}

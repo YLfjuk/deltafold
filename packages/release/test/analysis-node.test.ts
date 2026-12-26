@@ -682,7 +682,7 @@ layer(NodeFileSystem.layer)("analyze on disk", (it) => {
 	);
 
 	const spellings: ReadonlyArray<
-		readonly [name: string, text: string, reason: string, subject: string]
+		readonly [name: string, text: string, reason: string, subject: string, files?: Files]
 	> = [
 		["an escaped capital letter", 'load("acme/named/%4Fut");\n', "mentioned", "src/use.ts"],
 		...["./.private/USE", "./.PRIVATE/use", "./.private/USE.JS"].map(
@@ -694,9 +694,28 @@ layer(NodeFileSystem.layer)("analyze on disk", (it) => {
 					"tools/.private/use.js",
 				] as const,
 		),
+		...(
+			[
+				["./.private/dir", "dir/Index.js"],
+				["./.private/dir/index.js", "dir/Index.JS"],
+				["./.private/upper.js", "upper.JS"],
+				["./.private/upper", "Upper.JS"],
+			] as const
+		).map(
+			([path, file]) =>
+				[
+					`${path} and the file ${file}`,
+					`const target = "${path}";\nload(target);\n`,
+					"imported",
+					`tools/.private/${file}`,
+					{
+						[`tools/.private/${file}`]: `require("${"../".repeat(file.split("/").length + 1)}${pendingPath}");\n`,
+					},
+				] as const,
+		),
 	];
 
-	for (const [name, text, reason, subject] of spellings) {
+	for (const [name, text, reason, subject, files] of spellings) {
 		it.effect(`keeps a file that ${name} leads to when the disk ignores case`, () =>
 			Effect.gen(function* () {
 				const root = yield* fixture({
@@ -709,6 +728,7 @@ layer(NodeFileSystem.layer)("analyze on disk", (it) => {
 					"tools/load.ts":
 						'import { createRequire } from "node:module";\nexport const load = createRequire(import.meta.url);\n',
 					"tools/.private/use.js": `require("../../${pendingPath}");\n`,
+					...files,
 				});
 				yield* Effect.gen(function* () {
 					const workspace = yield* TypeScript.Workspace;

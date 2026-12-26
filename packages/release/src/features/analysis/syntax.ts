@@ -59,7 +59,7 @@ export const isRelative = (specifier: string) => /^\.{1,2}(?:\/|$)/.test(specifi
 export const withoutByteOrderMark = (text: string) =>
 	text.startsWith("\uFEFF") ? text.slice(1) : text;
 
-export const isDeclarationFile = (path: string) => /\.d\.[cm]?ts$/.test(path);
+export const isDeclarationFile = (path: string) => /\.d\.[cm]?ts$/i.test(path);
 
 export const typeKinds: ReadonlySet<SyntaxKind> = new Set([
 	SyntaxKind.InterfaceDeclaration,

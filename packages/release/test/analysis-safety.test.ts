@@ -1842,6 +1842,98 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 						["tools/.private/helper/package.json"],
 					] as const,
 			),
+			...(
+				[
+					[
+						"import() of a constant",
+						'const target = "#tools/run";\nawait import(target);\n',
+					],
+					["import() of a string", 'await import("#tools/run");\n'],
+					["require of a constant", 'const target = "#tools/run";\nrequire(target);\n'],
+					[
+						"an imported loader",
+						'import { load } from "./load.mjs";\nconst target = "#tools/run";\nload(target);\n',
+					],
+				] as const
+			).map(
+				([by, text]) =>
+					[
+						`a mapped name that leads to a hidden file through ${by}`,
+						{
+							"scripts/package.json":
+								'{ "imports": { "#tools/*": "./.private/*.cjs" } }',
+							"scripts/.private/run.cjs":
+								'require("../../.deltafold/changes/a.ts");\n',
+							"scripts/load.mjs":
+								'import { createRequire } from "node:module";\nexport const load = createRequire(import.meta.url);\n',
+							"scripts/use.mjs": text,
+						},
+						"imported",
+						["scripts/.private/run.cjs"],
+					] as const,
+			),
+			...[".my%20files", "%2emy%20files", ".my files"].map(
+				(directory) =>
+					[
+						`a loader that starts in the URL ./${directory}/`,
+						{
+							"tools/load.ts": `import { createRequire } from "node:module";\nexport const load = createRequire(new URL("./${directory}/", import.meta.url));\n`,
+							"src/use.ts":
+								'import { load } from "../tools/load.ts";\nconst target = "./use.cjs";\nload(target);\n',
+							"tools/.my files/use.cjs":
+								'require("../../.deltafold/changes/a.ts");\n',
+						},
+						"imported",
+						["tools/.my files/use.cjs"],
+					] as const,
+			),
+			...(
+				[
+					["./.private/dir", "dir/Index.js"],
+					["./.private/dir/index.js", "dir/Index.JS"],
+					["./.private/upper.js", "upper.JS"],
+					["./.private/upper", "Upper.JS"],
+				] as const
+			).map(
+				([path, file]) =>
+					[
+						`${path} and ${file} when the disk keeps letter case`,
+						{
+							"tools/load.ts":
+								'import { createRequire } from "node:module";\nexport const load = createRequire(import.meta.url);\n',
+							"src/use.ts": `import { load } from "../tools/load.ts";\nload("${path}");\n`,
+							[`tools/.private/${file}`]: `require("${"../".repeat(file.split("/").length + 1)}.deltafold/changes/a.ts");\n`,
+						},
+						undefined,
+					] as const,
+			),
+			[
+				"a hidden loader that wraps import()",
+				{
+					"tools/.private/load.mjs": "export const load = (path) => import(path);\n",
+					"src/use.ts":
+						'import { load } from "../tools/.private/load.mjs";\nload("./use.cjs");\n',
+					"tools/.private/use.cjs": 'require("../../.deltafold/changes/a.ts");\n',
+				},
+				"imported",
+				["tools/.private/use.cjs"],
+			],
+			[
+				"a hidden directory with the name of a file",
+				{
+					"src/use.ts": 'load("./.private/file.js");\n',
+					"tools/.private/file.js/index.js":
+						'require("../../../.deltafold/changes/a.ts");\n',
+				},
+				"imported",
+				["tools/.private/file.js/index.js"],
+			],
+			[
+				"a file with an extension in capital letters",
+				{ "tools/upper.JS": 'require("../.deltafold/changes/a.ts");\n' },
+				"imported",
+				["tools/upper.JS"],
+			],
 			[
 				"a script that runs a hidden file",
 				{
@@ -2274,6 +2366,49 @@ router.push("next");
 			});
 		}
 
+		for (const [name, files, path, text, importer] of [
+			[
+				"a computed import() of a mapped name",
+				{
+					"scripts/package.json": '{ "imports": { "#tools/*": "./.private/*.cjs" } }',
+					"scripts/.private/run.cjs": 'require("../../.deltafold/changes/a.ts");\n',
+				},
+				"scripts/use.mjs",
+				'const target = "#tools/run";\nawait import(target);\n',
+				"scripts/.private/run.cjs",
+			],
+			[
+				"a loader that starts in an escaped hidden directory",
+				{
+					"tools/load.ts":
+						'import { createRequire } from "node:module";\nexport const load = createRequire(new URL("./.my%20files/", import.meta.url));\n',
+					"tools/.my files/use.cjs": 'require("../../.deltafold/changes/a.ts");\n',
+				},
+				"src/use.ts",
+				'import { load } from "../tools/load.ts";\nconst target = "./use.cjs";\nload(target);\n',
+				"tools/.my files/use.cjs",
+			],
+		] as const) {
+			it.effect(`finds ${name} that appears after analysis`, () => {
+				const memory = memoryWorkspace({
+					"tsconfig.json": config,
+					[a]: pending("a"),
+					[next]: select(importItem),
+					...files,
+				});
+
+				return Effect.gen(function* () {
+					const workspace = yield* TypeScript.Workspace;
+					const { evidence } = yield* analyze({ packages });
+					memory.files.set(`${root}/${path}`, text);
+					expect(yield* changedPaths(workspace, evidence)).toEqual([importer]);
+				}).pipe(
+					// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
+					Effect.provide(memory.layer),
+				);
+			});
+		}
+
 		it.effect("keeps every file when the workspace cannot be searched", () => {
 			const memory = memoryWorkspace({ [a]: pending("a"), [next]: select(importItem) });
 
@@ -2400,6 +2535,36 @@ router.push("next");
 						["ConsumedImport"],
 					] as const,
 			),
+			...(
+				[
+					["without a file", {}, ["UnresolvedBinding"]],
+					["with its file", { "docs/child/dist/index.js": durable }, []],
+				] as const
+			).map(
+				([state, files, reasons]) =>
+					[
+						`loads a directory whose manifest names an entry ${state}`,
+						helper,
+						{
+							"docs/helper.cts":
+								'const load = require;\nexport const guide = load("./child").guide;\n',
+							"docs/child/package.json": '{ "main": "./dist/index.js" }',
+							...files,
+						},
+						reasons,
+					] as const,
+			),
+			[
+				"loads a directory with the name of a file that requires a draft",
+				helper,
+				{
+					"docs/helper.cts": `import { load } from "../tools/load.ts";\nload("./file.js");\n${text}`,
+					"tools/load.ts":
+						'import { createRequire } from "node:module";\nexport const load = createRequire(import.meta.url);\n',
+					"tools/file.js/index.cjs": siblingDraft,
+				},
+				["ConsumedImport"],
+			],
 			[
 				"requires a package whose main has no extension",
 				helper,
@@ -3224,6 +3389,53 @@ export const item = ReleaseChange.make("a", { bump: "patch" })\`\${title()}\`;
 					const { evidence } = yield* analyze({ packages });
 					expect(yield* changedPaths(workspace, evidence)).toEqual([]);
 
+					memory.files.set(`${root}/${path}`, text);
+					expect(yield* changedPaths(workspace, evidence)).toEqual(changed);
+				}).pipe(
+					// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
+					Effect.provide(memory.layer),
+				);
+			});
+		}
+
+		for (const [name, id, path, text, changed] of [
+			[
+				"finds a build that adds the missing entry of a directory",
+				"a",
+				"docs/child/dist/index.js",
+				"exports.child = 1;\n",
+				["docs/child/dist/index.js"],
+			],
+			[
+				"finds a manifest that selects another missing entry of a directory",
+				"a",
+				"docs/child/package.json",
+				'{ "main": "./build/index.js" }',
+				["docs/child/package.json"],
+			],
+			[
+				"ignores a package directory with the name of a change",
+				"citrus",
+				"tools/citrus/package.json",
+				'{ "name": "@acme/citrus", "main": "./b.cjs" }',
+				[],
+			],
+		] as const) {
+			it.effect(name, () => {
+				const memory = memoryWorkspace({
+					"docs/helper.cts":
+						'const load = require;\nexport const title = load("./child");\n',
+					"docs/child/package.json": '{ "main": "./dist/index.js" }',
+					"tools/citrus/package.json": '{ "name": "@acme/citrus", "main": "./a.cjs" }',
+					"tools/citrus/a.cjs": "exports.a = 1;\n",
+					"tools/citrus/b.cjs": "exports.b = 1;\n",
+					[a]: `import { title } from "../../docs/helper.cts";\n${pending(id).replace("`Text.`", "`${title}`")}`,
+					[next]: select(importItem),
+				});
+
+				return Effect.gen(function* () {
+					const workspace = yield* TypeScript.Workspace;
+					const { evidence } = yield* analyze({ packages });
 					memory.files.set(`${root}/${path}`, text);
 					expect(yield* changedPaths(workspace, evidence)).toEqual(changed);
 				}).pipe(

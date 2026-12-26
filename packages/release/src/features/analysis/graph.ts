@@ -9,7 +9,14 @@ import type { References } from "./contract.ts";
 import type { Target } from "./evidence.ts";
 import { makeHiddenFiles } from "./hidden-files.ts";
 import { loadsOf } from "./loads.ts";
-import { couldLoad, literalsOf, namesFile, passesLoader, spellingsOf } from "./mentions.ts";
+import {
+	couldLoad,
+	literalsOf,
+	loadsValues,
+	namesFile,
+	passesLoader,
+	spellingsOf,
+} from "./mentions.ts";
 import { hasAliasPrefix, isAliasLike, matchesPaths } from "./module-map.ts";
 import type { Reader } from "./reader.ts";
 import { ask } from "./reader.ts";
@@ -280,6 +287,7 @@ export const makeGraph = (
 
 				const text = isCode(real) ? ((yield* runtime.textOf(real)) ?? "") : "";
 				const holdsLoader = passesLoader(text);
+				const mayLoad = loadsValues(text);
 				const loads: Array<Load> = [];
 
 				for (const specifier of module?.specifiers ?? specifiersIn(text)) {
@@ -337,14 +345,19 @@ export const makeGraph = (
 						position !== "call" &&
 						!name.includes("/") &&
 						!hasAliasPrefix(name) &&
-						!(holdsLoader && couldLoad(literal))
+						!(mayLoad && couldLoad(literal))
 					)
 						continue;
 
 					const { files, inputs, status } = yield* runtime.resolve(path, name, undefined);
 					const isLoaded = holdsLoader && position === "call";
-					const manifests =
-						isPath || position === "call" ? references.manifests(name) : [];
+					// Another module's loader can start where a manifest gives the directory an entry.
+					const entries = yield* Effect.forEach(
+						isRelative(name) || (position === "call" && name.includes("/"))
+							? references.manifests(name)
+							: [],
+						(manifest) => runtime.resolve(manifest, ".", undefined),
+					);
 
 					if (files.length > 0 || (isLoaded && status === "absent"))
 						loads.push({
@@ -354,14 +367,13 @@ export const makeGraph = (
 							isMissing:
 								files.length === 0 &&
 								concealed.files.length === 0 &&
-								manifests.length === 0 &&
+								entries.every((entry) => entry.files.length === 0) &&
 								references.candidates(name).length === 0,
 							isCertain: isLoaded,
 						});
 
-					// Another module's loader can start where a manifest gives the directory an entry.
-					for (const manifest of manifests) {
-						const entry = yield* runtime.resolve(manifest, ".", undefined);
+					// The rule of an entry without a file counts too, because a build can add the file.
+					for (const entry of entries)
 						loads.push({
 							specifier: name,
 							files: entry.files,
@@ -369,7 +381,6 @@ export const makeGraph = (
 							isMissing: false,
 							isCertain: false,
 						});
-					}
 
 					// Every directory can have an index, so that name alone shows nothing.
 					if (!isPath || (files.length > 0 && /(?:^|\/)index(?:\.\w+)?$/.test(name)))

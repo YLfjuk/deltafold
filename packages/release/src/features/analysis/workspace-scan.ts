@@ -3,11 +3,15 @@ import { Effect } from "effect";
 import type { TypeScript } from "@deltafold/typescript";
 import { ReleaseSource } from "../workspace/index.ts";
 import type { Named } from "./mentions.ts";
-import { nameOf, tailOf } from "./mentions.ts";
+import { isPackageManifest, nameOf, tailOf } from "./mentions.ts";
 import { isDeclarationFile } from "./syntax.ts";
 
-const code = "*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}";
-const manifests = "{package,tsconfig,tsconfig.*,jsconfig,jsconfig.*}.json";
+/** A pattern that also matches in capital letters. A disk can hold `Index.JS`. */
+export const anyCase = (pattern: string) =>
+	pattern.replace(/[a-z]/g, (letter) => `[${letter}${letter.toUpperCase()}]`);
+
+const code = anyCase("*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}");
+const manifests = anyCase("{package,tsconfig,tsconfig.*,jsconfig,jsconfig.*}.json");
 
 /**
  * Wildcards skip hidden directories such as `.git`, and matching never enters
@@ -43,7 +47,7 @@ export const scanWorkspace = (workspace: TypeScript.Workspace) =>
 		const paths = matched.filter((path) => !isDeclarationFile(path));
 		const byName = new Map<string, Array<Named>>();
 		const packages = paths
-			.filter((path) => path.endsWith("/package.json"))
+			.filter((path) => path.includes("/") && isPackageManifest(path))
 			.map((path) => ({
 				path,
 				directory: ReleaseSource.dirname(canonicalPath(workspace, path)),
@@ -64,11 +68,14 @@ export const scanWorkspace = (workspace: TypeScript.Workspace) =>
 		return {
 			paths: new Set(paths),
 			endingWith: (path) => {
-				const [form = ""] = nameOf(path, `/${workspace.canonical(tailOf(path))}`).forms;
-				const found = byName.get(form.slice(form.lastIndexOf("/") + 1)) ?? [];
+				const tail = `/${workspace.canonical(tailOf(path))}`;
+				const [stem = ""] = nameOf(path, tail).forms;
 
-				return found.flatMap((file) =>
-					file.forms.some((other) => other.endsWith(form)) ? file.path : [],
+				// A directory can also have a name such as `file.js`.
+				return [...new Set([stem, tail])].flatMap((form) =>
+					(byName.get(form.slice(form.lastIndexOf("/") + 1)) ?? []).flatMap((file) =>
+						file.forms.some((other) => other.endsWith(form)) ? file.path : [],
+					),
 				);
 			},
 			manifestsIn: (path) => {

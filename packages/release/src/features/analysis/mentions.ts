@@ -67,6 +67,15 @@ export const spellingsOf = (text: string): ReadonlyArray<string> => {
 /** Whether a module can create a loader, pass one on, or bind the name `require`. */
 export const passesLoader = (text: string) => loaderPattern.test(text);
 
+/** Whether a module gives `import()` anything but one string. */
+const computesImport = (text: string) =>
+	/\bimport\s*\(\s*(?!\)|["'`][^"'`$]*["'`]\s*[,)])/.test(text);
+
+/** Whether a module can load a path or a name that it holds in a variable. */
+export const loadsValues = (text: string) => passesLoader(text) || computesImport(text);
+
+export const isPackageManifest = (path: string) => /(?:^|\/)package\.json$/i.test(path);
+
 /** Where the literal at the end of a match starts. */
 const startOf = (match: RegExpExecArray, literal: string) =>
 	match.index + match[0].length - literal.length - 2;
@@ -165,46 +174,46 @@ const split = (path: string) => {
 	return { extension, stem: path.replace(extensionPattern, "") };
 };
 
+/** The ways to read a path. A directory can also have a name such as `file.js`. */
+const splitsOf = (path: string) => {
+	const parts = split(path);
+
+	return parts.extension === "" ? [parts] : [parts, { extension: "", stem: path }];
+};
+
 /**
  * Whether a string could be a path to a file from some directory. A single name without
  * `./` counts only with the exact extension, because most such strings are ids.
  */
 export const couldName = ({ position, text }: Literal, file: Named) => {
-	const { extension, stem } = split(tailOf(text));
+	const tail = tailOf(text);
 
 	if (isExternal(text)) return false;
 
 	// `.` and `..` lead to an index.
-	if (stem === "")
-		return (
-			extension === "" && isRelative(text) && position !== "other" && file.forms.length > 1
-		);
+	if (tail === "") return isRelative(text) && position !== "other" && file.forms.length > 1;
 
-	if (
-		!stem.includes("/") &&
-		!isRelative(text) &&
-		(extension === "" || extension !== file.extension)
-	)
-		return false;
-
-	return (
-		allows(extension, file) &&
-		file.forms.some((form) => form === stem || form.endsWith(`/${stem}`))
+	return splitsOf(tail).some(
+		({ extension, stem }) =>
+			stem !== "" &&
+			(stem.includes("/") ||
+				isRelative(text) ||
+				(extension !== "" && extension === file.extension)) &&
+			allows(extension, file) &&
+			file.forms.some((form) => form === stem || form.endsWith(`/${stem}`)),
 	);
 };
 
 /** Whether a string ends with the name of a file, below a directory that could be a link. */
-export const endsLike = (text: string, file: Named) => {
-	const { extension, stem } = split(tailOf(text));
-
-	return (
-		!isExternal(text) &&
-		text.includes("/") &&
-		namesFile(text) &&
-		allows(extension, file) &&
-		file.forms.some((form) => form.endsWith(`/${stem.slice(stem.lastIndexOf("/") + 1)}`))
+export const endsLike = (text: string, file: Named) =>
+	!isExternal(text) &&
+	text.includes("/") &&
+	namesFile(text) &&
+	splitsOf(tailOf(text)).some(
+		({ extension, stem }) =>
+			allows(extension, file) &&
+			file.forms.some((form) => form.endsWith(`/${stem.slice(stem.lastIndexOf("/") + 1)}`)),
 	);
-};
 
 /**
  * The parts of a manifest that can be paths: each word, also inside a command, and each whole
@@ -263,18 +272,25 @@ export const manifestNames = (
 			// a package, analysis knows the names.
 			if (token.includes("*"))
 				return (
-					!path.endsWith("package.json") &&
+					!isPackageManifest(path) &&
 					/^[^*]*(?:[^*/]\*|\*[^*./])[^*/]*$/.test(token) &&
 					captureOf(absolute(ReleaseSource.join(directory, token)), file) !== undefined
 				);
 
-			const { extension, stem } = split(tailOf(token));
-			const target = split(absolute(ReleaseSource.join(directory, token)));
+			const target = absolute(ReleaseSource.join(directory, token));
 
 			return (
-				allows(extension, file) &&
-				((namesFile(token) && file.forms.includes(target.stem)) ||
-					(stem.includes("/") && file.forms.some((form) => form.endsWith(`/${stem}`))))
+				(namesFile(token) &&
+					splitsOf(target).some(
+						({ extension, stem }) =>
+							allows(extension, file) && file.forms.includes(stem),
+					)) ||
+				splitsOf(tailOf(token)).some(
+					({ extension, stem }) =>
+						stem.includes("/") &&
+						allows(extension, file) &&
+						file.forms.some((form) => form.endsWith(`/${stem}`)),
+				)
 			);
 		});
 };

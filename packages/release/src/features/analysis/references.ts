@@ -8,11 +8,12 @@ import {
 	couldLoad,
 	couldName,
 	endsLike,
+	isPackageManifest,
 	literalsOf,
+	loadsValues,
 	manifestNames,
 	nameOf,
 	namesFile,
-	passesLoader,
 	spellingsOf,
 	tailOf,
 } from "./mentions.ts";
@@ -24,15 +25,11 @@ import type { WorkspaceScan } from "./workspace-scan.ts";
 import { canonicalPath, scanWorkspace } from "./workspace-scan.ts";
 
 const concurrency = 8;
-const extensionPattern = /\.[cm]?[jt]sx?$/;
+const extensionPattern = /\.[cm]?[jt]sx?$/i;
 
 export const isCode = (path: string) => extensionPattern.test(path) && !isDeclarationFile(path);
 
 const isIndexName = (text: string) => /^(?:\.{0,2}\/)*(?:\.{1,2}|index(?:\.\w+)?)?$/.test(text);
-
-/** Whether a module gives `import()` anything but one string. */
-const computesImport = (text: string) =>
-	/\bimport\s*\(\s*(?!\)|["'`][^"'`$]*["'`]\s*[,)])/.test(text);
 
 /**
  * Finds the strings that could lead to a removable file: a pending file or a draft. It does
@@ -82,7 +79,7 @@ export const makeReferences = (
 
 				for (const { path, text } of texts) {
 					const manifest =
-						text !== undefined && /(?:^|\/)package\.json$/.test(path)
+						text !== undefined && isPackageManifest(path)
 							? readModuleMap(withoutByteOrderMark(text))
 							: undefined;
 
@@ -158,7 +155,7 @@ export const makeReferences = (
 				Effect.gen(function* () {
 					const found = new Set<string>();
 					const folded = workspace.canonical(text);
-					const holdsLoader = passesLoader(text);
+					const mayLoad = loadsValues(text);
 
 					if (!isCode(path)) {
 						for (const file of folded.includes("*") || isRelevant(folded) ? files : [])
@@ -178,9 +175,7 @@ export const makeReferences = (
 						return found;
 					}
 
-					if (!holdsLoader && !isRelevant(folded)) return found;
-
-					const mayLoad = holdsLoader || computesImport(text);
+					if (!mayLoad && !isRelevant(folded)) return found;
 
 					for (const literal of literalsOf(text)) {
 						if (literal.position === "static") continue;
@@ -195,7 +190,7 @@ export const makeReferences = (
 								for (const file of aliases.get(name) ?? []) found.add(file);
 
 						// A link or a manifest can lead to a file under a name that differs.
-						if (holdsLoader && couldLoad(literal)) {
+						if (mayLoad && couldLoad(literal)) {
 							const { files: loaded } = yield* runtime.resolve(
 								path,
 								literal.text,

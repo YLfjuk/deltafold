@@ -531,8 +531,9 @@ find:
 - A path in any other string could reach a loader with another base directory. Analysis
   follows the file that the path names from the module, and each workspace file whose path
   ends the same way. For a directory, that is the entry in its manifest, and the evidence has
-  the `main` that selects it. The string can also be a name that a manifest maps, such as
-  `#tools/run` in a constant. It reports a missing file only for what the module loads itself.
+  the `main` that selects it. An entry whose file does not exist counts as missing. The string
+  can also be a name that a manifest maps, such as `#tools/run` in a constant. It reports a
+  missing file only for what the module loads itself.
 - A helper that names a draft or a pending file in such a string is reported too.
 - It compares real paths, so a link to a pending file or a draft counts as that file. A
   linked module can load relative to its own path or to its real path. For a package in
@@ -584,15 +585,17 @@ The search follows these rules:
 - It then follows the imports, and the fixed paths that a loader could get, to code in the
   skipped directories. That code can require a pending file too. Code that nothing leads to
   stays unread.
-- A loader can start in another directory than the module that calls it. When code or a
+- A loader is a `require` that code passes on, a `createRequire`, or an `import()` of a value.
+  It can start in another directory than the module that calls it. When code or a
   manifest names a path with a hidden directory, such as `./.private/use.cjs`, analysis looks
   for that path below every directory. If a loader starts in a hidden directory, analysis also
   tries each relative path from there. The path can be in a constant and can lack an extension.
   A copied declaration also depends on the files that this search finds for its helpers. When
   the `main` of a hidden directory is a pending file or a draft, its manifest counts as the
   file that names it.
-- On a disk that ignores letter case, `./.private/USE` leads to `.private/use.js`. Analysis
-  decodes a URL escape before it compares the case.
+- On a disk that ignores letter case, `./.private/USE` leads to `.private/use.js` and to
+  `.private/Use.JS`. Analysis decodes a URL escape before it compares the case, also in the
+  directory where a loader starts.
 - An import that resolves counts only for the file it loads. So does `require`, unless the
   module could give that name another meaning.
 - An import that does not resolve counts when it ends with the name of the file. In a loaded
@@ -629,7 +632,8 @@ Discovery has limits:
   code or a manifest, such as a workflow or a shell script.
 - A loader from another module goes unnoticed when it gets only `./index`, or a path through
   a link that hides the name. The same is true when it reaches code in a hidden directory
-  through a link, by the name of a package, or by a name from `imports`.
+  through a link, by the name of a package, or by a name that only the `imports` of the
+  loader's package maps.
 - The code of an installed package is not read.
 - Outside the loaded projects, an alias that hides the name of the file is found only where a
   manifest or a code file spells the path.
