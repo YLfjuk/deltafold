@@ -103,6 +103,11 @@ export const start = async (cwd: string): Promise<AsyncTransport> => {
 	// A broken pipe means the process is stopping, and its exit rejects the requests.
 	child.stdin.on("error", () => child.kill("SIGKILL"));
 
+	child.stdout.on("error", (cause) => {
+		stop(new Error("Could not read from the TypeScript compiler", { cause }));
+		child.kill("SIGKILL");
+	});
+
 	const read = makeReader();
 	child.stdout.on("data", (chunk) => {
 		try {
