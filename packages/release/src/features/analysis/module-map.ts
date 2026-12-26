@@ -78,9 +78,12 @@ export const targetsOf = (
 	return key === "." ? leavesOf(exports) : [];
 };
 
+/** Whether a specifier starts like an alias, whatever the project. */
+export const hasAliasPrefix = (specifier: string) => /^(?:#|@\/|~)/.test(specifier);
+
 /** Whether a specifier looks like an alias from `paths` or a package's `imports`. */
 export const isAliasLike = ({ program }: Project, specifier: string) =>
-	/^(?:#|@\/|~)/.test(specifier) ||
+	hasAliasPrefix(specifier) ||
 	Object.keys(program.getCompilerOptions().paths ?? {}).some((pattern) => {
 		const [start = "", end] = pattern.split("*");
 

@@ -7,10 +7,10 @@ import type { TypeScript } from "@deltafold/typescript";
 import { ReleaseSource } from "../workspace/index.ts";
 import type { Target } from "./evidence.ts";
 import { loadsOf } from "./loads.ts";
-import { isAliasLike } from "./module-map.ts";
+import { hasAliasPrefix, isAliasLike } from "./module-map.ts";
 import type { Reader } from "./reader.ts";
 import { ask } from "./reader.ts";
-import { makeRuntimeFiles } from "./runtime-files.ts";
+import { isBuiltin, makeRuntimeFiles } from "./runtime-files.ts";
 import {
 	isAmbient,
 	isDeclarationFile,
@@ -27,11 +27,6 @@ const withoutExtension = (path: string) =>
 
 const keyOf = (workspace: TypeScript.Workspace, path: string) =>
 	withoutExtension(workspace.canonical(workspace.absolute(path)));
-
-/** Whether an unresolved specifier could be an alias. Without a config, any name could be. */
-const couldBeAlias = (project: Project, specifier: string) =>
-	isAliasLike(project, specifier) ||
-	(project.configFileName === undefined && !specifier.startsWith("node:"));
 
 type Specifier = {
 	readonly text: string;
@@ -85,6 +80,19 @@ type Scan = {
 const loaderPattern = /createRequire|\brequire\b(?!\s*\(\s*["'`])/;
 const codePattern = /\.[cm]?[jt]sx?$/;
 
+/** The specifiers that text imports or requires. */
+const importPattern =
+	/(?:\brequire(?:\.resolve)?|(?<![.\w$])(?:from|import))(?:[\s(]|\/\*(?:(?!\*\/)[\s\S])*\*\/)*(["'`])((?:(?!\1)[^\n])+)\1/g;
+
+/** The first argument of every call. */
+const callPattern = /[\w$)\]]\s*\(\s*(["'`])((?:(?!\1)[^\n])+)\1/g;
+
+/** Whether an argument is more than a prefix such as `./`, which code compares paths with. */
+const namesFile = (text: string) => /[^./]/.test(text);
+
+/** An import or export of types only. A default import can have the name `type`. */
+const erasedPattern = /\b(?:import|export)\s+type\s+(?!from\b)[^"'`;]*["'`][^"'`]*["'`]/g;
+
 // Declarations of the language and of Node, whose only loaders `loadsOf` finds by name.
 const platformPattern = /\/node_modules\/@types\/node\/|\/lib\.[^/]*\.d\.ts$/;
 
@@ -122,15 +130,9 @@ const calleesOf = ({ file, loads, project }: Scanned) =>
 		return { paths, isUnknown };
 	});
 
-/** Whether a specifier must lead to a workspace file. */
-const isWorkspaceLoad = (reader: Reader, project: Project, { paths, text }: Specifier) =>
-	paths === undefined
-		? isRelative(text) || isAliasLike(project, text)
-		: paths.some((path) => reader.pathOf(path) !== undefined);
-
-/** The text between each two quotes, which includes every specifier. */
+/** The text between each two quotes of one kind, which includes every specifier. */
 const quoted = (text: string) =>
-	Array.from(text.matchAll(/(?=["'`]([^"'`\s]+)["'`])/g), ([, found = ""]) => found);
+	Array.from(text.matchAll(/(?=(["'`])((?:(?!\1)[^\n])+)\1)/g), ([, , found = ""]) => found);
 
 /**
  * Finds what the workspace modules of these projects load. `removable` lists the pending
@@ -188,20 +190,94 @@ export const makeGraph = (
 			return pathsOf((key) => key === target);
 		};
 
+		/** Whether an unresolved specifier could be an alias. Without a config, any name could be. */
+		const couldBeAlias = (project: Project, from: string, specifier: string) =>
+			Effect.gen(function* () {
+				if (isBuiltin(specifier)) return false;
+
+				if (isAliasLike(project, specifier)) return true;
+
+				if (project.configFileName !== undefined) return false;
+
+				return (yield* runtime.resolve(from, specifier, undefined)).status === "unknown";
+			});
+
 		/** The removable files that a specifier could name when the compiler did not resolve it. */
-		const candidates = (project: Project, from: string, specifier: string) => {
-			if (isRelative(specifier)) return named(from, specifier);
+		const candidates = (project: Project, from: string, specifier: string) =>
+			Effect.gen(function* () {
+				if (isRelative(specifier)) return named(from, specifier);
 
-			return couldBeAlias(project, specifier)
-				? removable
-				: [...similar(specifier), ...mapped(specifier)];
-		};
+				return (yield* couldBeAlias(project, from, specifier))
+					? removable
+					: [...similar(specifier), ...mapped(specifier)];
+			});
 
-		/** Follows files that no project includes. Without a file, anything could load. */
+		const mentioned = new Map<
+			string,
+			{ readonly files: ReadonlySet<string>; readonly unknown: string | undefined }
+		>();
+
+		/**
+		 * The files that the text of a module names. Any quoted path can be a load. `unknown`
+		 * is an import of a workspace file that analysis cannot find.
+		 */
+		const namedInText = (from: string, text: string) =>
+			Effect.gen(function* () {
+				const known = mentioned.get(from);
+
+				if (known !== undefined) return known;
+
+				const files = new Set<string>();
+				let unknown: string | undefined;
+
+				for (const name of quoted(text))
+					for (const file of yield* runtime.resolveMention(from, name)) files.add(file);
+
+				const code = text.replace(erasedPattern, "");
+
+				// Only here can a name stand for a workspace package that has another name.
+				for (const [, , name = ""] of code.matchAll(importPattern)) {
+					const { files: imported, status } = yield* runtime.resolve(
+						from,
+						name,
+						undefined,
+					);
+
+					for (const file of imported) files.add(file);
+
+					if (
+						status === "absent" ||
+						// An escape hides the name, and only a project can resolve an alias.
+						(status === "unknown" && (name.includes("\\") || hasAliasPrefix(name)))
+					)
+						unknown ??= name;
+				}
+
+				const calls = loaderPattern.test(text) ? code.matchAll(callPattern) : [];
+
+				for (const [, , name = ""] of calls) {
+					const { files: required, status } = yield* runtime.resolve(
+						from,
+						name,
+						undefined,
+					);
+
+					for (const file of required) files.add(file);
+
+					if (status === "absent" && namesFile(name)) unknown ??= name;
+				}
+
+				const found = { files, unknown };
+				mentioned.set(from, found);
+
+				return found;
+			});
+
+		/** Whether files that no project includes could pass on a loader, with all they load. */
 		const readOutside = (start: ReadonlyArray<string>) =>
 			Effect.gen(function* () {
 				const paths = new Set(start);
-				let passesLoader = start.length === 0;
+				let passesLoader = false;
 
 				for (const path of paths) {
 					const text = codePattern.test(path) ? yield* runtime.textOf(path) : undefined;
@@ -210,8 +286,7 @@ export const makeGraph = (
 
 					passesLoader ||= loaderPattern.test(text);
 
-					for (const name of quoted(text))
-						for (const next of yield* runtime.filesOf(path, name, [])) paths.add(next);
+					for (const next of (yield* namedInText(path, text)).files) paths.add(next);
 				}
 
 				return { paths: [...paths], passesLoader };
@@ -274,29 +349,26 @@ export const makeGraph = (
 						(yield* ask(() =>
 							program.getResolvedModuleFromModuleSpecifier(node, fileName),
 						).pipe(Effect.map((module) => module && [module.resolvedFileName])));
-					specifiers.push({ text, paths, isErased: isErasedImport(node) });
 
 					for (const path of paths ?? []) {
 						if (reader.pathOf(path) !== undefined) edges.push(path);
 						else if (!platformPattern.test(path)) isOpaque = true;
 					}
 
-					if (paths !== undefined || text.startsWith("node:")) continue;
-
-					if (!isRelative(text)) {
-						isOpaque = true;
-						continue;
-					}
-
 					// The compiler does not load what a TypeScript file requires.
-					const path = ReleaseSource.join(ReleaseSource.dirname(from), text);
-					const modules = sources.get(keyOf(workspace, path));
-
-					if (modules === undefined) {
-						const outside = yield* readOutside(yield* runtime.filesOf(from, text, []));
-						isSupplied ||= outside.passesLoader;
-						edges.push(...outside.paths.map(workspace.absolute));
-					} else edges.push(...modules);
+					const { files, status } =
+						paths === undefined
+							? yield* runtime.resolve(from, text, undefined)
+							: { files: [], status: "found" };
+					specifiers.push({ text, paths, isErased: isErasedImport(node) });
+					const outside = files.filter((path) => !sources.has(keyOf(workspace, path)));
+					const found = yield* readOutside(outside);
+					edges.push(
+						...files.flatMap((path) => sources.get(keyOf(workspace, path)) ?? []),
+						...found.paths.map(workspace.absolute),
+					);
+					isSupplied ||= found.passesLoader || status === "absent";
+					isOpaque ||= !isRelative(text) && status !== "found" && !isBuiltin(text);
 				}
 
 				return {
@@ -314,7 +386,7 @@ export const makeGraph = (
 
 		const scans = new Map<Project, Scan>();
 
-		for (const project of removable.length === 0 ? [] : projects) {
+		for (const project of projects) {
 			const names = yield* ask(() => project.program.getSourceFileNames());
 			const local = names.filter((name) => reader.pathOf(name) !== undefined);
 			const sources = new Map<string, Array<string>>();
@@ -346,34 +418,10 @@ export const makeGraph = (
 			scans.set(project, { links, scanned });
 		}
 
-		/** The removable files that a loader could load for a module. */
-		const loadable = ({ links, scanned }: Scan, module: Scanned) =>
+		/** Whether a loader reaches a module, by its own modules or possibly by others. */
+		const loaderOf = ({ links, scanned }: Scan, module: Scanned) =>
 			Effect.gen(function* () {
-				const { from, loads, project } = module;
-				const calls = [...loads.required, ...loads.others].map(
-					({ specifier }) => specifier.text,
-				);
-				const listed = new Set<Node>(module.file.imports);
-				const strings = loads.strings.flatMap((node) =>
-					listed.has(node) ? [] : node.text,
-				);
-				const exact = calls.flatMap((text) => named(from, text));
-				const loose = [
-					...calls.flatMap((text) => [
-						...candidates(project, from, text),
-						...similar(text),
-					]),
-					...strings.flatMap((text) => [...named(from, text), ...similar(text)]),
-					// Here a loader can get its specifier from any constant of the file.
-					...(module.holdsLoader
-						? strings.flatMap((text) =>
-								/^\S+$/.test(text) ? candidates(project, from, text) : [],
-							)
-						: []),
-				];
-
-				if (loose.length === 0) return [];
-
+				const { from } = module;
 				const callees = yield* calleesOf(module);
 				const starts = [
 					idOf(from),
@@ -389,7 +437,7 @@ export const makeGraph = (
 					},
 				);
 
-				if (supplies) return loose;
+				if (supplies) return "supplied";
 
 				// A caller or an installed package can pass a loader too.
 				const isConnected =
@@ -404,7 +452,41 @@ export const makeGraph = (
 						return other?.holdsLoader || other?.isSupplied || other?.isOpaque;
 					});
 
-				return isConnected ? exact : [];
+				return isConnected ? "possible" : "none";
+			});
+
+		/** The removable files that a loader could load for a module. */
+		const loadable = (scanOf: Scan, module: Scanned) =>
+			Effect.gen(function* () {
+				const { from, loads, project } = module;
+				const calls = [...loads.required, ...loads.others].map(
+					({ specifier }) => specifier.text,
+				);
+				const listed = new Set<Node>(module.file.imports);
+				const strings = loads.strings.flatMap((node) =>
+					listed.has(node) ? [] : node.text,
+				);
+				const exact = calls.flatMap((text) => named(from, text));
+				// Here a loader can get its specifier from any constant of the file.
+				const constants = module.holdsLoader
+					? strings.filter((text) => /^\S+$/.test(text))
+					: [];
+				const possible = yield* Effect.forEach([...calls, ...constants], (text) =>
+					candidates(project, from, text),
+				);
+				const loose = [
+					...possible.flat(),
+					...calls.flatMap(similar),
+					...strings.flatMap((text) => [...named(from, text), ...similar(text)]),
+				];
+
+				if (loose.length === 0) return [];
+
+				const loader = yield* loaderOf(scanOf, module);
+
+				if (loader === "supplied") return loose;
+
+				return loader === "possible" ? exact : [];
 			});
 
 		/** A module as one project sees it, or as another project does when this one skips it. */
@@ -420,33 +502,78 @@ export const makeGraph = (
 			return undefined;
 		};
 
-		const filesOf = (from: string, { paths = [], text }: Specifier) =>
-			runtime.filesOf(
-				from,
-				text,
-				paths.flatMap((path) => reader.pathOf(path) ?? []),
+		/** Finds what a specifier loads. `isMissing` means that it could load an unknown file. */
+		const resolve = (
+			project: Project,
+			from: string,
+			{ paths, text }: Pick<Specifier, "paths" | "text">,
+		) =>
+			Effect.map(
+				runtime.resolve(
+					from,
+					text,
+					paths?.flatMap((path) => reader.pathOf(path) ?? []),
+				),
+				({ files, status }) => ({
+					files,
+					status,
+					isMissing:
+						status === "absent" ||
+						status === "unknown" ||
+						// An alias can have the name of an installed package.
+						(status === "outside" &&
+							paths === undefined &&
+							!isBuiltin(text) &&
+							isAliasLike(project, text)),
+				}),
 			);
 
-		const loadedBy = (from: Scan, module: Scanned) =>
+		const loadedBy = (scanOf: Scan, module: Scanned) =>
 			Effect.gen(function* () {
+				const { from, loads, project, specifiers } = module;
 				const files: Array<string> = [];
 				let unknown: string | undefined;
 
-				for (const specifier of module.specifiers) {
+				for (const specifier of specifiers) {
 					if (specifier.isErased) continue;
 
-					const found = yield* filesOf(module.from, specifier);
-					files.push(...found);
+					const found = yield* resolve(project, from, specifier);
+					files.push(...found.files);
 
-					if (found.length === 0 && isWorkspaceLoad(reader, module.project, specifier))
-						unknown ??= specifier.text;
+					if (found.isMissing) unknown ??= specifier.text;
 				}
+
+				const loader = yield* loaderOf(scanOf, module);
+
+				for (const { specifier } of loader === "none" ? [] : loads.others)
+					files.push(...(yield* runtime.resolveMention(from, specifier.text)));
+
+				for (const [calls, isLoader] of [
+					[loads.required, true],
+					[loads.others, false],
+				] as const) {
+					for (const {
+						specifier: { text },
+					} of loader === "supplied" ? calls : []) {
+						const found = yield* resolve(project, from, { paths: undefined, text });
+						files.push(...found.files);
+
+						// Any other function can take a string that names no module.
+						if (
+							isLoader
+								? found.isMissing
+								: found.status === "absent" && namesFile(text)
+						)
+							unknown ??= text;
+					}
+				}
+
+				for (const { text } of loader === "supplied" ? loads.strings : [])
+					files.push(...(yield* runtime.resolveMention(from, text)));
 
 				return {
 					files,
-					removable: (yield* loadable(from, module)).filter(
-						(path) => path !== module.from,
-					),
+					removable: (yield* loadable(scanOf, module)).filter((path) => path !== from),
 					unknown,
 				} satisfies Loaded;
 			});
@@ -455,18 +582,16 @@ export const makeGraph = (
 		const loadedByText = (from: string, text: string) =>
 			Effect.gen(function* () {
 				const names = quoted(text);
-				const files = yield* Effect.forEach(names, (name) =>
-					runtime.filesOf(from, name, []),
-				);
+				const { files, unknown } = yield* namedInText(from, text);
 				const passesLoader = loaderPattern.test(text);
 
 				return {
-					files: files.flat(),
+					files: [...files],
 					removable: names.flatMap((name) => [
 						...named(from, name),
 						...(passesLoader ? similar(name) : []),
 					]),
-					unknown: undefined,
+					unknown,
 				} satisfies Loaded;
 			});
 
@@ -517,18 +642,33 @@ export const makeGraph = (
 					for (const [project, current] of pending.length === 0 ? [] : scans) {
 						for (const module of current.scanned.values()) {
 							const { file, from, specifiers } = module;
-							const targets = new Set(yield* loadable(current, module));
+							const loads = yield* loadsFrom(project, from);
+							const targets = new Set(loads.removable);
+							const reached = new Set(loads.files);
+
+							for (const path of reached) {
+								targets.add(path);
+
+								// No project scans this file, so the module answers for its loads.
+								if (moduleAt(project, path) !== undefined) continue;
+
+								const next = yield* loadsFrom(project, path);
+
+								for (const name of next.files) reached.add(name);
+
+								for (const name of next.removable) targets.add(name);
+							}
 
 							for (const { paths, text } of specifiers) {
-								// The compiler can stop at declarations of another file.
 								const found =
 									paths === undefined
-										? candidates(project, from, text)
+										? yield* candidates(project, from, text)
 										: [
 												...paths.flatMap(
 													(path) => reader.pathOf(path) ?? [],
 												),
-												...mapped(text),
+												// The compiler can stop at declarations of another file.
+												...(text.startsWith("#") ? [] : mapped(text)),
 											];
 
 								for (const path of found) targets.add(path);
@@ -574,12 +714,11 @@ export const makeGraph = (
 
 					if (start === undefined) return undefined;
 
-					const files = yield* filesOf(from, start);
+					const { files, isMissing } = yield* resolve(project, from, start);
 					const sources = new Map(files.map((path) => [path, from]));
-					let unknown: Broken | undefined =
-						files.length === 0 && isWorkspaceLoad(reader, project, start)
-							? { kind: "unknown", specifier, from }
-							: undefined;
+					let unknown: Broken | undefined = isMissing
+						? { kind: "unknown", specifier, from }
+						: undefined;
 
 					for (const [path, source] of sources) {
 						if (isRemovable(path))
@@ -620,6 +759,12 @@ export const makeGraph = (
 						const found = new Map<string, Target>();
 						const add = (specifier: string, target: string) =>
 							found.set(JSON.stringify([specifier, target]), { specifier, target });
+						const addLoads = ({ files, removable: removed, unknown }: Loaded) => {
+							for (const target of [...files, ...removed]) add("", target);
+
+							// The module stands for the file that is missing.
+							if (unknown !== undefined) add("", path);
+						};
 						let isScanned = false;
 
 						for (const [project, { scanned }] of scans) {
@@ -629,10 +774,7 @@ export const makeGraph = (
 
 							isScanned = true;
 							yield* reader.accept(project, module.file);
-							const loads = yield* loadsFrom(project, path);
-
-							for (const target of [...loads.files, ...loads.removable])
-								add("", target);
+							addLoads(yield* loadsFrom(project, path));
 
 							for (const { paths: resolved = [], text } of module.specifiers) {
 								for (const name of resolved) {
@@ -650,10 +792,7 @@ export const makeGraph = (
 							}
 						}
 
-						if (!isScanned) {
-							for (const target of (yield* loadsFrom(undefined, path)).files)
-								add("", target);
-						}
+						if (!isScanned) addLoads(yield* loadsFrom(undefined, path));
 
 						targets.set(path, [...found.values()]);
 					}

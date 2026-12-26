@@ -523,12 +523,27 @@ find:
 
 - For declarations, it reads the compiled file beside them, and every target that the
   package's manifest gives the specifier.
-- It finds the file that a `require` in a TypeScript module names.
+- It finds the file that a `require` in a TypeScript module names. For a directory, that
+  is the `main` of its manifest and also its index.
+- It follows the literal arguments of a loader, such as one from `createRequire`.
 - It reads a file that no loaded project includes as text, and treats each quoted path
-  in it as a load.
+  in it as a load, even in a comment.
+- A name with `#` follows the `imports` of the nearest manifest above the module.
+
+A `require` can name another package. Analysis looks for it in this order:
+
+1. A module of Node, with or without `node:`, loads nothing from the workspace.
+2. The nearest `node_modules` directory above the module can hold the package. If its
+   manifest has the same text as one in the workspace, it is a link, and analysis
+   follows the workspace package. Otherwise it is an installed package, which analysis
+   does not read.
+3. Without an installed package, analysis follows each workspace package that has the
+   name, whether or not the caller passed it.
 
 It reports `UnresolvedBinding` when it cannot find the file. Build a package before
-analysis if its source is not among its export targets.
+analysis if its source is not among its export targets. A package that is neither
+installed nor in the workspace is also reported, except in a file read as text, where it
+is often optional.
 
 A draft consumes a pending file only when all of these are true:
 
@@ -543,7 +558,10 @@ Discovery has limits:
 - The caller must pass every package that can hold drafts, including those of
   other release groups. Analysis does not find a draft anywhere else.
 - Importers are found only in the projects that the compiler loads for the release
-  files. A module in another project can import a pending file unnoticed.
+  files, and in the files that their modules load. A module in another project can import
+  a pending file unnoticed.
+- The search for workspace packages skips hidden directories. If `node_modules` links to a
+  package in one, analysis takes it for an installed package.
 - An importer must name the file in an `import`, `export`, `import()`, `require`, or
   `require.resolve`. A path computed at run time goes unnoticed.
 - When it is unclear what a specifier names, analysis keeps the files it could name:
@@ -559,8 +577,8 @@ Discovery has limits:
   configs. An alias from `paths` is then unresolved, and analysis reports the
   declaration that uses it. Use relative imports, or name `.deltafold` in the
   config's `include`, because `**/*` skips directories that start with a dot.
-- In a module that no config includes, any unresolved name could be an alias. Without
-  Node types that includes `fs`, so write `node:fs`, which is never an alias.
+- In a module that no config includes, an unresolved name could be an alias, unless it
+  names a package or a module of Node.
 
 The evidence holds the exact text of each file that analysis relied on, with any byte
 order mark. That includes each module that a name passes through, also by `export *`,

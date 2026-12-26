@@ -355,7 +355,7 @@ export const relocate = (context: Context, source: Source, node: Node) =>
 					at,
 					broken.kind === "unknown" ? "UnresolvedBinding" : "ConsumedImport",
 					broken.kind === "unknown"
-						? `"${specifier}" needs "${broken.specifier}" in ${broken.from}, but analysis cannot find the file that it loads.`
+						? `"${specifier}" needs "${broken.specifier}" in ${broken.from}, but analysis cannot find the file that it loads. If a build creates the file, build that package first.`
 						: `"${specifier}" needs ${broken.path}, which ${broken.from} can load and a release can remove.`,
 					[specifier],
 				);

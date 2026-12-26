@@ -46,6 +46,9 @@ const guidePackage = (target: string, types = "./docs/guide.d.ts") =>
 		imports: { "#guide": { types, default: target } },
 	});
 
+const siblingPackage = (target: string, name = "@acme/react") =>
+	JSON.stringify({ name, exports: { "./guide": target } });
+
 layer(CompilerProcess.layer)("consumption safety", (it) => {
 	describe("values", () => {
 		const altered = `import { ReleaseChange } from "@deltafold/release";
@@ -1282,6 +1285,36 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 			],
 			["a missing package", "consume", "src/use.ts", 'export * from "missing/other";'],
 			[
+				"a directory whose manifest names the file",
+				"imported",
+				"src/use.cts",
+				'export const use = require("../scripts/child");',
+			],
+			[
+				"a loader and a directory whose manifest names the file",
+				"imported",
+				"src/use.cts",
+				'const load = require;\nexport const use = load("../scripts/child");',
+			],
+			[
+				"a file outside every project that requires it",
+				"imported",
+				"src/use.cts",
+				'export const use = require("../scripts/plain.cjs");',
+			],
+			[
+				"another package whose export is the file",
+				"imported",
+				"src/use.cts",
+				'export const use = require("@acme/react/guide");',
+			],
+			[
+				"a directory whose manifest names another file",
+				"consume",
+				"src/use.cts",
+				'export const use = require("../scripts/durable");',
+			],
+			[
 				"another module",
 				"consume",
 				"src/use.cts",
@@ -1305,6 +1338,13 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 						"tsconfig.json": config,
 						"package.json": manifest,
 						"src/other.cts": "export const other = 1;\n",
+						"scripts/child/package.json":
+							'{ "main": "../../.deltafold/changes/a.cts" }',
+						"scripts/durable/package.json": '{ "main": "../../src/other.cts" }',
+						"scripts/plain.cjs": 'require("../.deltafold/changes/a.cts");\n',
+						"packages/react/package.json": siblingPackage(
+							"../../.deltafold/changes/a.cts",
+						),
 						"tools/index.ts": 'export * from "./load.ts";\n',
 						"tools/alias.ts":
 							'import { load } from "./load.ts";\nexport const read = load;\nexport const tools = { read };\nexport const run = <A>(use: (load: (path: string) => unknown) => A) => use(load);\n',
@@ -1333,6 +1373,10 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 		const durable = 'exports.guide = "text";\n';
 		const text = 'export const guide = "text";\n';
 		const helper = 'import { guide } from "../../docs/helper.cts";';
+		const requiresDraft = 'require("../.deltafold/drafts/later.cts");\n';
+		const siblingDraft = 'require("../../.deltafold/drafts/later.cts");\n';
+		const requiresSibling = `require("@acme/react/guide");\n${text}`;
+		const requiresPlain = `require("./plain.cjs");\n${text}`;
 		const cases: ReadonlyArray<
 			readonly [name: string, imports: string, files: Files, reasons: ReadonlyArray<string>]
 		> = [
@@ -1475,6 +1519,190 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 				},
 				[],
 			],
+			...(["require", "createRequire(__filename)"] as const).flatMap((loader) => {
+				const load = `import { createRequire } from "node:module";\nconst load = ${loader};\nload("./child.cjs");\nexport const guide = "some text";\n`;
+
+				return [
+					[
+						`loads a file that requires a draft with ${loader}`,
+						helper,
+						{ "docs/helper.cts": load, "docs/child.cjs": requiresDraft },
+						["ConsumedImport"],
+					],
+					[
+						`loads a durable file with ${loader}`,
+						helper,
+						{
+							"docs/helper.cts": `${load}export const isLocal = __filename.startsWith("./");\n`,
+							"docs/child.cjs": durable,
+						},
+						[],
+					],
+					[
+						`loads a missing file with ${loader}`,
+						helper,
+						{ "docs/helper.cts": load },
+						["UnresolvedBinding"],
+					],
+				] as const;
+			}),
+			[
+				"requires another package that requires a draft",
+				helper,
+				{
+					"docs/helper.cts": requiresSibling,
+					"packages/react/package.json": siblingPackage("./unsafe.cjs"),
+					"packages/react/unsafe.cjs": siblingDraft,
+				},
+				["ConsumedImport"],
+			],
+			[
+				"requires a durable package beside one that requires a draft",
+				helper,
+				{
+					"docs/helper.cts": requiresSibling,
+					"packages/react/package.json": siblingPackage("./safe.cjs"),
+					"packages/react/safe.cjs": durable,
+					"packages/other/package.json": siblingPackage("./unsafe.cjs", "@acme/other"),
+					"packages/other/unsafe.cjs": siblingDraft,
+				},
+				[],
+			],
+			[
+				"requires a package without its build",
+				helper,
+				{
+					"docs/helper.cts": requiresSibling,
+					"packages/react/package.json": siblingPackage("./dist/guide.cjs"),
+				},
+				["UnresolvedBinding"],
+			],
+			[
+				"requires a package that is not installed",
+				helper,
+				{ "docs/helper.cts": `require("missing");\n${text}` },
+				["UnresolvedBinding"],
+			],
+			[
+				"requires a link to a package under another name",
+				helper,
+				{
+					"docs/helper.cts": `require("linked/guide");\n${text}`,
+					"node_modules/linked/package.json": siblingPackage("./unsafe.cjs"),
+					"packages/react/package.json": siblingPackage("./unsafe.cjs"),
+					"packages/react/unsafe.cjs": siblingDraft,
+				},
+				["ConsumedImport"],
+			],
+			[
+				"requires installed packages and modules of Node",
+				helper,
+				{
+					"docs/helper.cts": `require("fs");\nrequire("node:fs");\nrequire("installed");\n${requiresSibling}`,
+					"node_modules/installed/package.json": '{ "name": "installed" }',
+					"node_modules/@acme/react/package.json": siblingPackage("./published.cjs"),
+					"packages/react/package.json": siblingPackage("./unsafe.cjs"),
+					"packages/react/unsafe.cjs": siblingDraft,
+				},
+				[],
+			],
+			[
+				"requires a file outside every project that requires another package",
+				helper,
+				{
+					"docs/helper.cts": requiresPlain,
+					"docs/plain.cjs": 'require("@acme/react/guide");\n',
+					"packages/react/package.json": siblingPackage("./unsafe.cjs"),
+					"packages/react/unsafe.cjs": siblingDraft,
+				},
+				["ConsumedImport"],
+			],
+			[
+				"requires a file outside every project that requires a package without its build",
+				helper,
+				{
+					"docs/helper.cts": requiresPlain,
+					"docs/plain.cjs": 'require("@acme/react/guide");\n',
+					"packages/react/package.json": siblingPackage("./dist/guide.cjs"),
+				},
+				["UnresolvedBinding"],
+			],
+			[
+				"requires a file outside every project that names a file with a space",
+				helper,
+				{
+					"docs/helper.cts": requiresPlain,
+					"docs/plain.cjs": 'require("./deep helper.cjs");\n',
+					"docs/deep helper.cjs": requiresDraft,
+				},
+				["ConsumedImport"],
+			],
+			[
+				"requires a file outside every project that names a file with an apostrophe",
+				helper,
+				{
+					"docs/helper.cts": requiresPlain,
+					"docs/plain.cjs": `require("./it's.cjs");\n`,
+					"docs/it's.cjs": requiresDraft,
+				},
+				["ConsumedImport"],
+			],
+			...[
+				'require("./missing.cjs");',
+				'require(/* first */ "./missing file.cjs");',
+				'const load = require;\nload("./missing.cjs");',
+			].map(
+				(missing) =>
+					[
+						`requires a file outside every project with ${JSON.stringify(missing)}`,
+						helper,
+						{ "docs/helper.cts": requiresPlain, "docs/plain.cjs": `${missing}\n` },
+						["UnresolvedBinding"],
+					] as const,
+			),
+			[
+				"requires files outside every project with types and an optional package",
+				helper,
+				{
+					"docs/helper.cts": `require("./.plain/plain.ts");\nrequire("./plain.cjs");\n${text}`,
+					"docs/.plain/plain.ts": `import type { Guide } from "./types.ts";\n${text}`,
+					"docs/plain.cjs": 'try { require("optional"); } catch {}\nrequire("fs");\n',
+				},
+				[],
+			],
+			[
+				"requires a directory whose manifest names a file that requires a draft",
+				helper,
+				{
+					"docs/helper.cts": `require("./child");\n${text}`,
+					"docs/child/package.json": '{ "main": "./active.cjs" }',
+					"docs/child/active.cjs": 'require("../../.deltafold/drafts/later.cts");\n',
+					"docs/child/index.js": durable,
+				},
+				["ConsumedImport"],
+			],
+			[
+				"uses a private name that only the root maps to a draft",
+				helper,
+				{
+					...declared,
+					"package.json": guidePackage(`./${later}`),
+					"docs/package.json": '{ "imports": { "#guide": "./links.ts" } }',
+					"docs/helper.cts": `import "#guide";\n${text}`,
+				},
+				[],
+			],
+			[
+				"uses a private name of its own package for a draft",
+				helper,
+				{
+					"docs/package.json": JSON.stringify({
+						imports: { "#guide": `../${later}` },
+					}),
+					"docs/helper.cts": `import "#guide";\n${text}`,
+				},
+				["ConsumedImport"],
+			],
 			[
 				"is a package export with source and no build",
 				'import { guide } from "acme/guide";',
@@ -1557,9 +1785,18 @@ export const ProjectChange = Base;
 				'import { createRequire } from "node:module";\nexport const load = createRequire(import.meta.url);\n',
 			"tools/alias.ts": 'import { load } from "./load.ts";\nexport const read = load;\n',
 			"docs/helper.ts":
-				'import { more } from "./more";\nimport { word } from "./words.ts";\nrequire("./child");\nimport "acme/text";\nexport const title = () => word + more;\n',
+				'import { more } from "./more";\nimport { word } from "./words.ts";\nrequire("./child");\nrequire("./entry");\nrequire("@acme/react/guide");\nimport "acme/text";\nexport const title = () => word + more;\n',
 			"docs/more/index.ts": 'export const more = "more";\n',
 			"docs/child/index.cjs": "exports.child = 1;\n",
+			"docs/entry/package.json": '{ "main": "./active.cjs" }',
+			"docs/entry/active.cjs": "exports.entry = 1;\n",
+			"docs/entry/index.js": "exports.entry = 2;\n",
+			"packages/react/package.json": siblingPackage("./safe.cjs"),
+			"packages/react/safe.cjs": "exports.guide = 1;\n",
+			"packages/react/unsafe.cjs": 'require("../../.deltafold/drafts/next.ts");\n',
+			"src/directory.cts": 'export const use = require("../scripts/child");\n',
+			"scripts/child/package.json": '{ "main": "./safe.cjs" }',
+			"scripts/child/safe.cjs": "exports.child = 1;\n",
 			"packages/widgets/.deltafold/names/index.ts": 'export const name = "widgets";\n',
 			"packages/widgets/.deltafold/package.ts": `import { Package } from "deltafold";
 import { name } from "./names";
@@ -1673,6 +1910,42 @@ export const item = ReleaseChange.make("a", { bump: "patch" })\`\${title()}\`;
 				}),
 				[next],
 			],
+			[
+				"a manifest edit that moves another package's export",
+				"packages/react/package.json",
+				siblingPackage("./unsafe.cjs"),
+				["packages/react/unsafe.cjs"],
+			],
+			[
+				"an edit of a file that another package exports",
+				"packages/react/safe.cjs",
+				'require("../../.deltafold/drafts/next.ts");\n',
+				["packages/react/safe.cjs"],
+			],
+			[
+				"a second package with the name that a helper requires",
+				"packages/copy/package.json",
+				siblingPackage("../react/unsafe.cjs"),
+				["packages/react/unsafe.cjs"],
+			],
+			[
+				"an installed package that takes over a helper's require",
+				"node_modules/@acme/react/package.json",
+				siblingPackage("./published.cjs"),
+				["packages/react/safe.cjs"],
+			],
+			[
+				"an edit of the file that a directory's manifest names",
+				"docs/entry/active.cjs",
+				'require("../../.deltafold/drafts/next.ts");\n',
+				["docs/entry/active.cjs"],
+			],
+			[
+				"a manifest edit that points a directory at the file",
+				"scripts/child/package.json",
+				'{ "main": "../../.deltafold/changes/a.ts" }',
+				["src/directory.cts"],
+			],
 			["a new unrelated package", "tools/other/package.json", '{ "name": "other" }', []],
 			[
 				"an edit of a module between two star exports",
@@ -1712,6 +1985,40 @@ export const item = ReleaseChange.make("a", { bump: "patch" })\`\${title()}\`;
 
 				memory.files.set(`${root}/src/consumer.ts`, reexport);
 				expect(yield* changedPaths(workspace, evidence)).toEqual(["src/consumer.ts"]);
+			}).pipe(
+				// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
+				Effect.provide(memory.layer),
+			);
+		});
+
+		it.effect("finds a new target of an import when there is only an index", () => {
+			const memory = memoryWorkspace({
+				"tsconfig.json": JSON.stringify({
+					compilerOptions: {
+						module: "preserve",
+						allowImportingTsExtensions: true,
+						noEmit: true,
+						paths: { "version-id": ["./ids.ts", "./fallback.ts"] },
+					},
+					include: ["packages/*/.deltafold/**/*"],
+				}),
+				"fallback.ts": 'export const id = "1";\n',
+				"packages/widgets/.deltafold/versions/1.ts":
+					'import { Version } from "deltafold";\nimport { id } from "version-id";\nexport const version = Version.make(id, { changes: [] });\n',
+				"packages/widgets/.deltafold/versions/index.ts":
+					'import { version } from "./1.ts";\nexport const versions = [version];\n',
+			});
+
+			return Effect.gen(function* () {
+				const workspace = yield* TypeScript.Workspace;
+				const { evidence, indexes } = yield* analyze({ packages });
+				expect(indexes).toMatchObject([{ versions: [{ id: "1" }] }]);
+
+				memory.files.set(`${root}/unrelated.ts`, 'export const id = "3";\n');
+				expect(yield* changedPaths(workspace, evidence)).toEqual([]);
+
+				memory.files.set(`${root}/ids.ts`, 'export const id = "2";\n');
+				expect(yield* changedPaths(workspace, evidence)).toEqual(["ids.ts"]);
 			}).pipe(
 				// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
 				Effect.provide(memory.layer),
