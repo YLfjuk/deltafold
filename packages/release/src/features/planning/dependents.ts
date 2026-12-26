@@ -2,6 +2,7 @@ import { Array as Arr, Order, Predicate } from "effect";
 
 import { Package } from "deltafold";
 import { DependencyKind } from "../../foundation/dependency.ts";
+import type { RangeHandler } from "../../foundation/dependency.ts";
 import { isDiagnostic } from "../../foundation/diagnostic.ts";
 import { issue, PlanError } from "../../foundation/error.ts";
 import type * as VersionStrategy from "../../foundation/version-strategy.ts";
@@ -333,12 +334,13 @@ const parseProposal = (
 export const evaluatePolicy = (input: {
 	readonly groupId: string;
 	readonly policy: Policy | undefined;
+	readonly defaultRanges: RangeHandler | undefined;
 	readonly requirements: ReadonlyArray<ResolvedRequirement>;
 	readonly members: ReadonlyArray<string>;
 	readonly released: ReadonlyMap<string, string>;
 	readonly previous: ReadonlyMap<string, string | undefined>;
 }): EvaluatedPolicy => {
-	const { groupId, policy, requirements, members, released, previous } = input;
+	const { groupId, policy, defaultRanges, requirements, members, released, previous } = input;
 
 	if (policy === undefined) {
 		return {
@@ -357,6 +359,7 @@ export const evaluatePolicy = (input: {
 			members,
 			versions: released,
 			previous,
+			...(defaultRanges === undefined ? {} : { defaultRanges }),
 		});
 	} catch (error) {
 		if (isDiagnostic(error) || error instanceof PlanError) throw error;

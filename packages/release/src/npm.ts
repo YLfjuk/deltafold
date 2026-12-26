@@ -1,5 +1,5 @@
 /**
- * Injectable npm range handling for `@deltafold/release`.
+ * npm range handling and `package.json` support for `@deltafold/release`.
  *
  * @packageDocumentation
  */

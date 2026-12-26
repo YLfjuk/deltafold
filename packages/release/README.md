@@ -12,6 +12,7 @@ pushes, or publishes packages.
 - [Plan in memory](#plan-in-memory)
 - [Configure a release group](#configure-a-release-group)
 - [Resolve, plan, and apply](#resolve-plan-and-apply)
+- [Register a workspace](#register-a-workspace)
 - [Render changelogs](#render-changelogs)
 - [Update existing projects](#update-existing-projects)
 - [License](#license)
@@ -30,7 +31,10 @@ Its workspace file helpers use Effect's `FileSystem` service.
   `DependencyMetadata` type.
 - `@deltafold/release/changelog`: `bySignificance` sections and the
   `dependencies` plugin for `deltafold/changelog`.
-- `@deltafold/release/npm`: `Npm.ranges` for injectable npm SemVer range handling.
+- `@deltafold/release/npm`: `Npm`, the adapter for `package.json` files and npm
+  version ranges.
+- `@deltafold/release/workspace`: `definePackage` and `Workspace`, which find
+  packages and their manifests, and the `Adapter` types for other ecosystems.
 
 ## Plan in memory
 
@@ -241,8 +245,9 @@ export const group = ReleaseGroup.make("widgets", {
   to require manual selection of affected members instead. Pass `preservedRanges:
   "release"` to bump dependents on `workspace:` or `catalog:` ranges without
   editing manifests, `external: "edit"` to rewrite external manifest ranges
-  without releasing them, or `ranges` to replace or extend the default
-  `Npm.ranges` from `@deltafold/release/npm`.
+  without releasing them, or `ranges` to use one range handler for every
+  dependent. The default is `Npm.ranges` from `@deltafold/release/npm`, or each
+  package's own handler in a [registered workspace](#register-a-workspace).
 - `replacements` replaces literal tokens such as `@next` across matched files
   when the target package releases.
 
@@ -309,6 +314,170 @@ export const applySafely = runRelease.pipe(
 	),
 );
 ```
+
+## Register a workspace
+
+A workspace lists each package's directory and the adapter that edits its manifest.
+The release group then lists only which packages release together. Use a workspace
+in place of `files` on the group. `Workspace.resolve` refuses a member that has both.
+
+Create `.deltafold/package.ts` in each package directory, including the workspace
+root if it is a package. Export the model by name so that other code can import it,
+and as the default to register it:
+
+```ts
+import { History, Package } from "deltafold";
+import { version } from "./versions/1.5.2.ts";
+
+export const widgets = Package.make("@acme/widgets", {
+	history: History.make({ versions: [version], migrations: [] }),
+});
+
+export default widgets;
+```
+
+The directory that holds `.deltafold` is the package directory. Each release adds a
+module to `.deltafold/versions` and lists it in the `index.ts` there. After the first
+one, spread that index into the history: `versions: [version, ...versions]`.
+
+If a package needs settings of its own, export `definePackage` as the default instead:
+
+```ts
+import { Npm } from "@deltafold/release/npm";
+import { definePackage } from "@deltafold/release/workspace";
+import { parser } from "../../parser/.deltafold/package.ts";
+
+export default definePackage(widgets, {
+	manifest: Npm.manifest({ path: "package.template.json" }),
+	requirements: [{ dependency: parser }],
+});
+```
+
+If your published code exports the model, define it in your source and import it
+here. Otherwise that code also imports `@deltafold/release`, which is a development
+dependency.
+
+`requirements` lists dependencies that the manifest does not declare. Each takes a
+package or its name, any `kind`, and an optional `range`. They merge with the ones
+the manifest declares, and two different ranges for the same dependency and kind
+fail with `RequirementConflict`. The kind defaults to `"prod"`. Only `prod`, `peer`,
+and `optional` dependencies release their dependents, unless you set `releaseKinds`
+on the policy.
+
+### Discover and release
+
+`Workspace.discover` finds the registration modules. You supply `load`, so you
+choose how TypeScript modules are imported:
+
+```ts
+import { pathToFileURL } from "node:url";
+
+import { Effect } from "effect";
+
+import { ReleaseDraft, ReleaseFiles, ReleasePlan } from "@deltafold/release";
+import { Npm } from "@deltafold/release/npm";
+import { Workspace } from "@deltafold/release/workspace";
+
+export const releaseWorkspace = Effect.gen(function* () {
+	const workspace = yield* Workspace.discover({
+		root: process.cwd(),
+		adapter: Npm,
+		exclude: ["examples/**"],
+		load: (path) => Effect.tryPromise(() => import(pathToFileURL(path).href)),
+	});
+	const { input, snapshot } = yield* Workspace.resolve(workspace, group, {
+		packages: [{ package: widgets, changes: [timeout] }],
+	});
+	const plan = yield* Effect.fromResult(ReleasePlan.calculate(ReleaseDraft.make(group, input)));
+	const prepared = yield* ReleaseFiles.prepare(plan, {
+		pending: ["packages/*/.deltafold/changes/*.ts"],
+		snapshot,
+	});
+
+	yield* ReleaseFiles.apply(prepared);
+
+	return prepared.followUps;
+});
+```
+
+Discovery reads every `.deltafold/package.ts` outside `node_modules` and `.git`.
+Narrow it with `include` and `exclude`. To skip discovery, list the packages:
+
+```ts
+const workspace = Workspace.make({
+	adapter: Npm,
+	packages: [
+		{ dir: "packages/widgets", package: widgets },
+		{ dir: "crates/parser", package: parser, adapter: Cargo },
+	],
+});
+```
+
+`prepare` uses the locations and adapters from the snapshot. It refuses if a
+manifest or registration module changed since you resolved, or if you pass a
+different `root`. `followUps` says what to run after `apply`, such as an install
+command to update the lockfile. Nothing runs it for you.
+
+Registering a package does not release it. A registered package outside the group
+is an external dependent. The plan reports it, and `external: "edit"` updates its
+ranges, but its version never changes. To scan manifests that no package registers,
+such as examples, pass their globs as `manifests` to `Workspace.resolve`.
+
+A new package needs `initial` on its group registration. A version in its manifest
+is not enough.
+
+### Support another ecosystem
+
+An adapter reads and edits one ecosystem's manifests and ranges. Its functions take
+text and return a `Result`. They do not read or write files. This one handles
+`jsr.json` files and updates no dependencies in them:
+
+```ts
+import { Result, Schema } from "effect";
+
+import { Npm } from "@deltafold/release/npm";
+import type { Adapter } from "@deltafold/release/workspace";
+
+const JsrManifest = Schema.Struct({ name: Schema.String, version: Schema.String });
+const decode = Schema.decodeUnknownResult(Schema.fromJsonString(JsrManifest));
+
+export const Jsr: Adapter = {
+	manifest: ({ path = "jsr.json" } = {}) => ({
+		name: "jsr",
+		path,
+		kinds: [],
+		read: (text) =>
+			decode(text).pipe(
+				Result.map((manifest) => ({ ...manifest, private: false, requirements: [] })),
+				Result.mapError(() => "it needs a name and a version"),
+			),
+		setVersion: (text, { from, to }) =>
+			text.includes(`"version": "${from}"`)
+				? Result.succeed(text.replace(`"version": "${from}"`, `"version": "${to}"`))
+				: Result.fail(`it does not contain "version": "${from}"`),
+		setRange: () => Result.fail("this adapter edits no dependencies"),
+	}),
+	ranges: Npm.ranges,
+};
+```
+
+`prepare` reads every edited manifest back and refuses the release if anything in it
+differs from the plan. Two packages cannot be registered with the same manifest file.
+
+Leave out `setVersion` if the manifest does not manage the version. The release
+then starts from the selection's `previous` or the only head of the history, and
+the manifest's version is ignored.
+
+If several settings apply, `Workspace.resolve` uses the first one in this order:
+
+| Setting  | Order                                                                                            |
+| -------- | ------------------------------------------------------------------------------------------------ |
+| Manifest | The package's `manifest`, the package's `adapter`, the workspace `adapter`                       |
+| Ranges   | The policy's `ranges`, then the dependent's `ranges`, its `adapter`, and the workspace `adapter` |
+
+`Workspace.resolve` passes the range handlers to planning as `input.defaultRanges`.
+A custom policy gets them as `context.defaultRanges`. If you build a draft without
+`Workspace.resolve`, the built-in policies use `Npm.ranges`.
 
 ## Render changelogs
 

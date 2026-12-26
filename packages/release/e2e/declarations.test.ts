@@ -16,6 +16,7 @@ const config = {
 		strict: true,
 		exactOptionalPropertyTypes: true,
 		skipLibCheck: true,
+		declaration: true,
 		noEmit: true,
 	},
 };
@@ -38,6 +39,10 @@ const compile = (fixture: string) => {
 			...program.getProgramDiagnostics(),
 			...files.flatMap((file) => program.getSemanticDiagnostics(file)),
 		].map((diagnostic) => diagnostic.text),
+		// Exported types that the consumer's own declaration files could not name.
+		unportable: files.flatMap((file) =>
+			program.getDeclarationDiagnostics(file).map((diagnostic) => diagnostic.text),
+		),
 		packageFiles: program
 			.getSourceFileNames()
 			.filter((file) => /\/packages\/[^/]+\/(?:src|dist)\//.test(file)),
@@ -49,6 +54,7 @@ describe("built declarations", () => {
 		["core.ts", ["deltafold"]],
 		["release.ts", ["deltafold", "release"]],
 		["plans.ts", ["deltafold", "release"]],
+		["workspace.ts", ["deltafold", "release"]],
 	])(
 		"type-check %s without workspace sources",
 		(fixture, packages) => {
@@ -61,4 +67,8 @@ describe("built declarations", () => {
 		},
 		15_000,
 	);
+
+	it("lets registration modules emit declarations", () => {
+		expect(compile("workspace.ts").unportable).toEqual([]);
+	}, 15_000);
 });

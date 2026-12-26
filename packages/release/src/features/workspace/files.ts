@@ -1,4 +1,5 @@
 import type { ReleaseGroup, ReleasePlan } from "../planning/index.ts";
+import type { FileKeys } from "./file-keys.ts";
 import { join } from "./paths.ts";
 import type { Location } from "./paths.ts";
 import type { Snapshot } from "./resolve.ts";
@@ -108,6 +109,17 @@ export type Prepared = {
 		readonly except: ReadonlyArray<string>;
 		readonly matched: ReadonlyArray<string>;
 	}>;
+	/**
+	 * Which file each workspace manifest path reached. `apply` refuses if a link now leads to
+	 * another one.
+	 * @since @next
+	 */
+	readonly manifestFiles: ReadonlyMap<string, FileKeys>;
+	/**
+	 * What to do after `apply`, from the adapters of the manifests it edits.
+	 * @since @next
+	 */
+	readonly followUps: ReadonlyArray<string>;
 };
 
 /** @since 0.0.1 */

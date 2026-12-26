@@ -87,14 +87,6 @@ Status: wanted; part of the release CLI, after plan and apply.
 `init --from changesets` or `init --from nx` reads an existing Changesets or Nx
 release setup and writes the equivalent group, packages, and policies.
 
-## Manifest adapters
-
-Status: wanted; deferred until a second ecosystem needs it.
-
-`Files.manifest` is a path, read and written as npm `package.json`. Adapters such
-as `NpmManifest.at(path)` or `CargoManifest.at(path)` could replace the path and
-own reading the version, reading dependency ranges, and editing both.
-
 ## Workspace-root path prefix
 
 Status: wanted.
