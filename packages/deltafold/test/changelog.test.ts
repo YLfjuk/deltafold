@@ -428,7 +428,7 @@ describe("changelog definitions", () => {
 		expectTypeOf(Changelog.make({ definitions: {} })).toEqualTypeOf(Changelog.make());
 		expectTypeOf(
 			Changelog.make({ definitions: { change: ConfigChange }, plugins: [commitPlugin] }),
-		).toExtend<Changelog.Changelog<ReleaseMetadata, any>>();
+		).toEqualTypeOf(Changelog.make({ definitions }));
 	});
 
 	it("accepts sections that read fields as unknown", () => {
@@ -464,6 +464,16 @@ describe("changelog definitions", () => {
 		Changelog.make({ definitions, sections: [kind] });
 		// @ts-expect-error a typed section needs a changelog with matching definitions.
 		Changelog.make({ sections: [kind] });
+		const optional = Changelog.section("optional", {
+			definitions: { change: Change.define<{ readonly area?: string }>() },
+			title: "Optional",
+			select: (change) => change.metadata.area?.trim() === "cli",
+		});
+		// @ts-expect-error optional fields need matching definitions too.
+		Changelog.make({ sections: [optional] });
+		// @ts-expect-error a release definition says nothing about changes.
+		Changelog.make({ definitions: { release: ProjectRelease }, sections: [optional] });
+		Changelog.make({ definitions, sections: [optional] });
 		Changelog.make({
 			definitions: { release: Release.define<{ readonly releasedAt: string }>() },
 			// @ts-expect-error the plugin also reads `commit`.
@@ -485,6 +495,27 @@ describe("changelog definitions", () => {
 		Changelog.make({ definitions, missingMetadata: () => ({ releasedAt: 1, commit: "" }) });
 
 		expect(dated.sections).toEqual([]);
+	});
+
+	it("checks unreleased changes against the definitions", () => {
+		interface AreaMetadata {
+			readonly area: string;
+		}
+		const plain = Change.make("plain")`No metadata.`;
+		const area = Change.define<AreaMetadata>().make("area", { area: "cli" })`Area.`;
+		const typed = Changelog.make({ definitions: { change: Change.define<AreaMetadata>() } });
+
+		// @ts-expect-error the definition requires an area.
+		typed.change(plain);
+		// @ts-expect-error the definition requires an area.
+		typed.change([area, plain]);
+
+		expect(Markdown.render(typed.change([area, dropNode]))).toBe(
+			"# Unreleased\n\n## Changes\n\n- Area.\n- Drop Node.\n",
+		);
+		expect(Markdown.render(Changelog.make().change([area, plain]))).toBe(
+			"# Unreleased\n\n## Changes\n\n- Area.\n- No metadata.\n",
+		);
 	});
 
 	it("covers metadata that changed over time with a wider definition", () => {
@@ -596,6 +627,34 @@ describe("missing release metadata", () => {
 			thrown(() => mixed.history(widgets, { releases: [], versions: [foreign] })),
 		).toMatchObject({ reason: "missing", versions: ["9.9.9"] });
 		expect(annotated).toEqual([]);
+	});
+
+	it("renders the package's own version when a filter passes another one with its id", () => {
+		const own = Version.make("1.0.0", { changes: [securityFixed] });
+		const other = Version.make("1.0.0", { changes: [retriesAdded] });
+		const pkg = Package.make("@acme/own", {
+			history: History.make({ versions: [own], migrations: [] }),
+		});
+		const received: Array<Version.Version> = [];
+		const filtered = Changelog.make({
+			missingMetadata: ({ version }) => {
+				received.push(version);
+
+				return {};
+			},
+		});
+		const expected = "# @acme/own\n\n## 1.0.0\n\n### Changes\n\n- Escape header values.\n";
+
+		expect(Markdown.render(filtered.history(pkg, { releases: [], versions: [other] }))).toBe(
+			expected,
+		);
+		expect(received).toHaveLength(1);
+		expect(received[0]).toBe(own);
+		expect(
+			Markdown.render(
+				filtered.history(pkg, { releases: [Release.make(own, {})], versions: [other] }),
+			),
+		).toBe(expected);
 	});
 
 	it("keeps an explicit annotation whose metadata is undefined", () => {

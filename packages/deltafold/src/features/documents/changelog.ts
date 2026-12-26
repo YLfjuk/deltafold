@@ -13,16 +13,36 @@ import type { Release } from "../release.ts";
 import * as Document from "./document.ts";
 import { asRelease, blocksOf, insertAll } from "./sections.ts";
 
+type ReadsUnknown<C> = string extends keyof C ? (unknown extends C[keyof C] ? true : false) : false;
+
+// `Change.Metadata` reads every field as `unknown`, which is safe for any object.
+type Accepted<C extends object> = ReadsUnknown<C> extends true ? object : C;
+
+// Collects the fields of every union member, which `keyof` alone does not.
+type FieldsOf<C> = C extends unknown ? (ReadsUnknown<C> extends true ? never : keyof C) : never;
+
+declare const Fields: unique symbol;
+
 /**
  * First matching `select` wins; each change appears in at most one section.
  *
  * @since 0.0.1
  */
-export type SectionDefinition<C extends object = Change.Metadata> = {
+export type SectionDefinition<
+	C extends object = Change.Metadata,
+	// Keep `F` a parameter. With `FieldsOf<C>` in the body, TypeScript misjudges the variance
+	// of `C`, accepts sections it should reject, and rejects valid ones.
+	F extends PropertyKey = FieldsOf<C>,
+> = {
 	readonly _tag: "ChangelogSection";
 	readonly id: string;
 	readonly title: string;
 	readonly select: (change: Change.Change<C>) => boolean;
+	/**
+	 * Never set. It keeps the declared fields in the type, because TypeScript assigns
+	 * metadata without a field to a selector for which that field is optional.
+	 */
+	readonly [Fields]?: F;
 };
 
 /**
@@ -67,7 +87,7 @@ export type HistoryOptions<M> = {
 	 * `missingMetadata` does not supply.
 	 */
 	readonly releases: ReadonlyArray<Release<M>>;
-	/** Defaults to every version in the package history. */
+	/** Selects versions of the package history by `id`. Defaults to every version. */
 	readonly versions?: ReadonlyArray<Version>;
 };
 
@@ -80,12 +100,16 @@ export type GuideOptions = {
 };
 
 /** @since 0.0.1 */
-export type Changelog<M, C extends object = Change.Metadata> = {
-	readonly sections: ReadonlyArray<SectionDefinition<C>>;
+export type Changelog<
+	M,
+	C extends object = Change.Metadata,
+	F extends PropertyKey = FieldsOf<C>,
+> = {
+	readonly sections: ReadonlyArray<SectionDefinition<C, F>>;
 	readonly plugins: ReadonlyArray<Document.Plugin<M>>;
 	/** A document for changes that are not assigned to a release yet. */
 	readonly change: (
-		change: Change.Any | ReadonlyArray<Change.Any>,
+		change: Change.Change<Accepted<C>> | ReadonlyArray<Change.Change<Accepted<C>>>,
 		options?: { readonly title?: string },
 	) => Document.Document;
 	readonly release: (pkg: Package, release: Release<M>) => Document.Document;
@@ -108,15 +132,15 @@ export type Changelog<M, C extends object = Change.Metadata> = {
 /** @since 0.0.1 */
 export type Options<M, C extends object = Change.Metadata> = {
 	/**
-	 * Types the change metadata that sections read, and the release metadata that plugins
-	 * and annotations use. Versions do not keep metadata types, so nothing checks that the
+	 * Types the change metadata that sections read and `change` accepts, and the release
+	 * metadata that plugins and annotations use. Versions do not keep metadata types, so nothing checks that the
 	 * changes in a history match: when older ones carry other metadata, define a type here
 	 * that covers them too.
 	 *
 	 * @since @next
 	 */
 	readonly definitions?: Definitions.Definitions<C, M>;
-	readonly sections?: ReadonlyArray<SectionDefinition<NoInfer<C>>>;
+	readonly sections?: ReadonlyArray<SectionDefinition<NoInfer<C>, NoInfer<FieldsOf<C>>>>;
 	readonly plugins?: ReadonlyArray<Document.Plugin<M>>;
 	/**
 	 * The section for changes that no section selects, or `false` to leave them out. Its
@@ -291,6 +315,7 @@ export const make = <M = unknown, C extends object = Change.Metadata>(
 ): Changelog<M, C> => {
 	const sections = options.sections ?? [];
 	const plugins = options.plugins ?? [];
+	const { missingMetadata } = options;
 	const other = options.other ?? { title: sections.length === 0 ? "Changes" : "Other changes" };
 
 	const changeSections = (
@@ -420,15 +445,20 @@ export const make = <M = unknown, C extends object = Change.Metadata>(
 				});
 			}
 
-			const included = historyOptions.versions ?? pkg.history.versions;
+			const known = new Map(pkg.history.versions.map((version) => [version.id, version]));
+			const included =
+				historyOptions.versions?.map((version) => known.get(version.id) ?? version) ??
+				pkg.history.versions;
 
-			for (const version of included) {
-				if (byVersion.has(version.id) || !knows(pkg, version)) continue;
+			if (missingMetadata !== undefined) {
+				for (const version of included) {
+					if (byVersion.has(version.id) || !known.has(version.id)) continue;
 
-				const metadata = options.missingMetadata?.({ package: pkg, version });
+					const metadata = missingMetadata({ package: pkg, version });
 
-				if (metadata !== undefined) {
-					byVersion.set(version.id, makeRelease<M>(version, metadata));
+					if (metadata !== undefined) {
+						byVersion.set(version.id, makeRelease<M>(version, metadata));
+					}
 				}
 			}
 

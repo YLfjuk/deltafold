@@ -2,6 +2,7 @@ import { Command } from "effect/cli";
 import type { GlobalFlag } from "effect/cli";
 
 import type * as Action from "../../foundation/action.ts";
+import type * as Change from "../../foundation/change.ts";
 import { Changelog } from "../documents/index.ts";
 import type { Handler, Observer } from "../execution/index.ts";
 import type { Package } from "../package.ts";
@@ -46,6 +47,7 @@ export type Options<
 	H extends Handler.Handler<A, any, any>,
 	O extends Observer.Any,
 	M,
+	C extends object = Change.Metadata,
 > = {
 	/** The bin name, or the subcommand name when mounted. Defaults to the package name. */
 	readonly name?: string;
@@ -56,7 +58,7 @@ export type Options<
 	/** Run before the CLI's progress observer. Their services join the command's requirements. */
 	readonly observers?: Observers<O>;
 	/** Used by `guide` and `changelog`. */
-	readonly changelog?: Changelog.Changelog<M, any>;
+	readonly changelog?: Changelog.Changelog<M, C>;
 	/** One entry per released version. Enables the `changelog` command. */
 	readonly releases?: ReadonlyArray<Release<M>> | (() => ReadonlyArray<Release<M>>);
 };
@@ -120,9 +122,10 @@ export const make = <
 	H extends Handler.Handler<A, any, any> = never,
 	O extends Observer.Any = never,
 	M = never,
+	C extends object = Change.Metadata,
 >(
 	pkg: Package<A>,
-	options: Options<A, H, O, M> = {},
+	options: Options<A, H, O, M, C> = {},
 ): Command.Command<
 	string,
 	any,

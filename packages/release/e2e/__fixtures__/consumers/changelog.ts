@@ -104,3 +104,52 @@ Changelog.section("typo", {
 Changelog.make({ definitions: definitions as Definitions.Any });
 // @ts-expect-error the fallback returns the defined release metadata.
 Changelog.make({ definitions, missingMetadata: () => ({ date: 2025 }) });
+
+type Optional = { readonly area?: string };
+
+const optional = Changelog.section("optional", {
+	definitions: { change: Change.define<Optional>() },
+	title: "Optional",
+	select: ({ metadata }) => metadata.area?.trim() === "api",
+});
+const untagged = Change.make("untagged")`No metadata.`;
+const typed = Changelog.make({ definitions, sections: [docs, optional] });
+
+export const unreleased = typed.change([
+	ProjectChange.make("guide", { area: "docs", bump: "patch" })`Add a guide.`,
+]);
+export const untyped = Changelog.make().change([untagged]);
+export const typedCommand = Command.make(widgets, {
+	changelog: Changelog.make({ definitions, sections: [docs, optional] }),
+	releases: [],
+});
+
+// @ts-expect-error the definition requires an area and a bump.
+typed.change(untagged);
+// @ts-expect-error the definition requires an area and a bump.
+typed.change([untagged]);
+// @ts-expect-error optional fields need matching definitions too.
+Changelog.make({ sections: [optional] });
+// @ts-expect-error a release definition says nothing about changes.
+Changelog.make({ definitions: { release: ProjectRelease }, sections: [optional] });
+// @ts-expect-error the changelog type declares no `area`.
+export const widened: Changelog.Changelog<unknown> = Changelog.make({
+	definitions: { change: Change.define<Optional>() },
+});
+export const relaxed = Command.make(widgets, {
+	// @ts-expect-error a command does not relax which sections a changelog accepts.
+	changelog: Changelog.make({ sections: [docs] }),
+	releases: [],
+});
+export const inline = Command.make(widgets, {
+	changelog: Changelog.make({
+		sections: [
+			Changelog.section("inline", {
+				title: "Inline",
+				// @ts-expect-error fields are unknown without definitions.
+				select: (change) => change.metadata.area.trim() === "api",
+			}),
+		],
+	}),
+	releases: [],
+});

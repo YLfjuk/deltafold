@@ -287,20 +287,27 @@ Pair `deltafold/changelog` with `@deltafold/release/changelog` to group changes
 under Major Changes, Minor Changes, and Patch Changes headings and append
 Updated Dependencies sections from recorded dependency updates.
 
+Keep the definitions in a module that imports no package or version, such as
+`definitions.ts`, so that version modules can import it without a cycle:
+
 ```ts
 import { ReleaseChange } from "@deltafold/release";
 import type { DependencyMetadata } from "@deltafold/release";
-import { ReleaseChangelog } from "@deltafold/release/changelog";
 import { Release } from "deltafold";
-import { Changelog } from "deltafold/changelog";
-import * as Markdown from "deltafold/markdown";
-import { adapter } from "./packages/adapter/.deltafold/package.ts";
-import { release } from "./packages/adapter/.deltafold/versions/2.0.0.ts";
 
 export const definitions = {
 	change: ReleaseChange.define(),
 	release: Release.define<DependencyMetadata>(),
 };
+```
+
+```ts
+import { ReleaseChangelog } from "@deltafold/release/changelog";
+import { Changelog } from "deltafold/changelog";
+import * as Markdown from "deltafold/markdown";
+import { definitions } from "./definitions.ts";
+import { adapter } from "./packages/adapter/.deltafold/package.ts";
+import { release } from "./packages/adapter/.deltafold/versions/2.0.0.ts";
 
 const changelog = Changelog.make({
 	definitions,
@@ -322,6 +329,8 @@ To record dependency updates for a version you wrote by hand, such as the one a
 package had when it adopted deltafold, export an annotation from its module:
 
 ```ts
+import { definitions } from "../../../../definitions.ts";
+
 export const release = definitions.release.make(version, {
 	dependencies: [{ dependency: "@acme/widgets", kind: "prod", version: "1.2.0" }],
 });

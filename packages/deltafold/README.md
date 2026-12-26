@@ -381,7 +381,8 @@ const release = definitions.release.make(v2, { date: "2026-11-06" });
 
 Pass the definitions to `Changelog.make` and to each section whose selector reads
 typed metadata. Plugins and annotations then have to match the release
-definition, and sections the change definition.
+definition. Sections and the unreleased changes you pass to `changelog.change`
+have to match the change definition.
 
 ```ts
 const typed = Changelog.make({
