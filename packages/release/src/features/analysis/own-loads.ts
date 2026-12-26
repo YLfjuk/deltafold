@@ -20,7 +20,7 @@ const constantPattern = new RegExp(
 );
 /** Where a name gets a value, also in a loop or as one of several names. */
 const assignedPattern = new RegExp(
-	String.raw`${name}${type}${gap}(?:\|\||&&|\?\?)?=(?![=>])|\bfor${gap}\(${gap}([\w$]+)\s+(?:of|in)\b|[[{]([^[\]{};]*)[\]}]${gap}=(?![=>])`,
+	String.raw`${name}${type}${gap}(?:\|\||&&|\?\?)?=(?![=>])|\bfor\b[^(\n]*\(${gap}(?:(?:const|let|var)\s+)?([\w$]+)\s+(?:of|in)\b|[[{]([^[\]{};]*)[\]}]${gap}=(?![=>])`,
 	"g",
 );
 /** The names of the module's own paths. */
@@ -171,6 +171,9 @@ export const ownLoadsOf = (source: string): OwnLoads => {
 			if (assigned !== undefined)
 				assignments.set(assigned, (assignments.get(assigned) ?? 0) + 1);
 
+	const declared = new Set(
+		Array.from(text.matchAll(/\b(?:const|let|var)\s+([\w$]+)/g), ([, found = ""]) => found),
+	);
 	const names = new Set<string>();
 	const loader = String.raw`(?:${created}|(?<![.\w$])(?:module\.require|import|${escaped(loaders) || "(?!)"})(?![\w$]))(?:\.resolve\b)?`;
 	const call = new RegExp(String.raw`(?<!\bfunction\s+)${loader}${gap}(?:\?\.)?${gap}\(`, "g");
@@ -200,7 +203,7 @@ export const ownLoadsOf = (source: string): OwnLoads => {
 			if (
 				!/^["'`]/.test(part) &&
 				!ownPaths.has(part) &&
-				((literals.length === 0 && !parameters.has(part)) ||
+				((!parameters.has(part) && (literals.length === 0 || !declared.has(part))) ||
 					literals.length < (assignments.get(part) ?? 0))
 			)
 				isPartial = true;

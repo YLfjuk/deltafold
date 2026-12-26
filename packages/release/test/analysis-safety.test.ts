@@ -2,7 +2,9 @@ import { describe, expect, layer } from "@effect/vitest";
 import { Effect, PlatformError } from "effect";
 
 import { TypeScript } from "@deltafold/typescript";
+import { makeHiddenFiles } from "../src/features/analysis/hidden-files.ts";
 import { analyze, changedPaths, consumption } from "../src/features/analysis/index.ts";
+import { makeRuntimeFiles } from "../src/features/analysis/runtime-files.ts";
 import { analyzeFiles, CompilerProcess, memoryWorkspace, root } from "./__fixtures__/analysis.ts";
 import type { Files } from "./__fixtures__/release-workspace.ts";
 import { change, draft, packages, problems } from "./__fixtures__/release-workspace.ts";
@@ -58,6 +60,86 @@ const dualPackage = (exports: object, release = "1") =>
 const conditions = (required: string, other: string) => ({
 	"./guide": { require: `./${required}.cjs`, default: `./${other}.cjs` },
 });
+
+/**
+ * How often the search asks about a path, and how many results it gives, when each of these
+ * modules is visited.
+ */
+const workFor = (modules: Files, others: Files = {}, maximumSteps?: number) => {
+	const memory = memoryWorkspace({ ...modules, ...others });
+
+	return Effect.gen(function* () {
+		const workspace = yield* TypeScript.Workspace;
+		const runtime = yield* makeRuntimeFiles(workspace, [], false);
+		let count = 0;
+		const hidden = makeHiddenFiles(
+			workspace,
+			{
+				...runtime,
+				exists: (path) => {
+					count++;
+
+					return runtime.exists(path);
+				},
+				resolve: (...parameters) => {
+					count++;
+
+					return runtime.resolve(...parameters);
+				},
+			},
+			maximumSteps,
+		);
+
+		for (const [path, text] of Object.entries(modules))
+			yield* hidden.visit({ path, real: path }, text);
+
+		const visits = count;
+		const found = yield* hidden.search;
+
+		return { count: count - visits, found, unsearched: hidden.unsearched() };
+	}).pipe(
+		// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each count needs its own workspace
+		Effect.provide(memory.layer),
+	);
+};
+
+/** Directories with code, and hidden paths in the first of them. */
+const hiddenPaths = (directories: number, paths: number): Files =>
+	Object.fromEntries(
+		Array.from({ length: directories }, (_, index) => [
+			`packages/p${index}/use.ts`,
+			index === 0
+				? Array.from(
+						{ length: paths },
+						(_empty, name) => `load("./.private/use-${name}.cjs");\n`,
+					).join("")
+				: "export {};\n",
+		]),
+	);
+
+const hiddenUse = "packages/p1/.private/use-0.cjs";
+
+const countFor = (directories: number, paths: number) =>
+	Effect.map(
+		workFor(hiddenPaths(directories, paths), { [hiddenUse]: "exports.use = 1;\n" }),
+		({ count, found }) => {
+			expect(found).toContainEqual({
+				from: hiddenUse,
+				files: [{ path: hiddenUse, real: hiddenUse }],
+			});
+
+			return count;
+		},
+	);
+
+/** Directories that each have a hidden directory and two paths into it. */
+const fixturePaths = (directories: number): Files =>
+	Object.fromEntries(
+		Array.from({ length: directories }, (_, index) => [
+			`packages/p${index}/use.ts`,
+			`use("./.fixtures/p${index}-a.json", "./.fixtures/p${index}-b.json");\n`,
+		]),
+	);
 
 layer(CompilerProcess.layer)("consumption safety", (it) => {
 	describe("values", () => {
@@ -3036,6 +3118,21 @@ router.push("next");
 						[],
 					] as const,
 			),
+			...["docs/helper.cts", "docs/plain.cjs"].map(
+				(path) =>
+					[
+						`names a file without a slash beside an empty directory in ${path}`,
+						helper,
+						{
+							"docs/helper.cts": requiresPlain,
+							"docs/plain.cjs": durable,
+							"docs/dist.js": durable,
+							"docs/dist/readme.txt": "",
+							[path]: `for (const path of ["./dist"]) require(path);\n${path === "docs/helper.cts" ? text : durable}`,
+						},
+						[],
+					] as const,
+			),
 			[
 				"gives a directory to functions that load nothing",
 				helper,
@@ -3589,6 +3686,54 @@ export const ProjectChange = Base;
 		}),
 	);
 
+	describe("work", () => {
+		it.effect("does not repeat the search of each directory for each path", () =>
+			Effect.gen(function* () {
+				const small = yield* countFor(10, 50);
+				const moreDirectories = yield* countFor(40, 50);
+				const morePaths = yield* countFor(10, 200);
+				const both = yield* countFor(40, 200);
+
+				// More of one input adds the same work, however much there is of the other.
+				expect(both - morePaths).toBe(moreDirectories - small);
+				expect(both).toBeLessThan(3 * (40 + 200));
+			}),
+		);
+
+		it.effect("asks once for each path from each hidden directory and keeps no misses", () =>
+			Effect.gen(function* () {
+				for (const directories of [8, 16, 24]) {
+					const work = yield* workFor(
+						fixturePaths(directories),
+						Object.fromEntries(
+							Array.from({ length: directories }, (_, index) => [
+								`packages/p${index}/.fixtures/readme.txt`,
+								"",
+							]),
+						),
+					);
+
+					expect(work.found).toEqual([]);
+					expect(work.unsearched).toBeUndefined();
+					expect(work.count).toBeLessThan(5 * directories ** 2 + 5 * directories);
+				}
+			}),
+		);
+
+		it.effect("stops at the limit and names where it stopped", () =>
+			Effect.gen(function* () {
+				const work = yield* workFor(
+					hiddenPaths(10, 50),
+					{ [hiddenUse]: "exports.use = 1;\n" },
+					30,
+				);
+
+				expect(work.count).toBeLessThanOrEqual(2 * 30);
+				expect(work.unsearched).toMatch(/^packages\/p1/);
+			}),
+		);
+	});
+
 	describe("freshness", () => {
 		const reexport = 'export { item } from "../.deltafold/changes/a.ts";\n';
 		const files = {
@@ -4007,6 +4152,11 @@ export const later = ReleaseDraft.make(group, { packages: [] });
 							"../config/base.mjs",
 						],
 						[
+							"a directory from a module in another directory",
+							{ "config/base.mjs": 'export const base = "./.private/";\n' },
+							"../config/base.mjs",
+						],
+						[
 							"a path without a file from a module in another directory",
 							{ "config/base.mjs": 'export const base = "./.private/none.cjs";\n' },
 							"../config/base.mjs",
@@ -4032,6 +4182,57 @@ export const later = ReleaseDraft.make(group, { packages: [] });
 							},
 						] as const,
 				),
+			),
+			...(
+				[
+					[
+						"a manifest gives",
+						"tools/.private/",
+						{
+							"tools/package.json":
+								'{ "config": { "base": "./.private/package.json" } }',
+							"tools/use.mjs": `${makes}import pkg from "./package.json" with { type: "json" };\nconst load = createRequire(new URL(pkg.config.base, import.meta.url));\nload("./run.cjs");\n`,
+						},
+					],
+					[
+						"a manifest gives with the path from there",
+						"tools/.private/",
+						{
+							"tools/package.json":
+								'{ "config": { "base": "./.private/package.json", "run": "./run.cjs" } }',
+							"tools/use.mjs": `${makes}import pkg from "./package.json" with { type: "json" };\nconst load = createRequire(new URL(pkg.config.base, import.meta.url));\nload(pkg.config.run);\n`,
+						},
+					],
+					[
+						"has an apostrophe",
+						"tools/.O'Brien/",
+						{
+							"tools/use.mjs": `${makes}const load = createRequire(new URL("./.O'Brien/package.json", import.meta.url));\nload("./run.cjs");\n`,
+						},
+					],
+					[
+						"has an escaped apostrophe",
+						"tools/.O'Brien/",
+						{
+							"tools/use.mjs": `${makes}const load = createRequire(new URL("./.O%27Brien/package.json", import.meta.url));\nload("./run.cjs");\n`,
+						},
+					],
+				] as const
+			).map(
+				([by, directory, extra]) =>
+					[
+						`a loader that starts at a path that ${by}`,
+						{ ...extra, [`${directory}run.cjs`]: durable },
+						[`${directory}run.cjs`, usesChange],
+						{
+							issues: [],
+							result: {
+								action: "retain",
+								reason: "imported",
+								subjects: [`${directory}run.cjs`],
+							},
+						},
+					] as const,
 			),
 			...(
 				[
@@ -4067,6 +4268,18 @@ export const later = ReleaseDraft.make(group, { packages: [] });
 						'let target = "./other.cjs";\nif (process.env.CI) target = "./child.cjs";\nrequire(target);',
 					],
 					["a loop", 'for (const path of ["./other.cjs", "./child.cjs"]) require(path);'],
+					[
+						"a loop that changes its variable",
+						'for (let path of ["./child.cjs"]) {\n\tif (process.env.CI) path = "./other.cjs";\n\trequire(path);\n}',
+					],
+					[
+						"a callback that changes its parameter",
+						'["./child.cjs"].forEach((path) => {\n\tif (process.env.CI) path = "./other.cjs";\n\trequire(path);\n});',
+					],
+					[
+						"a changed name from an object",
+						'let { path } = { path: "./child.cjs" };\nif (process.env.CI) path = "./other.cjs";\nrequire(path);',
+					],
 					["a lookup", 'require({ child: "./child.cjs" }[process.env.NAME ?? "child"]);'],
 					["a callback", '["./other.cjs", "./child.cjs"].map(require);'],
 					["an object", 'run({ load: require }, "./other.cjs", ["./child.cjs"]);'],
@@ -4138,13 +4351,40 @@ export const later = ReleaseDraft.make(group, { packages: [] });
 						{},
 					],
 					[
+						"is a directory beside a file with its name",
+						'for (const path of ["./dist/"]) require(path);',
+						"docs/dist/index.js",
+						{ "docs/dist.js": durable },
+					],
+					[
+						"is a directory beside a file with its name",
+						'require("./dist/");',
+						"docs/dist/index.js",
+						{ "docs/dist.js": durable },
+					],
+					[
 						"a manifest maps",
 						'for (const path of ["#child"]) require(path);',
 						"docs/dist/index.js",
 						{},
 					],
+					...['for (const path of ["#child"]) require(path);', 'require("#child");'].map(
+						(call) =>
+							[
+								"a manifest maps to a package",
+								call,
+								"docs/package.json",
+								{
+									"docs/node_modules/demo-lib/package.json":
+										'{ "name": "demo-lib", "main": "./index.js" }',
+									"docs/node_modules/demo-lib/index.js": durable,
+									"docs/package.json": '{ "imports": { "#child": "demo-lib" } }',
+								},
+								'{ "imports": { "#child": "missing-lib" } }',
+							] as const,
+					),
 				] as const
-			).flatMap(([by, call, missing, extra]) =>
+			).flatMap(([by, call, missing, extra, text]) =>
 				["docs/helper.cts", "docs/plain.cjs"].map(
 					(path) =>
 						[
@@ -4155,11 +4395,11 @@ export const later = ReleaseDraft.make(group, { packages: [] });
 									'{ "main": "./dist/index.js", "imports": { "#child": "./dist/index.js" } }',
 								"docs/helper.cts": plain,
 								"docs/plain.cjs": durable,
-								...extra,
 								[missing]: durable,
+								...extra,
 								[path]: `${call}\n${path === "docs/plain.cjs" ? durable : plain}`,
 							},
-							[missing, undefined],
+							[missing, text],
 							{ issues: ["UnresolvedBinding", "UnsupportedDraft"], result: broken },
 						] as const,
 				),

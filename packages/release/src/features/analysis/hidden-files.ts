@@ -26,8 +26,6 @@ const extensionPattern = /\.[cm]?[jt]sx?$/i;
 const isHidden = (segment: string) => /^\.(?!\.?$)/.test(segment) && segment !== ".deltafold";
 /** Where a name with a dot can start in a string. A URL can escape the dot. */
 const hiddenPattern = /[/\\"'`}]\.(?!\.?[/\\"'`])|%2e/i;
-/** Text between two strings, a pattern, or a template, which is no path to start from. */
-const codePattern = /["'`*<>|\n]|\$\{/;
 /** Where a name from the `imports` of a manifest can start. */
 const privatePattern = /["'`]#[^"'`\s]/;
 /** Limits for one pattern. The walker takes a pattern with too many alternatives literally. */
@@ -85,17 +83,54 @@ const batchesOf = (names: ReadonlyArray<Name>) => {
  * directory. Another relative path leads to hidden code only when the loader starts in a
  * hidden directory itself.
  */
-export const makeHiddenFiles = (workspace: TypeScript.Workspace, runtime: RuntimeFiles) => {
+export const makeHiddenFiles = (
+	workspace: TypeScript.Workspace,
+	runtime: RuntimeFiles,
+	/** How often one analysis can look for a hidden directory or for a path from one. */
+	maximumSteps = 100_000,
+) => {
 	const visited: Array<string> = [];
 	const tails = new Set<string>();
 	/** The directories of the visited modules, and the root. */
 	const directories = new Set(["."]);
-	/** Strings with a hidden directory from which a loader can start. */
-	const starts = new Set<string>();
+	/** Strings from which a loader can start, by the part that ends with the hidden directory. */
+	const starts = new Map<string, Set<string>>();
 	/** Hidden directories from which a loader can start. */
 	const bases = new Set<string>();
 	const searched = new Set<string>();
 	const tried = new Set<string>();
+	/** The files that relative paths name from the bases, and the modules with these paths. */
+	const reached = new Map<string, Array<Loadable>>();
+	const names = new Map<string, Set<string>>();
+	let readModules = 0;
+	let usedBases = 0;
+	let usedNames = 0;
+	let steps = 0;
+	/** The first path from which the search did not look for everything. */
+	let unsearched: string | undefined;
+	/** Whether another step from a path fits in the limit. */
+	const canStep = (path: string) => {
+		if (steps >= maximumSteps) unsearched ??= path;
+		else steps++;
+
+		return unsearched === undefined;
+	};
+	const addStart = (spelling: string) => {
+		const tail = hiddenTailOf(spelling);
+
+		if (tail === undefined) return;
+
+		// The end of a path leaves out a last slash, which names a directory.
+		const slash = /[/\\]$/.test(spelling) ? "/" : "";
+
+		for (const entry of [`${tail}${slash}`, spelling]) {
+			const segments = entry.split("/");
+			const top = segments.slice(0, segments.findIndex(isHidden) + 1).join("/");
+
+			if (top !== "" && !impossible.test(entry))
+				starts.set(top, (starts.get(top) ?? new Set()).add(entry));
+		}
+	};
 	/** What the search found, by the end of a path or by a relative path. */
 	const found = new Map<string, Found>();
 	const add = (name: string, { files, inputs }: Pick<Resolved, "files" | "inputs">) => {
@@ -110,28 +145,37 @@ export const makeHiddenFiles = (workspace: TypeScript.Workspace, runtime: Runtim
 	/** The end of a path as `found` has it. A disk that ignores case also ignores it here. */
 	const keyOf = (spelling: string) => hiddenTailOf(workspace.canonical(spelling));
 	const isFolded = workspace.canonical("A") !== "A";
+	// The search also sees the text between two strings, and Windows has no such file names.
+	const impossible = /^[A-Za-z]:/.test(workspace.root) ? /["*<>|]|\$\{/ : /\$\{/;
 
 	return {
 		/** Finds the files that the strings of a module name from the module and from the root. */
-		visit: (path: string, text: string) =>
+		visit: ({ path, real }: Loadable, text: string) =>
 			Effect.gen(function* () {
+				visited.push(path);
+
 				if (!isCode(path)) {
 					for (const token of tokensOf(text)) {
 						const tail = token.includes("*") ? undefined : keyOf(token);
 
-						if (tail !== undefined) tails.add(tail);
+						if (tail !== undefined) {
+							tails.add(tail);
+							addStart(token);
+						}
 					}
 
 					return [];
 				}
 
-				visited.push(path);
 				const mayLoad = loadsValues(text);
 
-				directories.add(ReleaseSource.dirname(path));
+				// A linked module can use its own path or its real path.
+				for (const origin of new Set([path, real])) {
+					directories.add(ReleaseSource.dirname(origin));
 
-				// Any module can give its path or a fixed one to a loader in another module.
-				if (isInHidden(path)) bases.add(ReleaseSource.dirname(path));
+					// Any module can give its path or a fixed one to a loader in another module.
+					if (isInHidden(origin)) bases.add(ReleaseSource.dirname(origin));
+				}
 
 				if (!mayLoad && !hiddenPattern.test(text) && !privatePattern.test(text)) return [];
 
@@ -150,12 +194,7 @@ export const makeHiddenFiles = (workspace: TypeScript.Workspace, runtime: Runtim
 
 					for (const spelling of spellingsOf(name)) {
 						const tail = keyOf(spelling);
-						const start = hiddenTailOf(spelling);
-
-						if (start === undefined) continue;
-
-						for (const entry of [start, spelling])
-							if (!codePattern.test(entry)) starts.add(entry);
+						addStart(spelling);
 
 						if (tail !== undefined) tails.add(tail);
 					}
@@ -200,8 +239,8 @@ export const makeHiddenFiles = (workspace: TypeScript.Workspace, runtime: Runtim
 					};
 				}),
 			)) {
-				const names = batch.map(({ pattern }) => pattern);
-				const name = names.length === 1 ? names.join("") : `{${names.join(",")}}`;
+				const patterns = batch.map(({ pattern }) => pattern);
+				const name = patterns.length === 1 ? patterns.join("") : `{${patterns.join(",")}}`;
 
 				for (const path of yield* workspace.match(
 					[`**/{,.deltafold/**/}${name}${endings}`],
@@ -236,47 +275,76 @@ export const makeHiddenFiles = (workspace: TypeScript.Workspace, runtime: Runtim
 
 			// The module that makes a loader can be in another directory than the string.
 			for (const directory of directories)
-				for (const start of starts) {
-					const path = ReleaseSource.join(directory, start);
+				for (const [top, paths] of starts) {
+					// Most directories do not have the hidden one, so look for it before each path.
+					if (
+						!canStep(directory) ||
+						!(yield* runtime.exists(ReleaseSource.join(directory, top)))
+					)
+						continue;
 
-					if (tried.has(path)) continue;
+					for (const start of paths) {
+						const path = ReleaseSource.join(directory, start);
+						const isDirectory = start.endsWith("/");
+						const key = isDirectory ? `${path}/` : path;
 
-					tried.add(path);
+						if (tried.has(key)) continue;
 
-					const segments = path.split("/");
-					const top = segments.slice(0, segments.findIndex(isHidden) + 1).join("/");
+						if (!canStep(path)) break;
 
-					if (top === "" || !(yield* runtime.exists(top))) continue;
+						tried.add(key);
 
-					// The loader can start at this path, which can be a directory. It does not have to exist.
-					for (const base of [ReleaseSource.dirname(path), path])
-						if (isInHidden(`${base}/_`)) bases.add(base);
+						// The loader starts beside this path, which does not have to exist.
+						if (isInHidden(path)) bases.add(ReleaseSource.dirname(path));
+
+						// The path can also be the directory itself.
+						if (
+							isDirectory ||
+							((yield* runtime.exists(path)) &&
+								(yield* runtime.textOf(path)) === undefined)
+						)
+							bases.add(path);
+					}
 				}
 
 			if (bases.size === 0) return results;
 
-			const names = new Map<string, Set<string>>();
+			for (; readModules < visited.length; readModules++) {
+				const path = visited[readModules] ?? "";
+				const text = (yield* runtime.textOf(path)) ?? "";
 
-			for (const path of visited)
-				for (const literal of literalsOf((yield* runtime.textOf(path)) ?? ""))
-					if (isRelative(literal.text) && couldLoad(literal))
-						names.set(literal.text, (names.get(literal.text) ?? new Set()).add(path));
+				for (const name of isCode(path)
+					? literalsOf(text).flatMap((literal) =>
+							couldLoad(literal) ? literal.text : [],
+						)
+					: tokensOf(text))
+					if (isRelative(name)) names.set(name, (names.get(name) ?? new Set()).add(path));
+			}
 
-			for (const base of bases)
-				for (const [name, sources] of names) {
-					const key = JSON.stringify([base, name, sources.size]);
+			const fixed = [...names.keys()];
 
-					if (tried.has(key)) continue;
+			for (const [index, base] of [...bases].entries())
+				for (const name of index < usedBases ? fixed.slice(usedNames) : fixed) {
+					if (!canStep(base)) break;
 
-					tried.add(key);
 					const loaded = yield* runtime.resolve(`${base}/_`, name, undefined);
 					add(name, loaded);
 
-					for (const from of sources) results.push({ from, files: loaded.files });
+					if (loaded.files.length > 0)
+						reached.set(name, [...(reached.get(name) ?? []), ...loaded.files]);
 				}
+
+			usedBases = bases.size;
+			usedNames = fixed.length;
+
+			for (const [name, files] of reached)
+				for (const from of names.get(name) ?? []) results.push({ from, files });
 
 			return results;
 		}),
+
+		/** The first path from which the search did not look for everything, because of its limit. */
+		unsearched: () => unsearched,
 
 		/** What the search found for a string. */
 		named: (name: string) => {

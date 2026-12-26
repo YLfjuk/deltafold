@@ -254,6 +254,8 @@ export const makeRuntimeFiles = (
 	const locate = (
 		path: string,
 		visited: ReadonlySet<string> = new Set(),
+		/** Whether the specifier ends as a directory does, as `./dist/` and `.` do. */
+		isDirectory = false,
 	): Effect.Effect<Located> =>
 		Effect.gen(function* () {
 			// A manifest can point back to its own directory.
@@ -263,14 +265,15 @@ export const makeRuntimeFiles = (
 			if ((yield* isDeclaration(path)) && (yield* textOf(path)) !== undefined)
 				return { files: [], inputs: [] };
 
-			const known = located.get(path);
+			const key = isDirectory ? `${path}/` : path;
+			const known = located.get(key);
 
 			if (known !== undefined) return known;
 
 			// Many strings name a directory that does not exist, so ask only once for it.
 			if (!(yield* exists(ReleaseSource.dirname(path)))) return { files: [], inputs: [] };
 
-			let files = yield* locateExact(path);
+			let files = isDirectory ? [] : yield* locateExact(path);
 			let inputs: Located["inputs"] = [];
 
 			// A source can have the name of a directory such as `file.js`, which Node loads.
@@ -286,7 +289,7 @@ export const makeRuntimeFiles = (
 					...(entry?.files ?? []),
 					...(yield* existing(
 						extensions.flatMap((extension) => [
-							`${path}.${extension}`,
+							...(isDirectory ? [] : [`${path}.${extension}`]),
 							ReleaseSource.join(path, `index.${extension}`),
 						]),
 					)),
@@ -305,7 +308,7 @@ export const makeRuntimeFiles = (
 			}
 
 			const found = { files, inputs };
-			located.set(path, found);
+			located.set(key, found);
 
 			return found;
 		});
@@ -513,7 +516,11 @@ export const makeRuntimeFiles = (
 				}
 
 				for (const name of names) {
-					const found = yield* locate(name);
+					const found = yield* locate(
+						name,
+						new Set(),
+						isRelative(specifier) && /(?:^|\/)\.{0,2}$/.test(specifier),
+					);
 					inputs.push(...found.inputs);
 
 					for (const file of found.files) files.add(file);

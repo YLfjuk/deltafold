@@ -63,6 +63,15 @@ const assignments: ReadonlySet<SyntaxKind> = new Set([
 const isFunction = (node: Node) =>
 	isArrowFunction(node) || isFunctionExpression(node) || isFunctionDeclaration(node);
 
+/** Whether a declaration shows each value of its name, apart from later assignments. */
+const isRead = (node: Node) =>
+	isFunctionDeclaration(node) ||
+	(isVariableDeclaration(node) &&
+		isIdentifier(node.name) &&
+		isVariableDeclarationList(node.parent) &&
+		!isForOfStatement(node.parent.parent) &&
+		!isForInStatement(node.parent.parent));
+
 /** Whether `boundLoadsOf` reads each value of a parameter at the calls of its function. */
 const isPassedOn = (node: Node) =>
 	isParameterDeclaration(node) &&
@@ -355,6 +364,7 @@ export const boundLoadsOf = (reader: Reader, source: Source) =>
 
 				let parts: ReadonlyArray<Value> = [];
 				let next = visited;
+				let isOpen = false;
 
 				if (isConditionalExpression(node)) parts = [node.whenTrue, node.whenFalse];
 				else if (isBinaryExpression(node)) {
@@ -377,11 +387,14 @@ export const boundLoadsOf = (reader: Reader, source: Source) =>
 
 					next = new Set(visited).add(local.id);
 					parts = yield* valuesOf(node, local);
+					isOpen = !local.nodes.every(isRead);
 				}
 
-				if (parts.length === 0) return [undefined];
+				const strings = (yield* Effect.forEach(parts, (part) =>
+					stringsOf(part, next),
+				)).flat();
 
-				return (yield* Effect.forEach(parts, (part) => stringsOf(part, next))).flat();
+				return isOpen || parts.length === 0 ? [...strings, undefined] : strings;
 			});
 
 		for (const call of calls) {

@@ -561,6 +561,38 @@ layer(NodeFileSystem.layer)("analyze on disk", (it) => {
 		}),
 	);
 
+	it.effect("finds a file that a linked module's own loader reaches from its real path", () =>
+		Effect.gen(function* () {
+			const root = yield* fixture({
+				[pendingPath]: timeout,
+				[draftPath]: draft(`../../${pendingPath}`),
+				"tools/main.mjs": 'import "./link/entry.mjs";\n',
+				"tools/real/.bin/entry.mjs":
+					'import { createRequire } from "node:module";\nconst load = createRequire(new URL("../.private/package.json", import.meta.url));\nload("./run.cjs");\n',
+				"tools/real/.private/run.cjs": "exports.run = 1;\n",
+			});
+			yield* link(root, ["tools/real/.bin", "tools/link"]);
+			yield* Effect.gen(function* () {
+				const workspace = yield* TypeScript.Workspace;
+				const before = yield* analyze({ packages });
+				expect(consumption(before, draftPath)).toMatchObject([{ action: "consume" }]);
+
+				yield* write(root, {
+					"tools/real/.private/run.cjs": `require("../../../${pendingPath}");\n`,
+				});
+				expect(yield* changedPaths(workspace, before.evidence)).toEqual([
+					"tools/real/.private/run.cjs",
+				]);
+				expect(consumption(yield* analyze({ packages }), draftPath)).toMatchObject([
+					{ reason: "imported", subjects: ["tools/real/.private/run.cjs"] },
+				]);
+			}).pipe(
+				// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
+				Effect.provide(TypeScriptNode.layer({ root })),
+			);
+		}),
+	);
+
 	for (const [count, reason, issues] of [
 		[16, "imported", []],
 		[17, "uncertain", ["UnreadWorkspace"]],

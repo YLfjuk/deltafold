@@ -539,17 +539,20 @@ find:
   of these. Such a path must lead to a file from the module, also when it is a directory such
   as `"."`. A file elsewhere with the same name does not count, unless the loader could start
   in another directory. For a condition, only the values that it can give count.
-- When such a loader gets a value that analysis cannot reduce to fixed strings, any path in the
-  module could be that value. Examples are a value from a loop, a lookup, or a callback such as
-  `paths.map(require)`. Analysis then treats each relative path in the module, each directory
-  such as `"."`, and each name that a manifest maps as if the module loads it. The file must
-  exist, and so must everything that it loads. A string that the code joins to another with `+`,
-  a template with a value in it, and what a method such as `split` searches for do not count.
+- When such a loader gets a value that analysis cannot reduce to fixed strings, any path in
+  the module could be that value. Examples are a value from a loop, a lookup, or a callback
+  such as `paths.map(require)`. Analysis then treats each relative path in the module, each
+  directory such as `"."`, and each name that a manifest maps as if the module loads it. The
+  file must exist, and so must everything that it loads. The name of an installed package
+  does not count there, unless a manifest maps another name to it, because any word could be
+  one. A string that the code joins to another with `+`, a template with a value in it, and
+  what a method such as `split` searches for do not count.
 - For a file in a loaded project, the compiler tells which loader and which constant a call
   uses. For any other file, analysis reads this from the text. It knows only the common forms
   of a call, and two scopes that use one name can mislead it.
 - A path such as `./file.js` can name a compiled file whose source is `file.ts`, and also a
-  directory. When the exact file does not exist, analysis follows both.
+  directory. When the exact file does not exist, analysis follows both. A path that ends in a
+  slash, such as `./dist/`, leads only to the directory, also when `dist.js` exists.
 - A helper that names a draft or a pending file in such a string is reported too.
 - It compares real paths, so a link to a pending file or a draft counts as that file. A
   linked module can load relative to its own path or to its real path. For a package in
@@ -605,13 +608,14 @@ The search follows these rules:
   value. It can start in another directory than the module that calls it. When code or a
   manifest names a path with a hidden directory, such as `./.private/use.cjs`, analysis
   looks for that path below every directory. A loader can also start at such a path. The
-  module that spells the path and the module that makes the loader can be in different
-  directories, so analysis takes the path from the directory of every module that it reads. A
-  loader can start at any module in a hidden directory too. Analysis tries each relative path
-  from these places, and a directory such as `"."`. The path can be in a
-  constant and can lack an extension. A copied declaration also depends on the files that this
-  search finds for its helpers. When the `main` of a hidden directory is a pending file or a
-  draft, its manifest counts as the file that names it.
+  path can be in a manifest, and the module that makes the loader can be in another
+  directory, so analysis takes the path from the directory of every module that it reads. A
+  linked module counts with its own path and its real path. A loader can start at any module
+  in a hidden directory too. Analysis tries each relative path from these places, and a
+  directory such as `"."`. The path can be in a constant and can lack an extension. A copied
+  declaration also depends on the files that this search finds for its helpers. When the
+  `main` of a hidden directory is a pending file or a draft, its manifest counts as the file
+  that names it.
 - On a disk that ignores letter case, `./.private/USE` leads to `.private/use.js` and to
   `.private/Use.JS`. Analysis decodes a URL escape before it compares the case, also in the
   directory where a loader starts.
@@ -636,10 +640,12 @@ The search follows these rules:
 - A missing file is normal, because most strings are not paths. If a file or a directory
   exists but cannot be read, a directory cannot be listed, or a matched file is a link, the
   search is incomplete. The same is true when more than 16 paths through links lead to one
-  file, as a circular link does. Analysis reports `UnreadWorkspace` and keeps every pending file.
+  file, as a circular link does, and when the search would look for hidden directories, or
+  for paths from them, more than 100,000 times. Analysis reports `UnreadWorkspace` and keeps
+  every pending file.
 
 An analysis reads each file once for the search, and so does `changedPaths`. In this
-repository, that is about 540 files. Reading them and following their imports takes five to
+repository, that is about 540 files. Reading them and following their imports takes about
 six seconds.
 
 It keeps some files without need. A string counts even if no loader gets it, such as a

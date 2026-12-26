@@ -193,6 +193,16 @@ export const makeGraph = (
 			return undefined;
 		};
 
+		/** Whether a manifest, and not a `paths` pattern, decides where a name with `#` leads. */
+		const isMapped = (
+			{ project }: Scanned,
+			name: string,
+			{ inputs, status }: Pick<Resolved, "inputs" | "status">,
+		) =>
+			name.startsWith("#") &&
+			(status === "found" || (status === "outside" && inputs.length > 0)) &&
+			!matchesPaths(project, name);
+
 		/**
 		 * The removable files that a specifier loads, and those that it could name when nothing
 		 * resolves it.
@@ -210,7 +220,7 @@ export const makeGraph = (
 						return { loaded: [], possible: [], next: [] };
 				}
 
-				const { files, status } = yield* runtime.resolve(
+				const { files, inputs, status } = yield* runtime.resolve(
 					origin.path,
 					text,
 					pathsIn(reader, paths),
@@ -232,11 +242,7 @@ export const makeGraph = (
 					module !== undefined &&
 					!isRelative(text) &&
 					// A `declare module` can hide a name whose target the manifest gives.
-					!(
-						status === "found" &&
-						text.startsWith("#") &&
-						!matchesPaths(module.project, text)
-					) &&
+					!isMapped(module, text, { inputs, status }) &&
 					(isAliasLike(module.project, text) ||
 						// Without a config, any name could be an alias.
 						(!isDeclared &&
@@ -268,9 +274,13 @@ export const makeGraph = (
 
 						if (isRelative(literal.text)) return true;
 
-						const { status } = yield* runtime.resolve(path, literal.text, undefined);
+						const { inputs, status } = yield* runtime.resolve(
+							path,
+							literal.text,
+							undefined,
+						);
 
-						return status === "found" || status === "absent";
+						return status === "found" || status === "absent" || inputs.length > 0;
 					}),
 				);
 
@@ -300,8 +310,9 @@ export const makeGraph = (
 				const isUnfound = (
 					name: string,
 					paths: Specifier["paths"],
-					status: Resolved["status"],
+					resolved: Pick<Resolved, "inputs" | "status">,
 				) => {
+					const { status } = resolved;
 					const isAlias =
 						paths === undefined &&
 						(module === undefined
@@ -314,7 +325,10 @@ export const makeGraph = (
 						// A file outside every project often has optional packages.
 						(status === "unknown" && (module !== undefined || isAlias)) ||
 						// An alias can have the name of an installed package.
-						(status === "outside" && module !== undefined && isAlias)
+						(status === "outside" &&
+							module !== undefined &&
+							isAlias &&
+							!isMapped(module, name, resolved))
 					);
 				};
 
@@ -331,7 +345,7 @@ export const makeGraph = (
 						specifier: name,
 						files,
 						inputs,
-						isMissing: isUnfound(name, paths, status),
+						isMissing: isUnfound(name, paths, { inputs, status }),
 						isCertain: true,
 					});
 				}
@@ -342,7 +356,7 @@ export const makeGraph = (
 						specifier: name,
 						files,
 						inputs,
-						isMissing: isUnfound(name, undefined, status),
+						isMissing: isUnfound(name, undefined, { inputs, status }),
 						isCertain: true,
 					});
 				}
@@ -560,7 +574,7 @@ export const makeGraph = (
 						if (path === real || !pending.has(real))
 							note(mentions, real, yield* mentionedIn(real));
 
-						const named = yield* hidden.visit(path, text);
+						const named = yield* hidden.visit({ path, real }, text);
 						note(
 							mentions,
 							real,
@@ -640,7 +654,8 @@ export const makeGraph = (
 			 * The path that kept analysis from following everything. Call it after `references`
 			 * and `targetsOf`, which follow links.
 			 */
-			unread: () => references.unread ?? unfollowed ?? runtime.unreadable(),
+			unread: () =>
+				references.unread ?? unfollowed ?? hidden.unsearched() ?? runtime.unreadable(),
 
 			/** What leads to each removable file. */
 			references: leading,
