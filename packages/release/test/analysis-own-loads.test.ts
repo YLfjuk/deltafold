@@ -19,6 +19,8 @@ describe("ownLoadsOf", () => {
 		'const target = "./child" as const;\nrequire.resolve(target);',
 		'const target: string = "./child"\nawait import(target)',
 		'require(isLocal ? "./child" : "./child");',
+		'require("./chi\\\nld");',
+		'require("./chi\\\r\nld");',
 	])("finds what a module gives its own loader: %j", (text) => {
 		expect([...ownLoadsOf(text).names]).toEqual(["./child"]);
 	});
@@ -42,6 +44,7 @@ describe("ownLoadsOf", () => {
 		["require(`./locale/${name}.json`);", false],
 		['require("./locale/" + name);', false],
 		["require(__dirname);", false],
+		['require("./chi\\\nld");', false],
 		['const target = isLocal ? "./child" : "./other"; require(target);', true],
 		['let target = "./child"; target = find(); require(target);', true],
 		['require(paths["child"]);', true],

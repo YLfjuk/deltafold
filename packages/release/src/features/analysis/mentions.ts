@@ -50,7 +50,10 @@ const searchPattern =
 const plusPattern = /\s*\+/y;
 const closingPattern = new RegExp(String.raw`${gap}[,)]`, "y");
 // A default import can have the name `type`.
-const erasedPattern = /\b(?:import|export)\s+type\s+(?!from\b)[^"'`;]{0,5000}(["'`])([^"'`\n]+)\1/g;
+const erasedPattern = new RegExp(
+	String.raw`\b(?:import|export)\s+type\s+(?!from\b)[^"'\`;]{0,5000}${stringOf(String.raw`\1`)}`,
+	"g",
+);
 /**
  * Any use of `require` other than a direct call, which can give the name another meaning.
  * Reading its cache or comparing `require.main` does not. A word after it on the same line is

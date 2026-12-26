@@ -261,11 +261,10 @@ export const relocate = (context: Context, source: Source, node: Node) =>
 
 			const isValue = values.has(reference);
 			const passed = isValue ? chain.paths : yield* reader.typePathsOf(source, reference);
-			const consumed = passed.flatMap((name) => {
-				const path = name === file.path ? undefined : reader.pathOf(name);
-
-				return path !== undefined && isRemovable(path) ? path : [];
-			});
+			const consumed = (yield* Effect.forEach(
+				passed.filter((name) => name !== file.path),
+				reader.localPathOf,
+			)).filter((path) => path !== undefined && isRemovable(path));
 
 			if (consumed.length > 0) {
 				report(

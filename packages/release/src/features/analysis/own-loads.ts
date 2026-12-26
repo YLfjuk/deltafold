@@ -31,7 +31,7 @@ export const ownPaths: ReadonlySet<string> = new Set(["__dirname", "__filename"]
 const boundPattern =
 	/\b(?:const|let|var|function|class)\s+([\w$]+)|\bimport\s+(?:type\s+)?(?:\*\s*as\s+)?([\w$]+)|\{([^{}]*)\}\s*(?:=(?![=>])|from\b)/g;
 const skippedPattern =
-	/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`|\/\/[^\n]*|\/\*[\s\S]*?\*\//g;
+	/"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'|`(?:\\[\s\S]|[^`\\])*`|\/\/[^\n]*|\/\*[\s\S]*?\*\//g;
 const ambientPattern = /\bdeclare\s+(?:const|let|var|function)\s[^;\n]*/g;
 
 /** A string with the characters that its escapes stand for. A tag gets the escapes themselves. */

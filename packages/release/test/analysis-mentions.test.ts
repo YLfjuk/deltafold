@@ -22,14 +22,15 @@ describe("literalsOf", () => {
 	});
 
 	it.each([
-		'require("./\\\na.ts");',
-		'require("./\\\r\na.ts");',
-		String.raw`require("./\x61.ts");`,
-	])("reads the specifier in %s without its escape", (text) => {
+		['require("./\\\na.ts");', false],
+		['require("./\\\r\na.ts");', false],
+		[String.raw`require("./\x61.ts");`, false],
+		['import type { A } from "./\\\na.ts";', true],
+	])("reads the specifier in %s without its escape", (text, isErased) => {
 		expect(literalsOf(text)).toContainEqual({
 			text: "./a.ts",
 			position: "static",
-			isErased: false,
+			isErased,
 			isPart: false,
 		});
 	});

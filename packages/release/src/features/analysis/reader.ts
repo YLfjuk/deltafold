@@ -32,6 +32,7 @@ import type { NodeHandle, Project, Symbol, Type } from "typescript/async";
 
 import type { TypeScript } from "@deltafold/typescript";
 import * as PackageConfig from "../../configs/package.ts";
+import { ReleaseSource } from "../workspace/index.ts";
 import type { Location } from "./contract.ts";
 import { besidesOf, readMapping, SourceChanged } from "./evidence.ts";
 import type { ModuleMap } from "./module-map.ts";
@@ -234,6 +235,7 @@ export const makeReader = (
 	const packages = new Map<string, Package | undefined>();
 	const repeated = new WeakMap<SourceFile, ReadonlySet<string>>();
 	const present = new Map<string, boolean>();
+	const origins = new Map<string, ReadonlyArray<string>>();
 	/** The manifest entries that map imports, by manifest and specifier. */
 	const mappings = new Map<string, Map<string, string | undefined>>();
 	let route = emptyRoute(true);
@@ -279,6 +281,29 @@ export const makeReader = (
 			const real = yield* runtime.identify(readable);
 
 			return real !== readable && isWorkspacePath(real) ? real : undefined;
+		});
+
+	/**
+	 * The paths from which a module can load: the one that the compiler reads, which can go
+	 * through a link, and the real one, from which Node starts.
+	 */
+	const originsOf = (absolutePath: string) =>
+		Effect.gen(function* () {
+			const known = origins.get(absolutePath);
+
+			if (known !== undefined) return known;
+
+			const found = yield* workspace
+				.realPath(readableOf(absolutePath))
+				.pipe(Effect.orElseSucceed(() => absolutePath));
+			const real = /^(?:\/|[A-Za-z]:)/.test(found) ? found : workspace.absolute(found);
+			const paths =
+				workspace.canonical(real) === workspace.canonical(absolutePath)
+					? [absolutePath]
+					: [absolutePath, real];
+			origins.set(absolutePath, paths);
+
+			return paths;
 		});
 
 	const accept = (project: Project, file: SourceFile): Effect.Effect<Source, Failure> =>
@@ -435,12 +460,32 @@ export const makeReader = (
 			);
 		});
 
-	/**
-	 * Whether a specifier in `from` can lead to no other module than the one that the compiler
-	 * found. The manifest that maps it must name one file, and `paths` must agree. It also
-	 * tells whether the specifier is one of the public modules that hold the factories.
-	 */
-	const routeOf = (
+	/** Whether a relative path leads to the module from the real path of `from` too. */
+	const isMirrored = (from: string, real: string, specifier: string, module: string) =>
+		Effect.gen(function* () {
+			const [written, other] = [from, real].map((path) =>
+				ReleaseSource.join(ReleaseSource.dirname(path), specifier),
+			);
+
+			if (written === undefined || other === undefined) return false;
+
+			// The compiler can add an extension or an index, or take a source for its build.
+			const added = ReleaseSource.relative(
+				workspace.canonical(written),
+				workspace.canonical(module),
+			);
+			const [target] = (yield* originsOf(ReleaseSource.join(other, added))).slice(-1);
+			const [expected] = (yield* originsOf(module)).slice(-1);
+
+			return (
+				target !== undefined &&
+				expected !== undefined &&
+				workspace.canonical(target) === workspace.canonical(expected)
+			);
+		});
+
+	/** Like `routeOf`, for an import that starts at exactly this path. */
+	const routeFrom = (
 		source: Source,
 		from: string,
 		specifier: string,
@@ -451,8 +496,6 @@ export const makeReader = (
 
 			// Nothing shows what loads for a `declare module`.
 			if (path === undefined) return emptyRoute(false);
-
-			if (isRelative(specifier)) return emptyRoute(yield* isSoleFile(from, specifier, path));
 
 			const { project } = source;
 			const local = pathOf(path);
@@ -489,7 +532,7 @@ export const makeReader = (
 
 			// Only `imports` can lead to another package, which Node looks for from the manifest.
 			if (specifier.startsWith("#") && !/^[.#]/.test(found.entry)) {
-				const next = yield* routeOf(
+				const next = yield* routeFrom(
 					source,
 					`${directory}/package.json`,
 					found.entry,
@@ -517,6 +560,40 @@ export const makeReader = (
 					isEntry && publicModules.get(specifier) === found.name
 						? [[module.id, { module, isProven }]]
 						: [],
+				),
+			};
+		});
+
+	/**
+	 * Whether a specifier in `from` can lead to no other module than the one that the compiler
+	 * found. The manifest that maps it must name one file, and `paths` must agree. A module
+	 * behind a link can load from its own path or from its real one, so both must agree too.
+	 * It also tells whether the specifier is one of the public modules that hold the factories.
+	 */
+	const routeOf = (source: Source, from: string, specifier: string, module: Symbol) =>
+		Effect.gen(function* () {
+			const path = sourceHandleOf(module)?.path;
+			const [, real] = yield* originsOf(from);
+
+			if (isRelative(specifier) && path !== undefined)
+				return emptyRoute(
+					(yield* isSoleFile(from, specifier, path)) &&
+						(real === undefined || (yield* isMirrored(from, real, specifier, path))),
+				);
+
+			const own = yield* routeFrom(source, from, specifier, module);
+
+			if (real === undefined) return own;
+
+			const { isProven } = yield* routeFrom(source, real, specifier, module);
+
+			return {
+				isProven: own.isProven && isProven,
+				entries: new Map(
+					Array.from(own.entries, ([id, entry]) => [
+						id,
+						{ ...entry, isProven: entry.isProven && isProven },
+					]),
 				),
 			};
 		});
@@ -725,7 +802,10 @@ export const makeReader = (
 
 				if (typeKinds.has(handle.kind)) continue;
 
-				if (pathOf(handle.path) === undefined || isDeclarationFile(handle.path))
+				if (
+					isDeclarationFile(handle.path) ||
+					(yield* localPathOf(handle.path)) === undefined
+				)
 					return true;
 
 				const node = yield* ask(() => handle.resolve(source.project));
@@ -1061,7 +1141,10 @@ export const makeReader = (
 
 			return {
 				missing: found.kind === "missing",
-				whole: path !== undefined && !path.endsWith(".json") && pathOf(path) !== undefined,
+				whole:
+					path !== undefined &&
+					!path.endsWith(".json") &&
+					(yield* localPathOf(path)) !== undefined,
 			};
 		});
 
@@ -1239,6 +1322,7 @@ export const makeReader = (
 
 	return {
 		pathOf,
+		localPathOf,
 		accept,
 		load,
 		symbolAt,

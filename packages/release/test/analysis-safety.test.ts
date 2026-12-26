@@ -1258,6 +1258,12 @@ export const next = ReleaseDraft.make(group, { packages: [{ package: widgets, ch
 						"consume",
 					],
 					[
+						"that only a type checker gets",
+						{ "#name": { types: "./tools/name.ts" } },
+						"name",
+						"unverified",
+					],
+					[
 						"that only a type shows",
 						{ "#name": "./tools/name.ts" },
 						"typed",
@@ -1279,6 +1285,69 @@ export const widgets = Package.make(${exported}, {});
 `,
 							"tools/used-name.ts": `export { ${exported} } from "#name";\n`,
 							[a]: 'import { Change } from "deltafold";\nexport const item = Change.make("a")`Text.`;\n',
+						},
+						result,
+					] as const,
+			),
+			// The compiler can keep the path of a link, and Node starts at the real path.
+			...(
+				[
+					["the same package", "@acme/widgets", "values", {}, "consume"],
+					["another package", "@acme/react", "values", {}, "unverified"],
+					[
+						"the same file",
+						"@acme/widgets",
+						"./other.ts",
+						{ "node_modules/names/other.ts": linkTo("packages/names/other.ts") },
+						"consume",
+					],
+					[
+						"another file",
+						"@acme/react",
+						"./other.ts",
+						{ "node_modules/names/other.ts": 'export const name = "@acme/widgets";\n' },
+						"unverified",
+					],
+				] as const
+			).map(
+				([target, id, specifier, more, result]) =>
+					[
+						`a package name from a linked module whose real path leads to ${target} by ${specifier}`,
+						{ "#name": "names" },
+						{
+							"packages/names/package.json":
+								'{ "name": "names", "exports": "./index.ts" }',
+							"packages/names/index.ts": `export { name } from "${specifier}";\n`,
+							"packages/names/other.ts": `export const name = "${id}";\n`,
+							"node_modules/names/package.json": linkTo(
+								"packages/names/package.json",
+							),
+							"node_modules/names/index.ts": linkTo("packages/names/index.ts"),
+							"packages/first/package.json":
+								'{ "name": "values", "exports": "./index.ts" }',
+							"packages/first/index.ts": 'export const name = "@acme/widgets";\n',
+							"node_modules/values/package.json": linkTo(
+								"packages/first/package.json",
+							),
+							"node_modules/values/index.ts": linkTo("packages/first/index.ts"),
+							"packages/second/package.json":
+								'{ "name": "values", "exports": "./index.ts" }',
+							"packages/second/index.ts": `export const name = "${id}";\n`,
+							...(id === "@acme/react" && {
+								"packages/node_modules/values/package.json": linkTo(
+									"packages/second/package.json",
+								),
+								"packages/node_modules/values/index.ts": linkTo(
+									"packages/second/index.ts",
+								),
+							}),
+							"tools/used-name.ts": 'export { name } from "#name";\n',
+							"packages/widgets/.deltafold/package.ts": `import { Package } from "deltafold";
+import { name } from "../../../tools/used-name.ts";
+export const widgets = Package.make(name, {});
+`,
+							[a]: 'import { Change } from "deltafold";\nexport const item = Change.make("a")`Text.`;\n',
+							...more,
 						},
 						result,
 					] as const,
@@ -2961,6 +3030,27 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 						},
 						"imported",
 						[`tools/.private/${file}`],
+					] as const,
+			),
+			...(
+				[
+					[String.raw`exec("node .O\\'Brien/run");`, ".O'Brien"],
+					['exec("node .private!/run");', ".private!"],
+					[`exec("node .'private'/run");`, ".private"],
+					['exec("node ./.private!");', ".private!"],
+					['exec("node .private!");', ".private!"],
+				] as const
+			).map(
+				([command, directory]) =>
+					[
+						`a command for a hidden directory with punctuation, ${command}`,
+						{
+							"invoke.cjs": `${command}\n`,
+							[`${directory}/run.js`]: 'require("../.deltafold/changes/a.ts");\n',
+							[`${directory}/index.js`]: 'require("./run.js");\n',
+						},
+						"imported",
+						[`${directory}/run.js`],
 					] as const,
 			),
 			[
@@ -6037,6 +6127,96 @@ export const widgets = Package.make(name, {});
 			);
 		});
 
+		for (const specifier of ["jobs", "jobs.json"]) {
+			it.effect(`follows ${specifier} to a JSON file without a package`, () => {
+				const run = ".hidden/jobset/jobs.json";
+				const memory = memoryWorkspace({
+					[a]: pending("a"),
+					[next]: select(importItem),
+					"tools/use.cjs": `const config = require("${specifier}");\nrequire(config.draft);\n`,
+					"tools/node_modules/jobs.json": linkTo(run),
+					[run]: '{ "draft": "./other.cjs" }',
+				});
+
+				return Effect.gen(function* () {
+					const workspace = yield* TypeScript.Workspace;
+					const before = yield* analyze({ packages });
+					expect(consumption(before, next)).toEqual([{ path: a, action: "consume" }]);
+
+					memory.files.set(
+						`${root}/${run}`,
+						'{ "draft": "../.deltafold/drafts/next.ts" }',
+					);
+					expect(yield* changedPaths(workspace, before.evidence)).toEqual([
+						run,
+						"tools/use.cjs",
+					]);
+					expect(consumption(yield* analyze({ packages }), next)).toMatchObject([
+						{ action: "retain", reason: "draft-in-use" },
+					]);
+				}).pipe(
+					// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
+					Effect.provide(memory.layer),
+				);
+			});
+		}
+
+		for (const [name, code, imported, text, reasons] of [
+			["a value", 'export const guide = "text";', "{ guide }", "${guide}", []],
+			[
+				"a member of the module",
+				'export const guide = "text";',
+				"* as names",
+				"${names.guide}",
+				[],
+			],
+			[
+				"a name without a value",
+				"export declare const guide: string;",
+				"{ guide }",
+				"${guide}",
+				["UnresolvedBinding"],
+			],
+			[
+				"the whole module",
+				'export const guide = "text";',
+				"* as names",
+				"${Object.keys(names).join()}",
+				["UnsupportedImport"],
+			],
+			[
+				"a type from a pending file",
+				'export type { Text } from "./.deltafold/changes/b.ts";',
+				"type { Text }",
+				'${"text" satisfies Text}',
+				["ConsumedImport", "UnsupportedStatement"],
+			],
+		] as const) {
+			it.effect(`reads ${name} from a linked package by its real path`, () =>
+				Effect.gen(function* () {
+					const result = yield* outcome({
+						"packages/widgets/package.json":
+							'{ "name": "@acme/widgets", "exports": "./index.ts" }',
+						"packages/widgets/index.ts": `${code}\n`,
+						"node_modules/names/package.json": linkTo("packages/widgets/package.json"),
+						"node_modules/names/index.ts": linkTo("packages/widgets/index.ts"),
+						[a]: `import ${imported} from "names";\n${pending("a").replace("`Text.`", `\`${text}\``)}`,
+						...(code.includes("b.ts") && {
+							"packages/widgets/.deltafold/changes/b.ts": `export type Text = string;\n${pending("b").replace("../", "../../../../.deltafold/")}`,
+							"node_modules/names/.deltafold/changes/b.ts": linkTo(
+								"packages/widgets/.deltafold/changes/b.ts",
+							),
+						}),
+						[next]: select(importItem),
+					});
+
+					expect(
+						result.reasons.filter((reason) => reason !== "UnsupportedDraft"),
+					).toEqual(reasons);
+				}),
+			);
+		}
+
 		const jobs = {
 			"node_modules/jobs/package.json": '{ "name": "jobs", "main": "./run.cjs" }',
 			"node_modules/jobs/run.cjs": linkTo(".hidden/jobs/run.cjs"),
@@ -6127,6 +6307,11 @@ export const widgets = Package.make(name, {});
 				["UnresolvedBinding"],
 			],
 			["lacks it", { "./other": "./other.cjs" }, ["UnresolvedBinding"]],
+			[
+				"gives it only to a type checker",
+				{ ".": { types: "./other.cjs" } },
+				["UnresolvedBinding"],
+			],
 			["gives it a missing file", { ".": "./missing.cjs" }, ["UnresolvedBinding"]],
 		] as const) {
 			for (const isInstalled of [true, false]) {

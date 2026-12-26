@@ -177,9 +177,21 @@ const isInvalidPath = (path: string) => {
 	);
 };
 
+/** Whether a value has a target that can load. Only a type checker sets `types`. */
+const canLoad = (value: unknown): boolean => {
+	if (Array.isArray(value)) return value.some(canLoad);
+
+	return Predicate.isObject(value)
+		? Object.entries(value).some(
+				([condition, entry]) => !/^types(?:@|$)/.test(condition) && canLoad(entry),
+			)
+		: typeof value === "string";
+};
+
 /**
  * Whether a manifest keeps a specifier from loading, at least for one condition. Node stops at
- * a condition that has `null`, an empty list, or a target that is not valid.
+ * a condition that has `null`, an empty list, or a target that is not valid. Nothing loads by
+ * an entry that has only `types`.
  */
 export const isBlocked = (manifest: ModuleMap, specifier: string) => {
 	const rule = selectedRuleOf(manifest, specifier);
@@ -199,7 +211,7 @@ export const isBlocked = (manifest: ModuleMap, specifier: string) => {
 		return !Predicate.isObject(value) || Object.values(value).some(rejects);
 	};
 
-	return !isLoose && rejects(rule.value);
+	return !isLoose && (rejects(rule.value) || !canLoad(rule.value));
 };
 
 /** The conditions that a runtime or a bundler sets for the code that it runs. */

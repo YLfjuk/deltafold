@@ -372,7 +372,12 @@ export const makeRuntimeFiles = (
 					if (text !== undefined) return { directory: path, text };
 
 					// Most words are not packages, so look for the files only beside something.
-					if (!(yield* exists(path)) && !(yield* exists(`${path}.js`))) continue;
+					if (
+						!(yield* exists(path)) &&
+						!(yield* exists(`${path}.js`)) &&
+						!(yield* exists(`${path}.json`))
+					)
+						continue;
 
 					const { files } = yield* locate(ReleaseSource.join(home, specifier));
 

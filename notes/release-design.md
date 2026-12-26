@@ -505,8 +505,9 @@ must read that file or the declarations beside it, because an alias can give ano
 the same name. Two names of another package, such as `names/entry.d.ts` and
 `names/entry.js`, are not adjacent files, because that package can map each one anywhere.
 A rule that blocks the name for any condition proves nothing. A target blocks it when it
-is `null`, an empty list, or a path that Node rejects, such as one with `..` in it. With
-two files, such as a source and its build or two formats, a condition decides which one
+is `null`, an empty list, or a path that Node rejects, such as one with `..` in it. An
+entry that has only `types` proves nothing either, because nothing loads by it. With two
+files, such as a source and its build or two formats, a condition decides which one
 loads, and nothing shows that they do the same. The published packages name one file for
 each entry. In a workspace that has their source, each entry names two, so its changes are
 not verified.
@@ -524,6 +525,8 @@ must also lead to one file:
   because `require` loads that file first.
 - For a name with `#` that leads to a package, that search starts at the manifest with the
   name, and not at the module.
+- With `preserveSymlinks`, the compiler searches from the path of a link, and Node searches
+  from the real path. For a module behind a link, both must lead to the same file.
 - For a name in the `paths` of a project, its pattern must have one target, which gives the
   file with its extension. An installed package with that name must lead to the same file.
 - For a relative path, no other file can fit it. With `tools.ts` and `tools.js`, the
@@ -595,6 +598,7 @@ find:
   linked module can load relative to its own path or to its real path. For a package in
   `node_modules`, its own path counts only when a project sets `preserveSymlinks`. The
   evidence has the text of the workspace file, whichever path the compiler reads it by.
+  The checks of its values and of its names also treat it as a workspace file.
 - An import can add a query or a fragment to a path, such as `./a.ts?rev=1`. When no file has
   the whole name, analysis looks for the file without them. That also applies to a target in
   `exports` or `imports`, and to an import that only a `declare module` describes.
@@ -632,7 +636,8 @@ A `require` can name another package. Analysis looks for it in this order:
    installed, and analysis does not read them, unless the manifest has the same text as one
    in the workspace. Then the package is a copy, and analysis follows the workspace package.
    When `main` leads nowhere, the index of the package loads. Without `exports`, a file
-   beside the directory, such as `node_modules/jobs.js`, can load instead.
+   beside the directory, such as `node_modules/jobs.js` or `node_modules/jobs.json`, can
+   load instead. It can also be there without a directory.
 4. Without an installed package, analysis follows each workspace package that has the
    name, whether or not the caller passed it.
 
