@@ -3021,6 +3021,21 @@ router.push("next");
 						] as const,
 				),
 			),
+			...["docs/helper.cts", "docs/plain.cjs"].map(
+				(path) =>
+					[
+						`only splits or builds paths beside a loop in ${path}`,
+						helper,
+						{
+							"docs/helper.cts": requiresPlain,
+							"docs/plain.cjs": durable,
+							"docs/other.cjs": durable,
+							"docs/names/en.json": "{}",
+							[path]: `for (const path of ["./other.cjs"]) require(path);\nconst name = "a.b".split(".")[0];\nconst other = "./none/" + name;\nconst file = "./names/" + name;\nif (name) require(file);\n${path === "docs/helper.cts" ? text : durable}`,
+						},
+						[],
+					] as const,
+			),
 			[
 				"gives a directory to functions that load nothing",
 				helper,
@@ -3983,6 +3998,19 @@ export const later = ReleaseDraft.make(group, { packages: [] });
 							{ "tools/.private/base.mjs": "export const base = import.meta.url;\n" },
 							"./.private/base.mjs",
 						],
+						[
+							"a path from a module in another directory",
+							{
+								"config/base.mjs":
+									'export const base = "./.private/package.json";\n',
+							},
+							"../config/base.mjs",
+						],
+						[
+							"a path without a file from a module in another directory",
+							{ "config/base.mjs": 'export const base = "./.private/none.cjs";\n' },
+							"../config/base.mjs",
+						],
 					] as const
 				).map(
 					([from, base, specifier]) =>
@@ -3991,7 +4019,7 @@ export const later = ReleaseDraft.make(group, { packages: [] });
 							{
 								...hiddenRun,
 								...base,
-								"tools/use.mjs": `${makes}import { base } from "${specifier}";\nconst load = createRequire(base);\n${call}\n`,
+								"tools/use.mjs": `${makes}import { base } from "${specifier}";\nconst load = createRequire(new URL(base, import.meta.url));\n${call}\n`,
 							},
 							["tools/.private/run.cjs", usesChange],
 							{
@@ -4041,6 +4069,31 @@ export const later = ReleaseDraft.make(group, { packages: [] });
 					["a loop", 'for (const path of ["./other.cjs", "./child.cjs"]) require(path);'],
 					["a lookup", 'require({ child: "./child.cjs" }[process.env.NAME ?? "child"]);'],
 					["a callback", '["./other.cjs", "./child.cjs"].map(require);'],
+					["an object", 'run({ load: require }, "./other.cjs", ["./child.cjs"]);'],
+					[
+						"a loop that assigns a variable",
+						'let target = "./other.cjs";\nfor (target of ["./child.cjs"]) require(target);',
+					],
+					[
+						"a wrapper that assigns its parameter",
+						'function load(target) {\n\tif (process.env.CI) target = "./child.cjs";\n\treturn require(target);\n}\nload("./other.cjs");',
+					],
+					[
+						"a wrapper that assigns a missing parameter",
+						'function load(target) {\n\ttarget ??= "./child.cjs";\n\treturn require(target);\n}\nload("./other.cjs");',
+					],
+					[
+						"a wrapper that takes its parameter from a list",
+						'function load(target) {\n\tif (process.env.CI) [target] = ["./child.cjs"];\n\treturn require(target);\n}\nload("./other.cjs");',
+					],
+					[
+						"the default of a parameter",
+						'function load(target = "./child.cjs") {\n\treturn require(target);\n}\nload();',
+					],
+					[
+						"a wrapper with another choice",
+						'function load(target) {\n\treturn require(target || "./other.cjs");\n}\nconst paths = ["./child.cjs"];\npaths.forEach((path) => load(path));',
+					],
 				] as const
 			).flatMap(([by, call]) =>
 				["docs/helper.cts", "docs/plain.cjs"].map(
@@ -4054,6 +4107,59 @@ export const later = ReleaseDraft.make(group, { packages: [] });
 								[path]: `${call}\n${path === "docs/plain.cjs" ? durable : plain}`,
 							},
 							["docs/child.cjs", undefined],
+							{ issues: ["UnresolvedBinding", "UnsupportedDraft"], result: broken },
+						] as const,
+				),
+			),
+			...(
+				[
+					[
+						"needs a build that",
+						'for (const path of ["./other.cjs", "./child.cjs"]) require(path);',
+						"docs/production.cjs",
+						{ "docs/child.cjs": 'module.exports = require("./production.cjs");\n' },
+					],
+					[
+						"needs a build that",
+						'const target = process.env.CI ? "./child.cjs" : "./other.cjs";\nrequire(target);',
+						"docs/production.cjs",
+						{ "docs/child.cjs": 'module.exports = require("./production.cjs");\n' },
+					],
+					[
+						"is a directory",
+						'for (const path of ["."]) require(path);',
+						"docs/dist/index.js",
+						{},
+					],
+					[
+						"is a directory",
+						'for (const path of ["./dist/"]) require(path);',
+						"docs/dist/index.js",
+						{},
+					],
+					[
+						"a manifest maps",
+						'for (const path of ["#child"]) require(path);',
+						"docs/dist/index.js",
+						{},
+					],
+				] as const
+			).flatMap(([by, call, missing, extra]) =>
+				["docs/helper.cts", "docs/plain.cjs"].map(
+					(path) =>
+						[
+							`${path} that gets a path that ${by} with ${call.slice(0, 40)}`,
+							{
+								...children,
+								"docs/package.json":
+									'{ "main": "./dist/index.js", "imports": { "#child": "./dist/index.js" } }',
+								"docs/helper.cts": plain,
+								"docs/plain.cjs": durable,
+								...extra,
+								[missing]: durable,
+								[path]: `${call}\n${path === "docs/plain.cjs" ? durable : plain}`,
+							},
+							[missing, undefined],
 							{ issues: ["UnresolvedBinding", "UnsupportedDraft"], result: broken },
 						] as const,
 				),

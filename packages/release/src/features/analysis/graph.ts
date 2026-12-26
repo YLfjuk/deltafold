@@ -252,6 +252,31 @@ export const makeGraph = (
 				};
 			});
 
+		/**
+		 * The strings that a module gives to its own loader. When analysis cannot read what the
+		 * loader gets, that is every string of the module that is a path or that a package maps.
+		 */
+		const ownNamesOf = (path: string, module: Scanned | undefined, text: string) =>
+			Effect.gen(function* () {
+				const { isPartial, names } = module?.own ?? ownLoadsOf(text);
+
+				if (!isPartial) return names;
+
+				const possible = yield* Effect.filter(literalsOf(text), (literal) =>
+					Effect.gen(function* () {
+						if (literal.isPart || !couldLoad(literal)) return false;
+
+						if (isRelative(literal.text)) return true;
+
+						const { status } = yield* runtime.resolve(path, literal.text, undefined);
+
+						return status === "found" || status === "absent";
+					}),
+				);
+
+				return new Set([...names, ...possible.map((literal) => literal.text)]);
+			});
+
 		const hidden = makeHiddenFiles(workspace, runtime);
 		const loaded = new Map<Scanned | string, ReadonlyArray<Load>>();
 
@@ -268,7 +293,7 @@ export const makeGraph = (
 				const text = isCode(real) ? ((yield* runtime.textOf(real)) ?? "") : "";
 				const holdsLoader = passesLoader(text);
 				const mayLoad = loadsValues(text);
-				const own = module?.own ?? ownLoadsOf(text);
+				const names = yield* ownNamesOf(path, module, text);
 				const loads: Array<Load> = [];
 
 				/** Whether a name that the module loads itself could lead to a missing file. */
@@ -311,7 +336,7 @@ export const makeGraph = (
 					});
 				}
 
-				for (const name of own.names) {
+				for (const name of names) {
 					const { files, inputs, status } = yield* runtime.resolve(path, name, undefined);
 					loads.push({
 						specifier: name,
@@ -365,27 +390,7 @@ export const makeGraph = (
 						(manifest) => runtime.resolve(manifest, ".", undefined),
 					);
 
-					const isKnown = own.names.has(name);
-
-					// The module could give this path to its own loader, so do not assume that it exists.
-					if (
-						own.isPartial &&
-						!isKnown &&
-						!isDirectory &&
-						isRelative(name) &&
-						status === "absent" &&
-						// The start of a computed path does not have to exist.
-						!name.endsWith("/") &&
-						!name.includes("${")
-					)
-						loads.push({
-							specifier: name,
-							files,
-							inputs,
-							isMissing: true,
-							isCertain: true,
-						});
-					else if (!isKnown && (files.length > 0 || (isLoaded && status === "absent")))
+					if (!names.has(name) && (files.length > 0 || (isLoaded && status === "absent")))
 						loads.push({
 							specifier: name,
 							files,
@@ -503,9 +508,13 @@ export const makeGraph = (
 				};
 
 				/** A directory such as `"."` shows only here, because many other strings look like it. */
-				const followOwn = ({ path, real }: Loadable, names: ReadonlySet<string>) =>
+				const followOwn = (
+					{ path, real }: Loadable,
+					module: Scanned | undefined,
+					text: string,
+				) =>
 					Effect.gen(function* () {
-						for (const name of names) {
+						for (const name of yield* ownNamesOf(path, module, text)) {
 							const { files } = yield* runtime.resolve(path, name, undefined);
 							note(
 								mentions,
@@ -535,7 +544,11 @@ export const makeGraph = (
 							yield* reader.accept(module.project, module.file);
 					}
 
-					yield* followOwn({ path: module.from, real: module.from }, module.own.names);
+					yield* followOwn(
+						{ path: module.from, real: module.from },
+						module,
+						module.file.text,
+					);
 				}
 
 				const visit = ({ path, real }: Loadable) =>
@@ -561,7 +574,7 @@ export const makeGraph = (
 						if (path === real && included.has(real)) return;
 
 						const module = moduleAt(undefined, real);
-						yield* followOwn({ path, real }, (module?.own ?? ownLoadsOf(text)).names);
+						yield* followOwn({ path, real }, module, text);
 
 						for (const specifier of module?.specifiers ?? specifiersIn(text)) {
 							const {

@@ -18,7 +18,11 @@ const constantPattern = new RegExp(
 	`${name}${type}${gap}=${gap}(${quoted})(?=${gap}(?:[;,)]|as\\b|satisfies\\b|$)|[ \\t]*\\n)`,
 	"g",
 );
-const assignedPattern = new RegExp(`${name}${type}${gap}=(?![=>])`, "g");
+/** Where a name gets a value, also in a loop or as one of several names. */
+const assignedPattern = new RegExp(
+	String.raw`${name}${type}${gap}(?:\|\||&&|\?\?)?=(?![=>])|\bfor${gap}\(${gap}([\w$]+)\s+(?:of|in)\b|[[{]([^[\]{};]*)[\]}]${gap}=(?![=>])`,
+	"g",
+);
 /** The names of the module's own paths. */
 export const ownPaths: ReadonlySet<string> = new Set(["__dirname", "__filename"]);
 /** The names that a module binds, by the place where they start. */
@@ -78,16 +82,16 @@ const valuesIn = (argument: string) => {
 	return [...values, ...branch];
 };
 
-/** The first argument of a call, or `undefined` when the module computes it from parts. */
-const argumentAt = (text: string, start: number) => {
-	const plain = text
-		.slice(start)
-		.replace(skippedPattern, (part) => (part.includes("${") ? "+" : "_").repeat(part.length));
+/**
+ * The first argument of a call, or `undefined` when the module computes it from parts. `masked`
+ * is the text without the contents of its strings.
+ */
+const argumentAt = (text: string, masked: string, start: number) => {
 	let depth = 0;
-	let end = 0;
+	let end = start;
 
-	for (; end < plain.length; end++) {
-		const character = plain[end] ?? "";
+	for (; end < masked.length; end++) {
+		const character = masked[end] ?? "";
 
 		if (depth === 0 && /[,)]/.test(character)) break;
 
@@ -95,9 +99,9 @@ const argumentAt = (text: string, start: number) => {
 		else if (/[)\]}]/.test(character)) depth--;
 	}
 
-	const argument = text.slice(start, start + end).replace(/\s(?:as|satisfies)\s[^"'`]*$/, "");
+	const argument = text.slice(start, end).replace(/\s(?:as|satisfies)\s[^"'`]*$/, "");
 
-	return argument.trim() === "" || plain.slice(0, end).includes("+") ? undefined : argument;
+	return argument.trim() === "" || masked.slice(start, end).includes("+") ? undefined : argument;
 };
 
 /**
@@ -162,19 +166,22 @@ export const ownLoadsOf = (source: string): OwnLoads => {
 		constants.set(constant, [...(constants.get(constant) ?? []), literal.slice(1, -1)]);
 
 	// A name can also get a value that is not a string.
-	for (const [, assigned = ""] of text.matchAll(assignedPattern)) {
-		const count = assignments.get(assigned) ?? 0;
-		assignments.set(assigned, count + 1);
-	}
+	for (const [, single, looped, listed = ""] of text.matchAll(assignedPattern))
+		for (const assigned of [single, looped, ...(listed.match(/[\w$]+/g) ?? [])])
+			if (assigned !== undefined)
+				assignments.set(assigned, (assignments.get(assigned) ?? 0) + 1);
 
 	const names = new Set<string>();
 	const loader = String.raw`(?:${created}|(?<![.\w$])(?:module\.require|import|${escaped(loaders) || "(?!)"})(?![\w$]))(?:\.resolve\b)?`;
 	const call = new RegExp(String.raw`(?<!\bfunction\s+)${loader}${gap}(?:\?\.)?${gap}\(`, "g");
-	// `paths.map(require)` hides what the loader gets.
-	let isPartial = new RegExp(String.raw`[(,]${gap}${loader}${gap}[,)]`).test(text);
+	const masked = text.replace(skippedPattern, (part) =>
+		(part.includes("${") ? "+" : "_").repeat(part.length),
+	);
+	// `paths.map(require)` and `{ load: require }` hide what the loader gets.
+	let isPartial = new RegExp(String.raw`[(,:[{]${gap}${loader}${gap}[,)\]}]`).test(text);
 
 	for (const { 0: start, index } of text.matchAll(call)) {
-		const argument = argumentAt(text, index + start.length);
+		const argument = argumentAt(text, masked, index + start.length);
 
 		if (argument === undefined) continue;
 
@@ -189,11 +196,12 @@ export const ownLoadsOf = (source: string): OwnLoads => {
 			if (/^["'`]/.test(part)) names.add(part.slice(1, -1));
 			else for (const literal of literals) names.add(literal);
 
+			// The calls of a wrapper give its parameter, unless the wrapper assigns another value.
 			if (
 				!/^["'`]/.test(part) &&
-				!parameters.has(part) &&
 				!ownPaths.has(part) &&
-				(literals.length === 0 || literals.length < (assignments.get(part) ?? 0))
+				((literals.length === 0 && !parameters.has(part)) ||
+					literals.length < (assignments.get(part) ?? 0))
 			)
 				isPartial = true;
 		}

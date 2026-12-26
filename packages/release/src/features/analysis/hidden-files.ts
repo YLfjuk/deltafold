@@ -26,6 +26,8 @@ const extensionPattern = /\.[cm]?[jt]sx?$/i;
 const isHidden = (segment: string) => /^\.(?!\.?$)/.test(segment) && segment !== ".deltafold";
 /** Where a name with a dot can start in a string. A URL can escape the dot. */
 const hiddenPattern = /[/\\"'`}]\.(?!\.?[/\\"'`])|%2e/i;
+/** Text between two strings, a pattern, or a template, which is no path to start from. */
+const codePattern = /["'`*<>|\n]|\$\{/;
 /** Where a name from the `imports` of a manifest can start. */
 const privatePattern = /["'`]#[^"'`\s]/;
 /** Limits for one pattern. The walker takes a pattern with too many alternatives literally. */
@@ -86,7 +88,11 @@ const batchesOf = (names: ReadonlyArray<Name>) => {
 export const makeHiddenFiles = (workspace: TypeScript.Workspace, runtime: RuntimeFiles) => {
 	const visited: Array<string> = [];
 	const tails = new Set<string>();
-	/** Paths in hidden directories from which a loader can start. */
+	/** The directories of the visited modules, and the root. */
+	const directories = new Set(["."]);
+	/** Strings with a hidden directory from which a loader can start. */
+	const starts = new Set<string>();
+	/** Hidden directories from which a loader can start. */
 	const bases = new Set<string>();
 	const searched = new Set<string>();
 	const tried = new Set<string>();
@@ -122,34 +128,16 @@ export const makeHiddenFiles = (workspace: TypeScript.Workspace, runtime: Runtim
 				visited.push(path);
 				const mayLoad = loadsValues(text);
 
+				directories.add(ReleaseSource.dirname(path));
+
 				// Any module can give its path or a fixed one to a loader in another module.
-				if (isInHidden(path)) bases.add(path);
+				if (isInHidden(path)) bases.add(ReleaseSource.dirname(path));
 
 				if (!mayLoad && !hiddenPattern.test(text) && !privatePattern.test(text)) return [];
 
 				const literals = literalsOf(text);
 				const files: Array<Loadable> = [];
 				const origins = new Set([path, "package.json"]);
-
-				for (const name of new Set(
-					literals.flatMap((literal) =>
-						literal.position === "static" ? [] : spellingsOf(literal.text),
-					),
-				)) {
-					if (hiddenTailOf(name) === undefined) continue;
-
-					// The loader can start at this path, which can be a directory.
-					for (const origin of origins)
-						for (const base of [name, `${name}/_`]) {
-							const start = ReleaseSource.join(ReleaseSource.dirname(origin), base);
-
-							if (
-								isInHidden(start) &&
-								(yield* runtime.exists(ReleaseSource.dirname(start)))
-							)
-								bases.add(start);
-						}
-				}
 
 				for (const literal of literals) {
 					const { position, text: name } = literal;
@@ -162,6 +150,12 @@ export const makeHiddenFiles = (workspace: TypeScript.Workspace, runtime: Runtim
 
 					for (const spelling of spellingsOf(name)) {
 						const tail = keyOf(spelling);
+						const start = hiddenTailOf(spelling);
+
+						if (start === undefined) continue;
+
+						for (const entry of [start, spelling])
+							if (!codePattern.test(entry)) starts.add(entry);
 
 						if (tail !== undefined) tails.add(tail);
 					}
@@ -240,6 +234,25 @@ export const makeHiddenFiles = (workspace: TypeScript.Workspace, runtime: Runtim
 				}
 			}
 
+			// The module that makes a loader can be in another directory than the string.
+			for (const directory of directories)
+				for (const start of starts) {
+					const path = ReleaseSource.join(directory, start);
+
+					if (tried.has(path)) continue;
+
+					tried.add(path);
+
+					const segments = path.split("/");
+					const top = segments.slice(0, segments.findIndex(isHidden) + 1).join("/");
+
+					if (top === "" || !(yield* runtime.exists(top))) continue;
+
+					// The loader can start at this path, which can be a directory. It does not have to exist.
+					for (const base of [ReleaseSource.dirname(path), path])
+						if (isInHidden(`${base}/_`)) bases.add(base);
+				}
+
 			if (bases.size === 0) return results;
 
 			const names = new Map<string, Set<string>>();
@@ -256,7 +269,7 @@ export const makeHiddenFiles = (workspace: TypeScript.Workspace, runtime: Runtim
 					if (tried.has(key)) continue;
 
 					tried.add(key);
-					const loaded = yield* runtime.resolve(base, name, undefined);
+					const loaded = yield* runtime.resolve(`${base}/_`, name, undefined);
 					add(name, loaded);
 
 					for (const from of sources) results.push({ from, files: loaded.files });

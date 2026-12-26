@@ -11,6 +11,8 @@ export type Literal = {
 	readonly position: "static" | "call" | "other";
 	/** Whether it is the specifier of an `import type` or an `export type`. */
 	readonly isErased: boolean;
+	/** Whether the code uses it to build or to test another string, and not as a whole path. */
+	readonly isPart: boolean;
 };
 
 /** A file as the strings that lead to it can spell it. */
@@ -34,6 +36,10 @@ const callPattern = new RegExp(
 	String.raw`((?<![.\w$])[.\w$]+|[)\]>])(?:\?\.)?${gap}\(${gap}(["'\`])((?:(?!\2)[^\n])+)\2`,
 	"g",
 );
+/** Methods that search a string for their first argument, or put it between others. */
+const searchPattern =
+	/\.(?:split|join|replace|replaceAll|includes|startsWith|endsWith|indexOf|lastIndexOf)$/;
+const plusPattern = /\s*\+/y;
 const closingPattern = new RegExp(String.raw`${gap}[,)]`, "y");
 // A default import can have the name `type`.
 const erasedPattern = /\b(?:import|export)\s+type\s+(?!from\b)[^"'`;]{0,5000}(["'`])([^"'`\n]+)\1/g;
@@ -88,6 +94,7 @@ const startOf = (match: RegExpExecArray, literal: string) =>
 export const literalsOf = (text: string): ReadonlyArray<Literal> => {
 	const positions = new Map<number, Literal["position"]>();
 	const erased = new Set<number>();
+	const searched = new Set<number>();
 	const isRequireUnproven = passesLoader(text);
 
 	for (const match of text.matchAll(callPattern)) {
@@ -95,6 +102,8 @@ export const literalsOf = (text: string): ReadonlyArray<Literal> => {
 		// Methods such as `split(".")` take the shortest strings, which are no paths there.
 		const isMethod = callee.includes(".") && !/[^./]/.test(literal);
 		positions.set(startOf(match, literal), isMethod ? "other" : "call");
+
+		if (searchPattern.test(callee)) searched.add(startOf(match, literal));
 	}
 
 	for (const match of text.matchAll(staticPattern)) {
@@ -114,10 +123,16 @@ export const literalsOf = (text: string): ReadonlyArray<Literal> => {
 
 	for (const match of text.matchAll(quotedPattern)) {
 		const [, , literal = ""] = match;
+		plusPattern.lastIndex = match.index + literal.length + 2;
 		const entry: Literal = {
 			text: literal,
 			position: positions.get(match.index) ?? "other",
 			isErased: erased.has(match.index),
+			isPart:
+				literal.includes("${") ||
+				searched.has(match.index) ||
+				plusPattern.test(text) ||
+				/\+\s*$/.test(text.slice(Math.max(0, match.index - 40), match.index)),
 		};
 		found.set(JSON.stringify(entry), entry);
 	}

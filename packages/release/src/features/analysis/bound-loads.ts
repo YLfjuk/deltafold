@@ -7,11 +7,15 @@ import type {
 	Node,
 } from "typescript/ast";
 import {
+	isArrayLiteralExpression,
 	isArrowFunction,
 	isBinaryExpression,
 	isBindingElement,
 	isCallExpression,
 	isConditionalExpression,
+	isElementAccessExpression,
+	isForInStatement,
+	isForOfStatement,
 	isFunctionDeclaration,
 	isFunctionExpression,
 	isIdentifier,
@@ -19,9 +23,12 @@ import {
 	isMetaProperty,
 	isParameterDeclaration,
 	isPropertyAccessExpression,
+	isPropertyAssignment,
+	isShorthandPropertyAssignment,
 	isStringLiteral,
 	isTemplateExpression,
 	isVariableDeclaration,
+	isVariableDeclarationList,
 	SyntaxKind,
 } from "typescript/ast";
 
@@ -44,6 +51,14 @@ type Value = Expression | FunctionDeclaration;
 
 /** What a file itself gives a name. */
 type Local = { readonly id: number; readonly nodes: ReadonlyArray<Node> };
+
+/** Assignments that can give a name the value on the right. */
+const assignments: ReadonlySet<SyntaxKind> = new Set([
+	SyntaxKind.EqualsToken,
+	SyntaxKind.BarBarEqualsToken,
+	SyntaxKind.AmpersandAmpersandEqualsToken,
+	SyntaxKind.QuestionQuestionEqualsToken,
+]);
 
 const isFunction = (node: Node) =>
 	isArrowFunction(node) || isFunctionExpression(node) || isFunctionDeclaration(node);
@@ -96,6 +111,21 @@ export const boundLoadsOf = (reader: Reader, source: Source) =>
 		/** How often the file uses a name of a loader other than to load one string. */
 		let uses = 0;
 
+		/** Names that the file puts where another function can call them. */
+		const handed: Array<Identifier> = [];
+
+		const assign = (target: Node, value: Expression): void => {
+			if (isIdentifier(target)) {
+				const known = assigned.get(target.text);
+
+				if (known === undefined) assigned.set(target.text, [{ name: target, value }]);
+				else known.push({ name: target, value });
+			} else if (!isPropertyAccessExpression(target) && !isElementAccessExpression(target))
+				target.forEachChild((child) => {
+					assign(child, value);
+				});
+		};
+
 		const visit = (node: Node): void => {
 			if (
 				(isIdentifier(node) || isStringLiteral(node)) &&
@@ -111,17 +141,24 @@ export const boundLoadsOf = (reader: Reader, source: Source) =>
 
 				if (callee.kind === SyntaxKind.ImportKeyword) uses += isFixed ? 0 : 1;
 				else if (isFixed && isIdentifier(callee) && callee.text === "require") uses--;
-			} else if (
-				isBinaryExpression(node) &&
-				node.operatorToken.kind === SyntaxKind.EqualsToken &&
-				isIdentifier(node.left)
-			) {
-				const { left: name, right: value } = node;
-				const known = assigned.get(name.text);
 
-				if (known === undefined) assigned.set(name.text, [{ name, value }]);
-				else known.push({ name, value });
-			}
+				handed.push(...node.arguments.filter((argument) => isIdentifier(argument)));
+			} else if (isBinaryExpression(node) && assignments.has(node.operatorToken.kind)) {
+				const left = unwrap(node.left);
+				// Several names on the left get values that analysis does not read.
+				assign(left, isIdentifier(left) ? node.right : left);
+			} else if (
+				(isForOfStatement(node) || isForInStatement(node)) &&
+				!isVariableDeclarationList(node.initializer)
+			)
+				assign(node.initializer, node.expression);
+			// `{ load: require }` hides what the loader gets, as `paths.map(require)` does.
+			else if (isShorthandPropertyAssignment(node) && isIdentifier(node.name))
+				handed.push(node.name);
+			else if (isPropertyAssignment(node) && isIdentifier(node.initializer))
+				handed.push(node.initializer);
+			else if (isArrayLiteralExpression(node))
+				handed.push(...node.elements.filter((element) => isIdentifier(element)));
 
 			node.forEachChild(visit);
 		};
@@ -149,7 +186,7 @@ export const boundLoadsOf = (reader: Reader, source: Source) =>
 				const values = nodes.flatMap((node): ReadonlyArray<Value> => {
 					if (isFunctionDeclaration(node)) return [node];
 
-					return isVariableDeclaration(node) &&
+					return (isVariableDeclaration(node) || isParameterDeclaration(node)) &&
 						isIdentifier(node.name) &&
 						node.initializer !== undefined
 						? [unwrap(node.initializer)]
@@ -336,7 +373,7 @@ export const boundLoadsOf = (reader: Reader, source: Source) =>
 
 					if (local === undefined) return ownPaths.has(node.text) ? [] : [undefined];
 
-					if (visited.has(local.id) || local.nodes.some(isPassedOn)) return [];
+					if (visited.has(local.id)) return [];
 
 					next = new Set(visited).add(local.id);
 					parts = yield* valuesOf(node, local);
@@ -361,12 +398,15 @@ export const boundLoadsOf = (reader: Reader, source: Source) =>
 
 			if (isDirect && literalText(unwrap(first)) !== undefined) continue;
 
-			// `paths.map(require)` hides what the loader gets.
-			for (const argument of call.arguments)
-				if (isIdentifier(argument) && (yield* isLoader(argument, new Set())))
-					isPartial = true;
-
-			const strings = yield* stringsOf(first, new Set());
+			const value = unwrap(first);
+			const local = isIdentifier(value) ? yield* find(value) : undefined;
+			// The calls of a wrapper give its parameter, and the wrapper can assign other values.
+			const strings =
+				isIdentifier(value) && local?.nodes.some(isPassedOn) === true
+					? (yield* Effect.forEach(yield* valuesOf(value, local), (other) =>
+							stringsOf(other, new Set([local.id])),
+						)).flat()
+					: yield* stringsOf(value, new Set());
 
 			if (
 				strings.length === 0 ||
@@ -378,6 +418,9 @@ export const boundLoadsOf = (reader: Reader, source: Source) =>
 				if (text === undefined) isPartial = true;
 				else names.add(text);
 		}
+
+		for (const name of handed)
+			if (!isPartial && (yield* isLoader(name, new Set()))) isPartial = true;
 
 		return { names, isPartial } satisfies OwnLoads;
 	});
