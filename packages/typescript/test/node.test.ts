@@ -163,7 +163,7 @@ layer(NodeFileSystem.layer)("TypeScriptNode.layer", (it) => {
 			);
 
 			expect(spawn).toHaveBeenCalledTimes(1);
-			expect(events).toEqual(["start", "close"]);
+			expect(events).toEqual([]);
 		}),
 	);
 

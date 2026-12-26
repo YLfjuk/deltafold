@@ -77,6 +77,14 @@ stop-on-failure.
   only. `@deltafold/typescript/node` loads the compiler API and starts its process
   when the first snapshot opens. Handler errors add the action's id to the service
   errors.
+- **Compiler process.** `@deltafold/typescript/node` runs the compiler through
+  TypeScript's `AsyncTransport` option, because TypeScript's own client leaves
+  requests pending when the process exits. It also opens some configs as projects
+  in an earlier snapshot, to avoid a
+  [TypeScript crash](https://github.com/microsoft/TypeScript/issues/65054) on files
+  that no config includes. Remove `unretained-configs.ts` and the earlier snapshot
+  once the supported TypeScript version fixes the crash; the tests in
+  `projects.test.ts` then still have to pass.
 - **Targets.** Payloads name files with globs relative to the run's root, never
   tsconfig files, because a package author cannot know a consumer's layout.
   Matching never enters `node_modules`, because migrations change the developer's
