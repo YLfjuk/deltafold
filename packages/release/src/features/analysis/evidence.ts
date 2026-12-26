@@ -59,13 +59,18 @@ export class SourceChanged extends Schema.TaggedError<
 
 /**
  * Reads the entry of a manifest for a specifier, with the real path of each file that it
- * names. A link can put a directory, a manifest, or one file of a package elsewhere.
+ * names. A link can put a directory, a manifest, or one file of a package elsewhere. It gives
+ * `undefined` when there is no such package. A directory without a manifest has no entry.
  */
 export const readMapping = (workspace: TypeScript.Workspace, path: string, specifier: string) =>
 	Effect.gen(function* () {
-		const manifest = readModuleMap(withoutByteOrderMark(yield* workspace.read(path)));
+		const text = yield* workspace.read(path).pipe(Effect.orElseSucceed(() => undefined));
+		const manifest = text === undefined ? undefined : readModuleMap(withoutByteOrderMark(text));
 
-		if (manifest === undefined) return undefined;
+		if (manifest === undefined)
+			return (yield* Effect.isSuccess(workspace.realPath(ReleaseSource.dirname(path))))
+				? { name: undefined, entry: undefined, targets: [], isProven: false, rule: "" }
+				: undefined;
 
 		// A dependency can have another name than its package.
 		const named = { ...manifest, name: packageNameOf(specifier) };
@@ -83,7 +88,7 @@ export const readMapping = (workspace: TypeScript.Workspace, path: string, speci
 			isProven,
 			rule: JSON.stringify([manifest.name, ruleTextOf(named, specifier), targets]),
 		};
-	}).pipe(Effect.orElseSucceed(() => undefined));
+	});
 
 /** The files that differ from the evidence, which does not cover new references or targets. */
 export const changedFiles = (

@@ -287,7 +287,12 @@ export const makeGraph = (
 							undefined,
 						);
 
-						return status === "found" || status === "absent" || inputs.length > 0;
+						// An ordinary word can also be the name of an installed package.
+						return (
+							status === "found" ||
+							status === "absent" ||
+							(literal.text.startsWith("#") && inputs.length > 0)
+						);
 					}),
 				);
 
@@ -478,7 +483,12 @@ export const makeGraph = (
 
 					const isDirectory = !namesFile(name);
 
-					if (position === "static" || (isDirectory && !isRelative(name))) continue;
+					if (
+						position === "static" ||
+						position === "word" ||
+						(isDirectory && !isRelative(name))
+					)
+						continue;
 
 					const isPath =
 						isRelative(name) ||

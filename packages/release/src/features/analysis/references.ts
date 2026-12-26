@@ -31,6 +31,9 @@ export const hasCodeExtension = (path: string) => extensionPattern.test(path);
 
 export const isCode = (path: string) => hasCodeExtension(path) && !isDeclarationFile(path);
 
+/** A command can put quotes and escapes inside a name, and a name can have a quote. */
+const withoutQuotes = (text: string) => text.replace(/\\\r?\n|[\\"']/g, "");
+
 const isIndexName = (text: string) => /^(?:\.{0,2}[\\/]+)*(?:\.{1,2}|index(?:\.\w+)?)?$/.test(text);
 
 /**
@@ -117,13 +120,20 @@ export const makeReferences = (
 			}
 		}
 
+		const plainNames = [...names, ...aliases.keys()].map(withoutQuotes);
+
 		/** Most files mention no name of a removable file, so they need no closer look. */
-		const isRelevant = (text: string) =>
-			// A URL and a string can escape any character of a name.
-			/%[\da-f]{2}|\\u[\da-f]{4}/i.test(text) ||
-			names.some((name) => text.includes(name)) ||
-			[...aliases.keys()].some((name) => text.includes(name)) ||
-			(hasIndex && /["'`]\.{1,2}\/?["'`]/.test(text));
+		const isRelevant = (text: string) => {
+			// Folding a path also changes each backslash, so first remove those.
+			const plain = workspace.canonical(withoutQuotes(text));
+
+			return (
+				// A URL and a string can escape any character of a name.
+				/%[\da-f]{2}|\\[ux\d]/i.test(text) ||
+				plainNames.some((name) => plain.includes(name)) ||
+				(hasIndex && /["'`]\.{1,2}\/?["'`]/.test(text))
+			);
+		};
 
 		/** The removable files that a string outside an import could lead to from any directory. */
 		const namedBy = (literal: Literal, mayLoad: boolean) => {
@@ -159,15 +169,11 @@ export const makeReferences = (
 			mentionedIn: (path: string, text: string, data: ReadonlyArray<Literal>) =>
 				Effect.gen(function* () {
 					const found = new Set<string>();
-					const folded = workspace.canonical(text);
 					const mayLoad = loadsValues(text);
-					// A command can put quotes and escapes inside a name.
-					const isNamed =
-						isRelevant(folded) ||
-						isRelevant(workspace.canonical(text.replace(/[\\"']/g, "")));
+					const isNamed = isRelevant(text);
 
 					if (!isCode(path)) {
-						for (const file of folded.includes("*") || isNamed ? files : [])
+						for (const file of text.includes("*") || isNamed ? files : [])
 							if (
 								manifestNames(
 									text,

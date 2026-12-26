@@ -24,8 +24,9 @@ const endings = `{${code},/${anyCase("index")}${code},/${anyCase("package.json")
 const extensionPattern = /\.[cm]?[jt]sx?$/i;
 /** Whether a name starts with a dot and is not `.` or `..`. */
 const isHidden = (segment: string) => /^\.(?!\.?$)/.test(segment) && segment !== ".deltafold";
-/** Where a name with a dot can start in a string. A URL can escape the dot. */
-const hiddenPattern = /[/\\"'`}]\.(?!\.?[/\\"'`])|%2e/i;
+/** Where a name with a dot can start in a string or a command. An escape can hide the dot. */
+const hiddenPattern =
+	/[/\\"'`}]\.(?!\.?[/\\"'`])|[\s=,(]\.[^\s./\\"'`][^\s/\\"'`]*[/\\]|%2e|\\[ux\d]/i;
 /** Where a name from the `imports` of a manifest can start. */
 const privatePattern = /["'`]#[^"'`\s]/;
 /** Limits for one pattern. The walker takes a pattern with too many alternatives literally. */
@@ -196,6 +197,7 @@ export const makeHiddenFiles = (
 
 					if (
 						position === "static" ||
+						position === "word" ||
 						!(namesFile(name) || (mayLoad && isRelative(name)))
 					)
 						continue;

@@ -3,7 +3,7 @@ import type { Project } from "typescript/async";
 
 import { ReleaseSource } from "../workspace/index.ts";
 import { spellingsOf } from "./mentions.ts";
-import { isDeclarationFile } from "./syntax.ts";
+import { isDeclarationFile, isRelative } from "./syntax.ts";
 
 /** The fields of a `package.json` that map specifiers to files. */
 export type ModuleMap = {
@@ -252,15 +252,18 @@ export const withDeclarations = (target: string) => {
  * The files that the compiler can read for a specifier. They are `proven` when only one file
  * can load and the others are the declarations beside it. With two files that can load, a
  * condition decides between them, and nothing shows that they do the same. That is also true
- * for a source and its build, and for two formats.
+ * for a source and its build, for two formats, and for two names of another package.
  */
 export const entryFilesOf = (manifest: ModuleMap, specifier: string) => {
 	const targets = selectedTargetsOf(manifest, specifier).flatMap(([first]) => first?.path ?? []);
 	const [target, ...others] = new Set(targets.filter((path) => !isDeclarationFile(path)));
-	const files = target === undefined ? [] : withDeclarations(target);
+	// Another package can map two names that look like adjacent files to any of its files.
+	const besides = (path: string) =>
+		specifier.startsWith("#") && !isRelative(path) ? [path] : withDeclarations(path);
+	const files = target === undefined ? [] : besides(target);
 
 	return {
-		files: targets.flatMap(withDeclarations),
+		files: targets.flatMap(besides),
 		isProven: others.length === 0 && targets.every((path) => files.includes(path)),
 	};
 };

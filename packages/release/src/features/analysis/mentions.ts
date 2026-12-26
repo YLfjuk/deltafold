@@ -8,9 +8,11 @@ export type Literal = {
 	readonly text: string;
 	/**
 	 * `static` is the specifier of an import or of `require`, which loads relative to the
-	 * module. A `call` can pass its first argument to a loader with another base.
+	 * module. A `call` can pass its first argument to a loader with another base. A `word` is
+	 * a path without an extension in a command. Many words look like one, so it counts only
+	 * when it ends like a file that a release can remove.
 	 */
-	readonly position: "static" | "call" | "other";
+	readonly position: "static" | "call" | "word" | "other";
 	/** Whether it is the specifier of an `import type` or an `export type`. */
 	readonly isErased: boolean;
 	/** Whether the code uses it to build or to test another string, and not as a whole path. */
@@ -29,8 +31,6 @@ const extensionPattern = /\.([cm]?[jt]sx?)$/;
 const gap = String.raw`(?:\s|\/\*(?:(?!\*\/)[\s\S]){0,500}\*\/)*`;
 const quote = String.raw`(["'\`])((?:(?!\1)[^\n])+)\1`;
 const quotedPattern = new RegExp(`(?=${quote})`, "g");
-/** A whole string with its escapes. Only a command needs it, so it has a limit. */
-const escapedPattern = /(?=(["'`])((?:\\[\s\S]|(?!\1)[^\\\n]){1,1000})\1)/g;
 // A loader can have the name `from`, so parentheses count only after the other two.
 const staticPattern = new RegExp(
 	String.raw`(?:(?<![.\w$])require(?:\.resolve)?${gap}\(|(?<![.\w$])import(?:${gap}\()?|(?<![.\w$])from)${gap}${quote}`,
@@ -91,40 +91,86 @@ export const isPackageManifest = (path: string) => /(?:^|\/)package\.json$/i.tes
 const startOf = (match: RegExpExecArray, literal: string) =>
 	match.index + match[0].length - literal.length - 2;
 
-/** A text with the characters that its escapes stand for. */
-const unescaped = (text: string) =>
-	text.replace(/\\(?:u([\da-f]{4})|([\s\S]))/gi, (_, code?: string, character = "") => {
-		if (code !== undefined) return String.fromCharCode(Number.parseInt(code, 16));
+/**
+ * The strings with escapes, and the templates with more than one line. It gives the text
+ * between any two quotes, also between two strings, because it does not know which one opens.
+ */
+const longStringsOf = (text: string) =>
+	(text.includes("\\") ? ['"', "'", "`"] : ["`"]).flatMap((mark) => {
+		const found: Array<{ readonly index: number; readonly text: string }> = [];
+		let start: number | undefined;
 
-		return /[bfnrt]/.test(character) ? " " : character;
+		for (const { 0: part, index } of text.matchAll(
+			new RegExp(String.raw`\\(?:\r\n|[\s\S])|\n|${mark}`, "g"),
+		)) {
+			if (part === mark) {
+				const between = start === undefined ? "" : text.slice(start + 1, index);
+
+				if (start !== undefined && /[\\\n]/.test(between))
+					found.push({ index: start, text: between });
+
+				start = index;
+			} else if (part === "\n" && mark !== "`") start = undefined;
+		}
+
+		return found;
 	});
+
+const escapePattern =
+	/\\(?:u\{([\da-fA-F]+)\}|u([\da-fA-F]{4})|x([\da-fA-F]{2})|([0-3][0-7]{0,2}|[4-7][0-7]?)|(\r\n|[\s\S]))/g;
+
+/** A text with the characters that its escapes stand for, in JavaScript or in JSON. */
+const unescaped = (text: string) =>
+	text.replace(
+		escapePattern,
+		(_, point?: string, unit?: string, byte?: string, octal?: string, character = "") => {
+			const code = Number.parseInt(octal ?? point ?? unit ?? byte ?? "", octal ? 8 : 16);
+
+			if (!Number.isNaN(code)) return code > 0x10ffff ? "" : String.fromCodePoint(code);
+
+			// An escaped end of a line is not part of the string.
+			if (/[\r\n]/.test(character)) return "";
+
+			return /[bfnrtv]/.test(character) ? " " : character;
+		},
+	);
 
 /**
  * The arguments of a command that has quotes or escapes. They can have a space, and an
  * argument can be a command itself, as in `sh -c "node 'a b.ts'"`.
  */
-const argumentsOf = (command: string): ReadonlyArray<string> => {
-	if (!/["'\\]/.test(command)) return [];
+const argumentsOf = (command: string): ReadonlySet<string> => {
+	const found = new Set<string>();
+	const pending = [command.replace(/\\\r?\n/g, "")];
 
-	return Array.from(
-		command.matchAll(/(?:"(?:\\[\s\S]|[^"\\])*"|'[^']*'|\\[\s\S]|[^\s"'\\;&|<>()])+/g),
-		([word]) => word,
-	).flatMap((word) => {
-		const plain = word.replace(
-			/"((?:\\[\s\S]|[^"\\])*)"|'([^']*)'|\\([\s\S])/g,
-			(_, double?: string, single?: string, escaped = "") =>
-				double?.replace(/\\(["\\$`])/g, "$1") ?? single ?? escaped,
-		);
-		const quoted = Array.from(
-			word.matchAll(/"((?:\\[\s\S]|[^"\\])*)"|'([^']*)'/g),
-			([, double, single = ""]) => double ?? single,
-		);
+	for (const text of pending) {
+		if (!/["'\\]/.test(text)) continue;
 
-		// A word that does not get shorter has nothing left to read.
-		return [...new Set([plain, ...plain.split(/[=,]/), ...quoted])].flatMap((part) =>
-			part.length < command.length ? [part, ...argumentsOf(part)] : [part],
-		);
-	});
+		for (const [word] of text.matchAll(
+			/(?:"(?:\\[\s\S]|[^"\\])*"|'[^']*'|\\[\s\S]|[^\s"'\\;&|<>()])+/g,
+		)) {
+			const plain = word.replace(
+				/"((?:\\[\s\S]|[^"\\])*)"|'([^']*)'|\\([\s\S])/g,
+				(_, double?: string, single?: string, escaped = "") =>
+					double?.replace(/\\(["\\$`])/g, "$1") ?? single ?? escaped,
+			);
+			const quoted = Array.from(
+				word.matchAll(/"((?:\\[\s\S]|[^"\\])*)"|'([^']*)'/g),
+				([, double, single = ""]) => double ?? single,
+			);
+
+			for (const part of [plain, ...plain.split(/[=,]/), ...quoted]) {
+				if (found.has(part)) continue;
+
+				found.add(part);
+
+				// A word that does not get shorter has nothing left to read.
+				if (part.length < text.length) pending.push(part);
+			}
+		}
+	}
+
+	return found;
 };
 
 /** The words of a command, and its arguments without their quotes. */
@@ -133,9 +179,14 @@ const wordsOf = (command: string) => [
 	...argumentsOf(command),
 ];
 
-/** The paths to code in a command: those with a separator and an extension. */
+/** The paths in a command: a word with a separator, and with an extension or a directory. */
 const pathsInCommand = (command: string) =>
-	wordsOf(command).filter((word) => /[\\/].*\.[cm]?[jt]sx?$/i.test(word));
+	wordsOf(command).filter(
+		(word) =>
+			/[\\/]/.test(word) &&
+			!isExternal(word) &&
+			(/\.[cm]?[jt]sx?$/i.test(word) || tailOf(word).includes("/")),
+	);
 
 /**
  * The strings of a module, and the paths in those that are commands. It does not parse the
@@ -170,11 +221,12 @@ export const literalsOf = (text: string): ReadonlyArray<Literal> => {
 	for (const match of text.matchAll(erasedPattern)) erased.add(startOf(match, match[2] ?? ""));
 
 	const found = new Map<string, Literal>();
+	const add = (literal: Literal) => found.set(JSON.stringify(literal), literal);
 
 	for (const match of text.matchAll(quotedPattern)) {
 		const [, , literal = ""] = match;
 		plusPattern.lastIndex = match.index + literal.length + 2;
-		const entry: Literal = {
+		add({
 			text: literal,
 			position: positions.get(match.index) ?? "other",
 			isErased: erased.has(match.index),
@@ -183,8 +235,7 @@ export const literalsOf = (text: string): ReadonlyArray<Literal> => {
 				searched.has(match.index) ||
 				plusPattern.test(text) ||
 				/\+\s*$/.test(text.slice(Math.max(0, match.index - 40), match.index)),
-		};
-		found.set(JSON.stringify(entry), entry);
+		});
 	}
 
 	// A string can be a command that holds a path between other words.
@@ -192,13 +243,24 @@ export const literalsOf = (text: string): ReadonlyArray<Literal> => {
 		/\s/.test(literal),
 	);
 
-	for (const [, , literal = ""] of text.includes("\\") ? text.matchAll(escapedPattern) : [])
-		if (literal.includes("\\")) commands.push(unescaped(literal));
+	for (const { index, text: written } of longStringsOf(text)) {
+		const plain = unescaped(written);
+		commands.push(written, plain);
+
+		// The compiler reads the escapes of an import, and nothing else does.
+		if (!written.includes("\n") && plain !== written)
+			add({
+				text: plain,
+				position: positions.get(index) === "call" ? "call" : "other",
+				isErased: erased.has(index),
+				isPart: plain.includes("${") || searched.has(index),
+			});
+	}
 
 	for (const path of new Set(commands.flatMap(pathsInCommand)))
-		found.set(`command:${path}`, {
+		add({
 			text: path,
-			position: "other",
+			position: /\.[cm]?[jt]sx?$/i.test(path) ? "other" : "word",
 			isErased: false,
 			isPart: true,
 		});
@@ -242,6 +304,7 @@ export const namesFile = (text: string) => /[^./]/.test(text);
  */
 export const couldLoad = ({ position, text }: Literal) =>
 	position !== "static" &&
+	position !== "word" &&
 	(namesFile(text) || isRelative(text)) &&
 	(position === "call" || text.includes("/") || isRelative(text) || !/\s/.test(text));
 

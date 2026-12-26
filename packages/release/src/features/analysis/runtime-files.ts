@@ -352,167 +352,225 @@ export const makeRuntimeFiles = (
 			}),
 		);
 
-		/** The manifest of the package that Node finds in `node_modules`. */
-		const installedManifest = (from: string, name: string) =>
+		/**
+		 * What Node finds for a specifier in the nearest `node_modules`: a package, or files
+		 * without a manifest.
+		 */
+		const installedAt = (from: string, specifier: string) =>
 			Effect.gen(function* () {
 				let directory = from;
 
 				do {
 					directory = ReleaseSource.dirname(directory);
-					const path = ReleaseSource.join(
-						directory,
-						"node_modules",
-						name,
-						"package.json",
-					);
-					const text = yield* textOf(path);
+					const home = ReleaseSource.join(directory, "node_modules");
 
-					if (text !== undefined) return { path, real: yield* realPath(path), text };
+					if (!(yield* exists(home))) continue;
+
+					const path = ReleaseSource.join(home, packageNameOf(specifier));
+					const text = yield* textOf(ReleaseSource.join(path, "package.json"));
+
+					if (text !== undefined) return { directory: path, text };
+
+					// Most words are not packages, so look for the files only beside something.
+					if (!(yield* exists(path)) && !(yield* exists(`${path}.js`))) continue;
+
+					const { files } = yield* locate(ReleaseSource.join(home, specifier));
+
+					if (files.length > 0) return { files };
 				} while (ReleaseSource.dirname(directory) !== directory);
 
 				return undefined;
 			});
 
-		/** The workspace packages that a name stands for, or `undefined` if that is uncertain. */
-		const ownersOf = (from: string, name: string) =>
+		/** Whether a path is in the workspace, or would be if it existed. */
+		const isInWorkspace = (path: string): Effect.Effect<boolean> =>
+			Effect.flatMap(realPath(path), (real) =>
+				real === undefined
+					? isInWorkspace(ReleaseSource.dirname(path))
+					: Effect.succeed(isWorkspacePath(real)),
+			);
+
+		/** The files that one target of a manifest gives a specifier. */
+		const locateTarget = (
+			{ directory }: Package,
+			specifier: string,
+			{ isLoose, path }: { readonly isLoose: boolean; readonly path: string },
+		) =>
 			Effect.gen(function* () {
-				const installed = yield* installedManifest(from, name);
+				const target = ReleaseSource.join(directory, path);
 
-				if (installed !== undefined) {
-					// Cleanup must not depend on a link that cannot be followed.
-					if (installed.real === undefined) return undefined;
+				if (!isLoose) return { files: yield* locateExact(target), inputs: [] };
 
-					if (isWorkspacePath(installed.real)) {
-						const paths = preservesLinks
-							? [installed.path, installed.real]
-							: [installed.real];
+				const found = yield* locate(target);
 
-						return (yield* Effect.forEach(new Set(paths), (path) =>
-							packageAt(ReleaseSource.dirname(path)),
-						)).flat();
-					}
-				}
+				// Node takes the index of a package when its `main` leads nowhere.
+				if (specifier !== packageNameOf(specifier) || found.files.includes(target))
+					return found;
 
-				const all = (yield* workspacePackages) ?? [];
+				const index = yield* locate(directory);
 
-				// An installed copy of a workspace package loads the same modules.
-				if (installed !== undefined)
-					return all.filter(({ text }) => text === installed.text);
-
-				const named = all.filter(({ manifest }) => manifest.name === name);
-
-				return named.length === 0 ? undefined : named;
+				return {
+					files: [...found.files, ...index.files],
+					inputs: [...found.inputs, ...index.inputs],
+				};
 			});
 
 		/**
-		 * Whether the conditions of a name include a file that is missing. Node selects one
-		 * target without a look at the others, so only a source can stand for it.
+		 * Whether a manifest blocks a name, gives it nothing that loads, or gives it a workspace
+		 * file that is missing. Node selects one target without a look at the others, so only a
+		 * source can stand for it. Analysis does not check the files of an installed package.
 		 */
-		const missesFile = ({ directory, manifest }: Package, specifier: string) =>
+		const missesFile = (owner: Package, specifier: string) =>
 			Effect.gen(function* () {
+				const { directory, manifest } = owner;
+
 				if (isBlocked(manifest, specifier)) return true;
 
 				const missing: Array<string> = [];
 				const present = new Set<string>();
+				// The name is another package's, unless this one has an entry or lacks one for it.
+				let loadsNothing =
+					rulesOf(manifest, specifier).length > 0 ||
+					(manifest.name === packageNameOf(specifier) &&
+						Predicate.isNotNullish(manifest.exports));
 
 				for (const forms of selectedTargetsOf(manifest, specifier)) {
 					const [first] = forms;
 
+					if (first === undefined) continue;
+
 					// Only `imports` can lead to another package.
+					const isExternal = specifier.startsWith("#") && !isRelative(first.path);
+
 					if (
-						first === undefined ||
-						(specifier.startsWith("#") && !isRelative(first.path)) ||
+						!isExternal &&
+						!first.isLoose &&
 						(yield* isDeclaration(ReleaseSource.join(directory, first.path)))
 					)
 						continue;
 
-					const files = (yield* Effect.forEach(forms, ({ isLoose, path }) => {
-						const target = ReleaseSource.join(directory, path);
+					loadsNothing = false;
 
-						return isLoose
-							? Effect.map(locate(target), (found) => found.files)
-							: locateExact(target);
-					})).flat();
+					if (isExternal) continue;
 
-					if (files.length === 0) missing.push(first.path);
-					else present.add(first.path);
+					const files = (yield* Effect.forEach(forms, (form) =>
+						locateTarget(owner, specifier, form),
+					)).flatMap((found) => found.files);
+
+					if (files.length > 0) present.add(first.path);
+					else if (yield* isInWorkspace(ReleaseSource.join(directory, first.path)))
+						missing.push(first.path);
 				}
 
-				return missing.some(
-					(path) =>
-						!sourcesFor(manifest, specifier, path).some((source) =>
-							present.has(source),
-						),
+				return (
+					loadsNothing ||
+					missing.some(
+						(path) =>
+							!sourcesFor(manifest, specifier, path).some((source) =>
+								present.has(source),
+							),
+					)
 				);
 			});
 
-		/**
-		 * The entry of an installed package, whose files analysis does not read. Without an entry
-		 * for the specifier, Node does not load it.
-		 */
-		const readInstalled = (from: string, specifier: string) =>
+		/** The files that the manifest of a package gives a specifier. */
+		const readPackage = (owner: Package, specifier: string) =>
 			Effect.gen(function* () {
-				const name = packageNameOf(specifier);
-				const installed = yield* installedManifest(from, name);
-				const found =
-					installed === undefined
-						? undefined
-						: readModuleMap(withoutByteOrderMark(installed.text));
+				const files: Array<string> = [];
+				const inputs: Array<Input> = [];
 
-				if (installed === undefined || found === undefined)
-					return { ...nothing, status: "outside" } as const;
+				for (const target of targetsOf(owner.manifest, specifier)) {
+					const found = yield* locateTarget(owner, specifier, target);
+					files.push(...found.files);
+					inputs.push(...found.inputs);
+				}
 
-				const manifest = { ...found, name };
-
-				return {
-					files: [],
-					inputs: [{ path: installed.path, rule: ruleTextOf(manifest, specifier) }],
-					status: "outside",
-					isIncomplete:
-						Predicate.isNotNullish(manifest.exports) &&
-						selectedTargetsOf(manifest, specifier).length === 0,
-				} as const;
+				return { files, inputs, isIncomplete: yield* missesFile(owner, specifier) };
 			});
 
-		/** Finds the workspace files of a package, which can be a link. */
+		/**
+		 * Finds the workspace files of a package. A link can put the package, its manifest, or
+		 * some of its files in the workspace, so the real path of each file decides.
+		 */
 		const resolvePackage = (from: string, specifier: string) =>
 			Effect.gen(function* () {
 				if (isBuiltin(specifier)) return { ...nothing, status: "outside" } as const;
 
 				const name = packageNameOf(specifier);
-				const owners = yield* ownersOf(from, name);
-
-				if (owners === undefined)
-					return {
-						...nothing,
-						status: (yield* workspacePackages) === undefined ? "absent" : "unknown",
-					} as const;
-
-				if (owners.length === 0) return yield* readInstalled(from, specifier);
-
+				const installed = yield* installedAt(from, specifier);
 				const files: Array<string> = [];
 				const inputs: Array<Input> = [];
 				let isIncomplete = false;
+				let owners: ReadonlyArray<Package>;
+				let status: Resolved["status"] = "absent";
+
+				const read = (owner: Package) =>
+					Effect.map(readPackage(owner, specifier), (found) => {
+						inputs.push(...found.inputs);
+						isIncomplete ||= found.isIncomplete;
+
+						return found.files;
+					});
+
+				if (installed === undefined) {
+					const all = yield* workspacePackages;
+					owners = (all ?? []).filter(({ manifest }) => manifest.name === name);
+
+					if (owners.length === 0)
+						return {
+							...nothing,
+							status: all === undefined ? "absent" : "unknown",
+						} as const;
+				} else {
+					let loaded: ReadonlyArray<string>;
+					owners = [];
+
+					if (installed.files === undefined) {
+						const { directory, text } = installed;
+						const path = ReleaseSource.join(directory, "package.json");
+						const real = yield* realPath(directory);
+
+						// Cleanup must not depend on a link that cannot be followed.
+						if (real === undefined || (yield* realPath(path)) === undefined)
+							return { ...nothing, status: "unknown" } as const;
+
+						const found = readModuleMap(withoutByteOrderMark(text));
+
+						if (found === undefined) return { ...nothing, status: "outside" } as const;
+
+						// A dependency can have another name than its package.
+						const manifest = { ...found, name };
+						inputs.push({ path, rule: ruleTextOf(manifest, specifier) });
+						loaded = yield* read({ directory, manifest, text });
+
+						// An installed copy of a workspace package loads the same modules.
+						if (!isWorkspacePath(real))
+							owners = ((yield* workspacePackages) ?? []).filter(
+								(other) => other.text === text,
+							);
+
+						if (!isWorkspacePath(real) && owners.length === 0) status = "outside";
+					} else loaded = installed.files;
+
+					for (const path of loaded) {
+						const real = yield* identify(path);
+
+						if (!isWorkspacePath(real)) {
+							if (owners.length === 0) status = "outside";
+						} else files.push(real, ...(preservesLinks ? [path] : []));
+					}
+				}
 
 				for (const owner of owners) {
-					const manifest = { ...owner.manifest, name };
-					isIncomplete ||= yield* missesFile({ ...owner, manifest }, specifier);
-					inputs.push(...inputsOf({ ...owner, manifest }, specifier));
-
-					for (const { isLoose, path } of targetsOf(manifest, specifier)) {
-						const target = ReleaseSource.join(owner.directory, path);
-						const found = isLoose
-							? yield* locate(target)
-							: { files: yield* locateExact(target), inputs: [] };
-						files.push(...found.files);
-						inputs.push(...found.inputs);
-					}
+					const own = { ...owner, manifest: { ...owner.manifest, name } };
+					inputs.push(...inputsOf(own, specifier));
+					files.push(...(yield* read(own)));
 				}
 
 				return {
 					files,
 					inputs,
-					status: files.length > 0 ? "found" : "absent",
+					status: files.length > 0 ? "found" : status,
 					isIncomplete,
 				} as const;
 			});
@@ -598,8 +656,7 @@ export const makeRuntimeFiles = (
 						// An installed package can have an alias or other code than its types.
 						if (
 							known.length > 0 &&
-							(yield* installedManifest(origin, packageNameOf(specifier))) ===
-								undefined
+							(yield* installedAt(origin, specifier)) === undefined
 						) {
 							for (const owner of packages)
 								isIncomplete ||= yield* missesFile(owner, specifier);

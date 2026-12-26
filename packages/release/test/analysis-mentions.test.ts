@@ -38,7 +38,7 @@ describe("literalsOf", () => {
 		},
 	);
 
-	it.each([`"'`, `'"\\\\" `, `"a \\"b' `, `" \\\\`])(
+	it.each([`"'`, `'"\\\\" `, `"a \\"b' `, `" \\\\`, "`\n\"'", "`\n'\\\\\"a=,", "\n\"a='b,"])(
 		"reads many quotes such as %s in time",
 		(part) => {
 			expect(literalsOf(part.repeat(5000)).filter(({ text }) => text === "./a.ts")).toEqual(

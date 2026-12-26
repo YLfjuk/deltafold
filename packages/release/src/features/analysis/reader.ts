@@ -1,4 +1,4 @@
-import { Effect, Predicate, Schema } from "effect";
+import { Array as Arr, Effect, Order, Predicate, Schema } from "effect";
 import type {
 	Declaration,
 	Expression,
@@ -343,8 +343,10 @@ export const makeReader = (
 
 				const candidate = `${directory}/node_modules/${packageNameOf(specifier)}`;
 				const path = readableOf(`${candidate}/package.json`);
+				// Node also stops at a directory without a manifest.
 				const isPresent =
-					present.get(path) ?? (yield* Effect.isSuccess(workspace.read(path)));
+					present.get(path) ??
+					(yield* Effect.isSuccess(workspace.realPath(readableOf(candidate))));
 				present.set(path, isPresent);
 
 				if (isPresent) return candidate;
@@ -773,19 +775,29 @@ export const makeReader = (
 		Effect.gen(function* () {
 			const values = new Map<number, ReadonlyArray<Symbol>>();
 			const seen = new Set<string>();
-			const queue = [module];
+			const queue: Array<{ readonly module: Symbol; readonly entries: Route["entries"] }> = [
+				{ module, entries: new Map() },
+			];
 
-			for (const current of queue) {
+			for (const { entries, module: current } of queue) {
 				const exported = yield* exportsOf(source, current);
 
 				if (exported === undefined || exported.find("export=") !== undefined)
 					return current === module ? undefined : [];
 
-				if (seen.has(exported.path)) continue;
+				// Another branch can lead to the same module through a public entry.
+				const key = `${exported.path}:${Arr.sort(entries.keys(), Order.Number).join()}`;
 
-				seen.add(exported.path);
+				if (seen.has(key)) continue;
+
+				seen.add(key);
 				const own = exported.find(name);
-				const chain = own === undefined ? "erased" : yield* link(source, own, visiting);
+				const { route: linked, value: chain } = yield* traced(
+					own === undefined
+						? Effect.succeed("erased" as const)
+						: link(source, own, visiting),
+				);
+				passThrough({ entries: new Map(), isProven: linked.isProven });
 
 				// A module's own export hides `export *`, so a broken one has no substitute.
 				if (chain === "invalid") return [];
@@ -794,6 +806,9 @@ export const makeReader = (
 
 				if (chain !== "erased" && value !== undefined) {
 					values.set(value.id, chain);
+					// Only the branch with the value shows whether it is public.
+					passThrough({ entries, isProven: true });
+					passThrough(linked);
 					continue;
 				}
 
@@ -802,9 +817,13 @@ export const makeReader = (
 
 					if (star.module === undefined) return [];
 
-					if (star.route !== undefined) passThrough(star.route);
+					if (star.route !== undefined)
+						passThrough({ entries: new Map(), isProven: star.route.isProven });
 
-					queue.push(star.module);
+					queue.push({
+						module: star.module,
+						entries: new Map([...(star.route?.entries ?? []), ...entries]),
+					});
 				}
 			}
 

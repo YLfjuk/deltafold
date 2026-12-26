@@ -496,16 +496,18 @@ declaration that cannot move, such as one that uses a local constant or
 `import.meta`.
 
 An id is the string passed to the factory. The identity of a change is `verified` only
-when compiler symbols lead from the factory to a public `make` or `define` of `Change`
-or `ReleaseChange`. The package's manifest must map the import to its public module.
-Only the rule that Node selects counts: an exact name, then the pattern with the longest
-start. A pattern has one wildcard, which is not empty. The rule must name one file that
-can load, whatever its conditions. It can also name the declarations beside that file.
-The compiler must read that file or the declarations beside it, because an alias can
-give another file the same name. With two files, such as a source and its build or two
-formats, a condition decides which one loads, and nothing shows that they do the same.
-The published packages name one file for each entry. In a workspace that has their
-source, each entry names two, so its changes are not verified.
+when compiler symbols lead from the factory to a public `make` or `define` of `Change` or
+`ReleaseChange`. The package's manifest must map the import to its public module. Only the
+rule that Node selects counts: an exact name, then the pattern with the longest start. A
+pattern has one wildcard, which is not empty. The rule must name one file that can load,
+whatever its conditions. It can also name the declarations beside that file. The compiler
+must read that file or the declarations beside it, because an alias can give another file
+the same name. Two names of another package, such as `names/entry.d.ts` and
+`names/entry.js`, are not adjacent files, because that package can map each one anywhere.
+With two files, such as a source and its build or two formats, a condition decides which
+one loads, and nothing shows that they do the same. The published packages name one file
+for each entry. In a workspace that has their source, each entry names two, so its changes
+are not verified.
 
 Each import between a change and its id, its factory, or the package that a draft gives it
 must also lead to one file:
@@ -514,7 +516,8 @@ must also lead to one file:
   package's own manifest, or the one in the nearest `node_modules`. The directory of the
   file does not show this, because a link can rename a package and a package can export a
   file of another one. Analysis compares the real path of the file itself, because a link
-  can lead to the manifest alone.
+  can lead to the manifest alone. A nearer directory with the name and no manifest also
+  stops the search of Node, so it proves nothing.
 - For a name with `#` that leads to a package, that search starts at the manifest with the
   name, and not at the module.
 - For a name in the `paths` of a project, its pattern must have one target, which gives the
@@ -525,13 +528,13 @@ must also lead to one file:
   proves nothing.
 
 If one import can lead elsewhere, analysis does not verify the changes that depend on it,
-whatever file it read first. A factory counts only when its own imports go through a public
-module, and not when another file shows that the two are the same. Analysis still reads a
-draft or a version index that depends on such an import, and then it verifies no change. A
-matching type is not proof, and neither is another function in the same package. Analysis
-finds a member in the namespace that its object evaluates to. Any other factory could
-change the id, so the consumer must evaluate the change and compare ids before it removes
-the file.
+whatever file it read first. A factory counts only when its own imports go through a
+public module, and not when another file shows that the two are the same. With several
+`export *`, only the ones that give the factory count. Analysis still reads a draft or a
+version index that depends on such an import, and then it verifies no change. A matching
+type is not proof, and neither is another function in the same package. Analysis finds a
+member in the namespace that its object evaluates to. Any other factory could change the
+id, so the consumer must evaluate the change and compare ids before it removes the file.
 
 A name must lead to one value. Analysis follows the exports that exist when the program
 runs, so it ignores `export type`. It reports a name that a module declares twice, a
@@ -615,15 +618,18 @@ find:
 A `require` can name another package. Analysis looks for it in this order:
 
 1. A module of Node, with or without `node:`, loads nothing from the workspace.
-2. The nearest `node_modules` directory above the module can hold the package. Analysis
-   follows links to its real path. A package in the workspace is followed, also in a
-   hidden directory or under another name. Any other package is installed, and analysis
-   does not read it, unless its manifest has the same text as one in the workspace. Then
-   it is a copy, and analysis follows the workspace package. A link that cannot be
-   followed is reported, and so is a name that the `exports` of an installed package do not
-   have.
+2. The nearest `node_modules` directory above the module can hold the package, also without
+   a manifest. A link can put the package, its manifest, or one of its files elsewhere, so
+   analysis follows each file to its real path. It reads the files that are in the
+   workspace, also in a hidden directory or under another name. The other files are
+   installed, and analysis does not read them, unless the manifest has the same text as one
+   in the workspace. Then the package is a copy, and analysis follows the workspace package.
+   When `main` leads nowhere, the index of the package loads.
 3. Without an installed package, analysis follows each workspace package that has the
    name, whether or not the caller passed it.
+
+It reports a link that cannot be followed. It also reports a name for which the manifest has
+no entry, only types, or a `null` target, in the workspace and in an installed package.
 
 It reports `UnresolvedBinding` when it cannot find the file. Build a package before
 analysis if its source is not among its export targets. A package that is neither
@@ -684,7 +690,11 @@ The search follows these rules:
   argument then counts by its last name.
 - In a command, a quoted or escaped argument is one path, also with a space and inside
   another command. Variables and globs are not expanded. In a string of a code file, a
-  command counts only for a path that has a separator and an extension.
+  command counts only for a path that has a separator. Without an extension, the path must
+  also have a directory, because `./a` in a sentence is often no path.
+- A string can have escapes, and a template can have several lines. Analysis decodes the
+  escapes and reads each line. It does not know which backtick opens a template, so it also
+  reads the code between two templates.
 - A path in a manifest starts at the directory of the manifest. A manifest that names a
   pending file keeps it, because the name can hide the path from its users.
 - A wildcard in the `exports` or `imports` of a package can give a file another name. For
@@ -705,9 +715,10 @@ six seconds.
 
 It keeps some files without need. A string counts even if no loader gets it, such as a
 path in a test, in a comment, or in a link such as `"./next"`. A built file can repeat a
-string of its source. For the same reason, analysis can report a path that is only text, or
-something missing from the file that it names, when the module also gives its loader a value
-that analysis cannot read.
+string of its source. An import counts by its name when it is between two templates. For
+the same reason, analysis can report a path that is only text, or something missing from
+the file that it names, when the module also gives its loader a value that analysis cannot
+read.
 
 Discovery has limits:
 
@@ -715,9 +726,10 @@ Discovery has limits:
   other release groups. Analysis does not find a draft anywhere else.
 - A missing file can go unreported when its path reaches a loader in another way, such as in a
   constant from another module.
-- A path that a program computes goes unnoticed, such as a directory listing, a glob, a
-  name inside a template, or a string with escapes that is not a command. So does a path
-  in a file that is not code or a manifest, such as a workflow or a shell script.
+- A path that a program computes goes unnoticed, such as a directory listing, a glob, or a
+  name inside a template. So does a path in a file that is not code or a manifest, such as a
+  workflow or a shell script.
+- A command goes unnoticed when it runs a file in a hidden directory without its extension.
 - A loader from another module goes unnoticed when it gets only `./index` or `.`, or a path
   through a link that hides the name. The same is true when it reaches code in a hidden
   directory through a link, by the name of a package, or by a name that only the `imports`
@@ -763,8 +775,8 @@ installed manifest does not. The code of an installed package is not compared.
 `changedPaths` compares the evidence with the workspace and also finds new and removed
 drafts. If analysis read a release file, it then opens a new compiler snapshot. There
 it searches the workspace again and compares what leads to each pending file and draft,
-and where the recorded specifiers lead. An unrelated edit does not make the evidence stale. If the compiler fails, nothing
-confirms the evidence: do not write or remove files.
+and where the recorded specifiers lead. An unrelated edit does not make the evidence stale. If
+the compiler fails, nothing confirms the evidence: do not write or remove files.
 
 Read files through `TypeScript.Workspace` for this comparison, because it keeps the
 byte order mark. Analysis fails if a file changes while it runs.

@@ -1384,6 +1384,43 @@ export const item = Change.make("a")\`\${text}\`;
 			}
 		}
 
+		for (const [name, stars, expected] of [
+			["only the inner package", ["deltafold-change"], "unverified"],
+			["a public module first", ["deltafold/release", "deltafold-change"], "unverified"],
+			["a public module last", ["deltafold-change", "deltafold/release"], "unverified"],
+			["a module that gives the public one", ["../public.ts"], "consume"],
+			["both branches to the function", ["deltafold-change", "../function.ts"], "consume"],
+			["both branches in another order", ["../function.ts", "deltafold-change"], "consume"],
+		] as const) {
+			it.effect(`gives ${expected} for a factory behind stars of ${name}`, () =>
+				Effect.gen(function* () {
+					const result = yield* outcome({
+						"node_modules/deltafold/package.json": JSON.stringify({
+							name: "deltafold",
+							type: "module",
+							exports: { ".": "./index.js", "./release": "./entry.js" },
+						}),
+						"node_modules/deltafold/entry.d.ts":
+							'export * as Change from "deltafold-change";\n',
+						// The core package also gives the function itself here.
+						"node_modules/deltafold/index.d.ts":
+							'export * as Change from "deltafold-change";\nexport * as Package from "./package.js";\nexport * from "deltafold-change";\n',
+						"function.ts": 'export * from "deltafold";\n',
+						"node_modules/deltafold-change/package.json":
+							'{ "name": "deltafold-change", "types": "./index.d.ts" }',
+						"node_modules/deltafold-change/index.d.ts": genuine,
+						"public.ts":
+							'import { Change } from "deltafold/release";\nexport const make = Change.make;\n',
+						"tools/use.ts": stars.map((from) => `export * from "${from}";\n`).join(""),
+						[a]: 'import { make } from "../../tools/use.ts";\nexport const item = make("a")`Text.`;\n',
+						[next]: select(importItem),
+					});
+
+					expect(result.files).toEqual({ [a]: expected });
+				}),
+			);
+		}
+
 		for (const [name, link, expected] of [
 			["a link to the package", linkTo("packages/names/index.js"), "consume"],
 			["a link to its manifest", 'export const name = "@acme/react";\n', "unverified"],
@@ -5270,9 +5307,9 @@ export const later = ReleaseDraft.make(group, { packages: [] });
 										["demo-lib", "fallback-lib"].flatMap((name) => [
 											[
 												`docs/node_modules/${name}/package.json`,
-												JSON.stringify({ name, main: "./index.js" }),
+												JSON.stringify({ name, main: "./lib.js" }),
 											],
-											[`docs/node_modules/${name}/index.js`, durable],
+											[`docs/node_modules/${name}/lib.js`, durable],
 										]),
 									),
 									"docs/plain.other.cjs": durable,
@@ -5855,13 +5892,83 @@ export const widgets = Package.make(name, {});
 			});
 		}
 
+		it.effect("does not verify a package with a nearer directory that has no manifest", () => {
+			const nearer = ".deltafold/node_modules/deltafold";
+			const memory = memoryWorkspace({
+				[a]: direct("deltafold")("a"),
+				[next]: select(importItem),
+			});
+
+			return Effect.gen(function* () {
+				const workspace = yield* TypeScript.Workspace;
+				const before = yield* analyze({ packages });
+				expect(consumption(before, next)).toEqual([{ path: a, action: "consume" }]);
+
+				memory.files.set(`${root}/${nearer}/index.js`, "export {};\n");
+				expect(yield* changedPaths(workspace, before.evidence)).toEqual([
+					`${nearer}/package.json`,
+				]);
+				expect(consumption(yield* analyze({ packages }), next)).toMatchObject([
+					{ action: "retain", reason: "unverified" },
+				]);
+			}).pipe(
+				// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
+				Effect.provide(memory.layer),
+			);
+		});
+
+		it.effect("follows a file of an installed package whose manifest is a link", () => {
+			const run = ".hidden/jobs/run.cjs";
+			const memory = memoryWorkspace({
+				[a]: pending("a"),
+				[next]: select(importItem),
+				"tools/use.cjs": 'require("jobs");\n',
+				"packages/shared/package.json": '{ "name": "shared", "exports": "./run.cjs" }',
+				"packages/shared/run.cjs": "exports.run = 1;\n",
+				"node_modules/jobs/package.json": linkTo("packages/shared/package.json"),
+				"node_modules/jobs/run.cjs": linkTo(run),
+				[run]: "exports.run = 1;\n",
+			});
+
+			return Effect.gen(function* () {
+				const workspace = yield* TypeScript.Workspace;
+				const before = yield* analyze({ packages });
+				expect(consumption(before, next)).toEqual([{ path: a, action: "consume" }]);
+
+				memory.files.set(`${root}/${run}`, 'require("../../.deltafold/drafts/next.ts");\n');
+				expect(yield* changedPaths(workspace, before.evidence)).toEqual([run]);
+				expect(consumption(yield* analyze({ packages }), next)).toMatchObject([
+					{ action: "retain", reason: "draft-in-use" },
+				]);
+			}).pipe(
+				// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
+				Effect.provide(memory.layer),
+			);
+		});
+
 		const spaced = ".deltafold/changes/payment fix.ts";
+		const quoted = ".deltafold/changes/owner's fix.ts";
 
 		for (const [name, exports, issues] of [
 			["removes the entry of a helper", { "./other": "./two.cjs" }, ["UnresolvedBinding"]],
 			[
 				"blocks the entry of a helper",
 				{ ".": null, "./other": "./two.cjs" },
+				["UnresolvedBinding"],
+			],
+			[
+				"blocks one condition of a helper",
+				{ ".": { types: "./index.d.ts", default: null } },
+				["UnresolvedBinding"],
+			],
+			[
+				"blocks the first condition of a helper",
+				{ ".": { types: "./index.d.ts", require: null, default: "./two.cjs" } },
+				["UnresolvedBinding"],
+			],
+			[
+				"gives a helper only types",
+				{ ".": { types: "./index.d.ts" } },
 				["UnresolvedBinding"],
 			],
 			[
@@ -5894,6 +6001,46 @@ export const widgets = Package.make(name, {});
 
 					memory.files.set(`${root}/${manifest}`, formatter(exports));
 					expect(yield* changedPaths(workspace, first.evidence)).toContain(manifest);
+					const { issues: found } = yield* analyze({ packages });
+					expect(
+						found.flatMap(({ reason }) =>
+							reason === "UnsupportedDraft" ? [] : reason,
+						),
+					).toEqual(issues);
+				}).pipe(
+					// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
+					Effect.provide(memory.layer),
+				);
+			});
+		}
+
+		for (const [name, use, issues] of [
+			["an ordinary word", 'export const guide = "formatter";', []],
+			[
+				"a direct require",
+				'export const guide = require("formatter").guide;',
+				["UnresolvedBinding"],
+			],
+		] as const) {
+			it.effect(`reads the name of an installed package as ${name}`, () => {
+				const manifest = "node_modules/formatter/package.json";
+				const memory = memoryWorkspace({
+					[manifest]: formatter({ ".": "./one.cjs" }),
+					"node_modules/formatter/one.cjs": 'exports.guide = "one";\n',
+					"docs/helper.cts": `["node:fs"].map(require);\n${use}\n`,
+					[a]: `import { guide } from "../../docs/helper.cts";\n${pending("a").replace("`Text.`", "`${guide}`")}`,
+					[next]: select(importItem),
+				});
+
+				return Effect.gen(function* () {
+					const workspace = yield* TypeScript.Workspace;
+					const first = yield* analyze({ packages });
+					expect(first.issues).toEqual([]);
+
+					memory.files.set(`${root}/${manifest}`, formatter({ "./other": "./one.cjs" }));
+					expect(yield* changedPaths(workspace, first.evidence)).toHaveLength(
+						issues.length === 0 ? 0 : 2,
+					);
 					const { issues: found } = yield* analyze({ packages });
 					expect(
 						found.flatMap(({ reason }) =>
@@ -5965,13 +6112,29 @@ export const widgets = Package.make(name, {});
 			['exec("node .deltafold/changes/\\"payment fix\\".ts");', "retain"],
 			['exec("node .deltafold/changes/payment\\\\ fix.ts");', "retain"],
 			['exec("", "node \\"./.deltafold/changes/payment fix.ts\\"");', "retain"],
+			["exec(`set -e\nnode .deltafold/changes/a.ts\n`);", "retain"],
+			["exec(`set -e\nnode '.deltafold/changes/payment fix.ts'\n`);", "retain"],
+			["exec(`cd ${directory}\nnode .deltafold/changes/a.ts`);", "retain"],
+			["exec(`node .deltafold/\\\nchanges/a.ts`);", "retain"],
+			['exec("node .deltafold/changes/a");', "retain"],
+			[String.raw`exec("node '.deltafold/changes/payment\u0020fix.ts'");`, "retain"],
+			[String.raw`exec("node '.deltafold/changes/payment\x20fix.ts'");`, "retain"],
+			[String.raw`exec("node '.deltafold/changes/payment\u{20}fix.ts'");`, "retain"],
+			[String.raw`exec("node \x2edeltafold/changes/\x61.ts");`, "retain"],
+			[String.raw`run("./.deltafold/changes/payment\u0020fix.ts");`, "retain"],
+			[String.raw`exec("node .deltafold/changes/owner\\'s\\ fix.ts");`, "retain"],
+			[String.raw`exec("node \".deltafold/changes/owner's fix.ts\"");`, "retain"],
+			["exec(`set -e\nnode .deltafold/changes/other.ts\n`);", "consume"],
+			[String.raw`exec("node '.deltafold/changes/payment\u0020other.ts'");`, "consume"],
+			[String.raw`exec("node .deltafold/changes/owner\\'s\\ other.ts");`, "consume"],
 			['exec("node .deltafold/changes/other.ts");', "consume"],
 			[`exec("node .deltafold/changes/payment' other'.ts");`, "consume"],
 			['print("Read the changes in ./a before a release");', "consume"],
 		] as const) {
 			it.effect(`gives ${expected} for a file and the command in ${code}`, () => {
 				// The name of another pending file could hide that a name is not found.
-				const file = code.includes("payment") ? spaced : a;
+				const named = code.includes("payment") ? spaced : a;
+				const file = code.includes("owner") ? quoted : named;
 				const memory = memoryWorkspace({
 					[file]: pending("a"),
 					[next]: select(`import { item } from "../../${file}";`),
