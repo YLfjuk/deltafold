@@ -181,7 +181,9 @@ export const ownLoadsOf = (source: string): OwnLoads => {
 		(part.includes("${") ? "+" : "_").repeat(part.length),
 	);
 	// `paths.map(require)` and `{ load: require }` hide what the loader gets.
-	let isPartial = new RegExp(String.raw`[(,:[{]${gap}${loader}${gap}[,)\]}]`).test(text);
+	let isPartial = new RegExp(
+		String.raw`[(,:[{]${gap}${loader}${gap}[,)\]}]|${loader}${gap}\.(?:apply|bind|call)\b`,
+	).test(text);
 
 	for (const { 0: start, index } of text.matchAll(call)) {
 		const argument = argumentAt(text, masked, index + start.length);

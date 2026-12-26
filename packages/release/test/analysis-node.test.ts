@@ -462,6 +462,26 @@ layer(NodeFileSystem.layer)("analyze on disk", (it) => {
 					reasons,
 				] as const,
 		),
+		...(
+			[
+				["reports", {}, ["UnresolvedBinding"]],
+				["accepts", { "packages/tools/index.cjs": "exports.guide = 1;\n" }, []],
+			] as const
+		).map(
+			([verb, built, reasons]) =>
+				[
+					`${verb} a linked package that a loop names`,
+					{
+						"docs/helper.cts":
+							'for (const path of ["renamed/guide"]) require(path);\nexport const guide = "some text";\n',
+						"packages/tools/package.json":
+							'{ "name": "tools", "exports": { "./guide": "./index.cjs" } }',
+						...built,
+					},
+					["packages/tools", "node_modules/renamed"],
+					reasons,
+				] as const,
+		),
 		[
 			"reports a circular link",
 			{
@@ -561,37 +581,55 @@ layer(NodeFileSystem.layer)("analyze on disk", (it) => {
 		}),
 	);
 
-	it.effect("finds a file that a linked module's own loader reaches from its real path", () =>
-		Effect.gen(function* () {
-			const root = yield* fixture({
-				[pendingPath]: timeout,
-				[draftPath]: draft(`../../${pendingPath}`),
-				"tools/main.mjs": 'import "./link/entry.mjs";\n',
-				"tools/real/.bin/entry.mjs":
-					'import { createRequire } from "node:module";\nconst load = createRequire(new URL("../.private/package.json", import.meta.url));\nload("./run.cjs");\n',
-				"tools/real/.private/run.cjs": "exports.run = 1;\n",
-			});
-			yield* link(root, ["tools/real/.bin", "tools/link"]);
-			yield* Effect.gen(function* () {
-				const workspace = yield* TypeScript.Workspace;
-				const before = yield* analyze({ packages });
-				expect(consumption(before, draftPath)).toMatchObject([{ action: "consume" }]);
+	for (const [entry, included] of [
+		["entry.mjs", []],
+		["entry.mts", ["tools/link/entry.mts"]],
+	] as const) {
+		it.effect(
+			`finds a file that the own loader of a linked ${entry} reaches from its real path`,
+			() =>
+				Effect.gen(function* () {
+					const root = yield* fixture({
+						[pendingPath]: timeout,
+						[draftPath]: draft(`../../${pendingPath}`),
+						"tsconfig.json": JSON.stringify({
+							compilerOptions: {
+								module: "preserve",
+								allowImportingTsExtensions: true,
+								noEmit: true,
+								preserveSymlinks: included.length > 0,
+							},
+							include: [".deltafold/**/*", ...included],
+						}),
+						"tools/main.mjs": `import "./link/${entry}";\n`,
+						[`tools/real/.bin/${entry}`]:
+							'import { createRequire } from "node:module";\nconst load = createRequire(new URL("../.private/package.json", import.meta.url));\nload("./run.cjs");\n',
+						"tools/real/.private/run.cjs": "exports.run = 1;\n",
+					});
+					yield* link(root, ["tools/real/.bin", "tools/link"]);
+					yield* Effect.gen(function* () {
+						const workspace = yield* TypeScript.Workspace;
+						const before = yield* analyze({ packages });
+						expect(consumption(before, draftPath)).toMatchObject([
+							{ action: "consume" },
+						]);
 
-				yield* write(root, {
-					"tools/real/.private/run.cjs": `require("../../../${pendingPath}");\n`,
-				});
-				expect(yield* changedPaths(workspace, before.evidence)).toEqual([
-					"tools/real/.private/run.cjs",
-				]);
-				expect(consumption(yield* analyze({ packages }), draftPath)).toMatchObject([
-					{ reason: "imported", subjects: ["tools/real/.private/run.cjs"] },
-				]);
-			}).pipe(
-				// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
-				Effect.provide(TypeScriptNode.layer({ root })),
-			);
-		}),
-	);
+						yield* write(root, {
+							"tools/real/.private/run.cjs": `require("../../../${pendingPath}");\n`,
+						});
+						expect(yield* changedPaths(workspace, before.evidence)).toEqual([
+							"tools/real/.private/run.cjs",
+						]);
+						expect(consumption(yield* analyze({ packages }), draftPath)).toMatchObject([
+							{ reason: "imported", subjects: ["tools/real/.private/run.cjs"] },
+						]);
+					}).pipe(
+						// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
+						Effect.provide(TypeScriptNode.layer({ root })),
+					);
+				}),
+		);
+	}
 
 	for (const [count, reason, issues] of [
 		[16, "imported", []],

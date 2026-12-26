@@ -2,7 +2,7 @@ import { describe, expect, layer } from "@effect/vitest";
 import { Effect, PlatformError } from "effect";
 
 import { TypeScript } from "@deltafold/typescript";
-import { makeHiddenFiles } from "../src/features/analysis/hidden-files.ts";
+import { HiddenSearchLimit, makeHiddenFiles } from "../src/features/analysis/hidden-files.ts";
 import { analyze, changedPaths, consumption } from "../src/features/analysis/index.ts";
 import { makeRuntimeFiles } from "../src/features/analysis/runtime-files.ts";
 import { analyzeFiles, CompilerProcess, memoryWorkspace, root } from "./__fixtures__/analysis.ts";
@@ -65,7 +65,7 @@ const conditions = (required: string, other: string) => ({
  * How often the search asks about a path, and how many results it gives, when each of these
  * modules is visited.
  */
-const workFor = (modules: Files, others: Files = {}, maximumSteps?: number) => {
+const workFor = (modules: Files, others: Files = {}, maximumSteps = 100_000) => {
 	const memory = memoryWorkspace({ ...modules, ...others });
 
 	return Effect.gen(function* () {
@@ -740,35 +740,55 @@ export const item = api.ReleaseChange.make("a", { bump: "patch" })\`Text.\`;
 			);
 		}
 
-		it.effect("does not verify a wrapper behind an alias for a private module", () =>
-			Effect.gen(function* () {
-				const result = yield* outcome({
-					"tsconfig.json": JSON.stringify({
-						compilerOptions: {
-							module: "preserve",
-							allowImportingTsExtensions: true,
-							noEmit: true,
-							paths: { "deltafold/release": ["./packages/deltafold/local.ts"] },
-						},
-						include: [".deltafold/**/*"],
-					}),
-					"packages/deltafold/package.json": JSON.stringify({
-						name: "deltafold",
-						exports: { ".": "./index.ts", "./release": "./release.ts" },
-					}),
-					"packages/deltafold/local.ts": 'export * as Change from "./tools.ts";\n',
-					"packages/deltafold/tools.ts":
-						'import { Change } from "deltafold";\nexport const make = (id: string) => Change.make("prefix/" + id);\n',
-					[a]: `import { Change } from "deltafold/release";
+		for (const [name, target, exports, expected] of [
+			["for a private module", "local", {}, "unverified"],
+			[
+				"that only a hidden pattern maps",
+				"private/release",
+				{ "./*": "./private/*.ts" },
+				"unverified",
+			],
+			[
+				"that a shorter pattern maps",
+				"private/release",
+				{ "./*": "./private/*.ts", "./rel*": "./rel*.ts", "./release": undefined },
+				"unverified",
+			],
+		] as const) {
+			it.effect(`gives ${expected} for a wrapper behind an alias ${name}`, () =>
+				Effect.gen(function* () {
+					const directory = target.includes("/") ? "private/" : "";
+					const result = yield* outcome({
+						"tsconfig.json": JSON.stringify({
+							compilerOptions: {
+								module: "preserve",
+								allowImportingTsExtensions: true,
+								noEmit: true,
+								paths: {
+									"deltafold/release": [`./packages/deltafold/${target}.ts`],
+								},
+							},
+							include: [".deltafold/**/*"],
+						}),
+						"packages/deltafold/package.json": JSON.stringify({
+							name: "deltafold",
+							exports: { ".": "./index.ts", "./release": "./release.ts", ...exports },
+						}),
+						[`packages/deltafold/${target}.ts`]:
+							'export * as Change from "./tools.ts";\n',
+						[`packages/deltafold/${directory}tools.ts`]:
+							'import { Change } from "deltafold";\nexport const make = (id: string) => Change.make("prefix/" + id);\n',
+						[a]: `import { Change } from "deltafold/release";
 export const item = Change.make("a")\`Text.\`;
 `,
-					[next]: select(importItem),
-				});
+						[next]: select(importItem),
+					});
 
-				expect(result.ids).toEqual(["a"]);
-				expect(result.files).toEqual({ [a]: "unverified" });
-			}),
-		);
+					expect(result.ids).toEqual(["a"]);
+					expect(result.files).toEqual({ [a]: expected });
+				}),
+			);
+		}
 
 		it.effect("rejects an index whose version two star exports define", () =>
 			Effect.gen(function* () {
@@ -3585,6 +3605,31 @@ router.push("next");
 				["ConsumedImport"],
 			],
 			[
+				"uses a private name that a condition gives to a module of Node",
+				helper,
+				{
+					"docs/package.json":
+						'{ "imports": { "#files": { "node": "fs", "default": "./files.cjs" } } }',
+					"docs/files.cjs": durable,
+					"docs/helper.cts": `for (const path of ["#files"]) require(path);\n${text}`,
+				},
+				[],
+			],
+			[
+				"passes a value from a manifest with unbuilt types and patterns to its loader",
+				helper,
+				{
+					"docs/package.json": JSON.stringify({
+						config: { run: "./run.cjs" },
+						types: "./dist/index.d.ts",
+						exports: { "./guide": "./run.cjs", "./*": "./dist/*.js" },
+					}),
+					"docs/run.cjs": durable,
+					"docs/helper.cts": `const pkg = require("./package.json");\nrequire(pkg.config.run);\n${text}`,
+				},
+				[],
+			],
+			[
 				"is a package export with source and no build",
 				'import { guide } from "acme/guide";',
 				{
@@ -3670,6 +3715,22 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 		});
 	}
 
+	it.effect("consumes a file beside a private name with a package that is not installed", () =>
+		Effect.gen(function* () {
+			const result = yield* outcome({
+				"package.json": JSON.stringify({
+					imports: { "#fetch": { browser: "missing-lib", default: "./src/fetch.ts" } },
+				}),
+				"src/fetch.ts": "export const fetch = 1;\n",
+				"src/use.ts": 'import { fetch } from "#fetch";\nexport const use = fetch;\n',
+				[a]: pending("a"),
+				[next]: select(importItem),
+			});
+
+			expect(result).toMatchObject({ reasons: [], files: { [a]: "consume" } });
+		}),
+	);
+
 	it.effect("consumes a file that only its own id seems to name", () =>
 		Effect.gen(function* () {
 			const result = yield* outcome({
@@ -3728,9 +3789,56 @@ export const ProjectChange = Base;
 					30,
 				);
 
-				expect(work.count).toBeLessThanOrEqual(2 * 30);
+				expect(work.count).toBeLessThanOrEqual(30);
 				expect(work.unsearched).toMatch(/^packages\/p1/);
 			}),
+		);
+
+		it.effect(
+			"keeps every pending file and names the limit when the search stops there",
+			() => {
+				const memory = memoryWorkspace({
+					[a]: pending("a"),
+					[b]: pending("b"),
+					[next]: select(importItem),
+					"src/use.ts": 'load("./.private/use.cjs");\n',
+				});
+
+				return Effect.gen(function* () {
+					const workspace = yield* TypeScript.Workspace;
+					const before = yield* analyze({ packages });
+					expect(before.issues).toEqual([]);
+					expect(consumption(before, next)).toMatchObject([
+						{ path: a, action: "consume" },
+						{ path: b, action: "retain", reason: "unselected" },
+					]);
+
+					yield* Effect.gen(function* () {
+						const [path = ""] = yield* changedPaths(workspace, before.evidence);
+						expect(path).not.toBe("");
+
+						const stopped = yield* analyze({ packages });
+						expect(stopped.issues).toEqual([
+							{
+								reason: "UnreadWorkspace",
+								message: `The search for references in hidden directories stopped at ${path}, because it reached its limit of 1 steps. Every pending file is kept.`,
+								subjects: [path],
+								location: { path },
+							},
+						]);
+						expect(consumption(stopped, next)).toMatchObject(
+							[a, b].map((file) => ({ path: file, action: "retain" })),
+						);
+						expect(consumption(stopped, next)).toMatchObject([
+							{ reason: "uncertain", subjects: [path] },
+							{},
+						]);
+					}).pipe(Effect.provideService(HiddenSearchLimit, 1));
+				}).pipe(
+					// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
+					Effect.provide(memory.layer),
+				);
+			},
 		);
 	});
 
@@ -4112,6 +4220,13 @@ export const later = ReleaseDraft.make(group, { packages: [] });
 		const usesChange = `${durable}require("../../.deltafold/changes/a.ts");\n`;
 		const children = { "docs/child.cjs": durable, "docs/other.cjs": durable };
 		const broken = { action: "retain", reason: "uncertain" };
+		const copies: ReadonlyArray<readonly [name: string, files: Files]> = [
+			["without a link", {}],
+			[
+				"with an installed copy",
+				{ "docs/node_modules/@acme/react/package.json": siblingPackage("./guide.cjs") },
+			],
+		];
 		/** Each case starts with a safe cleanup, and one change makes it unsafe. */
 		const pairs: ReadonlyArray<
 			readonly [
@@ -4368,6 +4483,18 @@ export const later = ReleaseDraft.make(group, { packages: [] });
 						"docs/dist/index.js",
 						{},
 					],
+					...copies.map(
+						([by, installed]) =>
+							[
+								`is a workspace package ${by}`,
+								'for (const path of ["@acme/react/guide"]) require(path);',
+								"packages/react/guide.cjs",
+								{
+									"packages/react/package.json": siblingPackage("./guide.cjs"),
+									...installed,
+								},
+							] as const,
+					),
 					...['for (const path of ["#child"]) require(path);', 'require("#child");'].map(
 						(call) =>
 							[
@@ -4403,6 +4530,139 @@ export const later = ReleaseDraft.make(group, { packages: [] });
 							{ issues: ["UnresolvedBinding", "UnsupportedDraft"], result: broken },
 						] as const,
 				),
+			),
+			...(
+				[
+					["two packages", "fallback-lib"],
+					["a package and a file", "./plain.other.cjs"],
+				] as const
+			).flatMap(([kinds, fallback]) =>
+				[
+					'for (const path of ["#child"]) require(path);',
+					'const target = "#child";\nrequire(target);',
+					'module.exports = require("#child");',
+				].flatMap((call) =>
+					["docs/helper.cts", "docs/plain.cjs"].map(
+						(path) =>
+							[
+								`${path} that loses one of ${kinds} with ${call.slice(0, 30)}`,
+								{
+									...children,
+									...Object.fromEntries(
+										["demo-lib", "fallback-lib"].flatMap((name) => [
+											[
+												`docs/node_modules/${name}/package.json`,
+												JSON.stringify({ name, main: "./index.js" }),
+											],
+											[`docs/node_modules/${name}/index.js`, durable],
+										]),
+									),
+									"docs/plain.other.cjs": durable,
+									"docs/package.json": JSON.stringify({
+										imports: {
+											"#child": { require: "demo-lib", default: fallback },
+										},
+									}),
+									"docs/helper.cts": plain,
+									"docs/plain.cjs": durable,
+									[path]: `${call.replace("module.exports = ", path === "docs/plain.cjs" ? "module.exports = " : "")}\n${path === "docs/plain.cjs" ? "" : plain}`,
+								},
+								["docs/node_modules/demo-lib/package.json", undefined],
+								{
+									issues: ["UnresolvedBinding", "UnsupportedDraft"],
+									result: broken,
+								},
+							] as const,
+					),
+				),
+			),
+			...["docs/helper.cts", "docs/plain.cjs"].map(
+				(path) =>
+					[
+						`${path} that loses the workspace package of a name with a file too`,
+						{
+							...children,
+							"packages/react/package.json": siblingPackage("./guide.cjs"),
+							"packages/react/guide.cjs": durable,
+							"docs/other.cjs": durable,
+							"docs/package.json":
+								'{ "imports": { "#child": { "require": "@acme/react/guide", "default": "./other.cjs" } } }',
+							"docs/helper.cts": plain,
+							"docs/plain.cjs": durable,
+							[path]: `require("#child");\n${path === "docs/plain.cjs" ? "" : plain}`,
+						},
+						["packages/react/guide.cjs", undefined],
+						{ issues: ["UnresolvedBinding", "UnsupportedDraft"], result: broken },
+					] as const,
+			),
+			[
+				"docs/plain.cjs that loses the file of a name with a package too",
+				{
+					...children,
+					"docs/node_modules/fallback-lib/package.json":
+						'{ "name": "fallback-lib", "main": "./index.js" }',
+					"docs/node_modules/fallback-lib/index.js": durable,
+					"docs/package.json":
+						'{ "imports": { "#child": { "require": "./child.cjs", "default": "fallback-lib" } } }',
+					"docs/helper.cts": plain,
+					"docs/plain.cjs": 'require("#child");\n',
+					"docs/child.cjs": durable,
+				},
+				["docs/child.cjs", undefined],
+				{ issues: ["UnresolvedBinding", "UnsupportedDraft"], result: broken },
+			],
+			...["map(createRequire(import.meta.url))", "map(load.bind(null))", "forEach(load)"].map(
+				(call) =>
+					[
+						`a helper that gives its loader to ${call}`,
+						{
+							"docs/child.cjs": durable,
+							"docs/helper.cts": `${makes}const load = createRequire(import.meta.url);\nvoid load;\n["./child.cjs"].${call};\nexport const guide = "text";\n`,
+						},
+						["docs/child.cjs", undefined],
+						{ issues: ["UnresolvedBinding", "UnsupportedDraft"], result: broken },
+					] as const,
+			),
+			...(
+				[
+					[
+						"a draft from a hidden file",
+						'{ "config": { "base": "./.private/package.json", "run": "./run.cjs" } }',
+						"new URL(pkg.config.base, import.meta.url)",
+						"docs/.private/run.cjs",
+						'exports.guide = require("../../.deltafold/drafts/later.cts");\n',
+						["ConsumedImport", "UnsupportedDraft"],
+					],
+					[
+						"a draft from its own directory",
+						'{ "config": { "run": "./run.cjs" } }',
+						"import.meta.url",
+						"docs/run.cjs",
+						'exports.guide = require("../.deltafold/drafts/later.cts");\n',
+						["ConsumedImport", "UnsupportedDraft"],
+					],
+					[
+						"no file from its own directory",
+						'{ "config": { "run": "./run.cjs" } }',
+						"import.meta.url",
+						"docs/run.cjs",
+						undefined,
+						["UnresolvedBinding", "UnsupportedDraft"],
+					],
+				] as const
+			).map(
+				([gets, manifest, base, path, text, issues]) =>
+					[
+						`a helper whose manifest gives its loader ${gets}`,
+						{
+							"docs/package.json": manifest,
+							"docs/.private/package.json": "{}",
+							[path]: 'exports.guide = "text";\n',
+							"docs/helper.cts": `${makes}import pkg from "./package.json" with { type: "json" };\nconst load = createRequire(${base});\nexport const guide: string = load(pkg.config.run).guide;\n`,
+						},
+						[path, text],
+						{ issues, result: broken },
+					] as const,
 			),
 		];
 

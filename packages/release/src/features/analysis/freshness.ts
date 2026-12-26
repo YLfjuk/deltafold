@@ -47,7 +47,7 @@ export const changedPaths = (workspace: TypeScript.Workspace, evidence: Evidence
 		);
 		const references = yield* graph.references;
 		const targets = yield* graph.targetsOf(evidence.targets.keys());
-		const unread = graph.unread();
+		const unread = graph.unread()?.path;
 		const differences = new Set<string>();
 
 		if (unread !== evidence.unread)

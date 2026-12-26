@@ -8,7 +8,7 @@ import { ReleaseSource } from "../workspace/index.ts";
 import { boundLoadsOf, localOf } from "./bound-loads.ts";
 import type { References } from "./contract.ts";
 import type { Target } from "./evidence.ts";
-import { makeHiddenFiles } from "./hidden-files.ts";
+import { HiddenSearchLimit, makeHiddenFiles } from "./hidden-files.ts";
 import { loadsOf } from "./loads.ts";
 import {
 	couldLoad,
@@ -17,8 +17,9 @@ import {
 	namesFile,
 	passesLoader,
 	spellingsOf,
+	tokensOf,
 } from "./mentions.ts";
-import { hasAliasPrefix, isAliasLike, matchesPaths } from "./module-map.ts";
+import { hasAliasPrefix, isAliasLike, matchesPaths, stringsIn } from "./module-map.ts";
 import type { OwnLoads } from "./own-loads.ts";
 import { ownLoadsOf } from "./own-loads.ts";
 import type { Reader } from "./reader.ts";
@@ -57,6 +58,9 @@ type Load = {
 	readonly isCertain: boolean;
 };
 
+/** Where analysis could not follow everything. `limit` is set when it stopped at a limit. */
+type Unread = { readonly path: string; readonly limit: number | undefined };
+
 /** Why a module could stop working after a release. */
 type Broken =
 	| { readonly kind: "removable"; readonly path: string; readonly from: string }
@@ -72,6 +76,8 @@ type Scanned = {
 	/** Other strings that it gives to a loader that starts at this file. */
 	readonly own: OwnLoads;
 };
+
+const isJson = (path: string) => /\.json$/i.test(path);
 
 const sorted = (paths: Iterable<string>) => Arr.sort(new Set(paths), Order.String);
 
@@ -262,10 +268,8 @@ export const makeGraph = (
 		 * The strings that a module gives to its own loader. When analysis cannot read what the
 		 * loader gets, that is every string of the module that is a path or that a package maps.
 		 */
-		const ownNamesOf = (path: string, module: Scanned | undefined, text: string) =>
+		const ownNamesOf = (path: string, { isPartial, names }: OwnLoads, text: string) =>
 			Effect.gen(function* () {
-				const { isPartial, names } = module?.own ?? ownLoadsOf(text);
-
 				if (!isPartial) return names;
 
 				const possible = yield* Effect.filter(literalsOf(text), (literal) =>
@@ -287,7 +291,8 @@ export const makeGraph = (
 				return new Set([...names, ...possible.map((literal) => literal.text)]);
 			});
 
-		const hidden = makeHiddenFiles(workspace, runtime);
+		const limit = yield* HiddenSearchLimit;
+		const hidden = makeHiddenFiles(workspace, runtime, limit);
 		const loaded = new Map<Scanned | string, ReadonlyArray<Load>>();
 
 		/** Finds what a module loads. `path` can go through a link. */
@@ -303,14 +308,15 @@ export const makeGraph = (
 				const text = isCode(real) ? ((yield* runtime.textOf(real)) ?? "") : "";
 				const holdsLoader = passesLoader(text);
 				const mayLoad = loadsValues(text);
-				const names = yield* ownNamesOf(path, module, text);
+				const own = module?.own ?? ownLoadsOf(text);
+				const names = yield* ownNamesOf(path, own, text);
 				const loads: Array<Load> = [];
 
 				/** Whether a name that the module loads itself could lead to a missing file. */
 				const isUnfound = (
 					name: string,
 					paths: Specifier["paths"],
-					resolved: Pick<Resolved, "inputs" | "status">,
+					resolved: Omit<Resolved, "files">,
 				) => {
 					const { status } = resolved;
 					const isAlias =
@@ -322,6 +328,7 @@ export const makeGraph = (
 
 					return (
 						status === "absent" ||
+						resolved.isIncomplete === true ||
 						// A file outside every project often has optional packages.
 						(status === "unknown" && (module !== undefined || isAlias)) ||
 						// An alias can have the name of an installed package.
@@ -336,27 +343,58 @@ export const makeGraph = (
 					if (specifier.isErased) continue;
 
 					const { paths, text: name } = specifier;
-					const { files, inputs, status } = yield* runtime.resolve(
-						path,
-						name,
-						pathsIn(reader, paths),
-					);
+					const resolved = yield* runtime.resolve(path, name, pathsIn(reader, paths));
 					loads.push({
 						specifier: name,
-						files,
-						inputs,
-						isMissing: isUnfound(name, paths, { inputs, status }),
+						files: resolved.files,
+						inputs: resolved.inputs,
+						isMissing: isUnfound(name, paths, resolved),
 						isCertain: true,
 					});
 				}
 
+				// The paths that the module takes from the JSON that it imports.
+				for (const json of new Set(
+					loads.flatMap(({ files }) =>
+						files.flatMap((file) => (isJson(file.real) ? file.real : [])),
+					),
+				)) {
+					const source = (yield* runtime.textOf(json)) ?? "";
+					const values = new Set(own.isPartial ? stringsIn(source) : []);
+
+					for (const name of new Set(tokensOf(source))) {
+						const resolved =
+							mayLoad && isRelative(name)
+								? yield* runtime.resolve(path, name, undefined)
+								: { files: [], inputs: [] };
+						const concealed = hidden.named(name);
+						const files = [...resolved.files, ...concealed.files];
+						// Only a value that its own loader could get has to lead to a file.
+						const isMissing =
+							files.length === 0 &&
+							values.has(name) &&
+							isRelative(name) &&
+							!name.includes("*") &&
+							!isDeclarationFile(name);
+
+						if (files.length > 0 || isMissing)
+							loads.push({
+								specifier: name,
+								files,
+								inputs: [...resolved.inputs, ...concealed.inputs],
+								isMissing,
+								isCertain: values.has(name),
+							});
+					}
+				}
+
 				for (const name of names) {
-					const { files, inputs, status } = yield* runtime.resolve(path, name, undefined);
+					const resolved = yield* runtime.resolve(path, name, undefined);
 					loads.push({
 						specifier: name,
-						files,
-						inputs,
-						isMissing: isUnfound(name, undefined, { inputs, status }),
+						files: resolved.files,
+						inputs: resolved.inputs,
+						isMissing: isUnfound(name, undefined, resolved),
 						isCertain: true,
 					});
 				}
@@ -498,15 +536,21 @@ export const makeGraph = (
 				const pending = new Map<string, string>();
 				const routes = new Map<string, number>();
 
-				const queue = [...new Set([...included, ...(references.scan?.paths ?? [])])].map(
-					(path): Loadable => ({ path, real: path }),
-				);
+				const queue: Array<Loadable> = [];
+
+				// The compiler can know a module by a path through a link.
+				for (const path of included)
+					queue.push({ path, real: yield* runtime.identify(path) });
+
+				for (const path of references.scan?.paths ?? [])
+					if (!included.has(path)) queue.push({ path, real: path });
 
 				for (const { path, real } of queue) pending.set(path, real);
 
 				const follow = (files: ReadonlyArray<Loadable>) => {
 					for (const { path, real } of files) {
-						if (!isCode(real) || pending.has(path)) continue;
+						// A module can take paths from the JSON that it imports.
+						if (!(isCode(real) || isJson(real)) || pending.has(path)) continue;
 
 						const count = (routes.get(real) ?? 0) + 1;
 						routes.set(real, count);
@@ -528,7 +572,11 @@ export const makeGraph = (
 					text: string,
 				) =>
 					Effect.gen(function* () {
-						for (const name of yield* ownNamesOf(path, module, text)) {
+						for (const name of yield* ownNamesOf(
+							path,
+							module?.own ?? ownLoadsOf(text),
+							text,
+						)) {
 							const { files } = yield* runtime.resolve(path, name, undefined);
 							note(
 								mentions,
@@ -651,11 +699,20 @@ export const makeGraph = (
 
 		return {
 			/**
-			 * The path that kept analysis from following everything. Call it after `references`
-			 * and `targetsOf`, which follow links.
+			 * The path that kept analysis from following everything, with the limit of the hidden
+			 * search when that stopped there. Call it after `references` and `targetsOf`, which
+			 * follow links.
 			 */
-			unread: () =>
-				references.unread ?? unfollowed ?? hidden.unsearched() ?? runtime.unreadable(),
+			unread: (): Unread | undefined => {
+				const stopped = hidden.unsearched();
+				const unread = references.unread ?? unfollowed;
+
+				if (unread === undefined && stopped !== undefined) return { path: stopped, limit };
+
+				const path = unread ?? runtime.unreadable();
+
+				return path === undefined ? undefined : { path, limit: undefined };
+			},
 
 			/** What leads to each removable file. */
 			references: leading,

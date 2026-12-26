@@ -261,12 +261,16 @@ export const analyze = Effect.fn("deltafold.release.analyze")(function* (options
 	const leadingTo = (path: string) => references.get(path) ?? { importers: [], mentions: [] };
 
 	if (unread !== undefined) {
-		uncertain.add(unread);
+		const { limit, path } = unread;
+		uncertain.add(path);
 		issues.push({
 			reason: "UnreadWorkspace",
-			message: `Cannot search the workspace for references, because ${unread} is a link, cannot be read, or has too many links to it.`,
-			subjects: [unread],
-			location: { path: unread },
+			message:
+				limit === undefined
+					? `Cannot search the workspace for references, because ${path} is a link, cannot be read, or has too many links to it.`
+					: `The search for references in hidden directories stopped at ${path}, because it reached its limit of ${limit} steps. Every pending file is kept.`,
+			subjects: [path],
+			location: { path },
 		});
 	}
 
@@ -286,6 +290,6 @@ export const analyze = Effect.fn("deltafold.release.analyze")(function* (options
 		indexes,
 		issues: [...issues, ...duplicateChanges(found), ...duplicateAssignments(drafts, changes)],
 		uncertain: [...uncertain],
-		evidence: { ...inputs, references, unread, targets, removable },
+		evidence: { ...inputs, references, unread: unread?.path, targets, removable },
 	} satisfies Analysis;
 }, Effect.scoped);

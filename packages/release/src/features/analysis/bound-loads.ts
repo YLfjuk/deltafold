@@ -120,8 +120,8 @@ export const boundLoadsOf = (reader: Reader, source: Source) =>
 		/** How often the file uses a name of a loader other than to load one string. */
 		let uses = 0;
 
-		/** Names that the file puts where another function can call them. */
-		const handed: Array<Identifier> = [];
+		/** Values that the file puts where another function can call them. */
+		const handed: Array<Expression> = [];
 
 		const assign = (target: Node, value: Expression): void => {
 			if (isIdentifier(target)) {
@@ -151,7 +151,7 @@ export const boundLoadsOf = (reader: Reader, source: Source) =>
 				if (callee.kind === SyntaxKind.ImportKeyword) uses += isFixed ? 0 : 1;
 				else if (isFixed && isIdentifier(callee) && callee.text === "require") uses--;
 
-				handed.push(...node.arguments.filter((argument) => isIdentifier(argument)));
+				handed.push(...node.arguments);
 			} else if (isBinaryExpression(node) && assignments.has(node.operatorToken.kind)) {
 				const left = unwrap(node.left);
 				// Several names on the left get values that analysis does not read.
@@ -164,10 +164,14 @@ export const boundLoadsOf = (reader: Reader, source: Source) =>
 			// `{ load: require }` hides what the loader gets, as `paths.map(require)` does.
 			else if (isShorthandPropertyAssignment(node) && isIdentifier(node.name))
 				handed.push(node.name);
-			else if (isPropertyAssignment(node) && isIdentifier(node.initializer))
-				handed.push(node.initializer);
-			else if (isArrayLiteralExpression(node))
-				handed.push(...node.elements.filter((element) => isIdentifier(element)));
+			else if (isPropertyAssignment(node)) handed.push(node.initializer);
+			// So does `require.bind(null)`.
+			else if (
+				isPropertyAccessExpression(node) &&
+				["apply", "bind", "call"].includes(node.name.text)
+			)
+				handed.push(node.expression);
+			else if (isArrayLiteralExpression(node)) handed.push(...node.elements);
 
 			node.forEachChild(visit);
 		};
@@ -432,8 +436,8 @@ export const boundLoadsOf = (reader: Reader, source: Source) =>
 				else names.add(text);
 		}
 
-		for (const name of handed)
-			if (!isPartial && (yield* isLoader(name, new Set()))) isPartial = true;
+		for (const value of handed)
+			if (!isPartial && (yield* isLoader(value, new Set()))) isPartial = true;
 
 		return { names, isPartial } satisfies OwnLoads;
 	});

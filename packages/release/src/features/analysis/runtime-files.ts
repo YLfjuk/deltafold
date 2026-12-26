@@ -27,6 +27,8 @@ export type Resolved = {
 	 * analysis cannot find, such as one that a build creates. `unknown` could be anything.
 	 */
 	readonly status: "found" | "outside" | "absent" | "unknown";
+	/** Whether a target that a manifest gives the name is missing and no file stands for it. */
+	readonly isIncomplete?: boolean;
 };
 
 type Located = {
@@ -444,6 +446,8 @@ export const makeRuntimeFiles = (
 				// A linked module can load relative to its own path or to the real one.
 				const origins = [...new Set([from, yield* identify(from)])];
 				let status: Resolved["status"] = "absent";
+				let missesPackage = false;
+				let hasFileTarget = false;
 
 				if (resolved?.length === 0) status = "outside";
 				else if (resolved === undefined && !isRelative(specifier)) status = "unknown";
@@ -475,6 +479,7 @@ export const makeRuntimeFiles = (
 							// Only `imports` can lead to another package.
 							if (!specifier.startsWith("#") || isRelative(target)) {
 								const path = ReleaseSource.join(directory, target);
+								hasFileTarget ||= specifier.startsWith("#");
 
 								if (isLoose) names.push(path);
 								else for (const file of yield* locateExact(path)) files.add(file);
@@ -483,6 +488,7 @@ export const makeRuntimeFiles = (
 							} else if (!next.has(target)) {
 								const found = yield* resolveExact(from, target, undefined, next);
 								inputs.push(...found.inputs);
+								missesPackage ||= ["absent", "unknown"].includes(found.status);
 
 								for (const { path } of found.files) files.add(path);
 
@@ -541,7 +547,13 @@ export const makeRuntimeFiles = (
 				if (local.length > 0) status = "found";
 				else if (targets.length > 0) status = "outside";
 
-				return { files: local, inputs, status };
+				return {
+					files: local,
+					inputs,
+					status,
+					// Node could select the missing target, whatever the other conditions give.
+					isIncomplete: missesPackage || (hasFileTarget && local.length === 0),
+				};
 			});
 
 		/**

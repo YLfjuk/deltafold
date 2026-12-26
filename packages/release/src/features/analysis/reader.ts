@@ -35,7 +35,7 @@ import * as PackageConfig from "../../configs/package.ts";
 import type { Location } from "./contract.ts";
 import { SourceChanged } from "./evidence.ts";
 import type { ModuleMap } from "./module-map.ts";
-import { readModuleMap, targetsOf } from "./module-map.ts";
+import { readModuleMap, publicTargetsOf } from "./module-map.ts";
 import {
 	literalText,
 	memberAccess,
@@ -277,7 +277,7 @@ export const makeReader = (workspace: TypeScript.Workspace, files: Map<string, s
 			if (found?.manifest?.name !== owner) return;
 
 			const file = workspace.canonical(handle.path);
-			const isEntry = targetsOf(found.manifest, specifier)
+			const isEntry = publicTargetsOf(found.manifest, specifier)
 				.flatMap(({ path }) => withDeclarations(path))
 				.some(
 					(target) =>

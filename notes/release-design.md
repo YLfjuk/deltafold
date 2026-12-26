@@ -497,7 +497,8 @@ declaration that cannot move, such as one that uses a local constant or
 
 An id is the string passed to the factory. The identity of a change is `verified` only
 when compiler symbols lead from the factory to a public `make` or `define` of `Change`
-or `ReleaseChange`. The package's manifest must map the import to its public module. The
+or `ReleaseChange`. The package's manifest must map the import to its public module. Only
+the rule that Node selects counts: an exact name, then the pattern with the longest start. The
 file must be the exact target, or the declarations beside a compiled target, because an
 alias can give another file the same name. A matching type is not proof, and neither is
 another function in the same package. Analysis finds a member in the namespace that its
@@ -539,14 +540,15 @@ find:
   of these. Such a path must lead to a file from the module, also when it is a directory such
   as `"."`. A file elsewhere with the same name does not count, unless the loader could start
   in another directory. For a condition, only the values that it can give count.
-- When such a loader gets a value that analysis cannot reduce to fixed strings, any path in
-  the module could be that value. Examples are a value from a loop, a lookup, or a callback
-  such as `paths.map(require)`. Analysis then treats each relative path in the module, each
-  directory such as `"."`, and each name that a manifest maps as if the module loads it. The
-  file must exist, and so must everything that it loads. The name of an installed package
-  does not count there, unless a manifest maps another name to it, because any word could be
-  one. A string that the code joins to another with `+`, a template with a value in it, and
-  what a method such as `split` searches for do not count.
+- When such a loader gets a value that analysis cannot reduce to fixed strings, any path
+  in the module could be that value. Examples are a value from a loop, a lookup, or a
+  callback such as `paths.map(require)`, also when the loader is made there or passed as
+  `load.bind(null)`. Analysis then treats each relative path in the module, each directory
+  such as `"."`, and each name that a manifest maps as if the module loads it. The file
+  must exist, and so must everything that it loads. The name of an installed package does
+  not count there, unless a manifest maps another name to it, because any word could be
+  one. A string that the code joins to another with `+`, a template with a value in it,
+  and what a method such as `split` searches for do not count.
 - For a file in a loaded project, the compiler tells which loader and which constant a call
   uses. For any other file, analysis reads this from the text. It knows only the common forms
   of a call, and two scopes that use one name can mislead it.
@@ -560,7 +562,15 @@ find:
 - An import can add a query or a fragment to a path, such as `./a.ts?rev=1`. When no file has
   the whole name, analysis looks for the file without them. That also applies to a target in
   `exports` or `imports`, and to an import that only a `declare module` describes.
-- A name with `#` follows the `imports` of the nearest manifest above the module.
+- A name with `#` follows the `imports` of the nearest manifest above the module. Analysis
+  does not know which condition applies. So a copied declaration needs every package that
+  the name can lead to, and a file when a condition names one. One file can stand for
+  another, such as a source for its build.
+- A module can take a path from JSON that it imports, such as `pkg.config.run`. Analysis
+  follows each path there that leads to a file, from the module or from a place where a
+  loader can start. When the module gives its own loader a value that analysis cannot
+  read, each relative path among the JSON values must also lead to a file, except a
+  declaration file or a pattern. A key does not count.
 
 A `require` can name another package. Analysis looks for it in this order:
 
@@ -638,11 +648,12 @@ The search follows these rules:
   `fix-http.cts`. In a config, such a wildcard keeps each file that it matches. A plain
   wildcard such as `changes/*` keeps the name, so it does not count.
 - A missing file is normal, because most strings are not paths. If a file or a directory
-  exists but cannot be read, a directory cannot be listed, or a matched file is a link, the
-  search is incomplete. The same is true when more than 16 paths through links lead to one
-  file, as a circular link does, and when the search would look for hidden directories, or
-  for paths from them, more than 100,000 times. Analysis reports `UnreadWorkspace` and keeps
-  every pending file.
+  exists but cannot be read, a directory cannot be listed, or a matched file is a link,
+  the search is incomplete. The same is true when more than 16 paths through links lead to
+  one file, as a circular link does, and when the search would look for hidden
+  directories, or for paths from them, more than 100,000 times. Analysis reports
+  `UnreadWorkspace` and keeps every pending file. For the last case, the message names the
+  limit and the path where the search stopped.
 
 An analysis reads each file once for the search, and so does `changedPaths`. In this
 repository, that is about 540 files. Reading them and following their imports takes about

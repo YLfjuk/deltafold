@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Context, Effect } from "effect";
 
 import type { TypeScript } from "@deltafold/typescript";
 import { ReleaseSource } from "../workspace/index.ts";
@@ -31,6 +31,15 @@ const privatePattern = /["'`]#[^"'`\s]/;
 /** Limits for one pattern. The walker takes a pattern with too many alternatives literally. */
 const maximumNames = 40;
 const maximumLength = 6000;
+
+/**
+ * How often one analysis can look for a hidden directory or for a path from one. It bounds the
+ * search, and tests lower it.
+ */
+export const HiddenSearchLimit = Context.Reference<number>("@deltafold/release/HiddenSearchLimit", {
+	defaultValue: () => 100_000,
+});
+
 /** Files that a path leads to, and the manifest entries that select them. */
 type Found = {
 	readonly files: Map<string, Loadable>;
@@ -86,8 +95,7 @@ const batchesOf = (names: ReadonlyArray<Name>) => {
 export const makeHiddenFiles = (
 	workspace: TypeScript.Workspace,
 	runtime: RuntimeFiles,
-	/** How often one analysis can look for a hidden directory or for a path from one. */
-	maximumSteps = 100_000,
+	maximumSteps: number,
 ) => {
 	const visited: Array<string> = [];
 	const tails = new Set<string>();
@@ -221,6 +229,10 @@ export const makeHiddenFiles = (
 		 */
 		search: Effect.gen(function* () {
 			const results: Array<{ readonly from: string; readonly files: Resolved["files"] }> = [];
+
+			// Nothing that it could still find changes the result.
+			if (unsearched !== undefined) return results;
+
 			const next = [...tails].filter((tail) => !searched.has(tail));
 
 			for (const tail of next) searched.add(tail);
@@ -277,11 +289,9 @@ export const makeHiddenFiles = (
 			for (const directory of directories)
 				for (const [top, paths] of starts) {
 					// Most directories do not have the hidden one, so look for it before each path.
-					if (
-						!canStep(directory) ||
-						!(yield* runtime.exists(ReleaseSource.join(directory, top)))
-					)
-						continue;
+					if (!canStep(directory)) return results;
+
+					if (!(yield* runtime.exists(ReleaseSource.join(directory, top)))) continue;
 
 					for (const start of paths) {
 						const path = ReleaseSource.join(directory, start);
@@ -290,7 +300,7 @@ export const makeHiddenFiles = (
 
 						if (tried.has(key)) continue;
 
-						if (!canStep(path)) break;
+						if (!canStep(path)) return results;
 
 						tried.add(key);
 
@@ -325,7 +335,7 @@ export const makeHiddenFiles = (
 
 			for (const [index, base] of [...bases].entries())
 				for (const name of index < usedBases ? fixed.slice(usedNames) : fixed) {
-					if (!canStep(base)) break;
+					if (!canStep(base)) return results;
 
 					const loaded = yield* runtime.resolve(`${base}/_`, name, undefined);
 					add(name, loaded);
