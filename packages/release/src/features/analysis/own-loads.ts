@@ -3,8 +3,9 @@ const name = String.raw`(?<![.\w$])([\w$]+)`;
 const type = String.raw`(?:${gap}:[^;=\n]+)?`;
 const quoted = String.raw`"[^"\n]*"|'[^'\n]*'|\`[^\`$\n]*\``;
 const partPattern = new RegExp(String.raw`${quoted}|\?\?|\?\.|&&|\|\||[?:]|[\w$]+`, "g");
-// A loader that starts at the module, as `require` does.
-const created = String.raw`(?:[\w$]+\.)?createRequire${gap}\(${gap}(?:import\.meta\.(?:url|filename)|__filename)${gap},?${gap}\)`;
+/** Makes a loader that starts at the module, as `require` does. */
+const createdBy = (names: string) =>
+	String.raw`(?:[\w$]+\.)?(?<![\w$])(?:${names})${gap}\(${gap}(?:import\.meta\.(?:url|filename)|__filename)${gap},?${gap}\)`;
 const constantPattern = new RegExp(
 	`${name}${type}${gap}=${gap}(${quoted})(?=${gap}(?:[;,)]|as\\b|satisfies\\b|$)|[ \\t]*\\n)`,
 	"g",
@@ -78,7 +79,18 @@ export const ownLoadsOf = (source: string): ReadonlySet<string> => {
 	const text = source
 		.replaceAll("\r\n", "\n")
 		.replace(skippedPattern, (part) => (part.startsWith("/") ? " " : part))
-		.replace(ambientPattern, " ");
+		.replace(ambientPattern, " ")
+		// `load((path))` gives the same as `load(path)`.
+		.replace(/\((\s*\([^()]*\)\s*)\)/g, (_, inner: string) => inner);
+	const created = createdBy(
+		escaped([
+			"createRequire",
+			...Array.from(
+				text.matchAll(/\bcreateRequire["']?\s*(?::|\bas\b)\s*([\w$]+)/g),
+				([, renamed = ""]) => renamed,
+			),
+		]),
+	);
 	const { names: outer, plain } = outerNamesOf(text);
 	const loaders = new Set(outer.has("require") ? [] : ["require"]);
 	const add = (loader: string, index: number) => {

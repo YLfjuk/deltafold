@@ -540,8 +540,8 @@ find:
   as `"."`. A file elsewhere with the same name does not count, unless the loader could start
   in another directory. For a condition, only the values that it can give count.
 - For a file in a loaded project, the compiler tells which loader and which constant a call
-  uses. For any other file, analysis reads this from the text, so two scopes that use one name
-  can mislead it.
+  uses. For any other file, analysis reads this from the text. It knows only the common forms
+  of a call, and two scopes that use one name can mislead it.
 - A path such as `./file.js` can name a compiled file whose source is `file.ts`, and also a
   directory. When the exact file does not exist, analysis follows both.
 - A helper that names a draft or a pending file in such a string is reported too.
@@ -595,19 +595,20 @@ The search follows these rules:
 - It then follows the imports, and the fixed paths that a loader could get, to code in the
   skipped directories. That code can require a pending file too. Code that nothing leads to
   stays unread.
-- A loader is a `require` that code passes on, a `createRequire`, or an `import()` of a value.
-  It can start in another directory than the module that calls it. When code or a
-  manifest names a path with a hidden directory, such as `./.private/use.cjs`, analysis looks
-  for that path below every directory. If a loader starts in a hidden directory, analysis also
-  tries each relative path from there. The path can be in a constant and can lack an extension.
-  A copied declaration also depends on the files that this search finds for its helpers. When
-  the `main` of a hidden directory is a pending file or a draft, its manifest counts as the
-  file that names it.
+- A loader is a `require` that code passes on, a `createRequire`, or an `import()` of a
+  value. It can start in another directory than the module that calls it. When code or a
+  manifest names a path with a hidden directory, such as `./.private/use.cjs`, analysis
+  looks for that path below every directory. If a loader starts in a hidden directory,
+  analysis also tries each relative path from there, and a directory such as `"."`. The path
+  can be in a constant and can lack an extension. A copied declaration also depends on the
+  files that this search finds for its helpers. When the `main` of a hidden directory is a
+  pending file or a draft, its manifest counts as the file that names it.
 - On a disk that ignores letter case, `./.private/USE` leads to `.private/use.js` and to
   `.private/Use.JS`. Analysis decodes a URL escape before it compares the case, also in the
   directory where a loader starts.
 - Only a lowercase `.d.ts` marks a declaration file, as in the compiler. On such a disk, an
   import of `demo.d.ts` can lead to the source `demo.D.ts`, so analysis uses the name on disk.
+  A directory can have such a name too, and then its entry loads.
 - An import that resolves counts only for the file it loads. So does `require`, unless the
   module could give that name another meaning.
 - An import that does not resolve counts when it ends with the name of the file. In a loaded
@@ -644,10 +645,10 @@ Discovery has limits:
 - A path that a program computes goes unnoticed, such as a directory listing, a glob, a
   name inside a template, or a string with escapes. So does a path in a file that is not
   code or a manifest, such as a workflow or a shell script.
-- A loader from another module goes unnoticed when it gets only `./index`, or a path through
-  a link that hides the name. The same is true when it reaches code in a hidden directory
-  through a link, by the name of a package, or by a name that only the `imports` of the
-  loader's package maps.
+- A loader from another module goes unnoticed when it gets only `./index` or `.`, or a path
+  through a link that hides the name. The same is true when it reaches code in a hidden
+  directory through a link, by the name of a package, or by a name that only the `imports`
+  of the loader's package maps.
 - The code of an installed package is not read.
 - Outside the loaded projects, an alias that hides the name of the file is found only where a
   manifest or a code file spells the path.

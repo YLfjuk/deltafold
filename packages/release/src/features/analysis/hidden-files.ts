@@ -157,7 +157,11 @@ export const makeHiddenFiles = (workspace: TypeScript.Workspace, runtime: Runtim
 				for (const literal of literals) {
 					const { position, text: name } = literal;
 
-					if (position === "static" || !namesFile(name)) continue;
+					if (
+						position === "static" ||
+						!(namesFile(name) || (mayLoad && isRelative(name)))
+					)
+						continue;
 
 					for (const spelling of spellingsOf(name)) {
 						const tail = keyOf(spelling);

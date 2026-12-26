@@ -34,6 +34,7 @@ const callPattern = new RegExp(
 	String.raw`((?<![.\w$])[.\w$]+|[)\]>])(?:\?\.)?${gap}\(${gap}(["'\`])((?:(?!\2)[^\n])+)\2`,
 	"g",
 );
+const closingPattern = new RegExp(String.raw`${gap}[,)]`, "y");
 // A default import can have the name `type`.
 const erasedPattern = /\b(?:import|export)\s+type\s+(?!from\b)[^"'`;]{0,5000}(["'`])([^"'`\n]+)\1/g;
 /**
@@ -42,7 +43,7 @@ const erasedPattern = /\b(?:import|export)\s+type\s+(?!from\b)[^"'`;]{0,5000}(["
  * prose in a comment.
  */
 const loaderPattern = new RegExp(
-	String.raw`createRequire|(?<![!=]==?\s*(?=require\.main\s*[)&|?;]))\brequire\b(?!(?:\.resolve)?${gap}\(${gap}["'\`]|-|\.cache\b|\.main\s*[!=]==?|[ \t]+(?!(?:as|in|instanceof|satisfies)\b)[A-Za-z])`,
+	String.raw`createRequire|\.require\b|(?<![!=]==?\s*(?=require\.main\s*[)&|?;]))\brequire\b(?!(?:\.resolve)?${gap}\(${gap}(?:"[^"\n]*"|'[^'\n]*'|\`[^\`\n]*\`)${gap}[,)]|-|\.cache\b|\.main\s*[!=]==?|[ \t]+(?!(?:as|in|instanceof|satisfies)\b)[A-Za-z])`,
 );
 
 /**
@@ -98,6 +99,10 @@ export const literalsOf = (text: string): ReadonlyArray<Literal> => {
 
 	for (const match of text.matchAll(staticPattern)) {
 		const [call, , literal = ""] = match;
+		closingPattern.lastIndex = match.index + call.length;
+
+		// The string can be only a part of the argument, such as one side of a comparison.
+		if (/^(?:require|import)[^"'`]*\(/.test(call) && !closingPattern.test(text)) continue;
 
 		if (!call.startsWith("require") || !isRequireUnproven)
 			positions.set(startOf(match, literal), "static");
@@ -147,16 +152,16 @@ export const tailOf = (text: string) => {
 	return segments.join("/");
 };
 
-/** Whether an argument is more than a prefix such as `./`, which code compares paths with. */
+/** Whether a string is more than dots and slashes, such as `./`, which name a directory. */
 export const namesFile = (text: string) => /[^./]/.test(text);
 
 /**
- * Whether a string outside an import could be what a loader in the same module gets: a path, or
- * a name that a manifest maps.
+ * Whether a string outside an import could be what a loader gets: a path, a directory such as
+ * `.`, or a name that a manifest maps.
  */
 export const couldLoad = ({ position, text }: Literal) =>
 	position !== "static" &&
-	namesFile(text) &&
+	(namesFile(text) || isRelative(text)) &&
 	(position === "call" || text.includes("/") || !/\s/.test(text));
 
 const isExternal = (text: string) => /^(?!file:)[a-z][a-z\d+.-]+:/i.test(text);

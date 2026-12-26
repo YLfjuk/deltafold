@@ -18,6 +18,7 @@ import {
 	isImportSpecifier,
 	isMetaProperty,
 	isPropertyAccessExpression,
+	isStringLiteral,
 	isVariableDeclaration,
 	SyntaxKind,
 } from "typescript/ast";
@@ -25,7 +26,14 @@ import {
 import { calleeOf } from "./loads.ts";
 import type { Failure, Reader, Source } from "./reader.ts";
 import { ask } from "./reader.ts";
-import { isAmbient, isTypeOnlyAlias, literalText, typeKinds, unwrap } from "./syntax.ts";
+import {
+	isAmbient,
+	isTypeOnlyAlias,
+	literalText,
+	memberOfAccess,
+	typeKinds,
+	unwrap,
+} from "./syntax.ts";
 
 /** What a name can stand for. */
 type Value = Expression | FunctionDeclaration;
@@ -74,10 +82,25 @@ export const boundLoadsOf = (reader: Reader, source: Source) =>
 		const calls: Array<CallExpression> = [];
 		const assigned = new Map<string, Array<{ name: Identifier; value: Expression }>>();
 		const locals = new Map<Identifier, Local | undefined>();
+		/** How often the file uses a name of a loader other than to load one string. */
+		let uses = 0;
 
 		const visit = (node: Node): void => {
-			if (isCallExpression(node)) calls.push(node);
-			else if (
+			if (
+				(isIdentifier(node) || isStringLiteral(node)) &&
+				(node.text === "require" || node.text === "createRequire")
+			)
+				uses++;
+
+			if (isCallExpression(node)) {
+				const [first] = node.arguments;
+				const callee = calleeOf(unwrap(node.expression));
+				const isFixed = first !== undefined && literalText(unwrap(first)) !== undefined;
+				calls.push(node);
+
+				if (callee.kind === SyntaxKind.ImportKeyword) uses += isFixed ? 0 : 1;
+				else if (isFixed && isIdentifier(callee) && callee.text === "require") uses--;
+			} else if (
 				isBinaryExpression(node) &&
 				node.operatorToken.kind === SyntaxKind.EqualsToken &&
 				isIdentifier(node.left)
@@ -93,15 +116,19 @@ export const boundLoadsOf = (reader: Reader, source: Source) =>
 		};
 
 		visit(source.file);
+		const found = new Set<string>();
+
+		// The syntax decides this, because no search of the text knows every form of a call.
+		if (uses === 0) return found;
 
 		const find = (name: Identifier) =>
 			Effect.gen(function* () {
 				if (locals.has(name)) return locals.get(name);
 
-				const found = yield* localOf(reader, source, name);
-				locals.set(name, found);
+				const local = yield* localOf(reader, source, name);
+				locals.set(name, local);
 
-				return found;
+				return local;
 			});
 
 		/** The expressions and functions that a name can stand for. */
@@ -161,8 +188,8 @@ export const boundLoadsOf = (reader: Reader, source: Source) =>
 
 		const createsLoader = (value: Value, local: Local | undefined) =>
 			Effect.succeed(
-				isPropertyAccessExpression(value)
-					? value.name.text === "createRequire"
+				!isIdentifier(value) && !isFunctionDeclaration(value)
+					? memberOfAccess(value)?.name === "createRequire"
 					: local?.nodes.some((node) => {
 							if (!isImportSpecifier(node) && !isBindingElement(node)) return false;
 
@@ -170,7 +197,7 @@ export const boundLoadsOf = (reader: Reader, source: Source) =>
 
 							return (
 								name !== undefined &&
-								isIdentifier(name) &&
+								(isIdentifier(name) || isStringLiteral(name)) &&
 								name.text === "createRequire"
 							);
 						}) === true,
@@ -220,17 +247,30 @@ export const boundLoadsOf = (reader: Reader, source: Source) =>
 
 					if (isIdentifier(value)) return value.text === "require" && local === undefined;
 
-					if (isPropertyAccessExpression(value)) {
+					if (isFunctionDeclaration(value)) return yield* passesOn(value, seen);
+
+					// `(0, require)` gives the last value.
+					if (
+						isBinaryExpression(value) &&
+						value.operatorToken.kind === SyntaxKind.CommaToken
+					)
+						return yield* isLoader(value.right, seen);
+
+					const access = memberOfAccess(value);
+
+					if (access !== undefined) {
 						const target = calleeOf(value);
 
 						// The value of a name can be `require.resolve`.
 						if (target !== value) return yield* isLoader(target, seen);
 
+						const object = unwrap(access.object);
+
 						return (
-							value.name.text === "require" &&
-							isIdentifier(value.expression) &&
-							value.expression.text === "module" &&
-							(yield* find(value.expression)) === undefined
+							access.name === "require" &&
+							isIdentifier(object) &&
+							object.text === "module" &&
+							(yield* find(object)) === undefined
 						);
 					}
 
@@ -283,8 +323,6 @@ export const boundLoadsOf = (reader: Reader, source: Source) =>
 
 				return (yield* Effect.forEach(parts, (part) => stringsOf(part, next))).flat();
 			});
-
-		const found = new Set<string>();
 
 		for (const call of calls) {
 			const [first] = call.arguments;

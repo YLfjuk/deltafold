@@ -27,7 +27,10 @@ import { canonicalPath, scanWorkspace } from "./workspace-scan.ts";
 const concurrency = 8;
 const extensionPattern = /\.[cm]?[jt]sx?$/i;
 
-export const isCode = (path: string) => extensionPattern.test(path) && !isDeclarationFile(path);
+/** Whether a path ends like code. A directory can have the name of a declaration file. */
+export const hasCodeExtension = (path: string) => extensionPattern.test(path);
+
+export const isCode = (path: string) => hasCodeExtension(path) && !isDeclarationFile(path);
 
 const isIndexName = (text: string) => /^(?:\.{0,2}\/)*(?:\.{1,2}|index(?:\.\w+)?)?$/.test(text);
 

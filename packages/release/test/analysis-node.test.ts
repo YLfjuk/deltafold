@@ -775,6 +775,60 @@ layer(NodeFileSystem.layer)("analyze on disk", (it) => {
 		}),
 	);
 
+	for (const [name, files, run] of [
+		[
+			"the entry of a hidden base",
+			{
+				"tools/use.mjs":
+					'import { createRequire } from "node:module";\nconst load = createRequire(new URL("./.private/package.json", import.meta.url));\nload(".");\n',
+				"tools/.private/package.json": '{ "main": "./run.cjs" }',
+			},
+			"tools/.private/run.cjs",
+		],
+		[
+			"the index of a directory named plugin.d.ts",
+			{ "scripts/use.cjs": 'require("../tools/plugin.d.ts");\n' },
+			"tools/plugin.d.ts/index.js",
+		],
+	] as const) {
+		it.effect(`finds a new reference in ${name}`, () =>
+			Effect.gen(function* () {
+				const root = yield* fixture({
+					[pendingPath]: timeout,
+					[draftPath]: draft(`../../${pendingPath}`),
+					...files,
+					[run]: "exports.run = 1;\n",
+				});
+				yield* Effect.gen(function* () {
+					const workspace = yield* TypeScript.Workspace;
+					const before = yield* analyze({ packages });
+					expect(consumption(before, draftPath)).toEqual([
+						{ path: pendingPath, action: "consume" },
+					]);
+					yield* write(root, {
+						[run]: `require("../../${pendingPath}");\n`.replace(
+							"../../",
+							"../".repeat(run.split("/").length - 1),
+						),
+					});
+
+					expect(yield* changedPaths(workspace, before.evidence)).toEqual([run]);
+					expect(consumption(yield* analyze({ packages }), draftPath)).toEqual([
+						{
+							path: pendingPath,
+							action: "retain",
+							reason: "imported",
+							subjects: [run],
+						},
+					]);
+				}).pipe(
+					// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
+					Effect.provide(TypeScriptNode.layer({ root })),
+				);
+			}),
+		);
+	}
+
 	const capital = pendingPath.replace(/[^/]+$/, "demo.D.ts");
 
 	for (const [name, files, importer, text, subject] of [

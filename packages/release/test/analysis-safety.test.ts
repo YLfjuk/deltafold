@@ -1911,6 +1911,17 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 				[
 					["an alias of require", 'const load = require;\nload(".");\n'],
 					["a constant", 'const target = ".";\nrequire(target);\n'],
+					["parentheses", 'const target = ".";\nrequire((target));\n'],
+					["module.require", 'module.require(".");\n'],
+					["the last of two values", '(0, require)(".");\n'],
+					[
+						"a renamed createRequire",
+						'const { createRequire: make } = require("node:module");\nconst load = make(__filename);\nload(".");\n',
+					],
+					[
+						"a loader in an object",
+						'const tools = { load: require };\ntools.load(".");\n',
+					],
 				] as const
 			).map(
 				([by, text]) =>
@@ -1926,6 +1937,73 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 						["tools/.private/run.cjs"],
 					] as const,
 			),
+			...["./.private/package.json", "./.private/"].flatMap((base) =>
+				['load(".");', 'load("./");', 'const target = ".";\nload(target);'].flatMap(
+					(call) =>
+						(
+							[
+								[
+									"its own module",
+									`export const load = make(BASE);\n${call}\n`,
+									"",
+								],
+								["another module", "export const load = make(BASE);\n", call],
+							] as const
+						).map(
+							([by, loads, use]) =>
+								[
+									`${JSON.stringify(call)} with the base ${base} in ${by}`,
+									{
+										"tools/load.mjs": `import { createRequire as make } from "node:module";\n${loads.replace("BASE", `new URL("${base}", import.meta.url)`)}`,
+										"src/use.ts": `import { load } from "../tools/load.mjs";\n${use}\n`,
+										"tools/.private/package.json": '{ "main": "./run.cjs" }',
+										"tools/.private/run.cjs":
+											'require("../../.deltafold/changes/a.ts");\n',
+									},
+									"imported",
+									["tools/.private/run.cjs"],
+								] as const,
+						),
+				),
+			),
+			...(
+				[
+					['require("../tools/.private/plugin.d.ts");', "tools/.private/plugin.d.ts"],
+					['require("../tools/plugin.d.ts");', "tools/plugin.d.ts"],
+					['require("../tools/.private/plugin.d.cts/");', "tools/.private/plugin.d.cts"],
+					[
+						'const target = "./.private/plugin.d.ts";\nload(target);',
+						"tools/.private/plugin.d.ts",
+					],
+				] as const
+			).flatMap(([call, directory]) =>
+				(
+					[
+						["index.js", {}],
+						["run.cjs", { [`${directory}/package.json`]: '{ "main": "./run.cjs" }' }],
+					] as const
+				).map(
+					([file, files]) =>
+						[
+							`${call} and the file ${directory}/${file}`,
+							{
+								"scripts/use.cjs": `${call}\n`,
+								...files,
+								[`${directory}/${file}`]: `require("${"../".repeat(directory.split("/").length)}.deltafold/changes/a.ts");\n`,
+							},
+							"imported",
+							[`${directory}/${file}`],
+						] as const,
+				),
+			),
+			[
+				"a hidden declaration file",
+				{
+					"scripts/use.cjs": 'require("../tools/.private/plugin.d.ts");\n',
+					"tools/.private/plugin.d.ts": 'import "../../.deltafold/changes/a.ts";\n',
+				},
+				undefined,
+			],
 			[
 				"a hidden loader that wraps import()",
 				{
@@ -2457,6 +2535,28 @@ router.push("next");
 				"tools/.private/file.js/run.cjs",
 			],
 			[
+				"a reference in the entry of a hidden base",
+				{
+					"tools/use.mjs":
+						'import { createRequire } from "node:module";\nconst load = createRequire(new URL("./.private/package.json", import.meta.url));\nload(".");\n',
+					"tools/.private/package.json": '{ "main": "./run.cjs" }',
+					"tools/.private/run.cjs": "exports.run = 1;\n",
+				},
+				"tools/.private/run.cjs",
+				'exports.run = 1;\nrequire("../../.deltafold/changes/a.ts");\n',
+				"tools/.private/run.cjs",
+			],
+			[
+				"a reference in the index of a directory named plugin.d.ts",
+				{
+					"scripts/use.cjs": 'require("../tools/.private/plugin.d.ts");\n',
+					"tools/.private/plugin.d.ts/index.js": "exports.run = 1;\n",
+				},
+				"tools/.private/plugin.d.ts/index.js",
+				'exports.run = 1;\nrequire("../../../.deltafold/changes/a.ts");\n',
+				"tools/.private/plugin.d.ts/index.js",
+			],
+			[
 				"a loader that starts in an escaped hidden directory",
 				{
 					"tools/load.ts":
@@ -2761,6 +2861,16 @@ router.push("next");
 						true,
 					],
 					[
+						"compares first and gives a condition a missing file",
+						'require("production" === process.env.NODE_ENV ? "./child" : "./other");\n',
+						true,
+					],
+					[
+						"compares first and gives a condition two files",
+						'require("production" === process.env.NODE_ENV ? "./other" : "./other.cjs");\n',
+						false,
+					],
+					[
 						"gives a condition two files",
 						'require(process.env.NODE_ENV === "production" ? "./other" : "./other.cjs");\n',
 						false,
@@ -2830,6 +2940,100 @@ router.push("next");
 						reasons,
 					] as const;
 				}),
+			),
+			...(
+				[
+					["module.require", 'module.require(".");'],
+					["module.require by its name", 'module["require"](".");'],
+					["a value in parentheses", 'const target = ".";\nrequire((target));'],
+					[
+						"a createRequire from a pattern",
+						'const { createRequire: make } = require("node:module");\nconst load = make(__filename);\nload(".");',
+					],
+					["the last of two values", '(0, require)(".");'],
+				] as const
+			).flatMap(([by, call]) =>
+				// The text shows fewer forms than the syntax.
+				(call.startsWith("(") || call.includes("[")
+					? ["docs/helper.cts"]
+					: ["docs/helper.cts", "docs/plain.cjs"]
+				).flatMap((path) =>
+					(
+						[
+							["without a build", {}, ["UnresolvedBinding"]],
+							["with a build", { "docs/dist/index.js": durable }, []],
+							[
+								"with a build that requires a draft",
+								{ "docs/dist/index.js": `require("../../${later}");\n` },
+								["ConsumedImport"],
+							],
+						] as const
+					).map(
+						([state, files, reasons]) =>
+							[
+								`loads the directory of ${path} through ${by} ${state}`,
+								helper,
+								{
+									"docs/helper.cts": requiresPlain,
+									"docs/plain.cjs": durable,
+									"docs/package.json": '{ "main": "./dist/index.js" }',
+									...files,
+									[path]: `${call}\n${path === "docs/helper.cts" ? text : durable}`,
+								},
+								reasons,
+							] as const,
+					),
+				),
+			),
+			...['"."', '"./"'].map(
+				(directory) =>
+					[
+						`loads ${directory} from a hidden directory for a file that requires a draft`,
+						helper,
+						{
+							"docs/helper.cts": `import { load } from "../tools/load.ts";\nload(${directory});\n${text}`,
+							"tools/load.ts":
+								'import { createRequire } from "node:module";\nexport const load = createRequire(new URL("./.private/", import.meta.url));\n',
+							"tools/.private/index.cjs": siblingDraft,
+						},
+						["ConsumedImport"],
+					] as const,
+			),
+			[
+				"gives a directory to functions that load nothing",
+				helper,
+				{
+					"docs/helper.cts": `import { join } from "node:path";\nconst name = require.main?.filename;\njoin(".", "a.b".split(".")[0]);\njoin("..");\n${text}`,
+				},
+				[],
+			],
+			[
+				"gives a directory to a loader of another module",
+				helper,
+				{
+					"docs/helper.cts": `import { load } from "../tools/load.ts";\nload(".");\n${text}`,
+					"tools/load.ts":
+						'import { createRequire } from "node:module";\nexport const load = createRequire(import.meta.url);\n',
+					"tools/index.js": durable,
+				},
+				[],
+			],
+			...(
+				[
+					["a directory", "docs/plugin.d.ts/index.cjs", ["ConsumedImport"]],
+					["a declaration file", "docs/plugin.d.ts", ["UnresolvedBinding"]],
+				] as const
+			).map(
+				([kind, path, reasons]) =>
+					[
+						`requires ${kind} named plugin.d.ts`,
+						helper,
+						{
+							"docs/helper.cts": `require("./plugin.d.ts");\n${text}`,
+							[path]: kind === "a directory" ? siblingDraft : "export {};\n",
+						},
+						reasons,
+					] as const,
 			),
 			[
 				"requires a module outside every project that misses a file",

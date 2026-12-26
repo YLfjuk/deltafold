@@ -257,7 +257,11 @@ export const makeRuntimeFiles = (
 	): Effect.Effect<Located> =>
 		Effect.gen(function* () {
 			// A manifest can point back to its own directory.
-			if (visited.has(path) || (yield* isDeclaration(path))) return { files: [], inputs: [] };
+			if (visited.has(path)) return { files: [], inputs: [] };
+
+			// A directory can also have a name such as `plugin.d.ts`.
+			if ((yield* isDeclaration(path)) && (yield* textOf(path)) !== undefined)
+				return { files: [], inputs: [] };
 
 			const known = located.get(path);
 

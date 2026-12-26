@@ -22,7 +22,7 @@ import { hasAliasPrefix, isAliasLike, matchesPaths } from "./module-map.ts";
 import { ownLoadsOf } from "./own-loads.ts";
 import type { Reader } from "./reader.ts";
 import { ask } from "./reader.ts";
-import { isCode, makeReferences } from "./references.ts";
+import { hasCodeExtension, isCode, makeReferences } from "./references.ts";
 import type { Loadable, Resolved } from "./runtime-files.ts";
 import { isBuiltin, makeRuntimeFiles } from "./runtime-files.ts";
 import { isDeclarationFile, isErasedImport, isRelative } from "./syntax.ts";
@@ -154,9 +154,7 @@ export const makeGraph = (
 					});
 				}
 
-				const own = loadsValues(file.text)
-					? yield* boundLoadsOf(reader, source)
-					: new Set<string>();
+				const own = yield* boundLoadsOf(reader, source);
 
 				return { project, file, from, specifiers, own } satisfies Scanned;
 			});
@@ -326,12 +324,17 @@ export const makeGraph = (
 				for (const literal of literalsOf(text)) {
 					const { position, text: name } = literal;
 
-					if (position === "static" || !namesFile(name)) continue;
+					const isDirectory = !namesFile(name);
+
+					if (
+						position === "static" ||
+						(isDirectory && !(isRelative(name) && (mayLoad || position === "call")))
+					)
+						continue;
 
 					const isPath =
 						isRelative(name) ||
-						(name.includes("/") &&
-							spellingsOf(name).map(workspace.canonical).some(isCode));
+						(name.includes("/") && spellingsOf(name).some(hasCodeExtension));
 
 					// Only the search knows the files that a loader from another module could get.
 					const concealed = hidden.named(name);
@@ -343,6 +346,8 @@ export const makeGraph = (
 							isMissing: false,
 							isCertain: false,
 						});
+
+					if (isDirectory && !mayLoad) continue;
 
 					// A manifest can map a name to a file, also when the name is in a constant.
 					if (
@@ -369,6 +374,8 @@ export const makeGraph = (
 							files,
 							inputs,
 							isMissing:
+								// Another loader could start anywhere, and `.` shows no name to look for.
+								!isDirectory &&
 								files.length === 0 &&
 								concealed.files.length === 0 &&
 								entries.every((entry) => entry.files.length === 0) &&
