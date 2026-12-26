@@ -98,15 +98,14 @@ export const structural = ReleaseGroup.make("widgets", {
 	...group.config,
 	definitions: { change: ProjectChange },
 });
-export const annotated: ReleaseDraft.ReleaseDraft<typeof group> = draft;
-export const annotatedResult = ReleasePlan.calculate(annotated);
-export const input: ReleaseDraft.Input<typeof group> = {
-	packages: [
-		{ package: widgets, changes: [retries] },
-		{ package: site, input: { step: 8 } },
-	],
-};
-export const inputResult = ReleasePlan.calculate(ReleaseDraft.make(group, input));
+export const named: typeof draft = { ...draft, version: "2.0.0" };
+export const namedResult = ReleasePlan.calculate(named);
+
+const entries = [widgets, adapter].map((pkg) => ({ package: pkg, changes: [retries] }));
+const entriesDraft = ReleaseDraft.make(group, { packages: entries });
+export const reused: typeof entriesDraft = entriesDraft;
+export const reusedResult = ReleasePlan.calculate(reused);
+export const input: ReleaseDraft.Input<typeof group, typeof entries> = { packages: entries };
 
 export const planResolved = (
 	resolved: ReleaseFiles.Resolved<
@@ -135,6 +134,9 @@ const other = ReleaseGroup.make("other", {
 });
 
 for (const either of [group, other]) {
+	const common = ReleaseDraft.make(either, { packages: [{ package: adapter }] });
+	const again: typeof common = ReleaseDraft.make(either, { packages: [{ package: adapter }] });
+	ReleasePlan.calculate(again);
 	const empty = ReleaseDraft.make(either, { packages: [] });
 	ReleasePlan.calculate({ ...empty, packages: [{ package: adapter, changes: [retries] }] });
 	// @ts-expect-error only one of the groups contains this package.
@@ -147,8 +149,9 @@ for (const either of [group, other]) {
 ReleaseDraft.make(group, { packages: [stranger] });
 // @ts-expect-error the build strategy requires a step.
 ReleaseDraft.make(group, { packages: [{ package: site, changes: [retries] }] });
-// @ts-expect-error annotated input still requires a step.
-export const missing: ReleaseDraft.Input<typeof group> = { packages: [{ package: site }] };
+type SiteInput = ReleaseDraft.Input<typeof group, readonly [typeof site]>;
+// @ts-expect-error named input still requires a step.
+export const missing: SiteInput = { packages: [site] };
 // @ts-expect-error a bare package cannot supply the step.
 ReleaseDraft.make(group, { packages: [site] });
 // @ts-expect-error every mapped registration requires a step.

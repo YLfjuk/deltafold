@@ -66,8 +66,7 @@ const result = ReleasePlan.calculate(draft);
 
 A draft holds one group and what you want to release from it. It is plain data, so
 you can copy it to try another plan. The copy is checked against the group again,
-and the first draft does not change. To name the type of any draft for a group, use
-`ReleaseDraft.ReleaseDraft<typeof group>`.
+and the first draft does not change. To name a draft's type, use `typeof draft`.
 
 ```ts
 const beta = ReleasePlan.calculate({
@@ -370,7 +369,7 @@ Upgrade `deltafold` and `@deltafold/release` together. Import `ReleaseGroup`,
 | `change: ProjectChange` in a group                 | `definitions: { change: ProjectChange }`                                                    |
 | `Release.Release`, `Release.Plan`                  | `ReleaseGroup.ReleaseGroup`, `ReleasePlan.ReleasePlan`                                      |
 | Other plan types, such as `Release.PlannedVersion` | The same name on `ReleasePlan`                                                              |
-| Input types, such as `Release.Selection`           | The same name on `ReleaseDraft`. `Input` takes the group type                               |
+| Input types, such as `Release.Selection`           | The same name on `ReleaseDraft`. `Input` takes the group and selections                     |
 | `Release.heads(pkg)`                               | `heads(pkg)`                                                                                |
 | `group.group`, `plan.release`                      | `group.id`, `plan.group`                                                                    |
 | `group._tag === "Release"`                         | `group._tag === "ReleaseGroup"`                                                             |

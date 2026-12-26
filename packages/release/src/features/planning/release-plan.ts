@@ -17,7 +17,7 @@ import {
 } from "./dependents.ts";
 import { registrationOf, selectMembers } from "./members.ts";
 import type { SelectionInput } from "./members.ts";
-import type { Checks, EntryOf, ReleaseDraft } from "./release-draft.ts";
+import type { EntryOf, Input, ReleaseDraft } from "./release-draft.ts";
 import type {
 	Files,
 	Member,
@@ -776,7 +776,7 @@ const buildPlan = (draft: LooseDraft): ReleasePlan => {
  * @since @next
  */
 export const calculate = <G extends ReleaseGroup, const Ps extends ReadonlyArray<EntryOf<G>>>(
-	draft: ReleaseDraft<G, Ps> & Checks<G, Ps>,
+	draft: ReleaseDraft<G, Ps> & Input<G, Ps>,
 ): Result.Result<PlanOf<G>, PlanError> =>
 	Result.try({
 		// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the planner checks loosely typed values that the public types already constrain

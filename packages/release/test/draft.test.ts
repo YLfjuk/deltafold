@@ -168,6 +168,28 @@ describe("editing a draft", () => {
 		}
 	});
 
+	it("keeps the input rules of each kind of override apart", () => {
+		for (const exact of [true, false]) {
+			const selected = exact
+				? { package: site, version: "9", changes: [headers] }
+				: { package: site, version: build, changes: [headers] };
+			// @ts-expect-error The strategy needs a step.
+			const made = ReleaseDraft.make(group, { packages: [selected] });
+			// @ts-expect-error The strategy needs a step.
+			const copied = ReleasePlan.calculate({ ...draft, packages: [selected] });
+
+			expect(made.packages).toEqual([selected]);
+			expect(reason(copied)).toBe(exact ? undefined : "InvalidInput");
+
+			const complete = exact
+				? { package: site, version: "9", changes: [headers] }
+				: { package: site, version: build, changes: [headers], input: { step: 1 } };
+			expect(ids(ReleasePlan.calculate({ ...draft, packages: [complete] }))).toEqual([
+				exact ? "site@9" : "site@8",
+			]);
+		}
+	});
+
 	it("checks a copied group again", () => {
 		const { config } = group;
 		const calculate = (copy: typeof group) =>
@@ -222,44 +244,39 @@ describe("editing a draft", () => {
 	});
 });
 
-describe("annotated drafts and input", () => {
-	it("calculates a draft annotated with only its group", () => {
-		const annotated: ReleaseDraft.ReleaseDraft<typeof group> = draft;
+describe("named drafts and input", () => {
+	it("reuses a draft's type for its copies", () => {
+		const major: typeof draft = { ...draft, version: "2.0.0" };
+		const named: ReleaseDraft.ReleaseDraft<typeof group, typeof draft.packages> = major;
 
-		expect(ids(ReleasePlan.calculate(annotated))).toEqual(["widgets@1.5.3", "react@1.5.3"]);
-		expect(ids(ReleasePlan.calculate({ ...annotated, version: "2.0.0" }))).toEqual([
-			"widgets@2.0.0",
-			"react@2.0.0",
-		]);
+		expectTypeOf(named).toEqualTypeOf(draft);
+		expect(ids(ReleasePlan.calculate(named))).toEqual(["widgets@2.0.0", "react@2.0.0"]);
 	});
 
-	it("keeps each member's input rules in annotated input", () => {
-		type Input = ReleaseDraft.Input<typeof group>;
-		const input: Input = {
-			packages: [
-				{
-					package: widgets,
-					version: semver,
-					input: { pre: { tag: "beta", continue: false } },
-				},
-				{ package: react, version: "4.0.0" },
-				{ package: site, changes: [headers], input: { step: 2 } },
-			],
-		};
-		// @ts-expect-error A bare package has no step.
-		const bare: Input = { packages: [site] };
-		// @ts-expect-error The build strategy needs a step.
-		const missing: Input = { packages: [{ package: site, changes: [headers] }] };
-		// @ts-expect-error Shared members take the draft's input.
-		const shared: Input = { packages: [{ package: widgets, input: {} }] };
-		// @ts-expect-error The group does not contain this package.
-		const outside: Input = { packages: [stranger] };
+	it("reuses the type of a draft with mapped packages", () => {
+		const packages = [widgets, react].map((pkg) => ({ package: pkg, changes: [headers] }));
+		const made = ReleaseDraft.make(group, { packages });
+		const named: typeof made = made;
 
+		expect(ids(ReleasePlan.calculate(named))).toEqual(["widgets@1.5.3", "react@1.5.3"]);
+	});
+
+	it("checks named input", () => {
+		type Input<Ps extends ReadonlyArray<unknown>> = ReleaseDraft.Input<typeof group, Ps>;
+		const input: Input<readonly [typeof react]> = { packages: [react], version: "4.0.0" };
+		// @ts-expect-error A bare package has no step.
+		const bare: Input<readonly [typeof site]> = { packages: [site] };
+		// @ts-expect-error The group does not contain this package.
+		const outside: Input<readonly [typeof stranger]> = { packages: [stranger] };
+		// @ts-expect-error Name the selections, because the group alone does not decide their input.
+		type Unnamed = ReleaseDraft.ReleaseDraft<typeof group>;
+
+		expectTypeOf<Unnamed["group"]>().toEqualTypeOf(group);
 		expect(ids(ReleasePlan.calculate(ReleaseDraft.make(group, input)))).toEqual([
+			"widgets@4.0.0",
 			"react@4.0.0",
-			"site@9",
 		]);
-		expect([bare, missing, shared, outside]).toHaveLength(4);
+		expect([bare.packages, outside.packages]).toEqual([[site], [stranger]]);
 	});
 });
 
@@ -281,10 +298,10 @@ describe("groups with different packages", () => {
 		for (const either of [first, second]) {
 			const changed = [{ package: react, version: "4.0.0", changes: [headers] }];
 			const made = ReleaseDraft.make(either, { packages: changed });
-			const annotated: ReleaseDraft.ReleaseDraft<typeof first | typeof second> = made;
+			const named: typeof made = made;
 
 			expect(ids(ReleasePlan.calculate(made))).toEqual(["react@4.0.0"]);
-			expect(ids(ReleasePlan.calculate(annotated))).toEqual(["react@4.0.0"]);
+			expect(ids(ReleasePlan.calculate(named))).toEqual(["react@4.0.0"]);
 			expect(ReleaseDraft.make(either, { packages: [react] }).packages).toEqual([react]);
 		}
 	});
