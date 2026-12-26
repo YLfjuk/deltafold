@@ -80,8 +80,9 @@ package.
 - `match` takes globs relative to `root` and returns sorted paths. Wildcards skip
   names that start with a dot, so write `.deltafold/**/*.ts`. It never enters
   `node_modules`. It refuses absolute patterns, patterns with a `..` segment, and
-  symbolic links and junctions. It skips a directory that it is not allowed to list. Pass
-  `{ complete: true }` to make it fail there instead.
+  symbolic links and junctions. When it is not allowed to list a directory, it skips one
+  that a wildcard reached, and fails for one that the pattern names. Pass
+  `{ complete: true }` to make it fail for both.
 - `realPath` follows every link in a path and returns a path relative to `root`, or an
   absolute path when the target is outside it. Unlike `match`, it accepts links and
   paths in `node_modules`, so it can tell a linked workspace package from an installed

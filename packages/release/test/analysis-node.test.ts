@@ -681,6 +681,59 @@ layer(NodeFileSystem.layer)("analyze on disk", (it) => {
 		}),
 	);
 
+	const spellings: ReadonlyArray<
+		readonly [name: string, text: string, reason: string, subject: string]
+	> = [
+		["an escaped capital letter", 'load("acme/named/%4Fut");\n', "mentioned", "src/use.ts"],
+		...["./.private/USE", "./.PRIVATE/use", "./.private/USE.JS"].map(
+			(path) =>
+				[
+					`the hidden path ${path}`,
+					`const target = "${path}";\nload(target);\n`,
+					"imported",
+					"tools/.private/use.js",
+				] as const,
+		),
+	];
+
+	for (const [name, text, reason, subject] of spellings) {
+		it.effect(`keeps a file that ${name} leads to when the disk ignores case`, () =>
+			Effect.gen(function* () {
+				const root = yield* fixture({
+					[pendingPath]: timeout,
+					[draftPath]: draft(`../../${pendingPath}`),
+					"package.json": JSON.stringify({
+						name: "acme",
+						exports: { "./named/*": "./packages/widgets/.deltafold/changes/time*.ts" },
+					}),
+					"tools/load.ts":
+						'import { createRequire } from "node:module";\nexport const load = createRequire(import.meta.url);\n',
+					"tools/.private/use.js": `require("../../${pendingPath}");\n`,
+				});
+				yield* Effect.gen(function* () {
+					const workspace = yield* TypeScript.Workspace;
+					const ignoresCase = workspace.canonical("/A") === "/a";
+					const { evidence } = yield* analyze({ packages });
+					yield* write(root, {
+						"src/use.ts": `import { load } from "../tools/load.ts";\n${text}`,
+					});
+
+					expect(yield* changedPaths(workspace, evidence)).toEqual(
+						ignoresCase ? [subject] : [],
+					);
+					expect(consumption(yield* analyze({ packages }), draftPath)).toEqual([
+						ignoresCase
+							? { path: pendingPath, action: "retain", reason, subjects: [subject] }
+							: { path: pendingPath, action: "consume" },
+					]);
+				}).pipe(
+					// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
+					Effect.provide(TypeScriptNode.layer({ root })),
+				);
+			}),
+		);
+	}
+
 	it.effect("identifies a file imported in another letter case when the disk ignores case", () =>
 		Effect.gen(function* () {
 			const root = yield* fixture({

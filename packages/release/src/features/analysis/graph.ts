@@ -9,7 +9,7 @@ import type { References } from "./contract.ts";
 import type { Target } from "./evidence.ts";
 import { makeHiddenFiles } from "./hidden-files.ts";
 import { loadsOf } from "./loads.ts";
-import { literalsOf, namesFile, passesLoader, spellingsOf } from "./mentions.ts";
+import { couldLoad, literalsOf, namesFile, passesLoader, spellingsOf } from "./mentions.ts";
 import { hasAliasPrefix, isAliasLike, matchesPaths } from "./module-map.ts";
 import type { Reader } from "./reader.ts";
 import { ask } from "./reader.ts";
@@ -311,28 +311,40 @@ export const makeGraph = (
 					});
 				}
 
-				for (const { position, text: name } of literalsOf(text)) {
+				for (const literal of literalsOf(text)) {
+					const { position, text: name } = literal;
+
 					if (position === "static" || !namesFile(name)) continue;
 
 					const isPath =
-						isRelative(name) || (name.includes("/") && spellingsOf(name).some(isCode));
+						isRelative(name) ||
+						(name.includes("/") &&
+							spellingsOf(name).map(workspace.canonical).some(isCode));
 
 					// Only the search knows the files that a loader from another module could get.
 					const concealed = hidden.named(name);
 
-					if (concealed.length > 0)
+					if (concealed.files.length + concealed.inputs.length > 0)
 						loads.push({
 							specifier: name,
-							files: concealed,
-							inputs: [],
+							...concealed,
 							isMissing: false,
 							isCertain: false,
 						});
 
-					if (!isPath && position !== "call") continue;
+					// A manifest can map a name to a file, also when the name is in a constant.
+					if (
+						position !== "call" &&
+						!name.includes("/") &&
+						!hasAliasPrefix(name) &&
+						!(holdsLoader && couldLoad(literal))
+					)
+						continue;
 
 					const { files, inputs, status } = yield* runtime.resolve(path, name, undefined);
 					const isLoaded = holdsLoader && position === "call";
+					const manifests =
+						isPath || position === "call" ? references.manifests(name) : [];
 
 					if (files.length > 0 || (isLoaded && status === "absent"))
 						loads.push({
@@ -341,10 +353,23 @@ export const makeGraph = (
 							inputs,
 							isMissing:
 								files.length === 0 &&
-								concealed.length === 0 &&
+								concealed.files.length === 0 &&
+								manifests.length === 0 &&
 								references.candidates(name).length === 0,
 							isCertain: isLoaded,
 						});
+
+					// Another module's loader can start where a manifest gives the directory an entry.
+					for (const manifest of manifests) {
+						const entry = yield* runtime.resolve(manifest, ".", undefined);
+						loads.push({
+							specifier: name,
+							files: entry.files,
+							inputs: entry.inputs,
+							isMissing: false,
+							isCertain: false,
+						});
+					}
 
 					// Every directory can have an index, so that name alone shows nothing.
 					if (!isPath || (files.length > 0 && /(?:^|\/)index(?:\.\w+)?$/.test(name)))
@@ -467,7 +492,13 @@ export const makeGraph = (
 						if (path === real || !pending.has(real))
 							note(mentions, real, yield* mentionedIn(real));
 
-						follow(yield* hidden.visit(path, text));
+						const named = yield* hidden.visit(path, text);
+						note(
+							mentions,
+							real,
+							named.map((file) => file.real),
+						);
+						follow(named);
 
 						if (!isCode(real)) return;
 
@@ -500,17 +531,25 @@ export const makeGraph = (
 						if (file !== undefined) yield* visit(file);
 					}
 
-					follow(
-						yield* hidden.search.pipe(
-							Effect.catchTag("@deltafold/typescript/ReadFailed", ({ path }) =>
-								Effect.sync((): ReadonlyArray<Loadable> => {
-									unfollowed ??= path;
+					const results = yield* hidden.search.pipe(
+						Effect.catchTag("@deltafold/typescript/ReadFailed", ({ path }) =>
+							Effect.sync(() => {
+								unfollowed ??= path;
 
-									return [];
-								}),
-							),
+								return [];
+							}),
 						),
 					);
+
+					for (const { files, from } of results) {
+						// A manifest or a link can lead to a removable file under any name.
+						note(
+							mentions,
+							from,
+							files.map((file) => file.real),
+						);
+						follow(files);
+					}
 				}
 
 				return new Map(

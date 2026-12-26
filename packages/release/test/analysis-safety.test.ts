@@ -1822,6 +1822,26 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 				"imported",
 				["tools/.private/helper/run.cjs"],
 			],
+			...(
+				[
+					["the pending file", "changes/a.ts", "mentioned"],
+					["the pending file without its extension", "changes/a", "mentioned"],
+					["the draft", "drafts/next.ts", "draft-in-use"],
+				] as const
+			).map(
+				([target, path, reason]) =>
+					[
+						`a hidden directory whose main is ${target}`,
+						{
+							"src/use.ts": 'load("./.private/helper");\n',
+							"tools/.private/helper/package.json": JSON.stringify({
+								main: `../../../.deltafold/${path}`,
+							}),
+						},
+						reason,
+						["tools/.private/helper/package.json"],
+					] as const,
+			),
 			[
 				"a script that runs a hidden file",
 				{
@@ -2362,6 +2382,24 @@ router.push("next");
 						["ConsumedImport"],
 					] as const,
 			),
+			...(
+				[
+					["a constant", 'const target = "#tools/run";\nrequire(target);'],
+					["a call", 'require("#tools/run");'],
+				] as const
+			).map(
+				([by, call]) =>
+					[
+						`requires a mapped name through ${by} for a file that requires a draft`,
+						helper,
+						{
+							"package.json": '{ "imports": { "#tools/*": "./docs/*.cjs" } }',
+							"docs/helper.cts": `${call}\n${text}`,
+							"docs/run.cjs": requiresDraft,
+						},
+						["ConsumedImport"],
+					] as const,
+			),
 			[
 				"requires a package whose main has no extension",
 				helper,
@@ -2865,8 +2903,19 @@ export const ProjectChange = Base;
 				'import { createRequire } from "node:module";\nexport const load = createRequire(import.meta.url);\n',
 			"tools/alias.ts": 'import { load } from "./load.ts";\nexport const read = load;\n',
 			"docs/helper.ts":
-				'import { more } from "./more";\nimport { word } from "./words.ts";\nrequire("./child");\nrequire("./entry");\nrequire("@acme/react/guide");\nrequire("./dual");\nrequire("dual/guide");\nrequire("ranked/guide");\nrequire("entry");\nimport "acme/text";\nimport { load } from "../tools/load.ts";\nload("./.shared/use.cjs");\nexport const title = () => word + more;\n',
+				'import { more } from "./more";\nimport { word } from "./words.ts";\nrequire("./child");\nrequire("./entry");\nrequire("@acme/react/guide");\nrequire("./dual");\nrequire("dual/guide");\nrequire("ranked/guide");\nrequire("entry");\nimport "acme/text";\nimport { load } from "../tools/load.ts";\nload("./.shared/use.cjs");\nconst hidden = "./.shared/helper";\nload(hidden);\nload("./visible");\nimport "./mapped.cts";\nexport const title = () => word + more;\n',
 			"tools/.shared/use.cjs": "exports.shared = 1;\n",
+			...Object.fromEntries(
+				["tools/.shared/helper", "tools/visible"].flatMap((directory) => [
+					[`${directory}/package.json`, '{ "main": "./index.js" }'],
+					[`${directory}/index.js`, "exports.guide = 1;\n"],
+					[`${directory}/index.cjs`, "exports.guide = 2;\n"],
+				]),
+			),
+			"docs/mapped.cts":
+				'const target = "#tools/run";\nexport const mapped = require(target);\n',
+			"docs/package.json": '{ "imports": { "#tools/*": "./*.cjs" } }',
+			"docs/run.cjs": "exports.guide = 1;\n",
 			"packages/entry/package.json": '{ "name": "entry", "main": "./run.cjs" }',
 			"packages/entry/run.cjs": "exports.run = 1;\n",
 			"docs/more/index.ts": 'export const more = "more";\n',
@@ -3073,6 +3122,27 @@ export const item = ReleaseChange.make("a", { bump: "patch" })\`\${title()}\`;
 				"tools/.shared/use.cjs",
 				"exports.shared = 2;\n",
 				["tools/.shared/use.cjs"],
+			],
+			...["tools/.shared/helper", "tools/visible"].map(
+				(directory) =>
+					[
+						`a manifest edit that selects another file of ${directory}`,
+						`${directory}/package.json`,
+						'{ "main": "./index.cjs" }',
+						[`${directory}/package.json`],
+					] as const,
+			),
+			[
+				"a manifest edit that points a hidden directory at the file",
+				"tools/.shared/helper/package.json",
+				'{ "main": "../../../.deltafold/changes/a.ts" }',
+				[a, "tools/.shared/helper/package.json"],
+			],
+			[
+				"a durable edit of a file that a constant names through a manifest",
+				"docs/run.cjs",
+				"exports.guide = 2;\n",
+				["docs/run.cjs"],
 			],
 			[
 				"a manifest edit that moves the entry from main to exports",

@@ -44,8 +44,9 @@ export type Workspace = {
 	readonly lock: (paths: ReadonlyArray<string>) => Effect.Effect<void, never, Scope.Scope>;
 	/**
 	 * Returns the matched files, sorted. It never enters `node_modules`, and fails for a
-	 * link or a pattern that can leave the root. It skips a directory that it is not allowed to
-	 * list. With `complete`, it fails there instead.
+	 * link or a pattern that can leave the root. When it is not allowed to list a
+	 * directory, it skips one that a wildcard reached, and fails for one that the pattern names.
+	 * With `complete`, it fails for both.
 	 */
 	readonly match: (
 		include: ReadonlyArray<string>,

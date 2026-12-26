@@ -13,7 +13,7 @@ import {
 	tokensOf,
 } from "./mentions.ts";
 import { isCode } from "./references.ts";
-import type { Loadable, RuntimeFiles } from "./runtime-files.ts";
+import type { Loadable, Resolved, RuntimeFiles } from "./runtime-files.ts";
 import { isRelative } from "./syntax.ts";
 import { canonicalPath } from "./workspace-scan.ts";
 
@@ -27,7 +27,28 @@ const hiddenPattern = /[/\\"'`}]\.(?!\.?[/\\"'`])|%2e/i;
 const maximumNames = 50;
 const maximumLength = 2000;
 /** The characters that have a meaning in a pattern. */
-const patternCharacters = /[*?{}()[\]!|,\\]/g;
+const patternCharacters = /[*?{}()[\]!|,\\]/;
+
+/**
+ * A pattern for a path. `?` stands for a character with a meaning in a pattern, so the pattern
+ * can match more than the path. A folded path also matches in capital letters.
+ */
+const patternOf = (path: string, isFolded: boolean) =>
+	Array.from(path, (character) => {
+		if (patternCharacters.test(character)) return "?";
+
+		const upper = character.toUpperCase();
+
+		if (!isFolded || upper === character) return character;
+
+		return /[a-z]/.test(character) ? `[${character}${upper}]` : "?";
+	}).join("");
+
+/** Files that a path leads to, and the manifest entries that select them. */
+type Found = {
+	readonly files: Map<string, Loadable>;
+	readonly inputs: Map<string, Resolved["inputs"][number]>;
+};
 
 /** Whether a file is in a directory that the search of the workspace skips. */
 const isInHidden = (path: string) => path.split("/").slice(0, -1).some(isHidden);
@@ -45,20 +66,22 @@ const hiddenTailOf = (text: string) => {
 		: undefined;
 };
 
+type Name = { readonly tail: string; readonly pattern: string };
+
 /** Splits names into groups that each fit in one pattern. */
-const batchesOf = (names: ReadonlyArray<string>) => {
-	const batches: Array<Array<string>> = [];
+const batchesOf = (names: ReadonlyArray<Name>) => {
+	const batches: Array<Array<Name>> = [];
 	let length = 0;
 
 	for (const name of names) {
 		const last = batches.at(-1);
-		length += name.length + 1;
+		length += name.pattern.length + 1;
 
 		if (last !== undefined && last.length < maximumNames && length <= maximumLength)
 			last.push(name);
 		else {
 			batches.push([name]);
-			length = name.length + 1;
+			length = name.pattern.length + 1;
 		}
 	}
 
@@ -82,14 +105,19 @@ export const makeHiddenFiles = (workspace: TypeScript.Workspace, runtime: Runtim
 	const searched = new Set<string>();
 	const tried = new Set<string>();
 	/** What the search found, by the end of a path or by a relative path. */
-	const found = new Map<string, Map<string, Loadable>>();
-	const add = (name: string, files: ReadonlyArray<Loadable>) => {
-		const known = found.get(name) ?? new Map<string, Loadable>();
+	const found = new Map<string, Found>();
+	const add = (name: string, { files, inputs }: Pick<Resolved, "files" | "inputs">) => {
+		const known: Found = found.get(name) ?? { files: new Map(), inputs: new Map() };
 
-		for (const file of files) known.set(file.path, file);
+		for (const file of files) known.files.set(file.path, file);
 
-		if (known.size > 0) found.set(name, known);
+		for (const input of inputs) known.inputs.set(JSON.stringify(input), input);
+
+		if (known.files.size + known.inputs.size > 0) found.set(name, known);
 	};
+	/** The end of a path as `found` has it. A disk that ignores case also ignores it here. */
+	const keyOf = (spelling: string) => hiddenTailOf(workspace.canonical(spelling));
+	const isFolded = workspace.canonical("A") !== "A";
 
 	return {
 		/** Finds the files that the strings of a module name from the module and from the root. */
@@ -97,7 +125,7 @@ export const makeHiddenFiles = (workspace: TypeScript.Workspace, runtime: Runtim
 			Effect.gen(function* () {
 				if (!isCode(path)) {
 					for (const token of tokensOf(text)) {
-						const tail = token.includes("*") ? undefined : hiddenTailOf(token);
+						const tail = token.includes("*") ? undefined : keyOf(token);
 
 						if (tail !== undefined) tails.add(tail);
 					}
@@ -142,7 +170,7 @@ export const makeHiddenFiles = (workspace: TypeScript.Workspace, runtime: Runtim
 					if (position === "static" || !namesFile(name)) continue;
 
 					for (const spelling of spellingsOf(name)) {
-						const tail = hiddenTailOf(spelling);
+						const tail = keyOf(spelling);
 
 						if (tail !== undefined) tails.add(tail);
 					}
@@ -157,24 +185,22 @@ export const makeHiddenFiles = (workspace: TypeScript.Workspace, runtime: Runtim
 			}),
 
 		/**
-		 * Finds the files that the visited strings name from any other directory. Call it again
+		 * Finds the files that the visited strings name from any other directory, with the file
+		 * that leads to them: a manifest, or the module that has the string. Call it again
 		 * after visiting what it finds. It fails for a link and for a directory that cannot be
 		 * listed, because the result is then incomplete.
 		 */
 		search: Effect.gen(function* () {
-			const files: Array<Loadable> = [];
+			const results: Array<{ readonly from: string; readonly files: Resolved["files"] }> = [];
 			const next = [...tails].filter((tail) => !searched.has(tail));
 
 			for (const tail of next) searched.add(tail);
 
-			for (const batch of batchesOf(next)) {
-				// Such a character stands for any character, so check the paths afterwards.
-				const names = batch.map((tail) => tail.replace(patternCharacters, "?"));
+			for (const batch of batchesOf(
+				next.map((tail) => ({ tail, pattern: patternOf(tail, isFolded) })),
+			)) {
+				const names = batch.map(({ pattern }) => pattern);
 				const name = names.length === 1 ? names.join("") : `{${names.join(",")}}`;
-				const forms = batch.map((tail) => ({
-					tail,
-					end: `/${workspace.canonical(tail)}`,
-				}));
 
 				for (const path of yield* workspace.match(
 					[`**/{,.deltafold/**/}${name}${endings}`],
@@ -182,53 +208,61 @@ export const makeHiddenFiles = (workspace: TypeScript.Workspace, runtime: Runtim
 				)) {
 					const isManifest = path.endsWith("/package.json");
 					const loaded = isManifest
-						? (yield* runtime.resolve(path, ".", undefined)).files
-						: [{ path, real: path }];
+						? yield* runtime.resolve(path, ".", undefined)
+						: { files: [{ path, real: path }], inputs: [] };
 					const absolute = canonicalPath(workspace, path);
 					const stems = isManifest
 						? [ReleaseSource.dirname(absolute)]
 						: nameOf(path, absolute).forms;
 
-					for (const { end, tail } of forms)
-						if (stems.some((stem) => stem.endsWith(end))) {
+					// A pattern can match more than its path.
+					for (const { tail } of batch)
+						if (stems.some((stem) => stem.endsWith(`/${tail}`))) {
 							add(tail, loaded);
-							files.push(...loaded);
+							results.push({ from: path, files: loaded.files });
 						}
 				}
 			}
 
-			if (bases.size === 0) return files;
+			if (bases.size === 0) return results;
 
-			const names = new Set<string>();
+			const names = new Map<string, Set<string>>();
 
 			for (const path of visited)
 				for (const literal of literalsOf((yield* runtime.textOf(path)) ?? ""))
-					if (isRelative(literal.text) && couldLoad(literal)) names.add(literal.text);
+					if (isRelative(literal.text) && couldLoad(literal))
+						names.set(literal.text, (names.get(literal.text) ?? new Set()).add(path));
 
 			for (const base of bases)
-				for (const name of names) {
-					const key = JSON.stringify([base, name]);
+				for (const [name, sources] of names) {
+					const key = JSON.stringify([base, name, sources.size]);
 
 					if (tried.has(key)) continue;
 
 					tried.add(key);
-					const { files: loaded } = yield* runtime.resolve(base, name, undefined);
+					const loaded = yield* runtime.resolve(base, name, undefined);
 					add(name, loaded);
-					files.push(...loaded);
+
+					for (const from of sources) results.push({ from, files: loaded.files });
 				}
 
-			return files;
+			return results;
 		}),
 
-		/** The files that the search found for a string. */
+		/** What the search found for a string. */
 		named: (name: string) => {
-			const files = new Map(found.get(name));
+			const files = new Map<string, Loadable>();
+			const inputs = new Map<string, Resolved["inputs"][number]>();
 
-			for (const spelling of spellingsOf(name))
-				for (const [path, file] of found.get(hiddenTailOf(spelling) ?? "") ?? [])
-					files.set(path, file);
+			for (const key of new Set([name, ...spellingsOf(name).map(keyOf)])) {
+				const known = found.get(key ?? "");
 
-			return [...files.values()];
+				for (const [path, file] of known?.files ?? []) files.set(path, file);
+
+				for (const [id, input] of known?.inputs ?? []) inputs.set(id, input);
+			}
+
+			return { files: [...files.values()], inputs: [...inputs.values()] };
 		},
 	};
 };

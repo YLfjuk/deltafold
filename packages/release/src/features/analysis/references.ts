@@ -164,9 +164,12 @@ export const makeReferences = (
 						for (const file of folded.includes("*") || isRelevant(folded) ? files : [])
 							if (
 								manifestNames(
-									folded,
+									text,
 									path,
-									(target) => canonicalPath(workspace, target),
+									{
+										absolute: (target) => canonicalPath(workspace, target),
+										canonical: workspace.canonical,
+									},
 									file,
 								)
 							)
@@ -184,7 +187,7 @@ export const makeReferences = (
 
 						for (const file of namedBy(literal, mayLoad)) found.add(file.path);
 
-						for (const spelling of spellingsOf(workspace.canonical(literal.text)))
+						for (const spelling of spellingsOf(literal.text).map(workspace.canonical))
 							for (const name of [
 								spelling,
 								spelling.slice(packageNameOf(spelling).length),
@@ -225,5 +228,10 @@ export const makeReferences = (
 							),
 						]
 					: [],
+
+			/** The manifests of the directories that a loader with any base could load. */
+			manifests: (text: string) => [
+				...new Set(spellingsOf(text).flatMap((path) => scan?.manifestsIn(path) ?? [])),
+			],
 		};
 	});

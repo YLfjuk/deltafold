@@ -141,9 +141,14 @@ export const tailOf = (text: string) => {
 /** Whether an argument is more than a prefix such as `./`, which code compares paths with. */
 export const namesFile = (text: string) => /[^./]/.test(text);
 
-/** Whether a string outside an import is a path that a loader in the same module could get. */
+/**
+ * Whether a string outside an import could be what a loader in the same module gets: a path, or
+ * a name that a manifest maps.
+ */
 export const couldLoad = ({ position, text }: Literal) =>
-	position !== "static" && namesFile(text) && (position === "call" || text.includes("/"));
+	position !== "static" &&
+	namesFile(text) &&
+	(position === "call" || text.includes("/") || !/\s/.test(text));
 
 const isExternal = (text: string) => /^(?!file:)[a-z][a-z\d+.-]+:/i.test(text);
 
@@ -240,30 +245,36 @@ export const captureOf = (target: string, file: Named) => {
 export const manifestNames = (
 	text: string,
 	path: string,
-	absolute: (path: string) => string,
+	{
+		absolute,
+		canonical,
+	}: { readonly [key in "absolute" | "canonical"]: (path: string) => string },
 	file: Named,
 ) => {
 	const directory = ReleaseSource.dirname(path);
 
-	return tokensOf(text).some((token) => {
-		if (isExternal(token)) return false;
+	// An escape can stand for a capital letter, so fold the case last.
+	return tokensOf(text)
+		.map(canonical)
+		.some((token) => {
+			if (isExternal(token)) return false;
 
-		// In a config, a wildcard with more text beside it can give a file another name. For
-		// a package, analysis knows the names.
-		if (token.includes("*"))
+			// In a config, a wildcard with more text beside it can give a file another name. For
+			// a package, analysis knows the names.
+			if (token.includes("*"))
+				return (
+					!path.endsWith("package.json") &&
+					/^[^*]*(?:[^*/]\*|\*[^*./])[^*/]*$/.test(token) &&
+					captureOf(absolute(ReleaseSource.join(directory, token)), file) !== undefined
+				);
+
+			const { extension, stem } = split(tailOf(token));
+			const target = split(absolute(ReleaseSource.join(directory, token)));
+
 			return (
-				!path.endsWith("package.json") &&
-				/^[^*]*(?:[^*/]\*|\*[^*./])[^*/]*$/.test(token) &&
-				captureOf(absolute(ReleaseSource.join(directory, token)), file) !== undefined
+				allows(extension, file) &&
+				((namesFile(token) && file.forms.includes(target.stem)) ||
+					(stem.includes("/") && file.forms.some((form) => form.endsWith(`/${stem}`))))
 			);
-
-		const { extension, stem } = split(tailOf(token));
-		const target = split(absolute(ReleaseSource.join(directory, token)));
-
-		return (
-			allows(extension, file) &&
-			((namesFile(token) && file.forms.includes(target.stem)) ||
-				(stem.includes("/") && file.forms.some((form) => form.endsWith(`/${stem}`))))
-		);
-	});
+		});
 };

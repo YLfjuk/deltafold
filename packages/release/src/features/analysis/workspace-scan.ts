@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 
 import type { TypeScript } from "@deltafold/typescript";
+import { ReleaseSource } from "../workspace/index.ts";
 import type { Named } from "./mentions.ts";
 import { nameOf, tailOf } from "./mentions.ts";
 import { isDeclarationFile } from "./syntax.ts";
@@ -29,6 +30,8 @@ export type WorkspaceScan = {
 	readonly paths: ReadonlySet<string>;
 	/** The files that a path could name from some directory. */
 	readonly endingWith: (path: string) => ReadonlyArray<string>;
+	/** The `package.json` of each directory that a path could name from some directory. */
+	readonly manifestsIn: (path: string) => ReadonlyArray<string>;
 };
 
 /**
@@ -39,6 +42,12 @@ export const scanWorkspace = (workspace: TypeScript.Workspace) =>
 	Effect.map(workspace.match(patterns, { complete: true }), (matched): WorkspaceScan => {
 		const paths = matched.filter((path) => !isDeclarationFile(path));
 		const byName = new Map<string, Array<Named>>();
+		const packages = paths
+			.filter((path) => path.endsWith("/package.json"))
+			.map((path) => ({
+				path,
+				directory: ReleaseSource.dirname(canonicalPath(workspace, path)),
+			}));
 
 		for (const path of paths) {
 			const file = nameOf(path, canonicalPath(workspace, path));
@@ -60,6 +69,13 @@ export const scanWorkspace = (workspace: TypeScript.Workspace) =>
 
 				return found.flatMap((file) =>
 					file.forms.some((other) => other.endsWith(form)) ? file.path : [],
+				);
+			},
+			manifestsIn: (path) => {
+				const end = workspace.canonical(tailOf(path));
+
+				return packages.flatMap((file) =>
+					end !== "" && file.directory.endsWith(`/${end}`) ? file.path : [],
 				);
 			},
 		};
