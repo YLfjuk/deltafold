@@ -1,0 +1,316 @@
+import { Array as Arr, Effect, Order } from "effect";
+import type { Identifier, Node } from "typescript/ast";
+import {
+	isBindingElement,
+	isCallExpression,
+	isIdentifier,
+	isImportDeclaration,
+	isImportTypeNode,
+	isMetaProperty,
+	isNamespaceImport,
+	isPropertyAccessExpression,
+	isQualifiedName,
+	isStringLiteral,
+	SyntaxKind,
+} from "typescript/ast";
+
+import type { Context } from "./context.ts";
+import type { Import } from "./contract.ts";
+import type { Source } from "./reader.ts";
+import { ask } from "./reader.ts";
+
+type Name = Import["names"][number];
+type ImportStatement = {
+	readonly specifier: string;
+	readonly node: Node;
+	readonly attributes: string | undefined;
+};
+type Imported = { readonly statement: ImportStatement; readonly name: Name };
+
+type Relocation = {
+	readonly imports: ReadonlyArray<Import>;
+	readonly globals: ReadonlyArray<string>;
+};
+
+/** The names a file imports, by local name. */
+export const importsOf = ({ file }: Source): ReadonlyMap<string, Imported> => {
+	const found = new Map<string, Imported>();
+
+	for (const node of file.statements) {
+		if (!isImportDeclaration(node) || !isStringLiteral(node.moduleSpecifier)) continue;
+
+		const clause = node.importClause;
+		const statement = {
+			specifier: node.moduleSpecifier.text,
+			node: node.moduleSpecifier,
+			attributes: node.attributes?.getText(file),
+		};
+		const typeOnly = clause?.phaseModifier === SyntaxKind.TypeKeyword;
+		const add = (local: string, imported: string, type = typeOnly) =>
+			found.set(local, { statement, name: { imported, local, typeOnly: type } });
+
+		if (clause?.name !== undefined) add(clause.name.text, "default");
+
+		const bindings = clause?.namedBindings;
+
+		if (bindings === undefined) continue;
+
+		if (isNamespaceImport(bindings)) {
+			add(bindings.name.text, "*");
+			continue;
+		}
+
+		for (const element of bindings.elements) {
+			add(
+				element.name.text,
+				(element.propertyName ?? element.name).text,
+				typeOnly || element.isTypeOnly,
+			);
+		}
+	}
+
+	return found;
+};
+
+/** Names of members, which say nothing about the module's own bindings. */
+const isMemberName = (node: Identifier) => {
+	const { parent } = node;
+
+	return (
+		(isPropertyAccessExpression(parent) && parent.name === node) ||
+		(isQualifiedName(parent) && parent.right === node) ||
+		(isBindingElement(parent) && parent.propertyName === node)
+	);
+};
+
+const isConstAssertion = (node: Identifier) =>
+	node.text === "const" && node.parent.kind === SyntaxKind.TypeReference;
+
+/**
+ * Finds what `node` needs from its module, so its text can move to another module
+ * unchanged. It reports every reason why the text cannot move and then gives `undefined`.
+ */
+export const relocate = (context: Context, source: Source, node: Node) =>
+	Effect.gen(function* () {
+		const { areas, reader } = context;
+		const { file, project } = source;
+		let movable = true;
+		const report: Context["report"] = (...issue) => {
+			movable = false;
+			context.report(...issue);
+		};
+		const references: Array<Identifier> = [];
+
+		const visit = (current: Node): void => {
+			if (isIdentifier(current)) {
+				if (!isMemberName(current) && !isConstAssertion(current)) references.push(current);
+
+				return;
+			}
+
+			if (isMetaProperty(current)) {
+				if (current.keywordToken === SyntaxKind.ImportKeyword) {
+					report(
+						source,
+						current,
+						"ModuleRelative",
+						"import.meta gives another value after the declaration moves.",
+					);
+				}
+
+				return;
+			}
+
+			if (
+				isImportTypeNode(current) ||
+				(isCallExpression(current) &&
+					(current.expression.kind === SyntaxKind.ImportKeyword ||
+						(isIdentifier(current.expression) &&
+							current.expression.text === "require")))
+			) {
+				report(
+					source,
+					current,
+					"ModuleRelative",
+					"Load modules with import statements, so their paths can be rewritten when the declaration moves.",
+				);
+
+				return;
+			}
+
+			current.forEachChild(visit);
+		};
+
+		visit(node);
+
+		const available = importsOf(source);
+		const used = new Map<ImportStatement, Map<string, Name>>();
+		const globals = new Set<string>();
+		const reported = new Set<string>();
+
+		for (const reference of references) {
+			const { text } = reference;
+			const symbol = yield* reader.symbolAt(source, reference);
+
+			if (symbol === undefined) {
+				if (!reported.has(text))
+					report(
+						source,
+						reference,
+						"UnresolvedBinding",
+						`Cannot find what "${text}" refers to.`,
+						[text],
+					);
+
+				reported.add(text);
+				continue;
+			}
+
+			const own = symbol.declarations.filter(({ path }) => path === file.path);
+
+			if (own.length === 0) {
+				globals.add(text);
+				continue;
+			}
+
+			const imported = available.get(text);
+			const isImport = own.some(
+				({ kind }) =>
+					kind === SyntaxKind.ImportSpecifier ||
+					kind === SyntaxKind.ImportClause ||
+					kind === SyntaxKind.NamespaceImport,
+			);
+
+			if (!isImport) {
+				const [handle] = own;
+				const declaration =
+					handle === undefined ? undefined : yield* ask(() => handle.resolve(project));
+
+				if (
+					declaration !== undefined &&
+					declaration.pos >= node.pos &&
+					declaration.end <= node.end
+				)
+					continue;
+
+				if (!reported.has(text))
+					report(
+						source,
+						reference,
+						"LocalBinding",
+						`"${text}" is declared in this file and would be left behind. Import it from another module.`,
+						[text],
+					);
+
+				reported.add(text);
+				continue;
+			}
+
+			if (imported === undefined) {
+				report(
+					source,
+					reference,
+					"UnsupportedImport",
+					`"${text}" uses an unsupported import form.`,
+					[text],
+				);
+				continue;
+			}
+
+			// A barrel outside the pending directories can still re-export a pending change.
+			const origin = yield* reader.aliased(source, symbol);
+			const originPath = origin.declarations[0]?.path;
+			const path = originPath === undefined ? undefined : reader.pathOf(originPath);
+			const area = path === undefined ? "module" : areas.areaOf(path);
+
+			if (area === "pending" || area === "draft") {
+				report(
+					source,
+					reference,
+					"ConsumedImport",
+					`"${text}" comes from ${path}, which a release can remove.`,
+					[text],
+				);
+				continue;
+			}
+
+			const names = used.get(imported.statement) ?? new Map<string, Name>();
+			names.set(text, imported.name);
+			used.set(imported.statement, names);
+		}
+
+		const imports: Array<Import> = [];
+
+		for (const [{ specifier, node: at, attributes }, names] of used) {
+			const resolved = isStringLiteral(at)
+				? yield* ask(() =>
+						project.program.getResolvedModuleFromModuleSpecifier(at, file.fileName),
+					)
+				: undefined;
+
+			if (resolved === undefined) {
+				report(source, at, "UnresolvedBinding", `Cannot resolve "${specifier}".`, [
+					specifier,
+				]);
+				continue;
+			}
+
+			const path = reader.pathOf(resolved.resolvedFileName);
+			const area = path === undefined ? "module" : areas.areaOf(path);
+			const relative = /^\.{1,2}(?:\/|$)/.test(specifier);
+			const add = (kind: Import["target"]["kind"]) =>
+				Effect.gen(function* () {
+					if (path !== undefined) yield* reader.load(project, resolved.resolvedFileName);
+
+					imports.push({
+						specifier,
+						target: { kind, path },
+						attributes,
+						names: [...names.values()],
+					});
+				});
+
+			if (area === "pending" || area === "draft") {
+				report(source, at, "ConsumedImport", `A release can remove "${specifier}".`, [
+					specifier,
+				]);
+			} else if (relative && path === undefined) {
+				report(
+					source,
+					at,
+					"UnsupportedImport",
+					`"${specifier}" leaves the workspace. Import an installed module by its package name.`,
+					[specifier],
+				);
+			} else if (relative) {
+				yield* add(area === "history" ? "history" : "module");
+			} else {
+				const owner =
+					path === undefined
+						? undefined
+						: yield* reader.packageOf(resolved.resolvedFileName);
+
+				if (
+					specifier.startsWith("#") ||
+					(path !== undefined &&
+						(owner === undefined ||
+							(specifier !== owner && !specifier.startsWith(`${owner}/`))))
+				) {
+					report(
+						source,
+						at,
+						"UnsupportedImport",
+						`"${specifier}" is an alias that can resolve differently in another package. Use a relative path or a package name.`,
+						[specifier],
+					);
+				} else yield* add("package");
+			}
+		}
+
+		return movable
+			? ({
+					imports,
+					globals: Arr.sort(globals, Order.String),
+				} satisfies Relocation)
+			: undefined;
+	});

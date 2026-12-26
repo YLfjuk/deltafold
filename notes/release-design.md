@@ -469,6 +469,62 @@ before prescribing persistence machinery.
 Git commits, tags, publishing, and publication metadata are separate explicit
 steps. Core migration execution/rollback behavior is not release apply policy.
 
+## Source analysis
+
+`packages/release/src/features/analysis` reads release files with the TypeScript
+compiler. It gives generation and preparation the facts they need, writes nothing,
+and never runs workspace code. It is internal: no entry point exports it, and
+`@deltafold/typescript` is a development dependency until an entry point does.
+
+It looks in the workspace root and in each package the caller passes:
+
+- `.deltafold/changes/**` holds pending changes. A file can contain only imports
+  and exported changes.
+- `.deltafold/drafts/**` holds drafts, one exported `ReleaseDraft.make` constant
+  per file.
+- The versions directory, `.deltafold/versions` by default, holds version modules
+  and the managed `index.ts`. An index can export `versions` alone or with
+  `releases`. Releases match versions by binding, so their order does not matter.
+  Only the first listed version can lack a release.
+
+A release copies the source of a pending or inline change into each selected
+package. A change already in a version module or another durable module stays
+there and is imported. For each copy, analysis records the original text, the
+imports with their resolved targets, and the global names the text uses, so
+generation can rewrite relative specifiers and detect name collisions. It reports a
+declaration that cannot move, such as one that uses a local constant or
+`import.meta`.
+
+An id is the string passed to the factory. The identity of a change is `verified`
+only when compiler symbols lead from the factory to `Change.make`,
+`Change.define`, or `ReleaseChange.define`. A matching type is not proof. Any
+other factory could change the id, so the consumer must evaluate the change and
+compare ids before it removes the file.
+
+A draft consumes a pending file only when all of these are true:
+
+- Every draft and version module was read in full.
+- The file has no issues, and the draft assigns every change in it.
+- No other draft uses the file, and no other module imports it.
+- Every change in the file has a verified identity.
+
+Discovery has limits:
+
+- The caller must pass every package that can hold drafts, including those of
+  other release groups. Analysis does not find a draft anywhere else.
+- Importers are found only in the projects that the compiler loads for the release
+  files. A module in another project can import a pending file unnoticed.
+- Hidden files and directories inside these directories are skipped.
+- TypeScript 7.1.2 crashes when it opens a file and the nearest `tsconfig.json`
+  selects no files, such as a root config with `"files": []` and `references`.
+  Analysis then never finishes.
+
+The evidence holds the exact text of each file that analysis relied on, with any
+byte order mark, and every path its patterns matched. `changedPaths` compares it
+with the workspace and also finds new and removed drafts. Read files through
+`TypeScript.Workspace` for this comparison, because it keeps the byte order mark.
+Analysis fails if a file changes while it runs.
+
 ## Deferred authoring tooling
 
 Custom .change.delta/.version.delta files with filename-derived IDs and a

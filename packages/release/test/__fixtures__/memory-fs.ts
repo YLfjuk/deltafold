@@ -1,4 +1,4 @@
-import { ByteSize, Effect, FileSystem, Option, PlatformError } from "effect";
+import { ByteSize, Effect, FileSystem, Layer, Option, PlatformError } from "effect";
 
 const notFound = (method: string, path: string) =>
 	PlatformError.systemError({
@@ -72,16 +72,17 @@ export const memoryFs = (
 
 		return entries;
 	};
+	const stat = (path: string) => {
+		if (files.has(path)) return Effect.succeed(info("File"));
+
+		return children(path).size > 0
+			? Effect.succeed(info("Directory"))
+			: Effect.fail(notFound("stat", path));
+	};
 	// Effect's default glob walks these directory listings.
 	const { glob } = FileSystem.make({
 		...FileSystem.makeNoop({}),
-		stat: (path) => {
-			if (files.has(path)) return Effect.succeed(info("File"));
-
-			return children(path).size > 0
-				? Effect.succeed(info("Directory"))
-				: Effect.fail(notFound("stat", path));
-		},
+		stat,
 		readDirectoryEntries: (path) => {
 			const entries = children(path);
 
@@ -92,6 +93,16 @@ export const memoryFs = (
 	});
 	const fs = FileSystem.makeNoop({
 		glob,
+		stat,
+		realPath: (path) => Effect.as(stat(path), path),
+		readLink: (path) => Effect.fail(notFound("readLink", path)),
+		readFile: (path) => {
+			const text = files.get(path);
+
+			return text === undefined
+				? Effect.fail(notFound("readFile", path))
+				: Effect.succeed(new TextEncoder().encode(text));
+		},
 		exists: (path) => Effect.succeed(files.has(path)),
 		readFileString: (path) => {
 			const text = files.get(path);
@@ -135,6 +146,7 @@ export const memoryFs = (
 	return {
 		files,
 		directories,
+		layer: Layer.succeed(FileSystem.FileSystem, fs),
 		provide: Effect.provideService(FileSystem.FileSystem, fs),
 	};
 };
