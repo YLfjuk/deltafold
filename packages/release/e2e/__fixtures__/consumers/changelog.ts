@@ -357,6 +357,10 @@ export const maybeChecked = Changelog.make({
 	plugins: [maybeHash],
 	missingMetadata: ({ version }) => (version.id === "1.0.0" ? { date: "today" } : undefined),
 });
+export const optionalPlugins = Changelog.make({
+	definitions: dependencyRelease,
+	plugins: flag ? ([ReleaseChangelog.dependencies()] as const) : ([] as const),
+});
 
 // @ts-expect-error one branch has a numeric `area`.
 optionalLog.change(flag ? numeric : text);
@@ -385,4 +389,9 @@ Changelog.make({
 	definitions: dateRelease,
 	// @ts-expect-error one of the lists reads `hash`.
 	plugins: [date] as Array<Document.Plugin<Dated>> | Array<Document.Plugin<Hashed>>,
+});
+Changelog.make({
+	definitions: dateRelease,
+	// @ts-expect-error the longer list reads `hash`.
+	plugins: flag ? ([date] as const) : ([date, hash] as const),
 });

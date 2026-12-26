@@ -56,8 +56,12 @@ not declare, and assigns a dictionary to an optional field of another type.
 to keep compiling. `changelog.change` rejects such dictionaries whenever the
 changelog has a change definition.
 
-Versions do not keep the metadata types of their changes, so nothing checks a
-history against the definitions. When metadata changes over time, the consumer
+These checks compare types, so they miss a value whose type no longer shows the
+conflict. A draft widened to `Change.Any` or `Change.Change` is one case. Another is
+`flag ? () => values : () => ({})`, which TypeScript reduces to `() => {}`.
+
+A history does not keep the metadata types of its changes, so nothing checks older
+changes against the definitions. When metadata changes over time, the consumer
 declares a type that covers every shape. deltafold neither migrates nor validates
 old metadata.
 

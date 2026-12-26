@@ -97,16 +97,19 @@ type CheckedPlugin<P, M> = [P] extends [Document.Plugin<infer X>]
 			: Rejected<X>
 	: unknown;
 
-// Intersects the members of a union, so that a valid plugin list cannot hide an invalid one.
-type AllOf<U> = (U extends unknown ? (value: U) => void : never) extends (value: infer I) => void
+// Intersects the checks, so that a valid plugin in `P` cannot hide an invalid one.
+type AllChecked<P, M> = (P extends unknown ? (value: CheckedPlugin<P, M>) => void : never) extends (
+	value: infer I,
+) => void
 	? I
 	: never;
 
-// `R` is `unknown` without a release definition and for calls with explicit type arguments,
-// which have to keep accepting plugins with undeclared optional fields.
-type CheckedPlugins<P, M, R> = unknown extends R
+// Compares elements and not whole lists, because `P` can be a union of tuples of different
+// lengths. `R` is `unknown` without a release definition and for calls with explicit type
+// arguments, which have to keep accepting plugins with undeclared optional fields.
+type CheckedPlugins<P extends ReadonlyArray<unknown>, M, R> = unknown extends R
 	? unknown
-	: AllOf<{ readonly [I in keyof P]: CheckedPlugin<P[I], M> }>;
+	: ReadonlyArray<AllChecked<P[number], M>>;
 
 /**
  * First matching `select` wins; each change appears in at most one section.

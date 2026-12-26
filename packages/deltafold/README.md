@@ -420,6 +420,9 @@ definition has no `hash`. These calls are checked differently:
   `Release.Release<Record<string, number>>`, is not compared with optional fields,
   even if `definitions.release.make` created it. Write the metadata as an object
   literal, or check the dictionary's values first.
+- A `missingMetadata` function typed as `() => {}` is not checked. TypeScript gives
+  `flag ? () => values : () => ({})` that type. To have `values` checked, put the
+  condition inside the function: `() => (flag ? values : {})`.
 
 A history does not keep the metadata types of its changes, so deltafold cannot
 check older changes against the definitions. If the metadata has changed over
