@@ -1,4 +1,4 @@
-import { Array as Arr, Effect, FileSystem, Order, Result, Struct } from "effect";
+import { Array as Arr, Effect, FileSystem, Order, Predicate, Result, Struct } from "effect";
 import type { PlatformError } from "effect";
 
 import type { Package, Version } from "deltafold";
@@ -11,6 +11,8 @@ import { registrationOf } from "../planning/index.ts";
 import type { DependentsPolicy, ReleaseDraft, ReleaseGroup } from "../planning/index.ts";
 import { bind, rootOf } from "./bindings.ts";
 import type { Bindings } from "./bindings.ts";
+import { fileKeys } from "./file-keys.ts";
+import type { FileKeys } from "./file-keys.ts";
 import { globAll } from "./glob.ts";
 import { paths } from "./paths.ts";
 import type { Location, Paths } from "./paths.ts";
@@ -36,6 +38,12 @@ export type Snapshot = {
 	 * @since @next
 	 */
 	readonly bindings?: Bindings;
+	/**
+	 * Which file each manifest path reached. Preparation refuses if a link now leads to
+	 * another one.
+	 * @since @next
+	 */
+	readonly manifestFiles?: ReadonlyMap<string, FileKeys>;
 };
 
 /** @since 0.0.1 */
@@ -508,11 +516,13 @@ export const resolveWorkspace = <
 			[...bindings.packages.values()].map(({ files }) => files.manifest),
 		);
 		const registeredFiles = new Map<string, string>();
+		const manifestFiles = new Map<string, FileKeys>();
 
 		// Registered manifests come first in the list, so every alias finds the one it repeats.
 		for (const { path, manifest } of manifests) {
-			const file = yield* fs.realPath(location.toFs(path));
-			const original = registeredFiles.get(file);
+			const keys = yield* fileKeys(fs, location, path);
+			const original = keys.map((key) => registeredFiles.get(key)).find(Predicate.isString);
+			manifestFiles.set(path, keys);
 
 			if (original !== undefined) {
 				issues.push(
@@ -525,7 +535,9 @@ export const resolveWorkspace = <
 				continue;
 			}
 
-			if (registeredPaths.has(path)) registeredFiles.set(file, path);
+			if (registeredPaths.has(path)) {
+				for (const key of keys) registeredFiles.set(key, path);
+			}
 
 			// Requirements of a registered package come only from its registered manifest.
 			const owner = bindings.packages.get(manifest.name ?? "")?.files.manifest;
@@ -576,6 +588,7 @@ export const resolveWorkspace = <
 				reads: new Map([...snapshot.reads, ...(discovered?.reads ?? [])]),
 				globs: [...(discovered?.globs ?? []), ...snapshot.globs],
 				bindings,
+				manifestFiles,
 			},
 		};
 	}).pipe(Effect.withSpan("Workspace.resolve"));

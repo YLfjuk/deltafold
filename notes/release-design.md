@@ -412,8 +412,10 @@ stale like any other source.
 `Workspace.resolve` refuses members that are unregistered or that also set `files`. It
 also refuses a group or selected model whose version ids or predecessors differ from
 the registered model. The order of the list does not matter. Each package needs its
-own manifest file, compared by real path, and a requirement of a registered package
-cannot name another one. A format can store several facts in one value, so preparation
+own manifest file, and a requirement of a registered package cannot name another one.
+Files are compared by real path and inode, so links and hard links count as the same
+file. The snapshot and the prepared release record which file each manifest path
+reached. Preparation and apply refuse as stale when a path leads to another file. A format can store several facts in one value, so preparation
 reads each edited manifest back. It refuses when the name, privacy, version, or
 dependencies differ from the plan. Follow-ups such as lockfile updates are reported, never
 run.

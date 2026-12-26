@@ -248,6 +248,27 @@ describe("Workspace.discover", () => {
 		}),
 	);
 
+	it.effect("calls an adapter that returns no handler once", () =>
+		Effect.gen(function* () {
+			let calls = 0;
+			const manifest = () => {
+				calls++;
+			};
+
+			expect(
+				yield* issuesOf(
+					discover({
+						"a/.deltafold/package.ts": invalid({
+							package: widgets,
+							adapter: { ...Npm, manifest },
+						}),
+					}),
+				),
+			).toEqual([["InvalidRegistration", expect.stringContaining("value for adapter")]]);
+			expect(calls).toBe(1);
+		}),
+	);
+
 	it.effect("refuses two directories that register the same package", () =>
 		Effect.gen(function* () {
 			expect(
@@ -1143,6 +1164,68 @@ describe("ReleaseFiles.prepare after Workspace.resolve", () => {
 				});
 			}).pipe(provide),
 		);
+	});
+
+	it.effect("reads the getters of a manifest that a class returns", () => {
+		class Found {
+			readonly private = false;
+			readonly requirements = [];
+			readonly version: string;
+
+			constructor(version: string) {
+				this.version = version;
+			}
+
+			get name() {
+				return "@acme/widgets";
+			}
+		}
+
+		const { provide } = memoryFs(mixedFiles);
+		const npm = Npm.manifest();
+		const manifest: ManifestHandler = {
+			...npm,
+			read: (text) => Result.map(npm.read(text), ({ version = "" }) => new Found(version)),
+		};
+		const own = groupOf([widgets]);
+
+		return Effect.gen(function* () {
+			const { input, snapshot } = yield* Workspace.resolve(
+				workspaceOf([{ dir: "packages/widgets", package: widgets, manifest }]),
+				own,
+				{ packages: [{ package: widgets, changes: [timeout] }] },
+			);
+			const plan = Result.getOrThrow(ReleasePlan.calculate(ReleaseDraft.make(own, input)));
+			const { edits } = yield* ReleaseFiles.prepare(plan, { pending, snapshot });
+
+			expect(edits.map(({ path }) => path)).toContain("packages/widgets/package.json");
+		}).pipe(provide);
+	});
+
+	it.effect("stops when a manifest leads to another file while apply writes", () => {
+		const links = new Map<string, string>();
+		const { files: written, provide } = memoryFs(mixedFiles, {
+			links,
+			beforeWrite: () => links.set(widgetsManifest, "elsewhere/package.json"),
+		});
+		const own = groupOf([widgets]);
+
+		return Effect.gen(function* () {
+			const { input, snapshot } = yield* Workspace.resolve(
+				workspaceOf([{ dir: "packages/widgets", package: widgets }]),
+				own,
+				{ packages: [{ package: widgets, changes: [timeout] }] },
+			);
+			const plan = Result.getOrThrow(ReleasePlan.calculate(ReleaseDraft.make(own, input)));
+			const prepared = yield* ReleaseFiles.prepare(plan, { pending, snapshot });
+
+			expect(yield* Effect.flip(ReleaseFiles.apply(prepared))).toMatchObject({
+				path: "packages/widgets/package.json",
+				cause: { _tag: "@deltafold/release/ChangedDuringApply" },
+				unrestored: [],
+			});
+			expect(Object.fromEntries(written)).toEqual(mixedFiles);
+		}).pipe(provide);
 	});
 
 	it.effect("notices a registration changed between discovery and resolution", () => {

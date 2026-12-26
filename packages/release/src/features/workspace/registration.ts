@@ -109,12 +109,13 @@ const isRegistration = (
 ): value is PackageOptions & { readonly package: Package.Package<any> } =>
 	invalidFields(value).length === 0;
 
-// The factory comes from a loaded module, so it can throw or return anything.
+// The factory comes from a loaded module, so it can throw or return anything. `undefined`
+// would pass as an omitted `manifest`, so it becomes `null`.
 const createManifestHandler = (adapter: unknown): unknown => {
 	if (!isAdapter(adapter)) return null;
 
 	try {
-		return adapter.manifest();
+		return adapter.manifest() ?? null;
 	} catch {
 		return null;
 	}

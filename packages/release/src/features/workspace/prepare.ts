@@ -1,4 +1,4 @@
-import { Array as Arr, Effect, FileSystem, Order, Result } from "effect";
+import { Array as Arr, Effect, FileSystem, Order, Predicate, Result } from "effect";
 import type { PlatformError } from "effect";
 
 import type { Manifest } from "../../foundation/adapter.ts";
@@ -6,6 +6,8 @@ import { issue, PrepareError } from "../../foundation/error.ts";
 import type { Issue } from "../../foundation/error.ts";
 import { manifest as npmManifest } from "../npm.ts";
 import type { ReleaseGroup, ReleasePlan } from "../planning/index.ts";
+import { fileKeys, movedFiles } from "./file-keys.ts";
+import type { FileKeys } from "./file-keys.ts";
 import type { Edit, Prepared, PrepareOptions, ReplacementReport } from "./files.ts";
 import { globAll } from "./glob.ts";
 import { join, paths, relative } from "./paths.ts";
@@ -31,8 +33,15 @@ const occurrences = (text: string, token: string): ReadonlyArray<number> => {
 // A file name with no directory part, drive, or stream suffix.
 const plainFileName = /^(?!\.{1,2}$)[^/\\:\0]+$/;
 
+type ManifestFacts = {
+	readonly name: string | undefined;
+	readonly version: string | undefined;
+	readonly private: boolean;
+	readonly requirements: Manifest["requirements"];
+};
+
 // JSON quoting keeps an empty value distinct from a missing one.
-const factsOf = ({ name, version, private: isPrivate, requirements }: Manifest) => [
+const factsOf = ({ name, version, private: isPrivate, requirements }: Manifest | ManifestFacts) => [
 	`name ${JSON.stringify(name ?? null)}`,
 	`version ${JSON.stringify(version ?? null)}`,
 	`private ${isPrivate}`,
@@ -43,7 +52,7 @@ const factsOf = ({ name, version, private: isPrivate, requirements }: Manifest) 
 ];
 
 /** Counts repeated facts and ignores their order. */
-const compareManifests = (expected: Manifest, found: Manifest) => {
+const compareManifests = (expected: ManifestFacts, found: Manifest) => {
 	const unexpected = factsOf(found);
 	const missing = factsOf(expected).filter((fact) => {
 		const index = unexpected.indexOf(fact);
@@ -163,6 +172,20 @@ export const prepare = (
 					),
 				);
 			}
+		}
+
+		for (const path of yield* movedFiles(
+			fs,
+			location,
+			options.snapshot?.manifestFiles ?? new Map(),
+		)) {
+			issues.push(
+				issue(
+					"StaleSource",
+					`${path} leads to another file than when input was resolved; resolve and plan again.`,
+					[path],
+				),
+			);
 		}
 
 		for (const glob of options.snapshot?.globs ?? []) {
@@ -656,15 +679,17 @@ export const prepare = (
 			}
 
 			const { missing, unexpected } = compareManifests(
+				// Read field by field, because a spread drops the getters of a class instance.
 				{
-					...before,
+					name: before.name,
+					private: before.private,
 					version: versionTargets.get(path) ?? before.version,
 					requirements: before.requirements.map((entry) => {
-						const slot = JSON.stringify([path, entry.kind, entry.dependency]);
-						const edit = appliedSlots.get(slot);
+						const { kind, dependency, range } = entry;
+						const edit = appliedSlots.get(JSON.stringify([path, kind, dependency]));
 
-						return edit !== undefined && edit.from === entry.range
-							? { ...entry, range: edit.to }
+						return edit !== undefined && edit.from === range
+							? { kind, dependency, range: edit.to }
 							: entry;
 					}),
 				},
@@ -682,18 +707,20 @@ export const prepare = (
 			}
 		}
 
+		const manifestFiles = new Map<string, FileKeys>();
+
 		if (bindings !== undefined) {
 			// A requirement or policy can name a registered manifest by another path.
 			const pathByFile = new Map<string, string>();
 
 			for (const path of new Set([...handlers.keys(), ...editedManifests])) {
-				if ((yield* read(path)) === null) continue;
+				const keys = yield* fileKeys(fs, location, path);
+				const original = keys.map((key) => pathByFile.get(key)).find(Predicate.isString);
+				manifestFiles.set(path, keys);
 
-				const file = yield* fs.realPath(location.toFs(path));
-				const original = pathByFile.get(file);
+				for (const key of keys) pathByFile.set(key, original ?? path);
 
-				if (original === undefined) pathByFile.set(file, path);
-				else {
+				if (original !== undefined) {
 					issues.push(
 						issue(
 							"ManifestMismatch",
@@ -818,6 +845,7 @@ export const prepare = (
 			location: { root, base: options.base },
 			reads,
 			globs,
+			manifestFiles,
 			followUps: Arr.dedupe(
 				[...editedManifests].flatMap((path) => handlerOf(path).followUp ?? []),
 			),

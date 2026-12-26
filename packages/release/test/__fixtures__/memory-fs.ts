@@ -21,7 +21,7 @@ const info = (type: FileSystem.File.Type): FileSystem.File.Info => ({
 	uid: Option.none(),
 	gid: Option.none(),
 	rdev: Option.none(),
-	// The walker reads only `type`; ByteSize has no stable constructor.
+	// Nothing reads the size; ByteSize has no stable constructor.
 	// @effect-diagnostics-next-line unstableApiUsage:off
 	size: ByteSize.zero,
 	blksize: Option.none(),
@@ -51,6 +51,8 @@ export const memoryFs = (
 		/** A write that fails once without touching the file. */
 		readonly failWriteOnce?: string;
 		readonly partialWrite?: { readonly path: string; readonly contents: string };
+		/** Real paths of the files that a link reaches. */
+		readonly links?: ReadonlyMap<string, string>;
 		readonly beforeWrite?: (path: string, files: Map<string, string>) => void;
 	} = {},
 ) => {
@@ -72,16 +74,17 @@ export const memoryFs = (
 
 		return entries;
 	};
+	const stat = (path: string) => {
+		if (files.has(path)) return Effect.succeed(info("File"));
+
+		return children(path).size > 0
+			? Effect.succeed(info("Directory"))
+			: Effect.fail(notFound("stat", path));
+	};
 	// Effect's default glob walks these directory listings.
 	const { glob } = FileSystem.make({
 		...FileSystem.makeNoop({}),
-		stat: (path) => {
-			if (files.has(path)) return Effect.succeed(info("File"));
-
-			return children(path).size > 0
-				? Effect.succeed(info("Directory"))
-				: Effect.fail(notFound("stat", path));
-		},
+		stat,
 		readDirectoryEntries: (path) => {
 			const entries = children(path);
 
@@ -92,8 +95,9 @@ export const memoryFs = (
 	});
 	const fs = FileSystem.makeNoop({
 		glob,
+		stat,
 		exists: (path) => Effect.succeed(files.has(path)),
-		realPath: (path) => Effect.succeed(path),
+		realPath: (path) => Effect.succeed(options.links?.get(path) ?? path),
 		readFileString: (path) => {
 			const text = files.get(path);
 

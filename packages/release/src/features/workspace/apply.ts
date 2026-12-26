@@ -2,6 +2,7 @@ import { Array as Arr, Effect, FileSystem, Order } from "effect";
 import type { PlatformError } from "effect";
 
 import { ApplyFailed, ChangedDuringApply, StalePlan } from "../../foundation/error.ts";
+import { movedFiles } from "./file-keys.ts";
 import type { Applied, Edit, Prepared } from "./files.ts";
 import { globAll } from "./glob.ts";
 import { dirname, paths } from "./paths.ts";
@@ -32,6 +33,10 @@ export const apply = (
 
 		for (const [path, before] of prepared.reads) {
 			if ((yield* contents(path)) !== before) stale.push(path);
+		}
+
+		for (const path of yield* movedFiles(fs, location, prepared.manifestFiles)) {
+			if (!stale.includes(path)) stale.push(path);
 		}
 
 		for (const glob of prepared.globs) {
@@ -117,9 +122,17 @@ export const apply = (
 		for (const edit of prepared.edits) {
 			// Check the file again right before writing it, so an external change made while
 			// earlier edits were written is never overwritten.
-			const now = yield* Effect.result(contents(edit.path));
+			const now = yield* Effect.result(
+				Effect.gen(function* () {
+					const keys = prepared.manifestFiles.get(edit.path);
+					const recorded = new Map(keys === undefined ? [] : [[edit.path, keys]]);
+					const moved = yield* movedFiles(fs, location, recorded);
 
-			if (now._tag === "Failure" || now.success !== edit.before) {
+					return moved.length === 0 && (yield* contents(edit.path)) === edit.before;
+				}),
+			);
+
+			if (now._tag === "Failure" || !now.success) {
 				const recovered = yield* recover(undefined);
 				return yield* new ApplyFailed({
 					path: edit.path,

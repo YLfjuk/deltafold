@@ -1,6 +1,6 @@
 // Runs the documented release flow on real files. Node loads the registration modules, so
 // they import the built packages through their published exports.
-import { symlinkSync } from "node:fs";
+import { linkSync, rmSync, symlinkSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
@@ -244,6 +244,23 @@ describe("a manifest with two paths", () => {
 		),
 	);
 
+	it.effect("cannot be registered through a hard link", () =>
+		inWorkspace((root) =>
+			Effect.gen(function* () {
+				linkSync(`${root}/core/shared.json`, `${root}/docs.json`);
+
+				expect(yield* Effect.flip(resolveWith(root, "docs.json"))).toMatchObject({
+					issues: [
+						{
+							reason: "InvalidRegistration",
+							subjects: ["core/shared.json", "docs.json"],
+						},
+					],
+				});
+			}),
+		),
+	);
+
 	it.effect("cannot be registered in another case where the file system ignores case", () =>
 		inWorkspace((root) =>
 			Effect.gen(function* () {
@@ -260,48 +277,123 @@ describe("a manifest with two paths", () => {
 		),
 	);
 
-	it.effect("cannot be edited through a link", () =>
+	it.each(["link/shared.json", "hard.json"])("cannot be edited as %s", (alias) =>
+		Effect.runPromise(
+			Effect.scoped(
+				inWorkspace((root) =>
+					Effect.gen(function* () {
+						linkSync(`${root}/core/shared.json`, `${root}/hard.json`);
+						const { input, snapshot } = yield* Workspace.resolve(
+							Workspace.make({
+								root,
+								adapter: { ...Npm, manifest: () => sharedManifest("shared.json") },
+								packages: [
+									{
+										dir: "core",
+										package: core,
+										manifest: sharedManifest("shared.json", "core"),
+									},
+								],
+							}),
+							group,
+							{
+								...selection,
+								requirements: [
+									{
+										dependency: core,
+										dependent: "outsider",
+										range: "1.0.0",
+										manifest: alias,
+									},
+								],
+							},
+						);
+						const plan = Result.getOrThrow(
+							ReleasePlan.calculate(ReleaseDraft.make(group, input)),
+						);
+
+						expect(
+							yield* Effect.flip(
+								ReleaseFiles.prepare(plan, { pending: [], snapshot }),
+							),
+						).toMatchObject({
+							issues: expect.arrayContaining([
+								expect.objectContaining({
+									reason: "ManifestMismatch",
+									subjects: ["core/shared.json", alias],
+								}),
+							]),
+						});
+					}),
+				),
+			),
+		),
+	);
+
+	it.effect("is stale when its link leads to another file", () =>
 		inWorkspace((root) =>
 			Effect.gen(function* () {
+				const fs = yield* FileSystem.FileSystem;
+				const original = yield* fs.readFileString(`${root}/core/shared.json`);
+				yield* fs.writeFileString(`${root}/previous.ts`, version);
+				yield* fs.writeFileString(
+					`${root}/break.ts`,
+					files["changes/rename.ts"].replace("rename-timeout", "break"),
+				);
+				yield* fs.makeDirectory(`${root}/docs`);
+				yield* fs.writeFileString(`${root}/docs/shared.json`, original);
+				const redirect = (target: string) => {
+					rmSync(`${root}/link`);
+					symlinkSync(`${root}/${target}`, `${root}/link`, "junction");
+				};
 				const { input, snapshot } = yield* Workspace.resolve(
 					Workspace.make({
 						root,
-						adapter: { ...Npm, manifest: () => sharedManifest("shared.json") },
+						adapter: Npm,
 						packages: [
 							{
-								dir: "core",
+								dir: "link",
 								package: core,
 								manifest: sharedManifest("shared.json", "core"),
 							},
 						],
 					}),
 					group,
-					{
-						...selection,
-						requirements: [
-							{
-								dependency: core,
-								dependent: "outsider",
-								range: "1.0.0",
-								manifest: "link/shared.json",
-							},
-						],
-					},
+					selection,
 				);
 				const plan = Result.getOrThrow(
 					ReleasePlan.calculate(ReleaseDraft.make(group, input)),
 				);
+				const options = {
+					pending: ["break.ts"],
+					previous: [
+						{
+							package: "core",
+							version: "1.0.0",
+							module: "previous.ts",
+							exportName: "version",
+						},
+					],
+					snapshot,
+				};
+				const prepared = yield* ReleaseFiles.prepare(plan, options);
+				redirect("docs");
 
-				expect(
-					yield* Effect.flip(ReleaseFiles.prepare(plan, { pending: [], snapshot })),
-				).toMatchObject({
-					issues: expect.arrayContaining([
-						expect.objectContaining({
-							reason: "ManifestMismatch",
-							subjects: ["core/shared.json", "link/shared.json"],
-						}),
-					]),
+				expect(yield* Effect.flip(ReleaseFiles.prepare(plan, options))).toMatchObject({
+					issues: [{ reason: "StaleSource", subjects: ["link/shared.json"] }],
 				});
+				expect(yield* Effect.flip(ReleaseFiles.apply(prepared))).toMatchObject({
+					_tag: "@deltafold/release/StalePlan",
+					paths: ["link/shared.json"],
+				});
+				expect(yield* fs.readFileString(`${root}/docs/shared.json`)).toBe(original);
+				expect(yield* fs.exists(`${root}/docs/.deltafold`)).toBe(false);
+
+				redirect("core");
+				yield* ReleaseFiles.apply(prepared);
+
+				expect(yield* fs.readFileString(`${root}/core/shared.json`)).toContain("2.0.0");
+				expect(yield* fs.readFileString(`${root}/docs/shared.json`)).toBe(original);
 			}),
 		),
 	);
