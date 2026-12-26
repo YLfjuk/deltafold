@@ -80,6 +80,25 @@ export const widerFactory: Release.Factory<Wider> = ProjectRelease;
 export const channel: "stable" = release.metadata.channel;
 // @ts-expect-error a callable annotation names its metadata types.
 export type Unspecified = Definitions.Definitions;
+
+const mismatched = {
+	make: (target: Version.Version, metadata: { readonly channel: string }) =>
+		Release.make(target, { channel: metadata.channel.length }),
+};
+const primitive = {
+	make: (id: string, metadata: string) => Change.make(id, { length: metadata.length }),
+};
+
+export const checkUnions = (
+	factory: typeof ProjectRelease | typeof mismatched,
+	selected: { change: typeof ProjectChange } | { change: typeof primitive },
+) => [
+	// @ts-expect-error a valid factory does not hide the mismatched one.
+	Definitions.make({ release: factory }),
+	// @ts-expect-error a valid factory does not hide the one with primitive metadata.
+	Definitions.make(selected),
+];
+
 Definitions.make({
 	// @ts-expect-error change metadata is an object.
 	change: {

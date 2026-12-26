@@ -21,6 +21,6 @@ describe("type instantiations", () => {
 	it("stay near the baseline for Definitions.make", () => {
 		expect.assertions(0);
 		Definitions.make({ change: ProjectChange, release: ProjectRelease });
-		attest.instantiations([179, "instantiations"]);
+		attest.instantiations([169, "instantiations"]);
 	});
 });

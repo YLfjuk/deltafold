@@ -89,13 +89,19 @@ describe("Definitions", () => {
 		expectTypeOf(custom).toExtend<Definitions.Definitions<object, ReleaseMetadata>>();
 	});
 
-	it("accepts the metadata-inferring factories and disjoint unions", () => {
+	it("accepts the metadata-inferring factories and unions of valid definitions", () => {
 		const selected: ReadonlyArray<
 			{ change: typeof ProjectChange } | { release: typeof ProjectRelease }
 		> = [{ change: ProjectChange }, { release: ProjectRelease }];
 
 		expect(Definitions.make({ change: Change, release: Release }).change).toBe(Change);
 		expect(selected.map((definitions) => Definitions.make(definitions))).toEqual(selected);
+
+		const factories = [ProjectRelease, Release.define<{ readonly date: string }>()];
+
+		expect(factories.map((release) => Definitions.make({ release }).release)).toEqual(
+			factories,
+		);
 	});
 
 	it("keeps the metadata types of factories written inline", () => {
@@ -147,6 +153,14 @@ describe("Definitions", () => {
 		> = [];
 		// @ts-expect-error one member of the union has a mismatched factory.
 		disjoint.map((definitions) => Definitions.make(definitions));
+		const factories: ReadonlyArray<typeof ProjectRelease | typeof mismatched> = [];
+		// @ts-expect-error a valid factory does not hide the mismatched one.
+		factories.map((release) => Definitions.make({ release }));
+		const sameSlot: ReadonlyArray<
+			{ change: typeof ProjectChange } | { change: typeof primitive }
+		> = [];
+		// @ts-expect-error a valid factory does not hide the one with primitive metadata.
+		sameSlot.map((definitions) => Definitions.make(definitions));
 		type Selected =
 			| { change: typeof ProjectChange; release: typeof ProjectRelease }
 			| { change: typeof ProjectChange; releases: typeof ProjectRelease };

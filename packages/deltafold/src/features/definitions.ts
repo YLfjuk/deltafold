@@ -13,12 +13,14 @@ export type Definitions<C extends object, R> = {
 	readonly release?: Release.Definition<R>;
 };
 
-type CheckChange<F> = F extends Change.Definition<infer _M> ? unknown : never;
-type CheckRelease<F> = F extends Release.Definition<infer _M> ? unknown : never;
+// These drop the invalid members of a union, so a valid one cannot hide them.
+type ValidChange<F> = F extends Change.Definition<infer _M> ? F : never;
+type ValidRelease<F> = F extends Release.Definition<infer _M> ? F : never;
 
 type Checked<D> = {
-	readonly change?: CheckChange<ValueOfUnion<D, "change">>;
-	readonly release?: CheckRelease<ValueOfUnion<D, "release">>;
+	readonly [K in KeyOfUnion<D> & ("change" | "release")]?: K extends "change"
+		? ValidChange<ValueOfUnion<D, K>>
+		: ValidRelease<ValueOfUnion<D, K>>;
 } & Readonly<Record<Exclude<KeyOfUnion<D>, "change" | "release">, never>>;
 
 // Valid definitions add nothing to the parameter type. A factory type there, or in the
