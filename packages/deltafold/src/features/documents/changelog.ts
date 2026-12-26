@@ -32,6 +32,61 @@ type Accepted<C extends object> = Untyped extends C
 		: C
 	: C;
 
+// The fields of `F` that an index signature in `M` supplies with another type. TypeScript
+// assigns such metadata to an optional field without comparing the two.
+type Conflicts<M, F> = {
+	[K in keyof F]: K extends KnownKeys<M>
+		? never
+		: K extends keyof M
+			? unknown extends M[K]
+				? never
+				: M[K] extends F[K]
+					? never
+					: K
+			: never;
+}[keyof F];
+
+type FitsSome<M, F> = F extends unknown
+	? [Conflicts<M, F>] extends [never]
+		? true
+		: false
+	: never;
+
+type Misfits<M, F> = M extends unknown ? (true extends FitsSome<M, F> ? never : M) : never;
+
+// The first comparison settles named fields, and generic callers whose two sides are the same
+// type. The second one lets a draft leave optional fields out. All drafts of a list are
+// compared at once, so that a fitting one cannot hide another.
+type CheckedDraft<D, F> = [D] extends [{ readonly metadata: infer M }]
+	? [FieldsOf<M>] extends [F]
+		? unknown
+		: [Misfits<M, F>] extends [never]
+			? unknown
+			: { readonly metadata: F }
+	: unknown;
+
+type CheckedDrafts<D, F> =
+	D extends ReadonlyArray<infer E> ? ReadonlyArray<CheckedDraft<E, F>> : CheckedDraft<D, F>;
+
+type OptionalKeys<X> = X extends unknown
+	? { [K in KnownKeys<X> & keyof X]: {} extends Pick<X, K> ? K : never }[KnownKeys<X> & keyof X]
+	: never;
+
+// Requires a release definition to name every optional field that a plugin reads. Ordinary
+// assignability covers a plugin without any, and it also works while `M` is generic. `R` is
+// `unknown` without a release definition, and for calls with explicit type arguments.
+type CheckedPlugins<P, M, R> = unknown extends R
+	? unknown
+	: {
+			readonly [I in keyof P]: P[I] extends Document.Plugin<infer X>
+				? [OptionalKeys<X>] extends [never]
+					? unknown
+					: [FieldsOf<M>] extends [FieldsOf<X>]
+						? unknown
+						: { readonly "~fields": FieldsOf<X> }
+				: unknown;
+		};
+
 /**
  * First matching `select` wins; each change appears in at most one section.
  *
@@ -112,12 +167,14 @@ export type Changelog<M, C extends object = Untyped, F extends object = FieldsOf
 	readonly sections: ReadonlyArray<SectionDefinition<C, F>>;
 	readonly plugins: ReadonlyArray<Document.Plugin<M>>;
 	/**
-	 * A document for changes that are not assigned to a release yet. TypeScript does not
-	 * check an optional field that the change's type does not name, as in `Change.Any` or
-	 * metadata typed `Record<string, number>`.
+	 * A document for changes that are not assigned to a release yet. A change already typed
+	 * as `Change.Any` or `Change.Change` has lost its metadata type, so nothing checks its
+	 * optional fields.
 	 */
-	readonly change: (
-		change: Change.Change<Accepted<C>> | ReadonlyArray<Change.Change<Accepted<C>>>,
+	readonly change: <
+		D extends Change.Change<Accepted<C>> | ReadonlyArray<Change.Change<Accepted<C>>>,
+	>(
+		change: D & CheckedDrafts<D, F>,
 		options?: { readonly title?: string },
 	) => Document.Document;
 	readonly release: (pkg: Package, release: Release<M>) => Document.Document;
@@ -137,12 +194,29 @@ export type Changelog<M, C extends object = Untyped, F extends object = FieldsOf
 	) => Document.Document;
 };
 
+type MissingMetadata<M> = (
+	context: Omit<Document.ReleaseContext<M>, "metadata">,
+) => NoInfer<M> | undefined;
+
+// Compares like `CheckedDraft`.
+type CheckedFallback<S, M, R> = unknown extends R
+	? unknown
+	: S extends (...args: never) => (infer T) | undefined
+		? [FieldsOf<T>] extends [FieldsOf<M>]
+			? unknown
+			: [Misfits<T, FieldsOf<M>>] extends [never]
+				? unknown
+				: (...args: never) => FieldsOf<M> | undefined
+		: unknown;
+
 /** @since 0.0.1 */
 export type Options<M, C extends object = Untyped> = {
 	/**
 	 * Types the change metadata that sections read and `change` accepts, and the release
-	 * metadata that plugins and annotations use. Declare the optional fields that a plugin
-	 * reads too, because TypeScript does not report them as missing.
+	 * metadata that plugins and annotations use. Declare every field that a plugin reads,
+	 * optional ones included. Passing `M` explicitly, as in `Changelog.make<M>(...)`, turns
+	 * off the checks of a plugin's optional fields and of dictionaries that `missingMetadata`
+	 * returns.
 	 *
 	 * Versions do not keep metadata types, so nothing checks that the changes in a history
 	 * match: when older ones carry other metadata, define a type here that covers them too.
@@ -163,9 +237,7 @@ export type Options<M, C extends object = Untyped> = {
 	 *
 	 * @since @next
 	 */
-	readonly missingMetadata?: (
-		context: Omit<Document.ReleaseContext<M>, "metadata">,
-	) => NoInfer<M> | undefined;
+	readonly missingMetadata?: MissingMetadata<M>;
 };
 
 const paragraphsOf = (text: string): ReadonlyArray<Document.Paragraph> =>
@@ -320,8 +392,18 @@ const stepId = (step: Step) =>
  *
  * @since 0.0.1
  */
-export const make = <M = unknown, C extends object = Untyped>(
-	options: Options<M, C> = {},
+export const make = <
+	M = unknown,
+	C extends object = Untyped,
+	R = unknown,
+	P extends ReadonlyArray<Document.Plugin<M>> = ReadonlyArray<Document.Plugin<M>>,
+	S extends MissingMetadata<M> = MissingMetadata<M>,
+>(
+	options: Options<M, C> & {
+		readonly definitions?: { readonly release?: R };
+		readonly plugins?: P & NoInfer<CheckedPlugins<P, M, R>>;
+		readonly missingMetadata?: S & NoInfer<CheckedFallback<S, M, R>>;
+	} = {},
 ): Changelog<M, C> => {
 	const sections = options.sections ?? [];
 	const plugins = options.plugins ?? [];

@@ -380,9 +380,9 @@ const release = definitions.release.make(v2, { date: "2026-11-06" });
 ### Type changelogs with definitions
 
 Pass the definitions to `Changelog.make` and to each section whose selector reads
-typed metadata. Plugins and annotations then have to match the release
-definition. Sections and the unreleased changes you pass to `changelog.change`
-have to match the change definition.
+typed metadata. Plugins, annotations, and `missingMetadata` then have to match the
+release definition. Sections and the unreleased changes you pass to
+`changelog.change` have to match the change definition.
 
 ```ts
 const typed = Changelog.make({
@@ -404,6 +404,20 @@ If you know the metadata of an older version, annotate it like any other release
 and add it to `releases`. Otherwise, `missingMetadata` can supply metadata for
 included versions without an annotation. Versions for which it returns
 `undefined` are still reported as missing, and an annotation always wins.
+
+Declare every field that a plugin reads in the release definition, including
+optional ones. A plugin that reads `hash?: string` is a type error when the
+definition has no `hash`. Three cases have weaker checks:
+
+- `Changelog.make<M>(...)` checks required fields but not a plugin's optional
+  ones, or a dictionary that `missingMetadata` returns. Omit `<M>` to get both
+  checks.
+- In a function that is generic over the release metadata, TypeScript cannot
+  compare optional fields yet and rejects a plugin that has them. Pass `<M>`
+  there. Plugins with only required fields need no type argument.
+- An annotation typed as a dictionary, such as
+  `Release.Release<Record<string, number>>`, is not compared with the optional
+  fields of the definition. Create annotations with `definitions.release.make`.
 
 A history does not keep the metadata types of its changes, so definitions are a
 promise you make about it. deltafold does not check older changes against them.

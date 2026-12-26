@@ -338,6 +338,29 @@ describe("scenarios 13 and 15: release history", () => {
 	});
 });
 
+type Dated = { readonly date: string };
+type Hashed = Dated & { readonly hash?: string };
+
+const datePlugin = Document.Plugin.make<Dated>("date", {
+	scope: Document.Release,
+	at: Document.Title.post,
+	resolve: ({ metadata }) => Document.Paragraph(metadata.date),
+});
+const hashPlugin = Document.Plugin.make<Hashed>("hash", {
+	scope: Document.Release,
+	at: Document.Title.post,
+	resolve: ({ metadata }) => Document.Paragraph(metadata.hash?.trim() ?? "no hash"),
+});
+const optionalHashPlugin = Document.Plugin.make<{ readonly hash?: string }>("optional-hash", {
+	scope: Document.Release,
+	at: Document.Title.post,
+	resolve: ({ metadata }) => Document.Paragraph(metadata.hash?.trim() ?? "no hash"),
+});
+const genericChangelog = <M extends Dated>(release: Release.Definition<M>) =>
+	Changelog.make({ definitions: { release }, plugins: [datePlugin] });
+const explicitGenericChangelog = <M extends Hashed>(release: Release.Definition<M>) =>
+	Changelog.make<M>({ definitions: { release }, plugins: [hashPlugin] });
+
 describe("changelog definitions", () => {
 	const ConfigChange = Change.define<{ readonly area: string; readonly breaking: boolean }>();
 	const ProjectRelease = Release.define<ReleaseMetadata>();
@@ -591,6 +614,89 @@ describe("changelog definitions", () => {
 		expect(
 			Markdown.render(Changelog.make({ definitions: current, sections: [cli] }).change(flag)),
 		).toBe("# Unreleased\n\n## Command line\n\n- Add a flag.\n");
+	});
+
+	it("rejects dictionaries whose values conflict with an optional field", () => {
+		const optional = { change: Change.define<{ readonly area?: string }>() };
+		const area = Changelog.section("area", {
+			definitions: optional,
+			title: "Command line",
+			select: ({ metadata }) => metadata.area?.trim() === "cli",
+		});
+		const typed = Changelog.make({ definitions: optional, sections: [area] });
+		const numeric = Change.define<Readonly<Record<string, number>>>().make("numeric", {
+			area: 2,
+		})`Numeric.`;
+		const text = Change.define<Readonly<Record<string, string>>>().make("text", {
+			area: "cli",
+		})`Text.`;
+		const plain = Change.make("plain")`No metadata.`;
+
+		// @ts-expect-error `area` is a string.
+		expect(() => typed.change(numeric)).toThrow(TypeError);
+		// @ts-expect-error `area` is a string.
+		expect(() => typed.change([numeric])).toThrow(TypeError);
+		// @ts-expect-error a valid change does not hide an invalid one.
+		expect(() => typed.change([text, numeric])).toThrow(TypeError);
+		expect(Markdown.render(typed.change([text, plain]))).toBe(
+			"# Unreleased\n\n## Command line\n\n- Text.\n\n## Other changes\n\n- No metadata.\n",
+		);
+		expect(Markdown.render(Changelog.make().change([numeric, plain]))).toBe(
+			"# Unreleased\n\n## Changes\n\n- Numeric.\n- No metadata.\n",
+		);
+	});
+
+	it("requires the release definition to declare the optional fields a plugin reads", () => {
+		const dated = { release: Release.define<Dated>() };
+		const hashed = { release: Release.define<Hashed>() };
+		const values: Readonly<Record<string, number>> = { hash: 2 };
+		const undeclared = Changelog.make({
+			definitions: dated,
+			// @ts-expect-error the definition declares no `hash`.
+			plugins: [datePlugin, hashPlugin],
+			missingMetadata: () => ({ date: "today", hash: 2 }),
+		});
+		const conflicting = Changelog.make({
+			definitions: { release: Release.define<{ readonly hash?: string }>() },
+			plugins: [optionalHashPlugin],
+			// @ts-expect-error `hash` is a string.
+			missingMetadata: () => values,
+		});
+		const declared = Changelog.make({
+			definitions: hashed,
+			plugins: [datePlugin, hashPlugin],
+			missingMetadata: ({ version }) => ({ date: version.id }),
+		});
+		const release = hashed.release.make(v2, { date: "today", hash: "abc" });
+
+		expect(() => undeclared.history(tool, { releases: [] })).toThrow(TypeError);
+		expect(() => conflicting.history(tool, { releases: [] })).toThrow(TypeError);
+		expect(Markdown.render(declared.history(tool, { releases: [release] }))).toBe(
+			"# @acme/tool\n\n## 2.0.0\n\ntoday\n\nabc\n\n### Changes\n\n- Drop Node.\n- Add a flag.\n\n## 1.0.0\n\n1.0.0\n\nno hash\n\n### Changes\n\n- Add a flag.\n",
+		);
+	});
+
+	it("leaves plugins unchecked against optional fields without inferred definitions", () => {
+		const release = Release.make(v1, { date: "today" });
+		const expected = "# 1.0.0\n\ntoday\n\nno hash\n\n## Changes\n\n- Add a flag.\n";
+
+		for (const legacy of [
+			Changelog.make<Dated>({ plugins: [datePlugin, hashPlugin] }),
+			Changelog.make<Dated>({
+				definitions: { release: Release.define<Dated>() },
+				plugins: [datePlugin, hashPlugin],
+			}),
+		]) {
+			expect(Markdown.render(legacy.release(tool, release))).toBe(expected);
+		}
+	});
+
+	it("infers release metadata inside generic functions", () => {
+		const release = Release.define<Hashed>();
+
+		expect(genericChangelog(release).plugins).toEqual([datePlugin]);
+		expect(explicitGenericChangelog(release).plugins).toEqual([hashPlugin]);
+		expectTypeOf(genericChangelog(release)).toEqualTypeOf<Changelog.Changelog<Hashed>>();
 	});
 
 	it("covers metadata that changed over time with a wider definition", () => {

@@ -238,3 +238,81 @@ Changelog.section("reused", {
 	// @ts-expect-error the definition's fields are numbers.
 	select: optional.select,
 });
+
+type Dated = { readonly date: string };
+type Hashed = Dated & { readonly hash?: string };
+
+const optionalLog = Changelog.make({
+	definitions: { change: Change.define<Optional>() },
+	sections: [optional],
+});
+const numeric = Change.define<Record<string, number>>().make("numeric", { area: 2 })`Numeric.`;
+const numbers: Record<string, number> = { dependencies: 2, hash: 2 };
+const dateRelease = { release: Release.define<Dated>() };
+const hashRelease = { release: Release.define<Hashed>() };
+const dependencyRelease = { release: Release.define<DependencyMetadata>() };
+const date = Document.Plugin.make<Dated>("date", {
+	scope: Document.Release,
+	at: Document.Title.post,
+	resolve: ({ metadata }) => Document.Paragraph(metadata.date),
+});
+const hash = Document.Plugin.make<Hashed>("hash", {
+	scope: Document.Release,
+	at: Document.Title.post,
+	resolve: ({ metadata }) => Document.Paragraph(metadata.hash?.trim() ?? metadata.date),
+});
+const sharedPlugins = [date];
+
+export const optionalDraft = optionalLog.change([
+	untagged,
+	ProjectChange.make("area", { area: "api", bump: "patch" })`Area.`,
+]);
+export const change = optionalLog.change;
+export const checked = Changelog.make({
+	definitions: hashRelease,
+	plugins: [...sharedPlugins, hash],
+	missingMetadata: ({ version }) => ({ date: version.id }),
+});
+export const dependencyFallback = Changelog.make({
+	definitions: dependencyRelease,
+	plugins: [ReleaseChangelog.dependencies()],
+	missingMetadata: () => ({}),
+});
+export const explicitPlugins = Changelog.make<Dated>({ plugins: [date, hash] });
+export const explicitDefinitions = Changelog.make<Dated>({
+	definitions: dateRelease,
+	plugins: [date, hash],
+});
+export const inferredPlugins = Changelog.make({ plugins: [date, hash] });
+export const generic = <M extends Dated>(release: Release.Definition<M>) =>
+	Changelog.make({ definitions: { release }, plugins: [date] });
+export const explicitGeneric = <M extends Dated>(release: Release.Definition<M>) =>
+	Changelog.make<M>({ definitions: { release }, plugins: [hash] });
+export const fromOptions = <M>(options: Changelog.Options<M>) => Changelog.make(options);
+
+// @ts-expect-error `area` is a string.
+optionalLog.change(numeric);
+// @ts-expect-error `area` is a string.
+optionalLog.change([numeric]);
+// @ts-expect-error a valid change does not hide an invalid one.
+optionalLog.change([untagged, numeric]);
+Changelog.make({
+	definitions: dateRelease,
+	// @ts-expect-error the definition declares no `hash`.
+	plugins: [hash],
+	missingMetadata: () => ({ date: "today", hash: 2 }),
+});
+Changelog.make({
+	definitions: { release: Release.define<Record<string, number>>() },
+	// @ts-expect-error the definition's fields are numbers.
+	plugins: [ReleaseChangelog.dependencies()],
+});
+Changelog.make({
+	definitions: dependencyRelease,
+	plugins: [ReleaseChangelog.dependencies()],
+	// @ts-expect-error `dependencies` lists records.
+	missingMetadata: () => numbers,
+});
+export const genericOptional = <M extends Dated>(release: Release.Definition<M>) =>
+	// @ts-expect-error optional fields cannot be compared while `M` is generic.
+	Changelog.make({ definitions: { release }, plugins: [hash] });
