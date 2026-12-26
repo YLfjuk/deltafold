@@ -838,6 +838,21 @@ describe("Replace.since", () => {
 			"/**\n * @see Use ~~~ too.\n * ```\n * ~~~\n * @since @next\n * ```\n */",
 			[5],
 		],
+		[
+			"a code block between a marker in prose and an example",
+			"/**\n * @remarks ~~~ opens a block.\n *\n * ~~~\n * @since @next\n * ~~~\n *\n * @example ~~~ts\n * a\n * ~~~\n */",
+			[5],
+		],
+		[
+			"a code block after an example and a marker in prose",
+			"/**\n * @example ~~~ts\n * a\n * ~~~\n *\n * @remarks Use ~~~ for blocks.\n *\n * ~~~\n * @since @next\n * ~~~\n */",
+			[9],
+		],
+		[
+			"a code block after an example that starts with prose",
+			"/**\n * @example ~~~ opens a block.\n * ~~~\n * @since @next\n * ~~~\n */",
+			[4],
+		],
 		["an unclosed code block after a tag", "/**\n * @example ~~~\n * @since @next\n */", [3]],
 		["a line comment", "// @since @next", [1]],
 		["a line comment that looks like a doc comment", "// /** @since @next */", [1]],
@@ -988,6 +1003,17 @@ export const After = () => <><p>/** @since @next */</p></>;
 		Effect.gen(function* () {
 			const { text } = yield* stamp(`/**\n * ${block}\n * @since @next\n */`);
 			expect(text).toContain("@since 1.6.0");
+		}),
+	);
+
+	it.effect("stamps tags before a marker in prose and between examples", () =>
+		Effect.gen(function* () {
+			const example = " * @example ~~~ts\n * a\n * ~~~\n";
+			const { text, skipped } = yield* stamp(
+				`/**\n${example} * @since @next\n${example} * @see Use ~~~ too.\n * @since @next\n */`,
+			);
+			expect(text.split("\n")[4]).toBe(" * @since 1.6.0");
+			expect(skipped).toEqual([10]);
 		}),
 	);
 

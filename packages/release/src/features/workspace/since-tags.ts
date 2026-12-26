@@ -34,6 +34,9 @@ const openedIn = (text: string) => ({
 	comments: countOf(text, /<!--/g) - countOf(text, /-->/g),
 });
 
+/** The start of `@example ```ts`, where the block is the example. */
+const exampleTag = /^[ \t]*(?:@\w+[ \t]+)*@example[ \t]*$/;
+
 type Fence = {
 	readonly marker: string;
 	/** What later lines of the same list item or quote start with. */
@@ -45,29 +48,20 @@ type Fence = {
 	readonly kind: "top" | "nested" | "indented" | "unclear";
 };
 
-/** Text in front of a code block's marker that is only tags, as in `@example`. */
-const onlyTags = /^[ \t]*(?:@\w+[ \t]*)+$/;
-
 /**
- * Stamps the lines with a tag that are not part of an example in Markdown. A marker for a code
- * block can follow a tag on its line, where some tools read a block and others read text.
- * `opensAfterTag` chooses one.
+ * Stamps the tags that start a line and are not part of an example in Markdown. Returns
+ * `undefined` when the budget runs out.
  */
-const stampLines = (
-	lines: ReadonlyArray<string>,
-	version: string,
-	budget: Budget,
-	opensAfterTag: boolean,
-) => {
+const stampComment = (comment: string, version: string, budget: Budget) => {
+	const lines = comment.split(/(?<=\n|\r(?!\n))/);
 	const shared = sharedIndent(lines.slice(1));
-	const stamped = new Map<number, string>();
-	let markerAfterTag: "none" | "direct" | "in text" = "none";
 	let open: Fence | undefined;
 	let hasList = false;
 	const html = { tags: 0, comments: 0 };
 	let inParagraph = false;
 	/** Whether a line since the last blank one has a backtick that no other one there closes. */
 	let mayOpenSpan = false;
+	let count = 0;
 	/** Whether a code span that opened earlier could end on this line or after it. */
 	const closesSpan = (index: number) => {
 		for (let at = index; at < lines.length; at++) {
@@ -81,125 +75,98 @@ const stampLines = (
 
 		return false;
 	};
+	const text = lines
+		.map((line, index) => {
+			const [, star = "", afterStar = ""] = commentLine.exec(line) ?? [];
+			const lead = star === "" && line.startsWith(shared) ? shared : star;
+			const rest = star === "" ? line.slice(lead.length) : afterStar;
+			// More space than this starts an indented code block. One space after `*` is usual.
+			const shallow = star === "" ? /^ {0,3}$/ : /^(?: {0,4}|\t)$/;
+			const isFence = /`{3}|~{3}/.test(rest);
+			const ticks = countOf(rest, /`/g);
+			// The patterns below can take this much longer on a line with these characters.
+			budget.left -= stepCost + rest.length * (1 + ticks + (isFence ? rest.length : 0));
 
-	for (const [index, line] of lines.entries()) {
-		const [, star = "", afterStar = ""] = commentLine.exec(line) ?? [];
-		const lead = star === "" && line.startsWith(shared) ? shared : star;
-		const rest = star === "" ? line.slice(lead.length) : afterStar;
-		// More space than this starts an indented code block. One space after `*` is usual.
-		const shallow = star === "" ? /^ {0,3}$/ : /^(?: {0,4}|\t)$/;
-		const isFence = /`{3}|~{3}/.test(rest);
-		const ticks = countOf(rest, /`/g);
-		// The patterns below can take this much longer on a line with these characters.
-		budget.left -= stepCost + rest.length * (1 + ticks + (isFence ? rest.length : 0));
+			if (budget.left < 0) return line;
 
-		if (budget.left < 0) break;
+			const [, prefix = "", marker, info = ""] =
+				(isFence ? fenceLine.exec(rest.replace(/\*\/$/, "").trimEnd()) : undefined) ?? [];
 
-		const [, prefix = "", marker, info = ""] =
-			(isFence ? fenceLine.exec(rest.replace(/\*\/$/, "").trimEnd()) : undefined) ?? [];
-
-		// A list item or quote ends before a line without its prefix, and so does its block.
-		// How far a tab reaches depends on the column, so it does not show such an end.
-		if (
-			open !== undefined &&
-			!rest.startsWith(open.prefix) &&
-			!/^ *\t/.test(rest) &&
-			(/\S/.test(rest) || open.prefix.includes(">"))
-		) {
-			if (open.kind === "nested") open = undefined;
-			else if (open.kind === "indented") open = { ...open, kind: "unclear" };
-		}
-
-		if (open !== undefined) {
+			// A list item or quote ends before a line without its prefix, and so does its block.
+			// How far a tab reaches depends on the column, so it does not show such an end.
 			if (
-				open.kind !== "unclear" &&
-				marker?.startsWith(open.marker) &&
-				info.trim() === "" &&
-				(open.kind === "top" ? shallow.test(prefix) : prefix === open.prefix)
-			)
-				open = undefined;
+				open !== undefined &&
+				!rest.startsWith(open.prefix) &&
+				!/^ *\t/.test(rest) &&
+				(/\S/.test(rest) || open.prefix.includes(">"))
+			) {
+				if (open.kind === "nested") open = undefined;
+				else if (open.kind === "indented") open = { ...open, kind: "unclear" };
+			}
 
-			continue;
-		}
+			if (open !== undefined) {
+				if (
+					open.kind !== "unclear" &&
+					marker?.startsWith(open.marker) &&
+					info.trim() === "" &&
+					(open.kind === "top" ? shallow.test(prefix) : prefix === open.prefix)
+				)
+					open = undefined;
 
-		const isAfterTag = prefix.includes("@");
+				return line;
+			}
 
-		if (
-			marker !== undefined &&
-			!(marker.startsWith("`") && info.includes("`")) &&
-			(opensAfterTag || !isAfterTag)
-		) {
-			if (isAfterTag && markerAfterTag !== "in text")
-				markerAfterTag = onlyTags.test(prefix) ? "direct" : "in text";
+			if (marker !== undefined && !(marker.startsWith("`") && info.includes("`"))) {
+				const container = prefix.replace(/@\w.*/, "");
+				const isNested = container.trim() !== "";
+				const isIndented = hasList && container.length > (star === "" ? 0 : 1);
+				open = {
+					marker,
+					prefix: container.replace(/[^>\s]/g, " "),
+					// After another tag, a marker can be part of the text, as in "Use ~~~ here".
+					// Deeper markers can be text in an indented code block, and only a list that
+					// starts at 1 can follow a paragraph without a blank line.
+					kind:
+						(prefix.includes("@") &&
+							!(exampleTag.test(prefix) && /^\s*\S*$/.test(info))) ||
+						!shallow.test(/^[ \t]*/.exec(container)?.[0] ?? "") ||
+						(inParagraph && /\d/.test(container.replace(/\b1[.)]/g, "")))
+							? "unclear"
+							: isNested
+								? "nested"
+								: isIndented
+									? "indented"
+									: "top",
+				};
+				hasList ||= isNested;
 
-			const container = prefix.replace(/@\w.*/, "");
-			const isNested = container.trim() !== "";
-			const isIndented = hasList && container.length > (star === "" ? 0 : 1);
-			open = {
-				marker,
-				prefix: container.replace(/[^>\s]/g, " "),
-				// Deeper markers can be text in an indented code block, and only a list that
-				// starts at 1 can follow a paragraph without a blank line.
-				kind:
-					!shallow.test(/^[ \t]*/.exec(container)?.[0] ?? "") ||
-					(inParagraph && /\d/.test(container.replace(/\b1[.)]/g, "")))
-						? "unclear"
-						: isNested
-							? "nested"
-							: isIndented
-								? "indented"
-								: "top",
-			};
-			hasList ||= isNested;
+				return line;
+			}
 
-			continue;
-		}
+			const [, indent = "", tag] = sinceNext.exec(rest) ?? [];
+			const isTag =
+				tag !== undefined &&
+				shallow.test(indent) &&
+				html.tags <= 0 &&
+				html.comments <= 0 &&
+				!(mayOpenSpan && closesSpan(index));
+			const prose = rest.replace(codeSpan, "");
+			const opened = openedIn(prose);
+			html.tags += opened.tags;
+			html.comments += opened.comments;
+			hasList ||= /^[ \t>]*(?:[-*+]|\d+[.)])(?:\s|$)/.test(rest);
+			inParagraph = /\S/.test(rest);
+			mayOpenSpan = inParagraph && (mayOpenSpan || prose.includes("`"));
 
-		const [, indent = "", tag] = sinceNext.exec(rest) ?? [];
-		const isTag =
-			tag !== undefined &&
-			shallow.test(indent) &&
-			html.tags <= 0 &&
-			html.comments <= 0 &&
-			!(mayOpenSpan && closesSpan(index));
-		const prose = rest.replace(codeSpan, "");
-		const opened = openedIn(prose);
-		html.tags += opened.tags;
-		html.comments += opened.comments;
-		hasList ||= /^[ \t>]*(?:[-*+]|\d+[.)])(?:\s|$)/.test(rest);
-		inParagraph = /\S/.test(rest);
-		mayOpenSpan = inParagraph && (mayOpenSpan || prose.includes("`"));
+			if (!isTag) return line;
 
-		if (isTag)
-			stamped.set(
-				index,
-				`${lead}${rest.replace(sinceNext, () => `${indent}${tag}${version}`)}`,
-			);
-	}
+			count++;
 
-	return { stamped, markerAfterTag, endsOpen: open !== undefined };
-};
+			return `${lead}${rest.replace(sinceNext, () => `${indent}${tag}${version}`)}`;
+		})
+		.join("");
 
-/** Stamps the tags in a comment. Returns `undefined` when the budget runs out. */
-const stampComment = (comment: string, version: string, budget: Budget) => {
-	const lines = comment.split(/(?<=\n|\r(?!\n))/);
-	const blocks = stampLines(lines, version, budget, true);
-	let { stamped } = blocks;
-
-	if (blocks.markerAfterTag !== "none") {
-		const text = stampLines(lines, version, budget, false);
-
-		// Read as text, a block's first marker leaves its last one without a partner.
-		if (blocks.markerAfterTag !== "direct" || blocks.endsOpen || !text.endsOpen)
-			stamped = new Map([...stamped].filter(([index]) => text.stamped.has(index)));
-	}
-
-	if (budget.left < 0) return undefined;
-
-	return {
-		text: lines.map((line, index) => stamped.get(index) ?? line).join(""),
-		count: stamped.size,
-	};
+	return budget.left < 0 ? undefined : { text, count };
 };
 
 export const isSupportedSource = (path: string) => /\.(?:[cm]?ts|tsx)$/.test(path);

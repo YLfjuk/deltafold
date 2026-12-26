@@ -569,7 +569,8 @@ with syntax errors, that can still be the wrong text.
 It leaves the whole file when no reading remains, when the file contains U+2028 or U+2029, when
 an element's name contains a Unicode escape, or when the file takes more than a fixed amount of
 work. In a comment it leaves tags that Markdown could show as code, such as those in fenced or
-indented blocks. Every tag it leaves is reported as `SkippedTags`.
+indented blocks. After `@example`, a fence can open on the same line. After another tag it could
+be prose, so later tags in that comment stay. Every tag it leaves is reported as `SkippedTags`.
 
 When apply supports steps, it must also refuse a step that edits a pending change module,
 because apply removes those files. `stage` does not know the pending paths.
