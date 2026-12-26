@@ -1,4 +1,4 @@
-import { ByteSize, Effect, FileSystem, Option, PlatformError } from "effect";
+import { ByteSize, Effect, FileSystem, Layer, Option, PlatformError } from "effect";
 
 const notFound = (method: string, path: string) =>
 	PlatformError.systemError({
@@ -52,6 +52,10 @@ export const memoryFs = (
 		readonly failWriteOnce?: string;
 		readonly partialWrite?: { readonly path: string; readonly contents: string };
 		readonly beforeWrite?: (path: string, files: Map<string, string>) => void;
+		/** Directories that refuse a listing, although their files can be read by name. */
+		readonly unlisted?: ReadonlySet<string>;
+		/** Files that are links, with the file that each one leads to. */
+		readonly links?: ReadonlyMap<string, string>;
 	} = {},
 ) => {
 	const files = new Map(Object.entries(initial));
@@ -72,26 +76,49 @@ export const memoryFs = (
 
 		return entries;
 	};
+	const stat = (path: string) => {
+		if (files.has(path)) return Effect.succeed(info("File"));
+
+		return children(path).size > 0
+			? Effect.succeed(info("Directory"))
+			: Effect.fail(notFound("stat", path));
+	};
+	const readDirectoryEntries: FileSystem.FileSystem["readDirectoryEntries"] = (path) => {
+		if (options.unlisted?.has(path) === true)
+			return Effect.fail(
+				PlatformError.systemError({
+					_tag: "PermissionDenied",
+					module: "FileSystem",
+					method: "readDirectoryEntries",
+					pathOrDescriptor: path,
+				}),
+			);
+
+		const entries = children(path);
+
+		return entries.size === 0
+			? Effect.fail(notFound("readDirectoryEntries", path))
+			: Effect.succeed([...entries].map(([name, type]) => ({ name, type })));
+	};
 	// Effect's default glob walks these directory listings.
 	const { glob } = FileSystem.make({
 		...FileSystem.makeNoop({}),
-		stat: (path) => {
-			if (files.has(path)) return Effect.succeed(info("File"));
-
-			return children(path).size > 0
-				? Effect.succeed(info("Directory"))
-				: Effect.fail(notFound("stat", path));
-		},
-		readDirectoryEntries: (path) => {
-			const entries = children(path);
-
-			return entries.size === 0
-				? Effect.fail(notFound("readDirectoryEntries", path))
-				: Effect.succeed([...entries].map(([name, type]) => ({ name, type })));
-		},
+		stat,
+		readDirectoryEntries,
 	});
 	const fs = FileSystem.makeNoop({
 		glob,
+		stat,
+		readDirectoryEntries,
+		realPath: (path) => Effect.as(stat(path), options.links?.get(path) ?? path),
+		readLink: (path) => Effect.fail(notFound("readLink", path)),
+		readFile: (path) => {
+			const text = files.get(path);
+
+			return text === undefined
+				? Effect.fail(notFound("readFile", path))
+				: Effect.succeed(new TextEncoder().encode(text));
+		},
 		exists: (path) => Effect.succeed(files.has(path)),
 		readFileString: (path) => {
 			const text = files.get(path);
@@ -135,6 +162,7 @@ export const memoryFs = (
 	return {
 		files,
 		directories,
+		layer: Layer.succeed(FileSystem.FileSystem, fs),
 		provide: Effect.provideService(FileSystem.FileSystem, fs),
 	};
 };

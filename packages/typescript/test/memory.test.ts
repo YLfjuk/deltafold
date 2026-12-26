@@ -42,6 +42,7 @@ describe("TypeScript.layer", () => {
 			const workspace = yield* TypeScript.Workspace;
 			const matched = yield* workspace.match(["**/*.ts"]);
 			expect(matched).toEqual(["src/a.ts", "src/b.ts"]);
+			expect(yield* workspace.realPath("src/../src/a.ts")).toBe("src/a.ts");
 
 			yield* workspace.lock(matched);
 			const expected = yield* workspace.read("src/a.ts");

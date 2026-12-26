@@ -1,0 +1,1010 @@
+import { Array as Arr, Effect, Order } from "effect";
+import type { SourceFile } from "typescript/ast";
+import { isStringLiteralLikeNode, SyntaxKind } from "typescript/ast";
+import type { Project } from "typescript/async";
+
+import type { TypeScript } from "@deltafold/typescript";
+import { ReleaseSource } from "../workspace/index.ts";
+import { boundLoadsOf, localOf } from "./bound-loads.ts";
+import type { References } from "./contract.ts";
+import type { Target } from "./evidence.ts";
+import { HiddenSearchLimit, makeHiddenFiles } from "./hidden-files.ts";
+import { loadsOf } from "./loads.ts";
+import type { Literal } from "./mentions.ts";
+import {
+	couldLoad,
+	literalsInJson,
+	literalsOf,
+	loadsValues,
+	namesFile,
+	passesLoader,
+	pathsInJson,
+	spellingsOf,
+	tokensOf,
+} from "./mentions.ts";
+import { hasAliasPrefix, isAliasLike, matchesPaths, resolvesByPaths } from "./module-map.ts";
+import type { OwnLoads } from "./own-loads.ts";
+import { ownLoadsOf } from "./own-loads.ts";
+import type { Reader } from "./reader.ts";
+import { ask } from "./reader.ts";
+import { hasCodeExtension, isCode, makeReferences } from "./references.ts";
+import type { Loadable, Resolved, RuntimeFiles } from "./runtime-files.ts";
+import { isBuiltin } from "./runtime-files.ts";
+import { isDeclarationFile, isErasedImport, isRelative } from "./syntax.ts";
+import { canonicalPath } from "./workspace-scan.ts";
+
+const concurrency = 8;
+/**
+ * More link paths to one file than this are taken for a circular link. Analysis then reports
+ * that it could not read everything, because a path that it skips could lead anywhere.
+ */
+const maximumRoutes = 16;
+
+type Specifier = {
+	readonly text: string;
+	/** Absolute. Absent when the compiler did not resolve the specifier. */
+	readonly paths: ReadonlyArray<string> | undefined;
+	/** Whether only a `declare module` describes it, which shows no file. */
+	readonly isDeclared: boolean;
+	/** Whether it only imports types, so it loads nothing. */
+	readonly isErased: boolean;
+};
+
+/** What one string of a module loads when the module runs. */
+type Load = {
+	readonly specifier: string;
+	readonly files: ReadonlyArray<Loadable>;
+	readonly inputs: Resolved["inputs"];
+	/** Whether it could load a file that analysis cannot find. */
+	readonly isMissing: boolean;
+	/** Whether the module itself loads it. Otherwise it is a string that a loader could use. */
+	readonly isCertain: boolean;
+};
+
+/** Where analysis could not follow everything. `limit` is set when it stopped at a limit. */
+type Unread = { readonly path: string; readonly limit: number | undefined };
+
+/** Why a module could stop working after a release. */
+type Broken =
+	| { readonly kind: "removable"; readonly path: string; readonly from: string }
+	| { readonly kind: "unknown"; readonly specifier: string; readonly from: string };
+
+type Scanned = {
+	readonly project: Project;
+	readonly file: SourceFile;
+	/** Root-relative. */
+	readonly from: string;
+	/** The specifiers that load relative to this file. */
+	readonly specifiers: ReadonlyArray<Specifier>;
+	/** Other strings that it gives to a loader that starts at this file. */
+	readonly own: OwnLoads;
+};
+
+const isJson = (path: string) => /\.json$/i.test(path);
+
+const sorted = (paths: Iterable<string>) => Arr.sort(new Set(paths), Order.String);
+
+const pathsIn = (reader: Reader, paths: Specifier["paths"]) =>
+	paths?.flatMap((path) => reader.pathOf(path) ?? []);
+
+/** The specifiers of a module that no project includes. */
+const specifiersIn = (text: string): ReadonlyArray<Specifier> =>
+	literalsOf(text).flatMap(({ isErased, position, text: specifier }) =>
+		position === "static"
+			? { text: specifier, paths: undefined, isDeclared: false, isErased }
+			: [],
+	);
+
+/** Removing a file also removes what it loads itself. */
+const note = (found: ReadonlyMap<string, Set<string>>, from: string, targets: Iterable<string>) => {
+	for (const path of targets) if (path !== from) found.get(path)?.add(from);
+};
+
+/**
+ * Finds what the workspace modules of these projects load, and what else could lead to the
+ * `removable` files: the pending files and drafts.
+ *
+ * The compiler does not resolve every specifier: it skips `require` in TypeScript files, it
+ * can stop at declarations, and it reads only the projects of the release files. A loader
+ * can also get a path as an ordinary string. Analysis does not follow such values. It takes
+ * every string in the workspace that could lead to a removable file for a reference.
+ */
+export const makeGraph = (
+	workspace: TypeScript.Workspace,
+	reader: Reader,
+	runtime: RuntimeFiles,
+	projects: ReadonlyArray<Project>,
+	removable: ReadonlyArray<string>,
+) =>
+	Effect.gen(function* () {
+		const references = yield* makeReferences(workspace, runtime, removable);
+		const isListed = new Set(removable);
+		/** The first path that analysis could not follow to every file. */
+		let unfollowed: string | undefined;
+
+		const scan = (project: Project, fileName: string) =>
+			Effect.gen(function* () {
+				const file = yield* ask(() => project.program.getSourceFile(fileName));
+				const from = reader.pathOf(fileName);
+
+				if (file === undefined || from === undefined) return undefined;
+
+				const { checker, program } = project;
+				const source = { path: from, file, project };
+				const loads = loadsOf(file);
+				const nodes = [...file.imports.filter(isStringLiteralLikeNode), ...loads.dynamic];
+
+				for (const { callee, specifier } of loads.required)
+					if ((yield* localOf(reader, source, callee)) === undefined)
+						nodes.push(specifier);
+
+				const symbols =
+					nodes.length === 0 ? [] : yield* ask(() => checker.getSymbolAtLocation(nodes));
+				const specifiers: Array<Specifier> = [];
+
+				for (const [index, node] of nodes.entries()) {
+					const declarations = symbols[index]?.declarations;
+					const paths =
+						declarations?.map((handle) => handle.path) ??
+						(yield* ask(() =>
+							program.getResolvedModuleFromModuleSpecifier(node, fileName),
+						).pipe(Effect.map((module) => module && [module.resolvedFileName])));
+					specifiers.push({
+						text: node.text,
+						paths,
+						isDeclared:
+							declarations !== undefined &&
+							declarations.length > 0 &&
+							declarations.every(({ kind }) => kind === SyntaxKind.ModuleDeclaration),
+						isErased: isErasedImport(node),
+					});
+				}
+
+				const own = yield* boundLoadsOf(reader, source);
+
+				return { project, file, from, specifiers, own } satisfies Scanned;
+			});
+
+		/** The workspace modules of each project, by canonical path. */
+		const scans = new Map<Project, ReadonlyMap<string, Scanned>>();
+
+		for (const project of projects) {
+			const names = yield* ask(() => project.program.getSourceFileNames());
+			const local = names.filter((name) => reader.pathOf(name) !== undefined);
+			const scanned = new Map<string, Scanned>();
+
+			for (const found of yield* Effect.forEach(local, (name) => scan(project, name), {
+				concurrency,
+			})) {
+				if (found !== undefined) scanned.set(canonicalPath(workspace, found.from), found);
+			}
+
+			scans.set(project, scanned);
+		}
+
+		/** A module as one project sees it, or as another project does when this one skips it. */
+		const moduleAt = (project: Project | undefined, path: string) => {
+			const id = canonicalPath(workspace, path);
+			const first = project === undefined ? undefined : scans.get(project)?.get(id);
+
+			if (first !== undefined) return first;
+
+			for (const scanned of scans.values()) {
+				const module = scanned.get(id);
+
+				if (module !== undefined) return module;
+			}
+
+			return undefined;
+		};
+
+		/** Whether a manifest, and not a `paths` pattern, decides where a name with `#` leads. */
+		const isMapped = (
+			{ project }: Scanned,
+			name: string,
+			{ inputs, status }: Pick<Resolved, "inputs" | "status">,
+		) =>
+			name.startsWith("#") &&
+			(status === "found" || (status === "outside" && inputs.length > 0)) &&
+			!matchesPaths(project, name);
+
+		/**
+		 * The removable files that a specifier loads, and those that it could name when nothing
+		 * resolves it.
+		 */
+		const reachedBy = (origin: Loadable, module: Scanned | undefined, specifier: Specifier) =>
+			Effect.gen(function* () {
+				const { isDeclared, isErased, text } = specifier;
+				const paths = isDeclared ? undefined : specifier.paths;
+
+				// Most relative paths lead to a file that analysis already knows, and not to a link.
+				if (paths === undefined && origin.path === origin.real && isRelative(text)) {
+					const target = ReleaseSource.join(ReleaseSource.dirname(origin.path), text);
+
+					if (references.scan?.paths.has(target) === true && !isListed.has(target))
+						return { loaded: [], possible: [], next: [] };
+				}
+
+				const { files, inputs, status } = yield* runtime.resolve(
+					origin.path,
+					text,
+					pathsIn(reader, paths),
+				);
+				// An import can lead to a file that the search skips, such as one in a hidden
+				// directory, or to a known file through a link.
+				const next = isErased ? [] : files;
+				const direct = yield* Effect.forEach(
+					pathsIn(reader, paths) ?? [],
+					runtime.identify,
+				);
+				const loaded = [...files.map(({ real }) => real), ...direct].filter((path) =>
+					isListed.has(path),
+				);
+
+				if (paths !== undefined || isBuiltin(text)) return { loaded, possible: [], next };
+
+				if (
+					module !== undefined &&
+					!isRelative(text) &&
+					// A `declare module` can hide a name whose target the manifest gives.
+					!isMapped(module, text, { inputs, status }) &&
+					(isAliasLike(module.project, text) ||
+						// Without a config, any name could be an alias.
+						(!isDeclared &&
+							module.project.configFileName === undefined &&
+							status === "unknown"))
+				)
+					return { loaded, possible: removable, next };
+
+				return {
+					loaded,
+					possible: status === "unknown" ? references.similarTo(text) : [],
+					next,
+				};
+			});
+
+		/**
+		 * The strings that a module gives to its own loader. When analysis cannot read what the
+		 * loader gets, that is every string of the module that is a path or that a package maps.
+		 */
+		const ownNamesOf = (
+			path: string,
+			{ isPartial, names }: OwnLoads,
+			literals: ReadonlyArray<Literal>,
+		) =>
+			Effect.gen(function* () {
+				if (!isPartial) return names;
+
+				const possible = yield* Effect.filter(literals, (literal) =>
+					Effect.gen(function* () {
+						if (literal.isPart || !couldLoad(literal)) return false;
+
+						if (isRelative(literal.text)) return true;
+
+						const { inputs, status } = yield* runtime.resolve(
+							path,
+							literal.text,
+							undefined,
+						);
+
+						// An ordinary word can also be the name of an installed package.
+						return (
+							status === "found" ||
+							status === "absent" ||
+							(literal.text.startsWith("#") && inputs.length > 0)
+						);
+					}),
+				);
+
+				return new Set([...names, ...possible.map((literal) => literal.text)]);
+			});
+
+		const data = new Map<Scanned | string, ReadonlyArray<string>>();
+
+		/**
+		 * The JSON files that a module can load, also through a path in another of them. A name
+		 * in a string counts when it ends in `.json`, or when analysis cannot read what the
+		 * module's loader gets.
+		 */
+		const jsonOf = (path: string, module: Scanned | undefined, text: string) =>
+			Effect.gen(function* () {
+				const key = module?.from === path ? module : path;
+				const known = data.get(key);
+
+				if (known !== undefined) return known;
+
+				const own = module?.own ?? ownLoadsOf(text);
+				const found = new Set<string>();
+				const add = (files: Resolved["files"]) => {
+					for (const { real } of files) if (isJson(real)) found.add(real);
+				};
+				const addNamed = (literals: ReadonlyArray<Literal>) =>
+					Effect.gen(function* () {
+						for (const literal of literals)
+							if (
+								couldLoad(literal) &&
+								(own.isPartial || spellingsOf(literal.text).some(isJson))
+							)
+								add((yield* runtime.resolve(path, literal.text, undefined)).files);
+					});
+
+				for (const specifier of module?.specifiers ?? specifiersIn(text)) {
+					const { isErased, paths, text: name } = specifier;
+
+					// The compiler can find declarations or a source where Node loads JSON.
+					if (!isErased && !(isRelative(name) && hasCodeExtension(name)))
+						add((yield* runtime.resolve(path, name, pathsIn(reader, paths))).files);
+				}
+
+				for (const name of own.names)
+					add((yield* runtime.resolve(path, name, undefined)).files);
+
+				yield* addNamed(literalsOf(text));
+
+				for (const json of found) {
+					const source = (yield* runtime.textOf(json)) ?? "";
+					yield* addNamed(literalsInJson(json, source));
+
+					for (const name of pathsInJson(source))
+						add((yield* runtime.resolve(path, name, undefined)).files);
+				}
+
+				const paths = [...found];
+				data.set(key, paths);
+
+				return paths;
+			});
+
+		/** The JSON files that a file can load. `path` can go through a link to `real`. */
+		const jsonAt = (project: Project | undefined, { path, real }: Loadable) =>
+			Effect.gen(function* () {
+				return isCode(real)
+					? yield* jsonOf(
+							path,
+							moduleAt(project, real),
+							(yield* runtime.textOf(real)) ?? "",
+						)
+					: [];
+			});
+
+		/** The strings of the JSON that a module can load. */
+		const literalsFrom = (json: ReadonlyArray<string>) =>
+			Effect.map(
+				Effect.forEach(json, (path) =>
+					Effect.map(runtime.textOf(path), (text = "") => literalsInJson(path, text)),
+				),
+				(literals) => literals.flat(),
+			);
+
+		const limit = yield* HiddenSearchLimit;
+		const hidden = makeHiddenFiles(workspace, runtime, limit);
+		const loaded = new Map<Scanned | string, ReadonlyArray<Load>>();
+
+		/** Finds what a module loads. `path` can go through a link. */
+		const loadsFrom = (project: Project | undefined, path: string) =>
+			Effect.gen(function* () {
+				const real = yield* runtime.identify(path);
+				const module = moduleAt(project, real);
+				const key = module === undefined || path !== real ? path : module;
+				const known = loaded.get(key);
+
+				if (known !== undefined) return known;
+
+				const text = isCode(real) ? ((yield* runtime.textOf(real)) ?? "") : "";
+				const holdsLoader = passesLoader(text);
+				const mayLoad = loadsValues(text);
+				const own = module?.own ?? ownLoadsOf(text);
+				const json = yield* jsonAt(project, { path, real });
+				const literals = [...literalsOf(text), ...(yield* literalsFrom(json))];
+				const names = yield* ownNamesOf(path, own, literals);
+				const loads: Array<Load> = [];
+
+				/** Whether a name that the module loads itself could lead to a missing file. */
+				const isUnfound = (
+					name: string,
+					paths: Specifier["paths"],
+					resolved: Omit<Resolved, "files">,
+				) => {
+					const { status } = resolved;
+					const isAlias =
+						paths === undefined &&
+						(module === undefined
+							? // An escape hides the name, and only a project can resolve an alias.
+								name.includes("\\") || hasAliasPrefix(name)
+							: !isBuiltin(name) && isAliasLike(module.project, name));
+
+					return (
+						status === "absent" ||
+						// A project can lead the name to a file, and then the manifest does not decide.
+						(resolved.isIncomplete === true &&
+							(module === undefined ||
+								!resolvesByPaths(
+									module.project,
+									reader.pathOf(module.project.configFileName ?? ""),
+									name,
+									pathsIn(reader, paths) ?? [],
+								))) ||
+						// A file outside every project often has optional packages.
+						(status === "unknown" && (module !== undefined || isAlias)) ||
+						// An alias can have the name of an installed package.
+						(status === "outside" &&
+							module !== undefined &&
+							isAlias &&
+							!isMapped(module, name, resolved))
+					);
+				};
+
+				for (const specifier of module?.specifiers ?? specifiersIn(text)) {
+					if (specifier.isErased) continue;
+
+					const { paths, text: name } = specifier;
+					const resolved = yield* runtime.resolve(path, name, pathsIn(reader, paths));
+					loads.push({
+						specifier: name,
+						files: resolved.files,
+						inputs: resolved.inputs,
+						isMissing: isUnfound(name, paths, resolved),
+						isCertain: true,
+					});
+				}
+
+				// A longer string in the JSON can hold a path, and so can a key.
+				for (const source of json)
+					for (const name of new Set(tokensOf((yield* runtime.textOf(source)) ?? ""))) {
+						const resolved =
+							mayLoad && (isRelative(name) || name.startsWith("#"))
+								? yield* runtime.resolve(path, name, undefined)
+								: { files: [], inputs: [] };
+						const concealed = hidden.named(name);
+
+						if (resolved.files.length + concealed.files.length > 0)
+							loads.push({
+								specifier: name,
+								files: [...resolved.files, ...concealed.files],
+								inputs: [...resolved.inputs, ...concealed.inputs],
+								isMissing: false,
+								isCertain: false,
+							});
+					}
+
+				for (const name of names) {
+					const resolved = yield* runtime.resolve(path, name, undefined);
+					loads.push({
+						specifier: name,
+						files: resolved.files,
+						inputs: resolved.inputs,
+						isMissing: isUnfound(name, undefined, resolved),
+						isCertain: true,
+					});
+				}
+
+				for (const literal of literals) {
+					const { position, text: name } = literal;
+
+					const isDirectory = !namesFile(name);
+
+					if (
+						position === "static" ||
+						position === "word" ||
+						(isDirectory && !isRelative(name))
+					)
+						continue;
+
+					const isPath =
+						isRelative(name) ||
+						(name.includes("/") && spellingsOf(name).some(hasCodeExtension));
+
+					// Only the search knows the files that a loader from another module could get.
+					const concealed = hidden.named(name);
+
+					if (concealed.files.length + concealed.inputs.length > 0)
+						loads.push({
+							specifier: name,
+							...concealed,
+							isMissing: false,
+							isCertain: false,
+						});
+
+					if (isDirectory && !mayLoad) continue;
+
+					// A manifest can map a name to a file, also when the name is in a constant.
+					if (
+						position !== "call" &&
+						!name.includes("/") &&
+						!isRelative(name) &&
+						!hasAliasPrefix(name) &&
+						!(mayLoad && couldLoad(literal))
+					)
+						continue;
+
+					const { files, inputs, status } = yield* runtime.resolve(path, name, undefined);
+					const isLoaded = holdsLoader && position === "call";
+					// Another module's loader can start where a manifest gives the directory an entry.
+					const entries = yield* Effect.forEach(
+						isRelative(name) || (position === "call" && name.includes("/"))
+							? references.manifests(name)
+							: [],
+						(manifest) => runtime.resolve(manifest, ".", undefined),
+					);
+
+					if (!names.has(name) && (files.length > 0 || (isLoaded && status === "absent")))
+						loads.push({
+							specifier: name,
+							files,
+							inputs,
+							isMissing:
+								// Another loader could start anywhere, and `.` shows no name to look for.
+								!isDirectory &&
+								files.length === 0 &&
+								concealed.files.length === 0 &&
+								entries.every((entry) => entry.files.length === 0) &&
+								references.candidates(name).length === 0,
+							isCertain: isLoaded,
+						});
+
+					// The rule of an entry without a file counts too, because a build can add the file.
+					for (const entry of entries)
+						loads.push({
+							specifier: name,
+							files: entry.files,
+							inputs: entry.inputs,
+							isMissing: false,
+							isCertain: false,
+						});
+
+					// Every directory can have an index, so that name alone shows nothing.
+					if (!isPath || (files.length > 0 && /(?:^|\/)index(?:\.\w+)?$/.test(name)))
+						continue;
+
+					const others = references
+						.candidates(name)
+						.filter((other) => !files.some((file) => file.real === other));
+
+					if (others.length > 0)
+						loads.push({
+							specifier: name,
+							files: others.map((other) => ({ path: other, real: other })),
+							inputs: [],
+							isMissing: false,
+							isCertain: false,
+						});
+				}
+
+				loaded.set(key, loads);
+
+				return loads;
+			});
+
+		/** Adds a module to the evidence. */
+		const record = (project: Project | undefined, path: string) =>
+			Effect.gen(function* () {
+				const module = moduleAt(project, path);
+
+				if (module !== undefined) {
+					yield* reader.accept(module.project, module.file);
+
+					return;
+				}
+
+				const text = yield* runtime.textOf(path);
+
+				if (text !== undefined) reader.record(path, text);
+			});
+
+		/** The removable files that strings in a file could lead to, except the file itself. */
+		const mentionedIn = (path: string, json: ReadonlyArray<string>) =>
+			Effect.gen(function* () {
+				const text = yield* runtime.textOf(path);
+
+				if (text === undefined) return [];
+
+				const found = yield* references.mentionedIn(path, text, yield* literalsFrom(json));
+
+				return [...found].filter((other) => other !== path);
+			});
+
+		/**
+		 * What leads to each removable file, with an entry for every file. The search also finds
+		 * the hidden files that `loadsFrom` needs.
+		 */
+		const leading = yield* Effect.cached(
+			Effect.gen(function* () {
+				const importers = new Map(removable.map((path) => [path, new Set<string>()]));
+				const mentions = new Map(removable.map((path) => [path, new Set<string>()]));
+
+				if (removable.length === 0) return new Map<string, References>();
+
+				const modules = [...scans.values()].flatMap((scanned) => [...scanned.values()]);
+				const included = new Set(modules.map(({ from }) => from));
+
+				/** The files to read, by the path that leads to them, which can go through a link. */
+				const pending = new Map<string, string>();
+				const routes = new Map<string, number>();
+
+				const queue: Array<Loadable> = [];
+
+				// The compiler can know a module by a path through a link.
+				for (const path of included)
+					queue.push({ path, real: yield* runtime.identify(path) });
+
+				for (const path of references.scan?.paths ?? [])
+					if (!included.has(path)) queue.push({ path, real: path });
+
+				for (const { path, real } of queue) pending.set(path, real);
+
+				const follow = (files: ReadonlyArray<Loadable>) => {
+					for (const { path, real } of files) {
+						// A module can take paths from the JSON that it imports.
+						if (!(isCode(real) || isJson(real)) || pending.has(path)) continue;
+
+						const count = (routes.get(real) ?? 0) + 1;
+						routes.set(real, count);
+
+						if (count > maximumRoutes) {
+							unfollowed ??= real;
+							continue;
+						}
+
+						pending.set(path, real);
+						queue.push({ path, real });
+					}
+				};
+
+				/** A directory such as `"."` shows only here, because many other strings look like it. */
+				const followOwn = (
+					{ path, real }: Loadable,
+					module: Scanned | undefined,
+					text: string,
+				) =>
+					Effect.gen(function* () {
+						const literals = [
+							...literalsOf(text),
+							...(yield* literalsFrom(yield* jsonOf(path, module, text))),
+						];
+
+						for (const name of yield* ownNamesOf(
+							path,
+							module?.own ?? ownLoadsOf(text),
+							literals,
+						)) {
+							const { files } = yield* runtime.resolve(path, name, undefined);
+							note(
+								mentions,
+								real,
+								files.map((file) => file.real),
+							);
+							follow(files);
+						}
+					});
+
+				for (const module of modules) {
+					for (const specifier of module.specifiers) {
+						const {
+							loaded: found,
+							next,
+							possible,
+						} = yield* reachedBy(
+							{ path: module.from, real: module.from },
+							module,
+							specifier,
+						);
+						note(importers, module.from, found);
+						note(mentions, module.from, possible);
+						follow(next);
+
+						if (found.some((path) => path !== module.from))
+							yield* reader.accept(module.project, module.file);
+					}
+
+					yield* followOwn(
+						{ path: module.from, real: module.from },
+						module,
+						module.file.text,
+					);
+				}
+
+				const visit = ({ path, real }: Loadable) =>
+					Effect.gen(function* () {
+						if (isDeclarationFile(real)) return;
+
+						const text = (yield* runtime.textOf(real)) ?? "";
+
+						const json = yield* jsonAt(undefined, { path, real });
+						follow(json.map((found) => ({ path: found, real: found })));
+
+						for (const source of json)
+							for (const name of pathsInJson((yield* runtime.textOf(source)) ?? "")) {
+								const { files } = yield* runtime.resolve(path, name, undefined);
+								note(
+									mentions,
+									real,
+									files.map((file) => file.real),
+								);
+								follow(files);
+							}
+
+						if (path === real || !pending.has(real))
+							note(mentions, real, yield* mentionedIn(real, json));
+
+						const named = yield* hidden.visit({ path, real }, text);
+						note(
+							mentions,
+							real,
+							named.map((file) => file.real),
+						);
+						follow(named);
+
+						if (!isCode(real)) return;
+
+						// The loop above has read this module.
+						if (path === real && included.has(real)) return;
+
+						const module = moduleAt(undefined, real);
+						yield* followOwn({ path, real }, module, text);
+
+						for (const specifier of module?.specifiers ?? specifiersIn(text)) {
+							const {
+								loaded: found,
+								next,
+								possible,
+							} = yield* reachedBy({ path, real }, module, specifier);
+							note(importers, real, found);
+							note(mentions, real, possible);
+							follow(next);
+
+							if (found.some((other) => other !== real))
+								yield* record(undefined, real);
+						}
+					});
+				let visited = 0;
+
+				while (visited < queue.length) {
+					// Following a file can add others.
+					for (; visited < queue.length; visited++) {
+						const file = queue[visited];
+
+						if (file !== undefined) yield* visit(file);
+					}
+
+					const results = yield* hidden.search.pipe(
+						Effect.catchTag("@deltafold/typescript/ReadFailed", ({ path }) =>
+							Effect.sync(() => {
+								unfollowed ??= path;
+
+								return [];
+							}),
+						),
+					);
+
+					for (const { files, from } of results) {
+						// A manifest or a link can lead to a removable file under any name.
+						note(
+							mentions,
+							from,
+							files.map((file) => file.real),
+						);
+						follow(files);
+					}
+				}
+
+				return new Map(
+					Array.from(importers, ([path, found]): readonly [string, References] => [
+						path,
+						{
+							importers: sorted(found),
+							mentions: sorted(mentions.get(path) ?? []).filter(
+								(from) => !found.has(from),
+							),
+						},
+					]),
+				);
+			}),
+		);
+
+		return {
+			/**
+			 * The path that kept analysis from following everything, with the limit of the hidden
+			 * search when that stopped there. Call it after `references` and `targetsOf`, which
+			 * follow links.
+			 */
+			unread: (): Unread | undefined => {
+				const stopped = hidden.unsearched();
+				const unread = references.unread ?? unfollowed;
+
+				if (unread === undefined && stopped !== undefined) return { path: stopped, limit };
+
+				const path = unread ?? runtime.unreadable();
+
+				return path === undefined ? undefined : { path, limit: undefined };
+			},
+
+			/** What leads to each removable file. */
+			references: leading,
+
+			/**
+			 * Follows everything that an import in `from` loads in the workspace and adds it to
+			 * the evidence. A module cannot run when a file it loads is gone, whichever names it
+			 * uses. It gives the first problem, or `undefined` when all of it stays.
+			 */
+			findBroken: (
+				project: Project,
+				from: string,
+				specifier: string,
+				isRemovable: (path: string) => boolean,
+			) =>
+				Effect.gen(function* () {
+					yield* leading;
+					const starts = (yield* loadsFrom(project, from)).filter(
+						(load) => load.specifier === specifier && load.isCertain,
+					);
+					const routes = new Map<string, number>();
+					const visited = new Set<string>();
+					let unknown: Broken | undefined;
+					// Follow what certainly loads first, because only that can miss a file.
+					let certain: Array<Loadable & { readonly from: string }> = [];
+					let possible: typeof certain = [];
+
+					const add = (
+						loads: ReadonlyArray<Load>,
+						source: string,
+						isCertain: boolean,
+					) => {
+						for (const load of loads) {
+							const next = load.files.map((file) => ({ ...file, from: source }));
+
+							if (load.isMissing && isCertain && load.isCertain)
+								unknown ??= {
+									kind: "unknown",
+									specifier: load.specifier,
+									from: source,
+								};
+
+							if (isCertain && load.isCertain) certain.push(...next);
+							else possible.push(...next);
+						}
+					};
+
+					add(starts, from, true);
+
+					while (certain.length > 0 || possible.length > 0) {
+						const isCertain = certain.length > 0;
+						const current = isCertain ? certain : possible;
+
+						if (isCertain) certain = [];
+						else possible = [];
+
+						for (const { from: source, path, real } of current) {
+							if (isRemovable(real))
+								return {
+									kind: "removable",
+									path: real,
+									from: source,
+								} satisfies Broken;
+
+							if (visited.has(path)) continue;
+
+							visited.add(path);
+							const count = (routes.get(real) ?? 0) + 1;
+							routes.set(real, count);
+
+							if (count > maximumRoutes) {
+								unknown ??= { kind: "unknown", specifier: path, from: source };
+								continue;
+							}
+
+							yield* record(project, real);
+							const [mentioned] = yield* mentionedIn(
+								real,
+								yield* jsonAt(project, { path, real }),
+							);
+
+							if (mentioned !== undefined)
+								return {
+									kind: "removable",
+									path: mentioned,
+									from: real,
+								} satisfies Broken;
+
+							add(yield* loadsFrom(project, path), real, isCertain);
+						}
+					}
+
+					return unknown;
+				}),
+
+			/**
+			 * Where each string of these files leads. A new file, link, or manifest can change
+			 * that without an edit to any of them.
+			 */
+			targetsOf: (paths: Iterable<string>) =>
+				Effect.gen(function* () {
+					yield* leading;
+					const targets = new Map<string, Map<string, Target>>();
+					const compiled = new Set<string>();
+
+					for (const path of paths) if (isCode(path)) targets.set(path, new Map());
+
+					const add = (path: string, specifier: string, target: string, rule?: string) =>
+						targets.get(path)?.set(JSON.stringify([specifier, target, rule]), {
+							specifier,
+							target,
+							...(rule === undefined ? {} : { rule }),
+						});
+					const pending = new Set(targets.keys());
+					const routes = new Map<string, number>();
+
+					for (const path of pending) {
+						const real = targets.has(path) ? path : yield* runtime.identify(path);
+						const count = (routes.get(real) ?? 0) + 1;
+						routes.set(real, count);
+
+						if (!targets.has(real)) continue;
+
+						if (count > maximumRoutes) {
+							unfollowed ??= real;
+							continue;
+						}
+
+						const modules = [...scans].flatMap(([project, scanned]) => {
+							const module = scanned.get(canonicalPath(workspace, real));
+
+							return module === undefined ? [] : [{ project, module }];
+						});
+
+						for (const { module, project } of modules) {
+							compiled.add(real);
+							yield* reader.accept(project, module.file);
+
+							for (const { paths: resolved = [], text } of module.specifiers) {
+								for (const name of resolved) {
+									const target = reader.pathOf(name);
+									add(real, text, target ?? workspace.canonical(name));
+
+									if (target === undefined) continue;
+
+									// A manifest decides whether a module is a public entry.
+									for (const { directory } of yield* runtime.packagesAround(
+										target,
+									))
+										add(
+											real,
+											text,
+											ReleaseSource.join(directory, "package.json"),
+										);
+								}
+							}
+						}
+
+						for (const project of modules.length === 0
+							? [undefined]
+							: modules.map((module) => module.project)) {
+							for (const { files, inputs, isMissing, specifier } of yield* loadsFrom(
+								project,
+								path,
+							)) {
+								for (const file of files) {
+									add(real, specifier, file.real);
+
+									if (file.path !== file.real) pending.add(file.path);
+								}
+
+								for (const { path: manifest, rule } of inputs)
+									add(real, specifier, yield* runtime.identify(manifest), rule);
+
+								// The module stands for the file that is missing.
+								if (isMissing) add(real, specifier, real);
+							}
+						}
+					}
+
+					return new Map(
+						Array.from(targets, ([path, found]) => [
+							path,
+							{ isCompiled: compiled.has(path), targets: [...found.values()] },
+						]),
+					);
+				}),
+		};
+	});
+
+export type Graph = Effect.Success<ReturnType<typeof makeGraph>>;

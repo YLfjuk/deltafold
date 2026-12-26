@@ -469,6 +469,318 @@ before prescribing persistence machinery.
 Git commits, tags, publishing, and publication metadata are separate explicit
 steps. Core migration execution/rollback behavior is not release apply policy.
 
+## Source analysis
+
+`packages/release/src/features/analysis` reads release files with the TypeScript
+compiler. It gives generation and preparation the facts they need, writes nothing,
+and never runs workspace code. It is internal: no entry point exports it, and
+`@deltafold/typescript` is a development dependency until an entry point does.
+
+It looks in the workspace root and in each package the caller passes:
+
+- `.deltafold/changes/**` holds pending changes. A file can contain only imports
+  and exported changes.
+- `.deltafold/drafts/**` holds drafts. Each file has one `ReleaseDraft.make` call,
+  as an exported constant or as the default export.
+- The versions directory, `.deltafold/versions` by default, holds version modules
+  and the managed `index.ts`. An index can export `versions` alone or with
+  `releases`. Releases match versions by binding, so their order does not matter.
+  Only the first listed version can lack a release.
+
+A release copies the source of a pending or inline change into each selected
+package. A change already in a version module or another durable module stays
+there and is imported. For each copy, analysis records the original text, the
+imports with their resolved targets, and the global names the text uses, so
+generation can rewrite relative specifiers and detect name collisions. It reports a
+declaration that cannot move, such as one that uses a local constant or
+`import.meta`.
+
+An id is the string passed to the factory. The identity of a change is `verified` only
+when compiler symbols lead from the factory to a public `make` or `define` of `Change` or
+`ReleaseChange`. The package's manifest must map the import to its public module. Only the
+rule that Node selects counts: an exact name, then the pattern with the longest start. A
+pattern has one wildcard, which is not empty. The rule must name one file that can load,
+whatever its conditions. It can also name the declarations beside that file. The compiler
+must read that file or the declarations beside it, because an alias can give another file
+the same name. Two names of another package, such as `names/entry.d.ts` and
+`names/entry.js`, are not adjacent files, because that package can map each one anywhere.
+With two files, such as a source and its build or two formats, a condition decides which
+one loads, and nothing shows that they do the same. The published packages name one file
+for each entry. In a workspace that has their source, each entry names two, so its changes
+are not verified.
+
+Each import between a change and its id, its factory, or the package that a draft gives it
+must also lead to one file:
+
+- For a package, the manifest that Node uses must name that file. It is the importing
+  package's own manifest, or the one in the nearest `node_modules`. The directory of the
+  file does not show this, because a link can rename a package and a package can export a
+  file of another one. Analysis compares the real path of the file itself, because a link
+  can lead to the manifest alone. A nearer directory with the name and no manifest also
+  stops the search of Node, so it proves nothing.
+- For a name with `#` that leads to a package, that search starts at the manifest with the
+  name, and not at the module.
+- For a name in the `paths` of a project, its pattern must have one target, which gives the
+  file with its extension. An installed package with that name must lead to the same file.
+- For a relative path, no other file can fit it. With `tools.ts` and `tools.js`, the
+  compiler can read one and Node can load the other.
+- The draft must show the name of a package in its source. A name that only the type shows
+  proves nothing.
+
+If one import can lead elsewhere, analysis does not verify the changes that depend on it,
+whatever file it read first. A factory counts only when its own imports go through a
+public module, and not when another file shows that the two are the same. With several
+`export *`, only the ones that give the factory count. Analysis still reads a draft or a
+version index that depends on such an import, and then it verifies no change. A matching
+type is not proof, and neither is another function in the same package. Analysis finds a
+member in the namespace that its object evaluates to. Any other factory could change the
+id, so the consumer must evaluate the change and compare ids before it removes the file.
+
+A name must lead to one value. Analysis follows the exports that exist when the program
+runs, so it ignores `export type`. It reports a name that a module declares twice, a
+name to which two `export *` give different values, and a name that is used as a value
+but exists only as a type or a `declare`. When a module's own export of a name is
+broken, an `export *` does not replace it. A copied declaration can read the members of
+a workspace namespace, also through a constant, but cannot use the namespace as an
+object.
+
+A copied declaration can use a workspace module only if that module still loads after
+the release. Analysis follows everything the module imports or requires in the
+workspace. It reports `ConsumedImport` when that includes a draft or a pending file,
+even if the declaration reads a name from elsewhere. An `import type` or `export type`
+loads nothing, so it does not count.
+
+Analysis follows the files that load at run time, which the compiler does not always
+find:
+
+- For declarations, it reads the compiled file beside them, and every target that the
+  package's manifest gives the specifier.
+- A target in `exports` or `imports` needs its extension, as in Node. A compiled target can
+  stand for the source beside it. Only `main` can leave out the extension or name a directory.
+- It finds the file that a `require` in a TypeScript module names. For a directory, that
+  is the `main` of its manifest and also its index.
+- It reads the imports of a file that no loaded project includes from its text.
+- A path in any other string could reach a loader with another base directory. Analysis
+  follows the file that the path names from the module, and each workspace file whose path
+  ends the same way. For a directory, that is the entry in its manifest, and the evidence has
+  the `main` that selects it. An entry whose file does not exist counts as missing. The string
+  can also be a name that a manifest maps, such as `#tools/run` in a constant.
+- It reports a missing file only for what the module loads itself. That includes a string or a
+  constant that the module gives to another name for its `require`, to a `createRequire` that
+  starts at the module, to `import()`, or to a function that passes its first parameter to one
+  of these. Such a path must lead to a file from the module, also when it is a directory such
+  as `"."`. A file elsewhere with the same name does not count, unless the loader could start
+  in another directory. For a condition, only the values that it can give count.
+- When such a loader gets a value that analysis cannot reduce to fixed strings, any path
+  in the module could be that value. Examples are a value from a loop, a lookup, or a
+  callback such as `paths.map(require)`, also when the loader is made there or passed as
+  `load.bind(null)`. Analysis then treats each relative path in the module, each directory
+  such as `"."`, and each name that a manifest maps as if the module loads it. The file
+  must exist, and so must everything that it loads. The name of an installed package does
+  not count there, unless a manifest maps another name to it, because any word could be
+  one. A string that the code joins to another with `+`, a template with a value in it,
+  and what a method such as `split` searches for do not count.
+- For a file in a loaded project, the compiler tells which loader and which constant a call
+  uses. For any other file, analysis reads this from the text. It knows only the common forms
+  of a call, and two scopes that use one name can mislead it.
+- A path such as `./file.js` can name a compiled file whose source is `file.ts`, and also a
+  directory. When the exact file does not exist, analysis follows both. A path that ends in a
+  slash, such as `./dist/`, leads only to the directory, also when `dist.js` exists.
+- A helper that names a draft or a pending file in such a string is reported too.
+- It compares real paths, so a link to a pending file or a draft counts as that file. A
+  linked module can load relative to its own path or to its real path. For a package in
+  `node_modules`, its own path counts only when a project sets `preserveSymlinks`.
+- An import can add a query or a fragment to a path, such as `./a.ts?rev=1`. When no file has
+  the whole name, analysis looks for the file without them. That also applies to a target in
+  `exports` or `imports`, and to an import that only a `declare module` describes.
+- A name with `#` follows the `imports` of the nearest manifest above the module. When that
+  names a package, analysis looks for it from the manifest, as Node does.
+- Analysis does not know which condition of `exports` or `imports` applies, and Node does
+  not try another target when one is missing. So a copied declaration needs every file and
+  every package that the selected rule names. Only a source can stand for a missing file:
+  a TypeScript file under a condition that is not a known runtime condition, with the same
+  path below the first directory, such as `src/a.ts` for `dist/a.js`. A `null` target
+  blocks the name. Analysis does not report a rule that has no target for the way the
+  module loads it, such as `import` alone for a `require`. When a project maps the name
+  with `paths`, the manifest decides unless the compiler found the file where its selected
+  pattern puts it. Analysis reads the pattern from the directory of the project's own
+  config, so it can report a copied declaration without need when `paths` comes from an
+  extended config in another directory.
+- A string in JSON that a module loads counts as a string of that module, because the
+  module can give it to a loader. That includes keys, and JSON that other JSON names. The
+  JSON counts also when the compiler reads declarations in its place. A path can have
+  backslashes, as on Windows. The values that are patterns, declaration files, or the name
+  of the package itself do not have to lead to a file. A path in a key of a `package.json`
+  or in a longer string, such as a command, is followed when it leads to a file. JSON that
+  a program reads in another way counts only when a relative path that ends in `.json`
+  names it.
+
+A `require` can name another package. Analysis looks for it in this order:
+
+1. A module of Node, with or without `node:`, loads nothing from the workspace.
+2. The nearest `node_modules` directory above the module can hold the package, also without
+   a manifest. A link can put the package, its manifest, or one of its files elsewhere, so
+   analysis follows each file to its real path. It reads the files that are in the
+   workspace, also in a hidden directory or under another name. The other files are
+   installed, and analysis does not read them, unless the manifest has the same text as one
+   in the workspace. Then the package is a copy, and analysis follows the workspace package.
+   When `main` leads nowhere, the index of the package loads.
+3. Without an installed package, analysis follows each workspace package that has the
+   name, whether or not the caller passed it.
+
+It reports a link that cannot be followed. It also reports a name for which the manifest has
+no entry, only types, or a `null` target, in the workspace and in an installed package.
+
+It reports `UnresolvedBinding` when it cannot find the file. Build a package before
+analysis if its source is not among its export targets. A package that is neither
+installed nor in the workspace is also reported, except in a file read as text, where it
+is often optional.
+
+A draft consumes a pending file only when all of these are true:
+
+- Every draft and version module was read in full, and every index is valid.
+- The file has no issues, and the draft assigns every change in it.
+- The draft assigns those changes only to packages that the caller passed.
+- No other draft uses the file, and nothing else in the workspace could lead to it.
+- Nothing but the release itself uses the draft, which the release removes.
+- Every change in the file has a verified identity.
+
+Analysis does not follow what a program does with a path. Instead, it searches the
+workspace for every fixed path that could lead to a pending file or a draft. A path from
+any directory ends with the same names, so `load("./changes/a.ts")` could name
+`.deltafold/changes/a.ts`, whatever `load` does. Such a file is kept with the reason
+`mentioned`, and the reason names the file that contains the string. When it is the draft
+that something else uses, the reason is `draft-in-use` for each pending file. Remove that use
+before the release.
+
+The search follows these rules:
+
+- It reads the code files of the workspace and each `package.json`, `tsconfig.json`, and
+  `jsconfig.json`, also in `.deltafold` directories. It skips `node_modules`, other hidden
+  directories, and linked directories. It runs only when there is a pending file or a draft.
+- It then follows the imports, and the fixed paths that a loader could get, to code in the
+  skipped directories. That code can require a pending file too. Code that nothing leads to
+  stays unread.
+- A loader is a `require` that code passes on, a `createRequire`, or an `import()` of a
+  value. It can start in another directory than the module that calls it. When code or a
+  manifest names a path with a hidden directory, such as `./.private/use.cjs`, analysis
+  looks for that path below every directory. A loader can also start at such a path. The
+  path can be in a manifest, and the module that makes the loader can be in another
+  directory, so analysis takes the path from the directory of every module that it reads. A
+  linked module counts with its own path and its real path. A loader can start at any module
+  in a hidden directory too. Analysis tries each relative path from these places, and a
+  directory such as `"."`. The path can be in a constant and can lack an extension. A copied
+  declaration also depends on the files that this search finds for its helpers. When the
+  `main` of a hidden directory is a pending file or a draft, its manifest counts as the file
+  that names it.
+- On a disk that ignores letter case, `./.private/USE` leads to `.private/use.js` and to
+  `.private/Use.JS`. Analysis decodes a URL escape before it compares the case, also in the
+  directory where a loader starts.
+- Only a lowercase `.d.ts` marks a declaration file, as in the compiler. On such a disk, an
+  import of `demo.d.ts` can lead to the source `demo.D.ts`, so analysis uses the name on disk.
+  A directory can have such a name too, and then its entry loads.
+- An import that resolves counts only for the file it loads. So does `require`, unless the
+  module could give that name another meaning.
+- An import that does not resolve counts when it ends with the name of the file. In a loaded
+  project, an unresolved alias counts for every pending file and draft. A name with `#` is
+  resolved when the manifest leads it to a file and no `paths` pattern matches it.
+- A single name needs `./` or the exact extension. `"next"` and `"next.js"` do not name
+  `next.ts`. The name `index` alone counts only in a module that has a loader.
+- A path that fits no workspace file could go through a link, so a relative path or an
+  argument then counts by its last name.
+- In a command, a quoted or escaped argument is one path, also with a space and inside
+  another command. Variables and globs are not expanded. In a string of a code file, a
+  command counts only for a path that has a separator. Without an extension, the path must
+  also have a directory, because `./a` in a sentence is often no path.
+- A string can have escapes, and a template can have several lines. Analysis decodes the
+  escapes and reads each line. It does not know which backtick opens a template, so it also
+  reads the code between two templates.
+- A path in a manifest starts at the directory of the manifest. A manifest that names a
+  pending file keeps it, because the name can hide the path from its users.
+- A wildcard in the `exports` or `imports` of a package can give a file another name. For
+  `"./changes/*": "./.deltafold/changes/fix-*.cts"`, the string `acme/changes/http` counts as
+  `fix-http.cts`. In a config, such a wildcard keeps each file that it matches. A plain
+  wildcard such as `changes/*` keeps the name, so it does not count.
+- A missing file is normal, because most strings are not paths. If a file or a directory
+  exists but cannot be read, a directory cannot be listed, or a matched file is a link,
+  the search is incomplete. The same is true when more than 16 paths through links lead to
+  one file, as a circular link does, and when the search would look for hidden
+  directories, or for paths from them, more than 100,000 times. Analysis reports
+  `UnreadWorkspace` and keeps every pending file. For the last case, the message names the
+  limit and the path where the search stopped.
+
+An analysis reads each file once for the search, and so does `changedPaths`. In this
+repository, that is about 540 files. Reading them and following their imports takes about
+six seconds.
+
+It keeps some files without need. A string counts even if no loader gets it, such as a
+path in a test, in a comment, or in a link such as `"./next"`. A built file can repeat a
+string of its source. An import counts by its name when it is between two templates. For
+the same reason, analysis can report a path that is only text, or something missing from
+the file that it names, when the module also gives its loader a value that analysis cannot
+read.
+
+Discovery has limits:
+
+- The caller must pass every package that can hold drafts, including those of
+  other release groups. Analysis does not find a draft anywhere else.
+- A missing file can go unreported when its path reaches a loader in another way, such as in a
+  constant from another module.
+- A path that a program computes goes unnoticed, such as a directory listing, a glob, or a
+  name inside a template. So does a path in a file that is not code or a manifest, such as a
+  workflow or a shell script.
+- A command goes unnoticed when it runs a file in a hidden directory without its extension.
+- A loader from another module goes unnoticed when it gets only `./index` or `.`, or a path
+  through a link that hides the name. The same is true when it reaches code in a hidden
+  directory through a link, by the name of a package, or by a name that only the `imports`
+  of the loader's package maps.
+- When a helper needs a package that is installed above the workspace root, an edit of that
+  package's manifest goes unnoticed.
+- The code of an installed package is not read. Analysis trusts that a published declaration
+  describes the file beside it, and that `deltafold` and `@deltafold/release` are the real
+  packages.
+- Identity assumes that the program is loaded as Node or the project's config describes. A
+  bundler alias, a loader hook, or an import map can lead an import elsewhere, so the
+  consumer must evaluate the change before it removes the file.
+- Outside the loaded projects, an alias that hides the name of the file is found only where a
+  manifest or a code file spells the path.
+- If only the `--preserve-symlinks` option of Node, and no config, makes a package load
+  relative to its link, that goes unnoticed.
+- The search by package name skips hidden directories. A package that is not installed and
+  is in one counts as missing.
+- A link that leaves the workspace leads to an installed package.
+- Hidden files and directories inside these directories are skipped.
+- A release file that no `tsconfig.json` includes does not get the options of nearby
+  configs. An alias from `paths` is then unresolved, and analysis reports the
+  declaration that uses it. Use relative imports, or name `.deltafold` in the
+  config's `include`, because `**/*` skips directories that start with a dot.
+- In a module that no config includes, an unresolved name could be an alias, unless it
+  names a package or a module of Node.
+
+The evidence holds the exact text of each file that analysis relied on, with any byte
+order mark. That includes each module that a name passes through, also by `export *`,
+and each workspace module that a copied import loads. An edit to any of them makes the
+evidence stale. It also holds every path that the patterns matched, and the importers of
+each pending file and draft, with the files that mention them.
+
+The evidence also records where each specifier in these modules leads. A new file, a
+moved link, or an edited manifest can redirect one without a change to the module. For a
+module that loads at run time, the evidence also has the manifest entries that apply to the
+specifier, with their names and with their conditions in order. That includes the entry of
+an installed package. It has the same for each import that identity depends on, and it notes
+where a package could be installed that would load instead. An edit of such an entry makes
+the evidence stale even when the same files could load. An edit of any other field of an
+installed manifest does not. The code of an installed package is not compared.
+
+`changedPaths` compares the evidence with the workspace and also finds new and removed
+drafts. If analysis read a release file, it then opens a new compiler snapshot. There
+it searches the workspace again and compares what leads to each pending file and draft,
+and where the recorded specifiers lead. An unrelated edit does not make the evidence stale. If
+the compiler fails, nothing confirms the evidence: do not write or remove files.
+
+Read files through `TypeScript.Workspace` for this comparison, because it keeps the
+byte order mark. Analysis fails if a file changes while it runs.
+
 ## Deferred authoring tooling
 
 Custom .change.delta/.version.delta files with filename-derived IDs and a
