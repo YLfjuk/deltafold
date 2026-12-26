@@ -1,3 +1,11 @@
+/** What a module gives to a loader that starts at the module. */
+export type OwnLoads = {
+	/** The fixed strings that such a loader gets. */
+	readonly names: ReadonlySet<string>;
+	/** Whether such a loader also gets a value that analysis cannot reduce to fixed strings. */
+	readonly isPartial: boolean;
+};
+
 const gap = String.raw`\s*`;
 const name = String.raw`(?<![.\w$])([\w$]+)`;
 const type = String.raw`(?:${gap}:[^;=\n]+)?`;
@@ -10,6 +18,9 @@ const constantPattern = new RegExp(
 	`${name}${type}${gap}=${gap}(${quoted})(?=${gap}(?:[;,)]|as\\b|satisfies\\b|$)|[ \\t]*\\n)`,
 	"g",
 );
+const assignedPattern = new RegExp(`${name}${type}${gap}=(?![=>])`, "g");
+/** The names of the module's own paths. */
+export const ownPaths: ReadonlySet<string> = new Set(["__dirname", "__filename"]);
 /** The names that a module binds, by the place where they start. */
 const boundPattern =
 	/\b(?:const|let|var|function|class)\s+([\w$]+)|\bimport\s+(?:type\s+)?(?:\*\s*as\s+)?([\w$]+)|\{([^{}]*)\}\s*(?:=(?![=>])|from\b)/g;
@@ -67,15 +78,38 @@ const valuesIn = (argument: string) => {
 	return [...values, ...branch];
 };
 
+/** The first argument of a call, or `undefined` when the module computes it from parts. */
+const argumentAt = (text: string, start: number) => {
+	const plain = text
+		.slice(start)
+		.replace(skippedPattern, (part) => (part.includes("${") ? "+" : "_").repeat(part.length));
+	let depth = 0;
+	let end = 0;
+
+	for (; end < plain.length; end++) {
+		const character = plain[end] ?? "";
+
+		if (depth === 0 && /[,)]/.test(character)) break;
+
+		if (/[([{]/.test(character)) depth++;
+		else if (/[)\]}]/.test(character)) depth--;
+	}
+
+	const argument = text.slice(start, start + end).replace(/\s(?:as|satisfies)\s[^"'`]*$/, "");
+
+	return argument.trim() === "" || plain.slice(0, end).includes("+") ? undefined : argument;
+};
+
 /**
  * The strings that a module gives to a loader that starts at the module: `require`, another
  * name for it, a `createRequire` of the module, `import()`, or a function that passes its first
- * parameter to one of these. A string can also be in a constant or in a condition.
+ * parameter to one of these. A string can also be in a constant or in a condition. When such a
+ * loader gets anything else, the result is partial, unless the module computes a path there.
  *
  * It reads only the text, for files that no project includes. It ignores comments. A name from
  * an inner block counts unless the module gives the same name another meaning.
  */
-export const ownLoadsOf = (source: string): ReadonlySet<string> => {
+export const ownLoadsOf = (source: string): OwnLoads => {
 	const text = source
 		.replaceAll("\r\n", "\n")
 		.replace(skippedPattern, (part) => (part.startsWith("/") ? " " : part))
@@ -96,6 +130,7 @@ export const ownLoadsOf = (source: string): ReadonlySet<string> => {
 	const add = (loader: string, index: number) => {
 		if (!outer.has(loader) || depthAt(plain, index) === 0) loaders.add(loader);
 	};
+	const parameters = new Set<string>();
 	let known = -1;
 
 	while (known !== loaders.size) {
@@ -113,24 +148,56 @@ export const ownLoadsOf = (source: string): ReadonlySet<string> => {
 		];
 
 		for (const pattern of [aliases, ...wrappers.map((wrapper) => new RegExp(wrapper, "g"))])
-			for (const { 1: found = "", index } of text.matchAll(pattern)) add(found, index);
+			for (const { 1: found = "", 2: parameter, index } of text.matchAll(pattern)) {
+				add(found, index);
+
+				if (parameter !== undefined) parameters.add(parameter);
+			}
 	}
 
 	const constants = new Map<string, Array<string>>();
+	const assignments = new Map<string, number>();
 
 	for (const [, constant = "", literal = ""] of text.matchAll(constantPattern))
 		constants.set(constant, [...(constants.get(constant) ?? []), literal.slice(1, -1)]);
 
-	const found = new Set<string>();
-	const argument = new RegExp(
-		String.raw`(?:${created}|(?<![.\w$])(?:module\.require|import|${escaped(loaders) || "(?!)"})(?![\w$]))(?:\.resolve\b)?${gap}(?:\?\.)?${gap}\(((?:${quoted}|[^()"'\`,+[\]{}])*)${gap}[,)]`,
-		"g",
-	);
+	// A name can also get a value that is not a string.
+	for (const [, assigned = ""] of text.matchAll(assignedPattern)) {
+		const count = assignments.get(assigned) ?? 0;
+		assignments.set(assigned, count + 1);
+	}
 
-	for (const [, value = ""] of text.matchAll(argument))
-		for (const part of valuesIn(value))
-			if (/^["'`]/.test(part)) found.add(part.slice(1, -1));
-			else for (const literal of constants.get(part) ?? []) found.add(literal);
+	const names = new Set<string>();
+	const loader = String.raw`(?:${created}|(?<![.\w$])(?:module\.require|import|${escaped(loaders) || "(?!)"})(?![\w$]))(?:\.resolve\b)?`;
+	const call = new RegExp(String.raw`(?<!\bfunction\s+)${loader}${gap}(?:\?\.)?${gap}\(`, "g");
+	// `paths.map(require)` hides what the loader gets.
+	let isPartial = new RegExp(String.raw`[(,]${gap}${loader}${gap}[,)]`).test(text);
 
-	return found;
+	for (const { 0: start, index } of text.matchAll(call)) {
+		const argument = argumentAt(text, index + start.length);
+
+		if (argument === undefined) continue;
+
+		if (/[()[\]{}]/.test(argument.replace(skippedPattern, ""))) {
+			isPartial = true;
+			continue;
+		}
+
+		for (const part of valuesIn(argument)) {
+			const literals = constants.get(part) ?? [];
+
+			if (/^["'`]/.test(part)) names.add(part.slice(1, -1));
+			else for (const literal of literals) names.add(literal);
+
+			if (
+				!/^["'`]/.test(part) &&
+				!parameters.has(part) &&
+				!ownPaths.has(part) &&
+				(literals.length === 0 || literals.length < (assignments.get(part) ?? 0))
+			)
+				isPartial = true;
+		}
+	}
+
+	return { names, isPartial };
 };

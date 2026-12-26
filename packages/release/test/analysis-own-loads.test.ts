@@ -20,7 +20,7 @@ describe("ownLoadsOf", () => {
 		'const target: string = "./child"\nawait import(target)',
 		'require(isLocal ? "./child" : "./child");',
 	])("finds what a module gives its own loader: %j", (text) => {
-		expect([...ownLoadsOf(text)]).toEqual(["./child"]);
+		expect([...ownLoadsOf(text).names]).toEqual(["./child"]);
 	});
 
 	it.each([
@@ -33,6 +33,21 @@ describe("ownLoadsOf", () => {
 		'const load = require; load("./child/" + name); load(join("./child"));',
 		'require.resolve(name, { paths: ["./child"] });',
 	])("ignores what another loader or function gets: %j", (text) => {
-		expect([...ownLoadsOf(text)]).toEqual([]);
+		expect([...ownLoadsOf(text).names]).toEqual([]);
+	});
+
+	it.each([
+		['const load = (path) => require(path); load("./child");', false],
+		['function load(path) { return require(path); }\nload("./child");', false],
+		["require(`./locale/${name}.json`);", false],
+		['require("./locale/" + name);', false],
+		["require(__dirname);", false],
+		['const target = isLocal ? "./child" : "./other"; require(target);', true],
+		['let target = "./child"; target = find(); require(target);', true],
+		['require(paths["child"]);', true],
+		['["./child"].map(require);', true],
+		['for (const path of ["./child"]) require(path);', true],
+	])("tells whether a loader gets a value that it cannot read: %j", (text, isPartial) => {
+		expect(ownLoadsOf(text).isPartial).toBe(isPartial);
 	});
 });

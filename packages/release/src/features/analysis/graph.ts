@@ -19,6 +19,7 @@ import {
 	spellingsOf,
 } from "./mentions.ts";
 import { hasAliasPrefix, isAliasLike, matchesPaths } from "./module-map.ts";
+import type { OwnLoads } from "./own-loads.ts";
 import { ownLoadsOf } from "./own-loads.ts";
 import type { Reader } from "./reader.ts";
 import { ask } from "./reader.ts";
@@ -69,7 +70,7 @@ type Scanned = {
 	/** The specifiers that load relative to this file. */
 	readonly specifiers: ReadonlyArray<Specifier>;
 	/** Other strings that it gives to a loader that starts at this file. */
-	readonly own: ReadonlySet<string>;
+	readonly own: OwnLoads;
 };
 
 const sorted = (paths: Iterable<string>) => Arr.sort(new Set(paths), Order.String);
@@ -310,7 +311,7 @@ export const makeGraph = (
 					});
 				}
 
-				for (const name of own) {
+				for (const name of own.names) {
 					const { files, inputs, status } = yield* runtime.resolve(path, name, undefined);
 					loads.push({
 						specifier: name,
@@ -326,11 +327,7 @@ export const makeGraph = (
 
 					const isDirectory = !namesFile(name);
 
-					if (
-						position === "static" ||
-						(isDirectory && !(isRelative(name) && (mayLoad || position === "call")))
-					)
-						continue;
+					if (position === "static" || (isDirectory && !isRelative(name))) continue;
 
 					const isPath =
 						isRelative(name) ||
@@ -368,7 +365,27 @@ export const makeGraph = (
 						(manifest) => runtime.resolve(manifest, ".", undefined),
 					);
 
-					if (!own.has(name) && (files.length > 0 || (isLoaded && status === "absent")))
+					const isKnown = own.names.has(name);
+
+					// The module could give this path to its own loader, so do not assume that it exists.
+					if (
+						own.isPartial &&
+						!isKnown &&
+						!isDirectory &&
+						isRelative(name) &&
+						status === "absent" &&
+						// The start of a computed path does not have to exist.
+						!name.endsWith("/") &&
+						!name.includes("${")
+					)
+						loads.push({
+							specifier: name,
+							files,
+							inputs,
+							isMissing: true,
+							isCertain: true,
+						});
+					else if (!isKnown && (files.length > 0 || (isLoaded && status === "absent")))
 						loads.push({
 							specifier: name,
 							files,
@@ -518,7 +535,7 @@ export const makeGraph = (
 							yield* reader.accept(module.project, module.file);
 					}
 
-					yield* followOwn({ path: module.from, real: module.from }, module.own);
+					yield* followOwn({ path: module.from, real: module.from }, module.own.names);
 				}
 
 				const visit = ({ path, real }: Loadable) =>
@@ -544,7 +561,7 @@ export const makeGraph = (
 						if (path === real && included.has(real)) return;
 
 						const module = moduleAt(undefined, real);
-						yield* followOwn({ path, real }, module?.own ?? ownLoadsOf(text));
+						yield* followOwn({ path, real }, (module?.own ?? ownLoadsOf(text)).names);
 
 						for (const specifier of module?.specifiers ?? specifiersIn(text)) {
 							const {

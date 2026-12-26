@@ -122,7 +122,8 @@ export const makeHiddenFiles = (workspace: TypeScript.Workspace, runtime: Runtim
 				visited.push(path);
 				const mayLoad = loadsValues(text);
 
-				if (mayLoad && isInHidden(path)) bases.add(path);
+				// Any module can give its path or a fixed one to a loader in another module.
+				if (isInHidden(path)) bases.add(path);
 
 				if (!mayLoad && !hiddenPattern.test(text) && !privatePattern.test(text)) return [];
 
@@ -130,29 +131,25 @@ export const makeHiddenFiles = (workspace: TypeScript.Workspace, runtime: Runtim
 				const files: Array<Loadable> = [];
 				const origins = new Set([path, "package.json"]);
 
-				if (mayLoad)
-					for (const name of new Set(
-						literals.flatMap((literal) =>
-							literal.position === "static" ? [] : spellingsOf(literal.text),
-						),
-					)) {
-						if (hiddenTailOf(name) === undefined) continue;
+				for (const name of new Set(
+					literals.flatMap((literal) =>
+						literal.position === "static" ? [] : spellingsOf(literal.text),
+					),
+				)) {
+					if (hiddenTailOf(name) === undefined) continue;
 
-						// The loader can start at this path, which can be a directory.
-						for (const origin of origins)
-							for (const base of [name, `${name}/_`]) {
-								const start = ReleaseSource.join(
-									ReleaseSource.dirname(origin),
-									base,
-								);
+					// The loader can start at this path, which can be a directory.
+					for (const origin of origins)
+						for (const base of [name, `${name}/_`]) {
+							const start = ReleaseSource.join(ReleaseSource.dirname(origin), base);
 
-								if (
-									isInHidden(start) &&
-									(yield* runtime.exists(ReleaseSource.dirname(start)))
-								)
-									bases.add(start);
-							}
-					}
+							if (
+								isInHidden(start) &&
+								(yield* runtime.exists(ReleaseSource.dirname(start)))
+							)
+								bases.add(start);
+						}
+				}
 
 				for (const literal of literals) {
 					const { position, text: name } = literal;

@@ -17,13 +17,17 @@ import {
 	isIdentifier,
 	isImportSpecifier,
 	isMetaProperty,
+	isParameterDeclaration,
 	isPropertyAccessExpression,
 	isStringLiteral,
+	isTemplateExpression,
 	isVariableDeclaration,
 	SyntaxKind,
 } from "typescript/ast";
 
 import { calleeOf } from "./loads.ts";
+import type { OwnLoads } from "./own-loads.ts";
+import { ownPaths } from "./own-loads.ts";
 import type { Failure, Reader, Source } from "./reader.ts";
 import { ask } from "./reader.ts";
 import {
@@ -43,6 +47,13 @@ type Local = { readonly id: number; readonly nodes: ReadonlyArray<Node> };
 
 const isFunction = (node: Node) =>
 	isArrowFunction(node) || isFunctionExpression(node) || isFunctionDeclaration(node);
+
+/** Whether `boundLoadsOf` reads each value of a parameter at the calls of its function. */
+const isPassedOn = (node: Node) =>
+	isParameterDeclaration(node) &&
+	isFunction(node.parent) &&
+	node.parent.parameters[0] === node &&
+	(isFunctionDeclaration(node.parent) || isVariableDeclaration(node.parent.parent));
 
 /**
  * Finds what the file itself gives a name. It gives `undefined` for a global name, also when
@@ -116,10 +127,11 @@ export const boundLoadsOf = (reader: Reader, source: Source) =>
 		};
 
 		visit(source.file);
-		const found = new Set<string>();
+		const names = new Set<string>();
+		let isPartial = false;
 
 		// The syntax decides this, because no search of the text knows every form of a call.
-		if (uses === 0) return found;
+		if (uses === 0) return { names, isPartial } satisfies OwnLoads;
 
 		const find = (name: Identifier) =>
 			Effect.gen(function* () {
@@ -286,18 +298,23 @@ export const boundLoadsOf = (reader: Reader, source: Source) =>
 				}),
 			);
 
-		/** The strings that an expression can give. */
+		/**
+		 * The strings that an expression can give. It gives `undefined` for a value that it
+		 * cannot read, and nothing for a path that the module computes from parts.
+		 */
 		const stringsOf = (
 			expression: Value,
 			visited: ReadonlySet<number>,
-		): Effect.Effect<ReadonlyArray<string>, Failure> =>
+		): Effect.Effect<ReadonlyArray<string | undefined>, Failure> =>
 			Effect.gen(function* () {
-				if (isFunctionDeclaration(expression)) return [];
+				if (isFunctionDeclaration(expression)) return [undefined];
 
 				const node = unwrap(expression);
 				const text = literalText(node);
 
 				if (text !== undefined) return [text];
+
+				if (isTemplateExpression(node)) return [];
 
 				let parts: ReadonlyArray<Value> = [];
 				let next = visited;
@@ -305,6 +322,8 @@ export const boundLoadsOf = (reader: Reader, source: Source) =>
 				if (isConditionalExpression(node)) parts = [node.whenTrue, node.whenFalse];
 				else if (isBinaryExpression(node)) {
 					const { kind } = node.operatorToken;
+
+					if (kind === SyntaxKind.PlusToken) return [];
 
 					if (kind === SyntaxKind.AmpersandAmpersandToken) parts = [node.right];
 					else if (
@@ -315,11 +334,15 @@ export const boundLoadsOf = (reader: Reader, source: Source) =>
 				} else if (isIdentifier(node)) {
 					const local = yield* find(node);
 
-					if (local === undefined || visited.has(local.id)) return [];
+					if (local === undefined) return ownPaths.has(node.text) ? [] : [undefined];
+
+					if (visited.has(local.id) || local.nodes.some(isPassedOn)) return [];
 
 					next = new Set(visited).add(local.id);
 					parts = yield* valuesOf(node, local);
 				}
+
+				if (parts.length === 0) return [undefined];
 
 				return (yield* Effect.forEach(parts, (part) => stringsOf(part, next))).flat();
 			});
@@ -338,11 +361,23 @@ export const boundLoadsOf = (reader: Reader, source: Source) =>
 
 			if (isDirect && literalText(unwrap(first)) !== undefined) continue;
 
+			// `paths.map(require)` hides what the loader gets.
+			for (const argument of call.arguments)
+				if (isIdentifier(argument) && (yield* isLoader(argument, new Set())))
+					isPartial = true;
+
 			const strings = yield* stringsOf(first, new Set());
 
-			if (strings.length > 0 && (isDirect || (yield* isLoader(call.expression, new Set()))))
-				for (const text of strings) found.add(text);
+			if (
+				strings.length === 0 ||
+				!(isDirect || (yield* isLoader(call.expression, new Set())))
+			)
+				continue;
+
+			for (const text of strings)
+				if (text === undefined) isPartial = true;
+				else names.add(text);
 		}
 
-		return found;
+		return { names, isPartial } satisfies OwnLoads;
 	});

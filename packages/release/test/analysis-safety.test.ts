@@ -2999,6 +2999,28 @@ router.push("next");
 						["ConsumedImport"],
 					] as const,
 			),
+			...["docs/helper.cts", "docs/plain.cjs"].flatMap((path) =>
+				[
+					[
+						"a template",
+						"const file = `./names/${name}.json`;\nif (name) require(file);",
+					],
+					["a sum", 'const start = "./names/";\nif (name) require(start + name);'],
+				].map(
+					([by, call]) =>
+						[
+							`computes a path for require with ${by} in ${path}`,
+							helper,
+							{
+								"docs/helper.cts": requiresPlain,
+								"docs/plain.cjs": durable,
+								"docs/names/en.json": "{}",
+								[path]: `const name = process.argv[2];\n${call}\n${path === "docs/helper.cts" ? text : durable}`,
+							},
+							[],
+						] as const,
+				),
+			),
 			[
 				"gives a directory to functions that load nothing",
 				helper,
@@ -3903,6 +3925,166 @@ export const item = ReleaseChange.make("a", { bump: "patch" })\`\${title()}\`;
 
 					memory.files.set(`${root}/${path}`, text);
 					expect(yield* changedPaths(workspace, evidence)).toEqual(changed);
+				}).pipe(
+					// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
+					Effect.provide(memory.layer),
+				);
+			});
+		}
+
+		const later = `import { ReleaseDraft } from "@deltafold/release";
+import { group } from "../release.ts";
+export const later = ReleaseDraft.make(group, { packages: [] });
+`;
+		const durable = 'exports.guide = "text";\n';
+		const plain = 'export const guide = require("./plain.cjs").guide;\n';
+		const makes = 'import { createRequire } from "node:module";\n';
+		const nested = {
+			"tools/load.ts": `${makes}export const load = createRequire(new URL("./.private/nested/base.cjs", import.meta.url));\n`,
+			"tools/.private/nested/base.cjs": "exports.base = 1;\n",
+			"tools/.private/package.json": '{ "main": "./run.cjs" }',
+			"tools/.private/run.cjs": durable,
+		};
+		const hiddenRun = {
+			"tools/.private/package.json": '{ "main": "./run.cjs" }',
+			"tools/.private/run.cjs": durable,
+		};
+		const usesChange = `${durable}require("../../.deltafold/changes/a.ts");\n`;
+		const children = { "docs/child.cjs": durable, "docs/other.cjs": durable };
+		const broken = { action: "retain", reason: "uncertain" };
+		/** Each case starts with a safe cleanup, and one change makes it unsafe. */
+		const pairs: ReadonlyArray<
+			readonly [
+				name: string,
+				files: Files,
+				change: readonly [path: string, text: string | undefined],
+				expected: { readonly issues: ReadonlyArray<string>; readonly result: object },
+			]
+		> = [
+			...(
+				[
+					["a file", 'load("./run.cjs");'],
+					["its directory", 'load(".");'],
+					["a constant", 'const target = "./run.cjs";\nload(target);'],
+				] as const
+			).flatMap(([by, call]) =>
+				(
+					[
+						[
+							"a URL of another module",
+							{
+								"tools/base.mjs":
+									'export const base = new URL("./.private/package.json", import.meta.url);\n',
+							},
+							"./base.mjs",
+						],
+						[
+							"the path of a hidden module",
+							{ "tools/.private/base.mjs": "export const base = import.meta.url;\n" },
+							"./.private/base.mjs",
+						],
+					] as const
+				).map(
+					([from, base, specifier]) =>
+						[
+							`a loader that starts at ${from} and gets ${by}`,
+							{
+								...hiddenRun,
+								...base,
+								"tools/use.mjs": `${makes}import { base } from "${specifier}";\nconst load = createRequire(base);\n${call}\n`,
+							},
+							["tools/.private/run.cjs", usesChange],
+							{
+								issues: [],
+								result: {
+									action: "retain",
+									reason: "imported",
+									subjects: ["tools/.private/run.cjs"],
+								},
+							},
+						] as const,
+				),
+			),
+			...(
+				[
+					[
+						"a constant",
+						'const target = "..";\nexport const guide = load(target).guide;',
+					],
+					["a call", 'export const guide = load("..").guide;'],
+				] as const
+			).map(
+				([by, call]) =>
+					[
+						`a helper that gives a hidden loader the directory above in ${by}`,
+						{
+							...nested,
+							"docs/helper.cts": `import { load } from "../tools/load.ts";\n${call}\n`,
+						},
+						[
+							"tools/.private/run.cjs",
+							`${durable}require("../../.deltafold/drafts/later.cts");\n`,
+						],
+						{ issues: ["ConsumedImport", "UnsupportedDraft"], result: broken },
+					] as const,
+			),
+			...(
+				[
+					[
+						"a condition in a constant",
+						'const target = process.env.NODE_ENV === "production" ? "./child.cjs" : "./other.cjs";\nrequire(target);',
+					],
+					[
+						"a later assignment",
+						'let target = "./other.cjs";\nif (process.env.CI) target = "./child.cjs";\nrequire(target);',
+					],
+					["a loop", 'for (const path of ["./other.cjs", "./child.cjs"]) require(path);'],
+					["a lookup", 'require({ child: "./child.cjs" }[process.env.NAME ?? "child"]);'],
+					["a callback", '["./other.cjs", "./child.cjs"].map(require);'],
+				] as const
+			).flatMap(([by, call]) =>
+				["docs/helper.cts", "docs/plain.cjs"].map(
+					(path) =>
+						[
+							`${path} that requires a file through ${by}`,
+							{
+								...children,
+								"docs/helper.cts": plain,
+								"docs/plain.cjs": durable,
+								[path]: `${call}\n${path === "docs/plain.cjs" ? durable : plain}`,
+							},
+							["docs/child.cjs", undefined],
+							{ issues: ["UnresolvedBinding", "UnsupportedDraft"], result: broken },
+						] as const,
+				),
+			),
+		];
+
+		for (const [name, changed, [path, text], { issues, result }] of pairs) {
+			it.effect(`allows a safe cleanup and then refuses it for ${name}`, () => {
+				const memory = memoryWorkspace({
+					"tsconfig.json": files["tsconfig.json"],
+					"docs/helper.cts": 'export const guide = "text";\n',
+					".deltafold/drafts/later.cts": later,
+					[a]: `import { guide } from "../../docs/helper.cts";\n${pending("a").replace("`Text.`", "`${guide}`")}`,
+					[next]: select(importItem),
+					...changed,
+				});
+
+				return Effect.gen(function* () {
+					const workspace = yield* TypeScript.Workspace;
+					const before = yield* analyze({ packages });
+					expect(before.issues).toEqual([]);
+					expect(consumption(before, next)).toEqual([{ path: a, action: "consume" }]);
+					expect(yield* changedPaths(workspace, before.evidence)).toEqual([]);
+
+					if (text === undefined) memory.files.delete(`${root}/${path}`);
+					else memory.files.set(`${root}/${path}`, text);
+
+					expect(yield* changedPaths(workspace, before.evidence)).not.toEqual([]);
+					const after = yield* analyze({ packages });
+					expect(after.issues.map(({ reason }) => reason)).toEqual(issues);
+					expect(consumption(after, next)).toMatchObject([{ path: a, ...result }]);
 				}).pipe(
 					// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
 					Effect.provide(memory.layer),

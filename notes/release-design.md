@@ -539,6 +539,10 @@ find:
   of these. Such a path must lead to a file from the module, also when it is a directory such
   as `"."`. A file elsewhere with the same name does not count, unless the loader could start
   in another directory. For a condition, only the values that it can give count.
+- When such a loader gets a value that analysis cannot reduce to fixed strings, any relative
+  path in the module could be that value. Examples are a value from a loop, a lookup, or a
+  callback such as `paths.map(require)`. Analysis then reports each relative path in the module
+  that leads to no file. The start of a path that the module computes does not have to exist.
 - For a file in a loaded project, the compiler tells which loader and which constant a call
   uses. For any other file, analysis reads this from the text. It knows only the common forms
   of a call, and two scopes that use one name can mislead it.
@@ -598,9 +602,10 @@ The search follows these rules:
 - A loader is a `require` that code passes on, a `createRequire`, or an `import()` of a
   value. It can start in another directory than the module that calls it. When code or a
   manifest names a path with a hidden directory, such as `./.private/use.cjs`, analysis
-  looks for that path below every directory. If a loader starts in a hidden directory,
-  analysis also tries each relative path from there, and a directory such as `"."`. The path
-  can be in a constant and can lack an extension. A copied declaration also depends on the
+  looks for that path below every directory. A loader can start at such a path, whichever
+  module spells it, and at any module in a hidden directory that analysis reads. Analysis
+  tries each relative path from these places too, and a directory such as `"."`. The path can
+  be in a constant and can lack an extension. A copied declaration also depends on the
   files that this search finds for its helpers. When the `main` of a hidden directory is a
   pending file or a draft, its manifest counts as the file that names it.
 - On a disk that ignores letter case, `./.private/USE` leads to `.private/use.js` and to
@@ -630,11 +635,13 @@ The search follows these rules:
   file, as a circular link does. Analysis reports `UnreadWorkspace` and keeps every pending file.
 
 An analysis reads each file once for the search, and so does `changedPaths`. In this
-repository, that is about 540 files. Reading them and following their imports takes three to four seconds.
+repository, that is about 540 files. Reading them and following their imports takes four to
+five seconds.
 
 It keeps some files without need. A string counts even if no loader gets it, such as a
 path in a test, in a comment, or in a link such as `"./next"`. A built file can repeat a
-string of its source.
+string of its source. For the same reason, analysis can report a relative path that is only
+text, when the module also gives its loader a value that analysis cannot read.
 
 Discovery has limits:
 
