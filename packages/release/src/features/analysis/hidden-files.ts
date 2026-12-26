@@ -16,7 +16,7 @@ import {
 import { isCode } from "./references.ts";
 import type { Loadable, Resolved, RuntimeFiles } from "./runtime-files.ts";
 import { isRelative } from "./syntax.ts";
-import { anyCase, canonicalPath } from "./workspace-scan.ts";
+import { anyCase, canonicalPath, patternOf } from "./workspace-scan.ts";
 
 // One wildcard keeps the pattern short. It also matches `.css`, so check the files afterwards.
 const code = ".[cmjtCMJT]*[sxSX]";
@@ -31,24 +31,6 @@ const privatePattern = /["'`]#[^"'`\s]/;
 /** Limits for one pattern. The walker takes a pattern with too many alternatives literally. */
 const maximumNames = 40;
 const maximumLength = 6000;
-/** The characters that have a meaning in a pattern. */
-const patternCharacters = /[*?{}()[\]!|,\\]/;
-
-/**
- * A pattern for a path. `?` stands for a character with a meaning in a pattern, so the pattern
- * can match more than the path. A folded path also matches in capital letters.
- */
-const patternOf = (path: string, isFolded: boolean) =>
-	Array.from(path, (character) => {
-		if (patternCharacters.test(character)) return "?";
-
-		const upper = character.toUpperCase();
-
-		if (!isFolded || upper === character) return character;
-
-		return /[a-z]/.test(character) ? anyCase(character) : "?";
-	}).join("");
-
 /** Files that a path leads to, and the manifest entries that select them. */
 type Found = {
 	readonly files: Map<string, Loadable>;

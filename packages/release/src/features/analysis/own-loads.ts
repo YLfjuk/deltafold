@@ -1,36 +1,97 @@
-const gap = String.raw`(?:\s|\/\*(?:(?!\*\/)[\s\S]){0,500}\*\/)*`;
+const gap = String.raw`\s*`;
 const name = String.raw`(?<![.\w$])([\w$]+)`;
 const type = String.raw`(?:${gap}:[^;=\n]+)?`;
 const quoted = String.raw`"[^"\n]*"|'[^'\n]*'|\`[^\`$\n]*\``;
+const partPattern = new RegExp(String.raw`${quoted}|\?\?|\?\.|&&|\|\||[?:]|[\w$]+`, "g");
 // A loader that starts at the module, as `require` does.
 const created = String.raw`(?:[\w$]+\.)?createRequire${gap}\(${gap}(?:import\.meta\.(?:url|filename)|__filename)${gap},?${gap}\)`;
 const constantPattern = new RegExp(
 	`${name}${type}${gap}=${gap}(${quoted})(?=${gap}(?:[;,)]|as\\b|satisfies\\b|$)|[ \\t]*\\n)`,
 	"g",
 );
-/** Where a module gives the name `require` a value of its own. */
+/** The names that a module binds, by the place where they start. */
 const boundPattern =
-	/\b(?:const|let|var|function|class)\s+require\b|\bimport\s+(?:\*\s*as\s+)?require\b|\{[^{}]*\brequire\b[^{}]*\}\s*(?:=(?![=>])|from\b)/;
+	/\b(?:const|let|var|function|class)\s+([\w$]+)|\bimport\s+(?:type\s+)?(?:\*\s*as\s+)?([\w$]+)|\{([^{}]*)\}\s*(?:=(?![=>])|from\b)/g;
+const skippedPattern =
+	/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`|\/\/[^\n]*|\/\*[\s\S]*?\*\//g;
+const ambientPattern = /\bdeclare\s+(?:const|let|var|function)\s[^;\n]*/g;
 
 const escaped = (names: Iterable<string>) =>
 	[...names].map((entry) => entry.replaceAll("$", String.raw`\$`)).join("|");
 
+/** The names that a module binds outside every block. */
+const outerNamesOf = (text: string) => {
+	const names = new Set<string>();
+	const plain = text.replace(skippedPattern, (part) => " ".repeat(part.length));
+	let depth = 0;
+	let position = 0;
+
+	for (const match of plain.matchAll(boundPattern)) {
+		for (; position < match.index; position++) {
+			if (plain[position] === "{") depth++;
+			else if (plain[position] === "}") depth--;
+		}
+
+		if (depth > 0) continue;
+
+		const [, declared, imported, listed = ""] = match;
+
+		for (const found of [
+			declared,
+			imported,
+			...(listed.match(/[\w$]+(?=\s*(?:,|=|$))/g) ?? []),
+		])
+			if (found !== undefined) names.add(found);
+	}
+
+	return { names, plain };
+};
+
+const depthAt = (plain: string, end: number) =>
+	plain.slice(0, end).split("{").length - plain.slice(0, end).split("}").length;
+
+/** The strings and names that an argument can stand for. A condition is not among them. */
+const valuesIn = (argument: string) => {
+	const values: Array<string> = [];
+	let branch: Array<string> = [];
+
+	for (const [part] of argument.matchAll(partPattern)) {
+		if (part === "?" || part === "&&") branch = [];
+		else if (part === ":" || part === "||" || part === "??") {
+			values.push(...branch);
+			branch = [];
+		} else if (part !== "?.") branch.push(part);
+	}
+
+	return [...values, ...branch];
+};
+
 /**
  * The strings that a module gives to a loader that starts at the module: `require`, another
  * name for it, a `createRequire` of the module, `import()`, or a function that passes its first
- * parameter to one of these. A string can also be in a constant or in a condition. It does not
- * follow other values, so it can miss a string.
+ * parameter to one of these. A string can also be in a constant or in a condition.
+ *
+ * It reads only the text, for files that no project includes. It ignores comments. A name from
+ * an inner block counts unless the module gives the same name another meaning.
  */
-export const ownLoadsOf = (text: string): ReadonlySet<string> => {
-	const loaders = new Set(boundPattern.test(text) ? [] : ["require"]);
+export const ownLoadsOf = (source: string): ReadonlySet<string> => {
+	const text = source
+		.replaceAll("\r\n", "\n")
+		.replace(skippedPattern, (part) => (part.startsWith("/") ? " " : part))
+		.replace(ambientPattern, " ");
+	const { names: outer, plain } = outerNamesOf(text);
+	const loaders = new Set(outer.has("require") ? [] : ["require"]);
+	const add = (loader: string, index: number) => {
+		if (!outer.has(loader) || depthAt(plain, index) === 0) loaders.add(loader);
+	};
 	let known = -1;
 
 	while (known !== loaders.size) {
 		known = loaders.size;
-		const plain = String.raw`(?:${created}|(?<![.\w$])(?:module\.require|${escaped(loaders) || "(?!)"})(?![\w$]))(?:\.resolve\b)?`;
-		const called = String.raw`(?:${plain}|\bimport\b)${gap}(?:\?\.)?${gap}\(${gap}`;
+		const loader = String.raw`(?:${created}|(?<![.\w$])(?:module\.require|${escaped(loaders) || "(?!)"})(?![\w$]))(?:\.resolve\b)?`;
+		const called = String.raw`(?:${loader}|\bimport\b)${gap}(?:\?\.)?${gap}\(${gap}`;
 		const aliases = new RegExp(
-			`${name}${type}${gap}=(?![=>])${gap}${plain}(?=${gap}(?:[;,)]|as\\b|satisfies\\b|$)|[ \\t]*\\n)`,
+			`${name}${type}${gap}=(?![=>])${gap}${loader}(?=${gap}(?:[;,)]|as\\b|satisfies\\b|$)|[ \\t]*\\n)`,
 			"g",
 		);
 		const body = String.raw`(?:(?!=>|\bfunction\b)[\s\S]){0,300}?`;
@@ -39,8 +100,8 @@ export const ownLoadsOf = (text: string): ReadonlySet<string> => {
 			String.raw`\bfunction\s+([\w$]+)${gap}\(${gap}([\w$]+)\b${body}${called}\2${gap}[,)]`,
 		];
 
-		for (const pattern of [aliases, ...wrappers.map((source) => new RegExp(source, "g"))])
-			for (const [, loader = ""] of text.matchAll(pattern)) loaders.add(loader);
+		for (const pattern of [aliases, ...wrappers.map((wrapper) => new RegExp(wrapper, "g"))])
+			for (const { 1: found = "", index } of text.matchAll(pattern)) add(found, index);
 	}
 
 	const constants = new Map<string, Array<string>>();
@@ -55,7 +116,7 @@ export const ownLoadsOf = (text: string): ReadonlySet<string> => {
 	);
 
 	for (const [, value = ""] of text.matchAll(argument))
-		for (const [part] of value.matchAll(new RegExp(String.raw`${quoted}|[\w$]+`, "g")))
+		for (const part of valuesIn(value))
 			if (/^["'`]/.test(part)) found.add(part.slice(1, -1));
 			else for (const literal of constants.get(part) ?? []) found.add(literal);
 

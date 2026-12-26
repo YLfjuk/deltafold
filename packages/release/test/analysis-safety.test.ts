@@ -1907,6 +1907,25 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 						undefined,
 					] as const,
 			),
+			...(
+				[
+					["an alias of require", 'const load = require;\nload(".");\n'],
+					["a constant", 'const target = ".";\nrequire(target);\n'],
+				] as const
+			).map(
+				([by, text]) =>
+					[
+						`the entry of a hidden directory through ${by}`,
+						{
+							"src/use.ts": 'import "../tools/.private/use.cjs";\n',
+							"tools/.private/use.cjs": text,
+							"tools/.private/package.json": '{ "main": "./run.cjs" }',
+							"tools/.private/run.cjs": 'require("../../.deltafold/changes/a.ts");\n',
+						},
+						"imported",
+						["tools/.private/run.cjs"],
+					] as const,
+			),
 			[
 				"a hidden loader that wraps import()",
 				{
@@ -2542,6 +2561,7 @@ router.push("next");
 		const text = 'export const guide = "text";\n';
 		const helper = 'import { guide } from "../../docs/helper.cts";';
 		const requiresDraft = 'require("../.deltafold/drafts/later.cts");\n';
+		const importsLoad = 'import { load } from "../tools/load.ts";';
 		const siblingDraft = 'require("../../.deltafold/drafts/later.cts");\n';
 		const requiresSibling = `require("@acme/react/guide");\n${text}`;
 		const requiresPlain = `require("./plain.cjs");\n${text}`;
@@ -2651,6 +2671,19 @@ router.push("next");
 						'import { createRequire } from "node:module";\nconst load = createRequire(import.meta.url);\nload("./child");',
 					],
 					[
+						"a renamed createRequire",
+						'import { createRequire as make } from "node:module";\nconst here = import.meta.url;\nconst load = make(here);\nload("./child");',
+					],
+					["a later assignment", 'let load;\nload = require;\nload("./child");'],
+					[
+						"an alias of require.resolve",
+						'const find = require.resolve;\nfind("./child");',
+					],
+					[
+						"a function that calls an alias",
+						'const first = require;\nfunction load(path: string) {\n\treturn first(path);\n}\nload("./child");',
+					],
+					[
 						"a function that calls require",
 						'const load = (path: string) => require(path);\nload("./child");',
 					],
@@ -2703,6 +2736,100 @@ router.push("next");
 						},
 						reasons,
 					] as const,
+			),
+			...(
+				[
+					[
+						"only declares require",
+						'declare const require: (name: string) => { guide: string };\nconst target = "./child";\nrequire(target);\n',
+						true,
+					],
+					[
+						"names require in a comment",
+						'// const require = alternative;\nconst target = "./child";\nrequire(target);\n',
+						true,
+					],
+					[
+						"has another require in a function",
+						'const other = () => {\n\tconst require = (name) => name;\n\treturn require("./none");\n};\nconst target = "./child";\nrequire(target);\n',
+						true,
+					],
+					["has no semicolon", 'const target = "./child"\nrequire(target)\n', true],
+					[
+						"gives a condition a missing file",
+						'require(process.env.NODE_ENV === "production" ? "./child" : "./other");\n',
+						true,
+					],
+					[
+						"gives a condition two files",
+						'require(process.env.NODE_ENV === "production" ? "./other" : "./other.cjs");\n',
+						false,
+					],
+					[
+						"hides an imported loader in a function",
+						`${importsLoad}\nconst other = () => {\n\tconst load = require;\n\treturn load("./other");\n};\nload("./child");\n`,
+						false,
+					],
+				] as const
+			).flatMap(([name, call, isMissing]) =>
+				["\n", "\r\n"].flatMap((lineEnd) =>
+					["docs/helper.cts", "docs/plain.cjs"].map(
+						(path) =>
+							[
+								`${name} in ${path} with ${JSON.stringify(lineEnd)}`,
+								helper,
+								{
+									"docs/helper.cts": requiresPlain,
+									"docs/plain.cjs": durable,
+									"docs/other.cjs": durable,
+									"tools/load.ts":
+										'import { createRequire } from "node:module";\nexport const load = createRequire(import.meta.url);\n',
+									"tools/child.js": durable,
+									[path]: `${call}${path === "docs/helper.cts" ? text : durable}`.replaceAll(
+										"\n",
+										lineEnd,
+									),
+								},
+								isMissing ? ["UnresolvedBinding"] : [],
+							] as const,
+					),
+				),
+			),
+			...(
+				[
+					["its own directory", 'const load = require;\nload(".");'],
+					["its own directory in a constant", 'const target = ".";\nrequire(target);'],
+					["its own directory with a slash", 'const load = require;\nload("./");'],
+					["the directory above", 'const load = require;\nload("..");'],
+				] as const
+			).flatMap(([name, call]) =>
+				(
+					[
+						["without a build", undefined, ["UnresolvedBinding"]],
+						["with a build", durable, []],
+						["with a build that requires a draft", "draft", ["ConsumedImport"]],
+					] as const
+				).map(([state, build, reasons]) => {
+					const directory = call.includes('".."') ? "" : "docs/";
+
+					return [
+						`loads ${name} ${state}`,
+						helper,
+						{
+							"docs/helper.cts": `${call}\n${text}`,
+							[`${directory}package.json`]: '{ "main": "./dist/index.js" }',
+							...(build === undefined
+								? {}
+								: {
+										[`${directory}dist/index.js`]:
+											build === "draft"
+												? `require("${directory === "" ? "../" : "../../"}${later}");\n`
+												: build,
+									}),
+						},
+						reasons,
+					] as const;
+				}),
 			),
 			[
 				"requires a module outside every project that misses a file",
@@ -3595,6 +3722,13 @@ export const item = ReleaseChange.make("a", { bump: "patch" })\`\${title()}\`;
 				["docs/child/package.json"],
 			],
 			[
+				"finds an edit of the entry of a helper's own directory",
+				"a",
+				"docs/dist/index.js",
+				"exports.docs = 2;\n",
+				["docs/dist/index.js"],
+			],
+			[
 				"ignores a package directory with the name of a change",
 				"citrus",
 				"tools/citrus/package.json",
@@ -3605,8 +3739,10 @@ export const item = ReleaseChange.make("a", { bump: "patch" })\`\${title()}\`;
 			it.effect(name, () => {
 				const memory = memoryWorkspace({
 					"docs/helper.cts":
-						'const load = require;\nexport const title = load("./child");\n',
+						'const load = require;\nload(".");\nexport const title = load("./child");\n',
 					"docs/child/package.json": '{ "main": "./dist/index.js" }',
+					"docs/package.json": '{ "main": "./dist/index.js" }',
+					"docs/dist/index.js": "exports.docs = 1;\n",
 					"tools/citrus/package.json": '{ "name": "@acme/citrus", "main": "./a.cjs" }',
 					"tools/citrus/a.cjs": "exports.a = 1;\n",
 					"tools/citrus/b.cjs": "exports.b = 1;\n",

@@ -6,7 +6,7 @@ import { spellingsOf } from "./mentions.ts";
 import type { ModuleMap } from "./module-map.ts";
 import { readModuleMap, rulesOf, targetsOf } from "./module-map.ts";
 import { isDeclarationFile, isRelative, withoutByteOrderMark } from "./syntax.ts";
-import { anyCase } from "./workspace-scan.ts";
+import { anyCase, canonicalPath, patternOf } from "./workspace-scan.ts";
 
 /** A file that can load. A module behind a link can load relative to either path. */
 export type Loadable = {
@@ -157,6 +157,28 @@ export const makeRuntimeFiles = (
 			return text;
 		});
 
+	const ignoresCase = workspace.canonical("A") !== "A";
+
+	/**
+	 * The path as the disk spells its last name. When the disk ignores case, an import of
+	 * `a.d.ts` can lead to the source file `a.D.ts`.
+	 */
+	const spelledOnDisk = (path: string) =>
+		Effect.gen(function* () {
+			const name = path.slice(path.lastIndexOf("/") + 1);
+
+			if (!ignoresCase || !isWorkspacePath(path) || !/\.d\.[cm]?ts$/i.test(name)) return path;
+
+			const pattern = `${patternOf(path.slice(0, -name.length), false)}${patternOf(name.toLowerCase(), true)}`;
+			const found = (yield* orUndefined(path, workspace.match([pattern]))) ?? [];
+
+			return (
+				found.find(
+					(other) => canonicalPath(workspace, other) === canonicalPath(workspace, path),
+				) ?? path
+			);
+		});
+
 	/**
 	 * Follows links. A listed removable file keeps its spelling when the disk ignores case. It
 	 * gives `undefined` when the target is uncertain.
@@ -169,7 +191,8 @@ export const makeRuntimeFiles = (
 			const real =
 				found === undefined
 					? undefined
-					: (spellings.get(workspace.canonical(workspace.absolute(found))) ?? found);
+					: (spellings.get(workspace.canonical(workspace.absolute(found))) ??
+						(yield* spelledOnDisk(found)));
 			reals.set(path, real);
 
 			return real;
@@ -180,6 +203,12 @@ export const makeRuntimeFiles = (
 		Effect.map(realPath(path), (real) =>
 			real === undefined || /^(?:\/|[A-Za-z]:)/.test(real) ? path : real,
 		);
+
+	/** Whether a path leads to a declaration file, which does not load. */
+	const isDeclaration = (path: string) =>
+		isDeclarationFile(path)
+			? Effect.map(identify(path), isDeclarationFile)
+			: Effect.succeed(false);
 
 	const packageAt = (directory: string) =>
 		Effect.gen(function* () {
@@ -214,7 +243,7 @@ export const makeRuntimeFiles = (
 	/** The file that has exactly this path, or its source. */
 	const locateExact = (path: string) =>
 		Effect.gen(function* () {
-			if (isDeclarationFile(path)) return [];
+			if (yield* isDeclaration(path)) return [];
 
 			const files = yield* existing([path]);
 
@@ -228,7 +257,7 @@ export const makeRuntimeFiles = (
 	): Effect.Effect<Located> =>
 		Effect.gen(function* () {
 			// A manifest can point back to its own directory.
-			if (isDeclarationFile(path) || visited.has(path)) return { files: [], inputs: [] };
+			if (visited.has(path) || (yield* isDeclaration(path))) return { files: [], inputs: [] };
 
 			const known = located.get(path);
 
@@ -487,7 +516,14 @@ export const makeRuntimeFiles = (
 				}
 
 				const targets = yield* Effect.forEach(files, (path) =>
-					Effect.map(identify(path), (real) => ({ path, real })),
+					Effect.map(identify(path), (real) => ({
+						// Two spellings of one file are not a link.
+						path:
+							canonicalPath(workspace, path) === canonicalPath(workspace, real)
+								? real
+								: path,
+						real,
+					})),
 				);
 				const local = targets.filter(({ real }) => isWorkspacePath(real));
 

@@ -536,8 +536,12 @@ find:
 - It reports a missing file only for what the module loads itself. That includes a string or a
   constant that the module gives to another name for its `require`, to a `createRequire` that
   starts at the module, to `import()`, or to a function that passes its first parameter to one
-  of these. Such a path must lead to a file from the module. A file elsewhere with the same
-  name does not count, unless the loader could start in another directory.
+  of these. Such a path must lead to a file from the module, also when it is a directory such
+  as `"."`. A file elsewhere with the same name does not count, unless the loader could start
+  in another directory. For a condition, only the values that it can give count.
+- For a file in a loaded project, the compiler tells which loader and which constant a call
+  uses. For any other file, analysis reads this from the text, so two scopes that use one name
+  can mislead it.
 - A path such as `./file.js` can name a compiled file whose source is `file.ts`, and also a
   directory. When the exact file does not exist, analysis follows both.
 - A helper that names a draft or a pending file in such a string is reported too.
@@ -602,6 +606,8 @@ The search follows these rules:
 - On a disk that ignores letter case, `./.private/USE` leads to `.private/use.js` and to
   `.private/Use.JS`. Analysis decodes a URL escape before it compares the case, also in the
   directory where a loader starts.
+- Only a lowercase `.d.ts` marks a declaration file, as in the compiler. On such a disk, an
+  import of `demo.d.ts` can lead to the source `demo.D.ts`, so analysis uses the name on disk.
 - An import that resolves counts only for the file it loads. So does `require`, unless the
   module could give that name another meaning.
 - An import that does not resolve counts when it ends with the name of the file. In a loaded
@@ -623,7 +629,7 @@ The search follows these rules:
   file, as a circular link does. Analysis reports `UnreadWorkspace` and keeps every pending file.
 
 An analysis reads each file once for the search, and so does `changedPaths`. In this
-repository, that is 541 files. Reading them and following their imports takes three to four seconds.
+repository, that is about 540 files. Reading them and following their imports takes three to four seconds.
 
 It keeps some files without need. A string counts even if no loader gets it, such as a
 path in a test, in a comment, or in a link such as `"./next"`. A built file can repeat a

@@ -1,4 +1,10 @@
-import type { Identifier, Node, SourceFile, StringLiteralLikeNode } from "typescript/ast";
+import type {
+	Expression,
+	Identifier,
+	Node,
+	SourceFile,
+	StringLiteralLikeNode,
+} from "typescript/ast";
 import {
 	isCallExpression,
 	isElementAccessExpression,
@@ -21,7 +27,7 @@ type Loads = {
 };
 
 /** The function that a call runs. For `require.resolve`, that is `require`. */
-const calleeOf = (target: Node) => {
+export const calleeOf = (target: Expression) => {
 	const isResolve =
 		(isPropertyAccessExpression(target) && target.name.text === "resolve") ||
 		(isElementAccessExpression(target) &&

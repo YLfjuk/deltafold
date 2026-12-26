@@ -95,7 +95,7 @@ type Evaluated =
 	  }
 	| { readonly kind: "missing" | "other" };
 
-type Failure = AnalysisFailed | SourceChanged;
+export type Failure = AnalysisFailed | SourceChanged;
 
 export const ask = <A>(request: () => Promise<A>) =>
 	Effect.tryPromise({ try: request, catch: (cause) => new AnalysisFailed({ cause }) });

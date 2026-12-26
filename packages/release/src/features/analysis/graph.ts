@@ -1,10 +1,11 @@
 import { Array as Arr, Effect, Order } from "effect";
-import type { Identifier, SourceFile } from "typescript/ast";
+import type { SourceFile } from "typescript/ast";
 import { isStringLiteralLikeNode, SyntaxKind } from "typescript/ast";
 import type { Project } from "typescript/async";
 
 import type { TypeScript } from "@deltafold/typescript";
 import { ReleaseSource } from "../workspace/index.ts";
+import { boundLoadsOf, localOf } from "./bound-loads.ts";
 import type { References } from "./contract.ts";
 import type { Target } from "./evidence.ts";
 import { makeHiddenFiles } from "./hidden-files.ts";
@@ -24,14 +25,7 @@ import { ask } from "./reader.ts";
 import { isCode, makeReferences } from "./references.ts";
 import type { Loadable, Resolved } from "./runtime-files.ts";
 import { isBuiltin, makeRuntimeFiles } from "./runtime-files.ts";
-import {
-	isAmbient,
-	isDeclarationFile,
-	isErasedImport,
-	isRelative,
-	isTypeOnlyAlias,
-	typeKinds,
-} from "./syntax.ts";
+import { isDeclarationFile, isErasedImport, isRelative } from "./syntax.ts";
 import { canonicalPath } from "./workspace-scan.ts";
 
 const concurrency = 8;
@@ -74,6 +68,8 @@ type Scanned = {
 	readonly from: string;
 	/** The specifiers that load relative to this file. */
 	readonly specifiers: ReadonlyArray<Specifier>;
+	/** Other strings that it gives to a loader that starts at this file. */
+	readonly own: ReadonlySet<string>;
 };
 
 const sorted = (paths: Iterable<string>) => Arr.sort(new Set(paths), Order.String);
@@ -128,33 +124,13 @@ export const makeGraph = (
 				if (file === undefined || from === undefined) return undefined;
 
 				const { checker, program } = project;
-				/** Whether the file itself gives the name a value, and not only a type. */
-				const isLocal = (name: Identifier) =>
-					Effect.gen(function* () {
-						const symbol = yield* reader.symbolAt({ path: from, file, project }, name);
-
-						for (const handle of symbol?.declarations ?? []) {
-							if (
-								handle.path !== file.path ||
-								handle.kind === SyntaxKind.SourceFile ||
-								handle.kind === SyntaxKind.ExportSpecifier ||
-								typeKinds.has(handle.kind)
-							)
-								continue;
-
-							const node = yield* ask(() => handle.resolve(project));
-
-							if (node !== undefined && !isAmbient(node) && !isTypeOnlyAlias(node))
-								return true;
-						}
-
-						return false;
-					});
+				const source = { path: from, file, project };
 				const loads = loadsOf(file);
 				const nodes = [...file.imports.filter(isStringLiteralLikeNode), ...loads.dynamic];
 
 				for (const { callee, specifier } of loads.required)
-					if (!(yield* isLocal(callee))) nodes.push(specifier);
+					if ((yield* localOf(reader, source, callee)) === undefined)
+						nodes.push(specifier);
 
 				const symbols =
 					nodes.length === 0 ? [] : yield* ask(() => checker.getSymbolAtLocation(nodes));
@@ -178,7 +154,11 @@ export const makeGraph = (
 					});
 				}
 
-				return { project, file, from, specifiers } satisfies Scanned;
+				const own = loadsValues(file.text)
+					? yield* boundLoadsOf(reader, source)
+					: new Set<string>();
+
+				return { project, file, from, specifiers, own } satisfies Scanned;
 			});
 
 		/** The workspace modules of each project, by canonical path. */
@@ -289,7 +269,7 @@ export const makeGraph = (
 				const text = isCode(real) ? ((yield* runtime.textOf(real)) ?? "") : "";
 				const holdsLoader = passesLoader(text);
 				const mayLoad = loadsValues(text);
-				const own = ownLoadsOf(text);
+				const own = module?.own ?? ownLoadsOf(text);
 				const loads: Array<Load> = [];
 
 				/** Whether a name that the module loads itself could lead to a missing file. */
@@ -332,12 +312,22 @@ export const makeGraph = (
 					});
 				}
 
+				for (const name of own) {
+					const { files, inputs, status } = yield* runtime.resolve(path, name, undefined);
+					loads.push({
+						specifier: name,
+						files,
+						inputs,
+						isMissing: isUnfound(name, undefined, status),
+						isCertain: true,
+					});
+				}
+
 				for (const literal of literalsOf(text)) {
 					const { position, text: name } = literal;
 
 					if (position === "static" || !namesFile(name)) continue;
 
-					const isOwn = own.has(name);
 					const isPath =
 						isRelative(name) ||
 						(name.includes("/") &&
@@ -356,7 +346,6 @@ export const makeGraph = (
 
 					// A manifest can map a name to a file, also when the name is in a constant.
 					if (
-						!isOwn &&
 						position !== "call" &&
 						!name.includes("/") &&
 						!hasAliasPrefix(name) &&
@@ -365,7 +354,7 @@ export const makeGraph = (
 						continue;
 
 					const { files, inputs, status } = yield* runtime.resolve(path, name, undefined);
-					const isLoaded = isOwn || (holdsLoader && position === "call");
+					const isLoaded = holdsLoader && position === "call";
 					// Another module's loader can start where a manifest gives the directory an entry.
 					const entries = yield* Effect.forEach(
 						isRelative(name) || (position === "call" && name.includes("/"))
@@ -374,24 +363,16 @@ export const makeGraph = (
 						(manifest) => runtime.resolve(manifest, ".", undefined),
 					);
 
-					// Only a loader that starts elsewhere can get a file that this path does not name.
-					const isMissing = isOwn
-						? isUnfound(name, undefined, status)
-						: files.length === 0 &&
-							concealed.files.length === 0 &&
-							entries.every((entry) => entry.files.length === 0) &&
-							references.candidates(name).length === 0;
-
-					if (
-						files.length > 0 ||
-						(isLoaded && status === "absent") ||
-						(isOwn && isMissing)
-					)
+					if (!own.has(name) && (files.length > 0 || (isLoaded && status === "absent")))
 						loads.push({
 							specifier: name,
 							files,
 							inputs,
-							isMissing,
+							isMissing:
+								files.length === 0 &&
+								concealed.files.length === 0 &&
+								entries.every((entry) => entry.files.length === 0) &&
+								references.candidates(name).length === 0,
 							isCertain: isLoaded,
 						});
 
@@ -497,6 +478,20 @@ export const makeGraph = (
 					}
 				};
 
+				/** A directory such as `"."` shows only here, because many other strings look like it. */
+				const followOwn = ({ path, real }: Loadable, names: ReadonlySet<string>) =>
+					Effect.gen(function* () {
+						for (const name of names) {
+							const { files } = yield* runtime.resolve(path, name, undefined);
+							note(
+								mentions,
+								real,
+								files.map((file) => file.real),
+							);
+							follow(files);
+						}
+					});
+
 				for (const module of modules) {
 					for (const specifier of module.specifiers) {
 						const {
@@ -515,6 +510,8 @@ export const makeGraph = (
 						if (found.some((path) => path !== module.from))
 							yield* reader.accept(module.project, module.file);
 					}
+
+					yield* followOwn({ path: module.from, real: module.from }, module.own);
 				}
 
 				const visit = ({ path, real }: Loadable) =>
@@ -540,6 +537,7 @@ export const makeGraph = (
 						if (path === real && included.has(real)) return;
 
 						const module = moduleAt(undefined, real);
+						yield* followOwn({ path, real }, module?.own ?? ownLoadsOf(text));
 
 						for (const specifier of module?.specifiers ?? specifiersIn(text)) {
 							const {

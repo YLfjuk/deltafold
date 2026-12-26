@@ -775,6 +775,65 @@ layer(NodeFileSystem.layer)("analyze on disk", (it) => {
 		}),
 	);
 
+	const capital = pendingPath.replace(/[^/]+$/, "demo.D.ts");
+
+	for (const [name, files, importer, text, subject] of [
+		[
+			"a pending file",
+			{},
+			"scripts/use.mjs",
+			`import "../${capital.replace(".D.", ".d.")}";\n`,
+			"scripts/use.mjs",
+		],
+		[
+			"a hidden source that requires a pending file",
+			{ "tools/.private/run.D.cts": `require("../../${capital}");\n` },
+			"scripts/use.mjs",
+			'import "../tools/.private/run.d.cts";\n',
+			"tools/.private/run.D.cts",
+		],
+		[
+			"a declaration file",
+			{ "tools/.private/run.d.cts": `require("../../${capital}");\n` },
+			"scripts/use.mjs",
+			'import "../tools/.private/run.d.cts";\n',
+			undefined,
+		],
+	] as const) {
+		it.effect(`follows the disk for .d.ts in an import of ${name}`, () =>
+			Effect.gen(function* () {
+				const root = yield* fixture({
+					[capital]: timeout,
+					[draftPath]: draft(`../../${capital}`),
+					...files,
+				});
+				yield* Effect.gen(function* () {
+					const workspace = yield* TypeScript.Workspace;
+					const isFound = subject !== undefined && workspace.canonical("/A") === "/a";
+					const { evidence } = yield* analyze({ packages });
+					yield* write(root, { [importer]: text });
+
+					expect(yield* changedPaths(workspace, evidence)).toEqual(
+						isFound ? [subject] : [],
+					);
+					expect(consumption(yield* analyze({ packages }), draftPath)).toEqual([
+						isFound
+							? {
+									path: capital,
+									action: "retain",
+									reason: "imported",
+									subjects: [subject],
+								}
+							: { path: capital, action: "consume" },
+					]);
+				}).pipe(
+					// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
+					Effect.provide(TypeScriptNode.layer({ root })),
+				);
+			}),
+		);
+	}
+
 	it.effect("identifies a file imported in another letter case when the disk ignores case", () =>
 		Effect.gen(function* () {
 			const root = yield* fixture({

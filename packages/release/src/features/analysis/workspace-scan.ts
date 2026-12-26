@@ -10,6 +10,24 @@ import { isDeclarationFile } from "./syntax.ts";
 export const anyCase = (pattern: string) =>
 	pattern.replace(/[a-z]/g, (letter) => `[${letter}${letter.toUpperCase()}]`);
 
+/** The characters that have a meaning in a pattern. */
+const patternCharacters = /[*?{}()[\]!|,\\]/;
+
+/**
+ * A pattern for a path. `?` stands for a character with a meaning in a pattern, so the pattern
+ * can match more than the path. A folded path also matches in capital letters.
+ */
+export const patternOf = (path: string, isFolded: boolean) =>
+	Array.from(path, (character) => {
+		if (patternCharacters.test(character)) return "?";
+
+		const upper = character.toUpperCase();
+
+		if (!isFolded || upper === character) return character;
+
+		return /[a-z]/.test(character) ? anyCase(character) : "?";
+	}).join("");
+
 const code = anyCase("*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}");
 const manifests = anyCase("{package,tsconfig,tsconfig.*,jsconfig,jsconfig.*}.json");
 
