@@ -176,6 +176,26 @@ export const other = ProjectChange.make("b", { bump: "patch", area: "docs" })\`\
 			],
 		];
 
+		for (const [keyword, expected] of [
+			["type ", "uncertain"],
+			["", "consume"],
+		]) {
+			it.effect(`gives ${expected} for a change behind import ${keyword}= require`, () =>
+				Effect.gen(function* () {
+					const path = ".deltafold/changes/a.cts";
+					const result = yield* outcome({
+						[path]: pending("a"),
+						[next]: select(
+							`import ${keyword}found = require("../changes/a.cts");`,
+							"found.item",
+						),
+					});
+
+					expect(result.files).toEqual({ [path]: expected });
+				}),
+			);
+		}
+
 		for (const [name, imports, barrel = "export {};\n"] of typeOnly) {
 			it.effect(`does not select a change through ${name}`, () =>
 				Effect.gen(function* () {
@@ -280,9 +300,129 @@ export const other = ProjectChange.make("b", { bump: "patch", area: "docs" })\`\
 				["ConsumedImport"],
 			],
 			[
-				"another member of a module that exports from a draft",
+				"a durable member of a module that exports from a draft",
 				'import * as links from "../../docs/drafted.ts";',
 				"${links.guide}",
+				["ConsumedImport"],
+			],
+			[
+				"a durable name behind a star export through a draft",
+				'import { guide } from "../../docs/through.ts";',
+				"${guide}",
+				["ConsumedImport"],
+			],
+			[
+				"a durable member behind a star export through a draft",
+				'import * as links from "../../docs/through.ts";',
+				"${links.guide}",
+				["ConsumedImport"],
+			],
+			[
+				"a durable type behind a type-only star export through a draft",
+				'import * as links from "../../docs/through-types.ts";',
+				'${"x" as string as typeof links.guide}',
+				["ConsumedImport"],
+			],
+			[
+				"a helper that imports a draft for its side effects",
+				'import { guide } from "../../docs/effect.ts";',
+				"${guide}",
+				["ConsumedImport"],
+			],
+			[
+				"a helper whose own helper imports a draft",
+				'import { guide } from "../../docs/deep.ts";',
+				"${guide}",
+				["ConsumedImport"],
+			],
+			[
+				"a helper that requires a draft",
+				'import { guide } from "../../docs/required.ts";',
+				"${guide}",
+				["ConsumedImport"],
+			],
+			[
+				"a helper that imports another pending file",
+				'import { guide } from "../../docs/uses-pending.ts";',
+				"${guide}",
+				["ConsumedImport"],
+			],
+			[
+				"a helper that imports only a type from a draft",
+				'import { guide } from "../../docs/typed.ts";',
+				"${guide}",
+				[],
+			],
+			[
+				"helpers that import each other",
+				'import { guide } from "../../docs/cycle.ts";',
+				"${guide}",
+				[],
+			],
+			[
+				"a durable chain of helpers",
+				'import * as docs from "../../docs/durable.ts";',
+				"${docs.links.guide}",
+				[],
+			],
+			[
+				"a helper with an alias that cannot be resolved",
+				'import { guide } from "../../docs/aliased.ts";',
+				"${guide}",
+				["UnresolvedBinding"],
+			],
+			[
+				"a durable member through a constant",
+				'import { links } from "../../docs/constant.ts";',
+				"${links.guide}",
+				[],
+			],
+			[
+				"a namespace as an object through a constant",
+				'import { links } from "../../docs/constant.ts";',
+				"${Object.keys(links).length}",
+				["UnsupportedImport"],
+			],
+			[
+				"a draft's member through a constant",
+				'import { links } from "../../docs/constant-drafted.ts";',
+				"${links.gone}",
+				["ConsumedImport"],
+			],
+			[
+				"a type-only member through two constants",
+				'import { again } from "../../docs/constant-types.ts";',
+				"${again.guide}",
+				["UnresolvedBinding"],
+			],
+			[
+				"a type-only member through an object",
+				'import { tools } from "../../docs/constant-types.ts";',
+				'${tools.links["guide"]}',
+				["UnresolvedBinding"],
+			],
+			[
+				"a durable member through an object",
+				'import { tools } from "../../docs/constant.ts";',
+				"${tools.links.guide}",
+				[],
+			],
+			[
+				"constants that refer to each other",
+				'import { one } from "../../docs/circular.ts";',
+				"${one.guide}",
+				[],
+			],
+			[
+				"a declared value",
+				'import { guide } from "../../docs/declared.ts";',
+				"${guide}",
+				["UnresolvedBinding"],
+			],
+			[
+				"a value beside a declared one",
+				'import { guide } from "../../docs/declared-star.ts";',
+				"${guide}",
 				[],
 			],
 			[
@@ -349,6 +489,43 @@ export const later = ReleaseDraft.make(group, { packages: [] });
 						"docs/default-drafted.ts":
 							'import { gone } from "../packages/widgets/.deltafold/drafts/later.ts";\nexport default gone;\n',
 						"docs/nested.ts": 'export * as links from "./drafted.ts";\n',
+						"docs/through.ts":
+							'export * from "../packages/react/.deltafold/drafts/passing.ts";\n',
+						"docs/through-types.ts":
+							'export type * from "../packages/react/.deltafold/drafts/passing.ts";\n',
+						"packages/react/.deltafold/drafts/passing.ts": `${later}export * from "../../../../docs/links.ts";\n`,
+						"docs/effect.ts":
+							'import "../packages/widgets/.deltafold/drafts/later.ts";\nexport * from "./links.ts";\n',
+						"docs/deep.ts": 'export { guide } from "./effect.ts";\n',
+						"docs/required.ts":
+							'export const load = () => require("../packages/widgets/.deltafold/drafts/later");\nexport * from "./links.ts";\n',
+						"docs/uses-pending.ts":
+							'import { item } from "../.deltafold/changes/b.ts";\nexport const guide = "guide";\nexport const used = item;\n',
+						[b]: pending("b"),
+						"docs/typed.ts":
+							'import type { gone } from "../packages/widgets/.deltafold/drafts/later.ts";\nexport type Gone = typeof gone | typeof import("../packages/widgets/.deltafold/drafts/later.ts").gone;\nexport * from "./links.ts";\n',
+						"docs/cycle.ts":
+							'import { other } from "./cycle-end.ts";\nexport const guide = "guide";\nexport const again = () => other;\n',
+						"docs/cycle-end.ts":
+							'import { guide } from "./cycle.ts";\nexport const other = () => guide;\n',
+						"docs/durable.ts": 'export * as links from "./default-names.ts";\n',
+						"docs/default-names.ts":
+							'export * from "./links.ts";\nexport { default as page } from "./default.ts";\n',
+						// This alias could name any pending file, so only one case has it.
+						...(imports.includes("aliased") && {
+							"docs/aliased.ts": 'import "@/unknown";\nexport * from "./links.ts";\n',
+						}),
+						"docs/constant.ts":
+							'import * as original from "./links.ts";\nexport const links = original;\nexport const tools = { links: original };\n',
+						"docs/constant-drafted.ts":
+							'import * as original from "./drafted.ts";\nexport const links = original;\n',
+						"docs/constant-types.ts":
+							'import * as original from "./types.ts";\nconst links = original;\nexport const again = links;\nexport const tools = { links };\n',
+						"docs/circular.ts":
+							"export const one: any = two;\nexport const two: any = one;\n",
+						"docs/declared.ts": "export declare const guide: string;\n",
+						"docs/declared-star.ts":
+							'export declare const guide: string;\nexport * from "./links.ts";\n',
 						"packages/widgets/.deltafold/drafts/later.ts": later,
 						[a]: `import { ProjectChange } from "../change.ts";
 ${imports}
@@ -360,9 +537,7 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`${
 					expect(result.reasons).toEqual(
 						reasons.length === 0 ? [] : [...reasons, "UnsupportedDraft"],
 					);
-					expect(result.files).toEqual({
-						[a]: reasons.length === 0 ? "consume" : "uncertain",
-					});
+					expect(result.files[a]).toBe(reasons.length === 0 ? "consume" : "uncertain");
 				}),
 			);
 		}
@@ -512,6 +687,145 @@ export const item = Change.make("a")\`Text.\`;
 				});
 			}),
 		);
+
+		const nothing = 'export * as Change from "./change.ts";\n';
+		const entries: ReadonlyArray<
+			readonly [
+				specifier: string,
+				alias: string,
+				target: string,
+				expected: string,
+				isGenuine?: boolean,
+			]
+		> = [
+			["deltafold/release", "release.mts", "./release.ts", "unverified"],
+			["deltafold/release", "release.d.ts", "./release.ts", "unverified"],
+			["deltafold", "index.mts", "./index.ts", "unverified"],
+			["deltafold/release", "release.ts", "./release.mjs", "unverified"],
+			["deltafold/release", "release.ts", "./release.js", "unverified"],
+			["deltafold/release", "release.ts", "./release.ts", "consume", true],
+			["deltafold/release", "release.d.mts", "./release.mjs", "consume", true],
+			["deltafold/release", "release.d.cts", "./release.cjs", "consume", true],
+		];
+
+		for (const [specifier, alias, target, expected, isGenuine = false] of entries) {
+			it.effect(`gives ${expected} for ${alias} when ${specifier} is ${target}`, () =>
+				Effect.gen(function* () {
+					const genuine =
+						"export declare const make: (id: string) => (strings: TemplateStringsArray) => { readonly _tag: 'Change'; readonly id: string };\n";
+					const result = yield* outcome({
+						"tsconfig.json": JSON.stringify({
+							compilerOptions: {
+								module: "preserve",
+								allowImportingTsExtensions: true,
+								noEmit: true,
+								paths: { [specifier]: [`./packages/deltafold/${alias}`] },
+							},
+							include: [".deltafold/**/*"],
+						}),
+						"packages/deltafold/package.json": JSON.stringify({
+							name: "deltafold",
+							exports: {
+								".": "./main.ts",
+								"./release": "./main.ts",
+								[specifier === "deltafold" ? "." : "./release"]: target,
+							},
+						}),
+						"packages/deltafold/change.ts":
+							'export { make } from "../../tools/genuine.js";\n',
+						"tools/genuine.d.ts": genuine,
+						"packages/deltafold/index.ts": nothing,
+						"packages/deltafold/release.ts": nothing,
+						[`packages/deltafold/${alias}`]: isGenuine
+							? nothing
+							: 'export * as Change from "./tools.ts";\nexport * as Package from "../../node_modules/deltafold/package.js";\n',
+						"packages/deltafold/tools.ts":
+							'import { Change } from "../../node_modules/deltafold/index.js";\nexport const make = (id: string) => Change.make("prefix/" + id);\n',
+						[a]: `import { Change } from "${specifier}";
+export const item = Change.make("a")\`Text.\`;
+`,
+						[next]: select(importItem),
+					});
+
+					expect(result.ids).toEqual(["a"]);
+					expect(result.files).toEqual({ [a]: expected });
+				}),
+			);
+		}
+
+		const indexes: ReadonlyArray<
+			readonly [name: string, modules: Files, reasons: ReadonlyArray<string>]
+		> = [
+			[
+				"re-exports a conflict beside a star",
+				{ "outer.ts": 'export { version } from "./all.ts";\nexport * from "./3.ts";\n' },
+				["UnsupportedIndex"],
+			],
+			[
+				"re-exports a missing name beside a star",
+				{ "outer.ts": 'export { version } from "./none.ts";\nexport * from "./3.ts";\n' },
+				["UnsupportedIndex"],
+			],
+			[
+				"exports an imported conflict beside a star",
+				{
+					"outer.ts":
+						'import { version } from "./all.ts";\nexport { version };\nexport * from "./3.ts";\n',
+				},
+				["UnsupportedIndex"],
+			],
+			[
+				"reaches a conflict through a second star",
+				{
+					"outer.ts": 'export * from "./inner.ts";\nexport * from "./3.ts";\n',
+					"inner.ts": 'export { version } from "./all.ts";\n',
+				},
+				["UnsupportedIndex"],
+			],
+			[
+				"re-exports one version beside a star",
+				{ "outer.ts": 'export { version } from "./1.ts";\nexport * from "./3.ts";\n' },
+				[],
+			],
+			[
+				"re-exports a type beside a star",
+				{
+					"outer.ts": 'export type { version } from "./1.ts";\nexport * from "./3.ts";\n',
+				},
+				[],
+			],
+		];
+
+		for (const [name, modules, reasons] of indexes) {
+			it.effect(`gives ${reasons.length} issues for an index whose module ${name}`, () =>
+				Effect.gen(function* () {
+					const directory = "packages/widgets/.deltafold/versions";
+					const result = yield* outcome({
+						...Object.fromEntries(
+							["1", "2", "3"].map((id) => [`${directory}/${id}.ts`, version(id)]),
+						),
+						[`${directory}/all.ts`]:
+							'export * from "./1.ts";\nexport * from "./2.ts";\n',
+						[`${directory}/none.ts`]: "export {};\n",
+						...Object.fromEntries(
+							Object.entries(modules).map(([path, text]) => [
+								`${directory}/${path}`,
+								text,
+							]),
+						),
+						[`${directory}/index.ts`]:
+							'import { version } from "./outer.ts";\nexport const versions = [version];\n',
+						[a]: pending("a"),
+						[next]: select(importItem),
+					});
+
+					expect(result).toMatchObject({
+						reasons,
+						files: { [a]: reasons.length === 0 ? "consume" : "uncertain" },
+					});
+				}),
+			);
+		}
 
 		for (const [name, tools, expected] of factories) {
 			it.effect(`gives ${expected} for ${name} inside a package named deltafold`, () =>
@@ -810,6 +1124,67 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 				"src/use.cts",
 				'const { load } = require("../tools/load");\nexport const use = load("./.deltafold/changes/a.cts");',
 			],
+			...[
+				'require(("acme/active"))',
+				'require("acme/active" as const)',
+				'(require)("acme/active")',
+				'require["resolve"]("acme/active")',
+				'(0, require)("acme/active")',
+				'module.require("acme/active")',
+				'((path: string) => require(path))("acme/active")',
+				'import(("acme/active"))',
+				'import(true ? "acme/active" : "acme/other")',
+			].map(
+				(call) => [call, "imported", "src/use.cts", `export const use = ${call};`] as const,
+			),
+			[
+				"a loader from a chain of modules",
+				"imported",
+				"src/use.ts",
+				'import { read } from "../tools/alias.ts";\nexport const use = read("acme/active");',
+			],
+			[
+				"a loader from a chain of modules named require",
+				"imported",
+				"src/use.ts",
+				'import { read as require } from "../tools/alias.ts";\nexport const use = require("acme/active");',
+			],
+			[
+				"a loader in an object from a chain of modules",
+				"imported",
+				"src/use.ts",
+				'import { tools } from "../tools/alias.ts";\nexport const use = tools.read(("acme/active"));',
+			],
+			[
+				"a loader that the module gives to a callback",
+				"imported",
+				"src/use.ts",
+				'import { run } from "../tools/alias.ts";\nexport const use = run((load) => load("acme/active"));',
+			],
+			[
+				"require in an object",
+				"imported",
+				"src/use.cts",
+				'const tools = { require };\nexport const use = tools.require("acme/active");',
+			],
+			[
+				"a loader from a package",
+				"imported",
+				"src/use.ts",
+				'import fresh from "fresh";\nexport const use = fresh("acme/active");',
+			],
+			[
+				"a package that gets another path",
+				"consume",
+				"src/use.ts",
+				'import fresh from "fresh";\nexport const use = fresh("acme/other");',
+			],
+			[
+				"a chain of modules without a loader",
+				"consume",
+				"src/use.ts",
+				'import { print } from "../tools/plain.ts";\nexport const use = print("acme/active");',
+			],
 			[
 				"a parameter named require beside another import",
 				"consume",
@@ -896,6 +1271,14 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 						"package.json": manifest,
 						"src/other.cts": "export const other = 1;\n",
 						"tools/index.ts": 'export * from "./load.ts";\n',
+						"tools/alias.ts":
+							'import { load } from "./load.ts";\nexport const read = load;\nexport const tools = { read };\nexport const run = <A>(use: (load: (path: string) => unknown) => A) => use(load);\n',
+						"tools/plain.ts":
+							'import { other } from "../src/other.cts";\nexport const print = (path: string) => [path, other];\n',
+						"node_modules/fresh/package.json":
+							'{ "name": "fresh", "types": "./index.d.ts" }',
+						"node_modules/fresh/index.d.ts":
+							"declare const fresh: (path: string) => unknown;\nexport default fresh;\n",
 						"tools/load.ts":
 							'import { createRequire } from "node:module";\nexport const load = createRequire(new URL("../package.json", import.meta.url));\n',
 						[cts]: pending("a"),
@@ -908,6 +1291,22 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 			);
 		}
 	});
+
+	it.effect("consumes a file that only its own id seems to name", () =>
+		Effect.gen(function* () {
+			const result = yield* outcome({
+				"tools/factory.ts": `import { createRequire } from "node:module";
+import { ProjectChange as Base } from "../.deltafold/change.ts";
+export const load = createRequire(import.meta.url);
+export const ProjectChange = Base;
+`,
+				[a]: pending("docs/a").replace("../change.ts", "../../tools/factory.ts"),
+				[next]: select(importItem),
+			});
+
+			expect(result).toMatchObject({ reasons: [], files: { [a]: "consume" } });
+		}),
+	);
 
 	describe("freshness", () => {
 		const reexport = 'export { item } from "../.deltafold/changes/a.ts";\n';
@@ -929,10 +1328,15 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 			"src/consumer.ts": "export {};\n",
 			"tools/load.ts":
 				'import { createRequire } from "node:module";\nexport const load = createRequire(import.meta.url);\n',
+			"tools/alias.ts": 'import { load } from "./load.ts";\nexport const read = load;\n',
+			"docs/helper.ts":
+				'import { word } from "./words.ts";\nexport const title = () => word;\n',
+			"docs/words.ts": 'export const word = "word";\n',
 			"tools/outer.ts": 'export * from "./inner.ts";\n',
 			"tools/inner.ts": 'export * from "@deltafold/release";\n',
-			[a]: `import { ReleaseChange } from "../../tools/outer.ts";
-export const item = ReleaseChange.make("a", { bump: "patch" })\`Text.\`;
+			[a]: `import { title } from "../../docs/helper.ts";
+import { ReleaseChange } from "../../tools/outer.ts";
+export const item = ReleaseChange.make("a", { bump: "patch" })\`\${title()}\`;
 `,
 			[next]: select(importItem),
 		};
@@ -964,6 +1368,25 @@ export const item = ReleaseChange.make("a", { bump: "patch" })\`Text.\`;
 				'import { load as require } from "../tools/load.ts";\nexport const use = require("acme/active");\n',
 				["src/added.ts"],
 			],
+			[
+				"a new module with a parenthesized specifier",
+				"src/added.cts",
+				'export const use = require(("acme/active"));\n',
+				["src/added.cts"],
+			],
+			[
+				"a new module with a loader from a chain of modules",
+				"src/added.ts",
+				'import { read } from "../tools/alias.ts";\nexport const use = read("acme/active");\n',
+				["src/added.ts"],
+			],
+			[
+				"an edit of a helper's own helper",
+				"docs/words.ts",
+				'import "../.deltafold/drafts/next.ts";\nexport const word = "word";\n',
+				["docs/words.ts"],
+			],
+			["an edit of a module that no helper loads", "docs/links.ts", "export {};\n", []],
 			[
 				"an edit of a module between two star exports",
 				"tools/inner.ts",

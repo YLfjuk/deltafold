@@ -495,19 +495,28 @@ generation can rewrite relative specifiers and detect name collisions. It report
 declaration that cannot move, such as one that uses a local constant or
 `import.meta`.
 
-An id is the string passed to the factory. The identity of a change is `verified`
-only when compiler symbols lead from the factory to a public `make` or `define` of
-`Change` or `ReleaseChange`. The package's manifest must map the import to its public
-module, because an alias can give another file the same name. A matching type is not proof, and neither is another
-function in the same package. Analysis finds a member in the namespace that its
+An id is the string passed to the factory. The identity of a change is `verified` only
+when compiler symbols lead from the factory to a public `make` or `define` of `Change`
+or `ReleaseChange`. The package's manifest must map the import to its public module. The
+file must be the exact target, or the declarations beside a compiled target, because an
+alias can give another file the same name. A matching type is not proof, and neither is
+another function in the same package. Analysis finds a member in the namespace that its
 object evaluates to. Any other factory could change the id, so the consumer must
 evaluate the change and compare ids before it removes the file.
 
 A name must lead to one value. Analysis follows the exports that exist when the program
 runs, so it ignores `export type`. It reports a name that a module declares twice, a
 name to which two `export *` give different values, and a name that is used as a value
-but exists only as a type. A copied declaration can read the members of a workspace
-namespace, but cannot use the namespace as an object.
+but exists only as a type or a `declare`. When a module's own export of a name is
+broken, an `export *` does not replace it. A copied declaration can read the members of
+a workspace namespace, also through a constant, but cannot use the namespace as an
+object.
+
+A copied declaration can use a workspace module only if that module still loads after
+the release. Analysis follows everything the module imports or requires in the
+workspace. It reports `ConsumedImport` when that includes a draft or a pending file,
+even if the declaration reads a name from elsewhere. An `import type` or `export type`
+loads nothing, so it does not count.
 
 A draft consumes a pending file only when all of these are true:
 
@@ -528,8 +537,9 @@ Discovery has limits:
 - When it is unclear what a specifier names, analysis keeps the files it could name:
     - An alias that the compiler does not resolve could name every pending file.
     - A loader from `createRequire` can start at any directory. In a file that creates or
-      passes on a loader, or imports from a module that mentions one, paths match by their
-      last segment.
+      passes on a loader, or loads a module that does, paths match by their last segment.
+    - An importer or an installed package can also pass a loader to a file. In a file
+      connected to either, a call whose argument names the pending file counts as an import.
     - A package name follows the `exports` of a manifest above the pending file, under
       every condition.
 - Hidden files and directories inside these directories are skipped.
@@ -540,9 +550,10 @@ Discovery has limits:
 - In a module that no config includes, any unresolved name could be an alias. Without
   Node types that includes `fs`, so write `node:fs`, which is never an alias.
 
-The evidence holds the exact text of each file that analysis relied on, with any
-byte order mark. That includes each module that a name passes through, also by
-`export *`. It also holds every path that the patterns matched, and the importers of
+The evidence holds the exact text of each file that analysis relied on, with any byte
+order mark. That includes each module that a name passes through, also by `export *`,
+and each workspace module that a copied import loads. An edit to any of them makes the
+evidence stale. It also holds every path that the patterns matched, and the importers of
 each pending file.
 
 `changedPaths` compares the evidence with the workspace and also finds new and removed

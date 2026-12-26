@@ -4,6 +4,7 @@ import type {
 	Expression,
 	Identifier,
 	Node,
+	ObjectLiteralExpression,
 	SourceFile,
 	VariableDeclaration,
 } from "typescript/ast";
@@ -23,17 +24,37 @@ import {
 	isVariableDeclaration,
 	getCombinedNodeFlags,
 	NodeFlags,
+	isLiteralTypeNode,
+	isClassDeclaration,
+	isEnumDeclaration,
+	isExternalModuleReference,
+	isFunctionDeclaration,
+	isImportEqualsDeclaration,
+	isModuleDeclaration,
+	isStringLiteralLikeNode,
+	isVariableStatement,
 	SyntaxKind,
 } from "typescript/ast";
 import type { NodeHandle, Project, Symbol, Type } from "typescript/async";
 
 import type { TypeScript } from "@deltafold/typescript";
 import * as PackageConfig from "../../configs/package.ts";
+import { ReleaseSource } from "../workspace/index.ts";
 import type { Location } from "./contract.ts";
 import { SourceChanged } from "./evidence.ts";
+import { loadsOf } from "./loads.ts";
 import type { ModuleMap } from "./module-map.ts";
 import { readModuleMap, targetsOf } from "./module-map.ts";
-import { literalText, memberAccess, propertyOf, repeatedNames, spanOf, unwrap } from "./syntax.ts";
+import {
+	isRelative,
+	literalText,
+	memberAccess,
+	memberOfAccess,
+	propertyOf,
+	repeatedNames,
+	spanOf,
+	unwrap,
+} from "./syntax.ts";
 
 /** The compiler stopped answering, so there is no analysis. */
 export class AnalysisFailed extends Schema.TaggedError<
@@ -63,6 +84,28 @@ type Value = {
 };
 
 type Package = { readonly directory: string; readonly manifest: ModuleMap | undefined };
+
+/** An import by a workspace module. `path` is absent when nothing resolves the specifier. */
+type Dependency = {
+	readonly from: string;
+	readonly specifier: string;
+	readonly path: string | undefined;
+};
+
+/**
+ * The symbols from a name to its value. An `erased` name does not exist when the program
+ * runs. An `invalid` one stops the program or has no certain value.
+ */
+type Link = ReadonlyArray<Symbol> | "erased" | "invalid";
+
+type Evaluated =
+	| { readonly kind: "namespace"; readonly source: Source; readonly symbol: Symbol }
+	| {
+			readonly kind: "object";
+			readonly source: Source;
+			readonly object: ObjectLiteralExpression;
+	  }
+	| { readonly kind: "missing" | "other" };
 
 type Failure = AnalysisFailed | SourceChanged;
 
@@ -98,7 +141,17 @@ const publicModules = new Map([
 ]);
 const changeNamespaces = ["Change", "ReleaseChange"];
 
-const withoutExtension = (path: string) => path.replace(/(?:\.d)?\.[cm]?[jt]sx?$/, "");
+/** A target of a manifest, and the declarations that describe it when it is compiled. */
+const withDeclarations = (target: string) => {
+	const [, stem, format] = /^(.*)\.([cm]?)jsx?$/.exec(target) ?? [];
+
+	return stem === undefined ? [target] : [target, `${stem}.d.${format ?? ""}ts`];
+};
+
+const typeKinds: ReadonlySet<SyntaxKind> = new Set([
+	SyntaxKind.InterfaceDeclaration,
+	SyntaxKind.TypeAliasDeclaration,
+]);
 
 const namespaceKinds: ReadonlySet<SyntaxKind> = new Set([
 	SyntaxKind.ModuleDeclaration,
@@ -109,7 +162,7 @@ const namespaceKinds: ReadonlySet<SyntaxKind> = new Set([
 const valueFlags = 111551;
 const aliasFlag = 2097152;
 
-export const isAlias = (symbol: Symbol) => (symbol.flags & aliasFlag) !== 0;
+const isAlias = (symbol: Symbol) => (symbol.flags & aliasFlag) !== 0;
 
 const symbolAt = (source: Source, node: Node) => {
 	const { checker } = source.project;
@@ -126,13 +179,17 @@ const isNamespace = (symbol: Symbol) =>
 /** The module that an import or a re-export names, when `node` is part of one. */
 const moduleSpecifierOf = (node: Node) => {
 	for (let current = node; current.kind !== SyntaxKind.SourceFile; current = current.parent) {
-		if (!isImportDeclaration(current) && !isExportDeclaration(current)) continue;
+		let specifier: Node | undefined;
 
-		const { moduleSpecifier } = current;
+		if (isImportDeclaration(current) || isExportDeclaration(current))
+			specifier = current.moduleSpecifier;
+		else if (isImportEqualsDeclaration(current))
+			specifier = isExternalModuleReference(current.moduleReference)
+				? current.moduleReference.expression
+				: undefined;
+		else continue;
 
-		return moduleSpecifier !== undefined && isStringLiteral(moduleSpecifier)
-			? moduleSpecifier
-			: undefined;
+		return specifier !== undefined && isStringLiteral(specifier) ? specifier : undefined;
 	}
 
 	return undefined;
@@ -143,6 +200,7 @@ const isTypeOnlyAlias = (node: Node) => {
 	for (let current = node; current.kind !== SyntaxKind.SourceFile; current = current.parent) {
 		if (
 			(isImportSpecifier(current) ||
+				isImportEqualsDeclaration(current) ||
 				isExportSpecifier(current) ||
 				isExportDeclaration(current)) &&
 			current.isTypeOnly
@@ -150,6 +208,33 @@ const isTypeOnlyAlias = (node: Node) => {
 			return true;
 
 		if (isImportClause(current) && current.phaseModifier === SyntaxKind.TypeKeyword)
+			return true;
+	}
+
+	return false;
+};
+
+/** Whether an import disappears before the program runs. */
+const isErasedImport = ({ parent }: Node) =>
+	isLiteralTypeNode(parent) ||
+	(isImportDeclaration(parent) &&
+		parent.importClause?.phaseModifier === SyntaxKind.TypeKeyword) ||
+	(isExportDeclaration(parent) && parent.isTypeOnly) ||
+	(isExternalModuleReference(parent) &&
+		isImportEqualsDeclaration(parent.parent) &&
+		parent.parent.isTypeOnly);
+
+/** Whether `declare` describes a value that another program must supply. */
+const isAmbient = (node: Node) => {
+	for (let current = node; current.kind !== SyntaxKind.SourceFile; current = current.parent) {
+		if (
+			(isVariableStatement(current) ||
+				isFunctionDeclaration(current) ||
+				isClassDeclaration(current) ||
+				isEnumDeclaration(current) ||
+				isModuleDeclaration(current)) &&
+			current.modifiers?.some(({ kind }) => kind === SyntaxKind.DeclareKeyword) === true
+		)
 			return true;
 	}
 
@@ -194,6 +279,7 @@ export const makeReader = (workspace: TypeScript.Workspace, files: Map<string, s
 	const repeated = new WeakMap<SourceFile, ReadonlySet<string>>();
 	/** The public modules of deltafold and this package that sources import, by project. */
 	const entries = new Map<Project, Map<number, Symbol>>();
+	const dependencies = new Map<Project, Map<string, ReadonlyArray<Dependency>>>();
 	const exportedValues = new Map<Project, Map<string, ReadonlyArray<Symbol>>>();
 
 	for (const path of files.keys()) names.set(workspace.canonical(workspace.absolute(path)), path);
@@ -253,13 +339,14 @@ export const makeReader = (workspace: TypeScript.Workspace, files: Map<string, s
 
 			if (found?.manifest?.name !== owner) return;
 
-			const file = withoutExtension(workspace.canonical(handle.path));
-			const isEntry = targetsOf(found.manifest, specifier).some(
-				(target) =>
-					withoutExtension(
-						workspace.canonical(`${found.directory}/${target.replace(/^\.\//, "")}`),
-					) === file,
-			);
+			const file = workspace.canonical(handle.path);
+			const isEntry = targetsOf(found.manifest, specifier)
+				.flatMap(withDeclarations)
+				.some(
+					(target) =>
+						workspace.canonical(`${found.directory}/${target.replace(/^\.\//, "")}`) ===
+						file,
+				);
 
 			if (!isEntry) return;
 
@@ -315,22 +402,34 @@ export const makeReader = (workspace: TypeScript.Workspace, files: Map<string, s
 			};
 		});
 
-	/** Records the modules that `export *` puts between a module and a name. */
-	const recordStars = (source: Source, module: Symbol, name: string) =>
+	/** The modules that `export *` puts between a module and a name, with both ends. */
+	const starsTo = (source: Source, module: Symbol, name: string) =>
 		Effect.gen(function* () {
+			const found: Array<string> = [];
 			const seen = new Set<number>();
-			const queue = [module];
+			const queue: Array<{ readonly module: Symbol; readonly trail: ReadonlyArray<string> }> =
+				[{ module, trail: [] }];
 
-			for (const current of queue) {
+			for (const { module: current, trail } of queue) {
 				if (seen.has(current.id)) continue;
 
 				seen.add(current.id);
 				const exported = yield* exportsOf(source, current);
 
-				if (exported === undefined || exported.find(name) !== undefined) continue;
+				if (exported === undefined) continue;
 
-				queue.push(...exported.stars.flatMap((star) => star.module ?? []));
+				const next = [...trail, exported.path];
+
+				if (exported.find(name) !== undefined) found.push(...next);
+				else
+					queue.push(
+						...exported.stars.flatMap((star) =>
+							star.module === undefined ? [] : { module: star.module, trail: next },
+						),
+					);
 			}
+
+			return found;
 		});
 
 	/** An import or a re-export, with the module it names. */
@@ -356,20 +455,6 @@ export const makeReader = (workspace: TypeScript.Workspace, files: Map<string, s
 			return { node, module };
 		});
 
-	const nextAlias = (source: Source, symbol: Symbol) =>
-		Effect.gen(function* () {
-			const alias = yield* aliasOf(source, symbol);
-
-			if (alias === undefined) return undefined;
-
-			const name = exportNameOf(alias.node);
-
-			if (alias.module !== undefined && name !== undefined)
-				yield* recordStars(source, alias.module, name);
-
-			return yield* ask(() => source.project.checker.getImmediateAliasedSymbol(symbol));
-		});
-
 	/** Whether the module that declares a symbol gives its name to something else too. */
 	const isAmbiguous = (source: Source, symbol: Symbol) =>
 		Effect.gen(function* () {
@@ -392,41 +477,100 @@ export const makeReader = (workspace: TypeScript.Workspace, files: Map<string, s
 		});
 
 	/**
-	 * The symbols from a name to what it stands for, through imports and re-exports. It is
-	 * empty for a circular re-export and for a name that a module declares more than once.
+	 * The symbols from a name to what it stands for, through imports and re-exports, and the
+	 * files on the way. `symbols` is empty for a circular re-export and for a name that a
+	 * module declares more than once.
 	 */
 	const chainOf = (source: Source, symbol: Symbol) =>
 		Effect.gen(function* () {
 			const chain = new Map<number, Symbol>();
+			const paths: Array<string> = [];
 
 			for (let current: Symbol | undefined = symbol; current !== undefined;) {
-				if (chain.has(current.id) || (yield* isAmbiguous(source, current))) return [];
+				if (chain.has(current.id) || (yield* isAmbiguous(source, current)))
+					return { symbols: [], paths };
 
 				chain.set(current.id, current);
-				current = yield* nextAlias(source, current);
+				paths.push(...current.declarations.slice(0, 1).map(({ path }) => path));
+				const alias = yield* aliasOf(source, current);
+
+				if (alias === undefined) break;
+
+				const name = exportNameOf(alias.node);
+
+				if (alias.module !== undefined && name !== undefined)
+					paths.push(...(yield* starsTo(source, alias.module, name)));
+
+				const step: Symbol = current;
+				current = yield* ask(() => source.project.checker.getImmediateAliasedSymbol(step));
 			}
 
-			return [...chain.values()];
+			return { symbols: [...chain.values()], paths };
 		});
 
-	/**
-	 * Like `chainOf`, but it follows what the program loads instead of what the compiler
-	 * picks. It is empty when a step passes on only a type, and when two `export *` give a
-	 * name different values.
-	 */
-	const valueChainOf = (
+	/** The files that decide what a name and the members read from it mean as types. */
+	const typePathsOf = (source: Source, reference: Identifier) =>
+		Effect.gen(function* () {
+			const paths: Array<string> = [];
+			let symbol = yield* symbolAt(source, reference);
+			let access = memberAccess(reference);
+
+			while (symbol !== undefined) {
+				const chain = yield* chainOf(source, symbol);
+				paths.push(...chain.paths);
+				const namespace = chain.symbols.at(-1);
+
+				if (namespace === undefined || access === undefined || !isNamespace(namespace))
+					break;
+
+				const { name, node } = access;
+				paths.push(...(yield* starsTo(source, namespace, name)));
+				symbol = yield* listedMember(source, namespace, name);
+				access = memberAccess(node);
+			}
+
+			return paths;
+		});
+
+	/** Whether a symbol exists when the program runs, and not only for the compiler. */
+	const hasValue = (source: Source, symbol: Symbol) =>
+		Effect.gen(function* () {
+			if ((symbol.flags & valueFlags) === 0) return false;
+
+			for (const handle of symbol.declarations) {
+				if (handle.kind === SyntaxKind.SourceFile) return true;
+
+				if (typeKinds.has(handle.kind)) continue;
+
+				if (pathOf(handle.path) === undefined || isDeclarationFile(handle.path))
+					return true;
+
+				const node = yield* ask(() => handle.resolve(source.project));
+
+				if (node === undefined || !isAmbient(node)) return true;
+			}
+
+			return symbol.declarations.length === 0;
+		});
+
+	/** Follows one name for `valueChainOf`. */
+	const link = (
 		source: Source,
 		symbol: Symbol,
-		visiting: ReadonlySet<number> = new Set(),
-	): Effect.Effect<ReadonlyArray<Symbol>, Failure> =>
+		visiting: ReadonlySet<number>,
+	): Effect.Effect<Link, Failure> =>
 		Effect.gen(function* () {
-			if (visiting.has(symbol.id) || (yield* isAmbiguous(source, symbol))) return [];
+			if (visiting.has(symbol.id) || (yield* isAmbiguous(source, symbol))) return "invalid";
 
 			const alias = yield* aliasOf(source, symbol);
 
-			if (alias === undefined) return (symbol.flags & valueFlags) === 0 ? [] : [symbol];
+			if (alias === undefined) return (yield* hasValue(source, symbol)) ? [symbol] : "erased";
 
-			if (isTypeOnlyAlias(alias.node)) return [];
+			if (isTypeOnlyAlias(alias.node)) return "erased";
+
+			// `import name = object.member` can pass through a type-only name.
+			if (isImportEqualsDeclaration(alias.node) && alias.module === undefined)
+				return "invalid";
 
 			const next = new Set(visiting).add(symbol.id);
 			const name = exportNameOf(alias.node);
@@ -434,18 +578,26 @@ export const makeReader = (workspace: TypeScript.Workspace, files: Map<string, s
 				alias.module === undefined || name === undefined
 					? undefined
 					: yield* exportedValue(source, alias.module, name, next);
-			const rest =
-				exported ??
-				(yield* valueChainOf(
-					source,
-					yield* ask(() => source.project.checker.getImmediateAliasedSymbol(symbol)).pipe(
-						Effect.map((target) => target ?? symbol),
-					),
-					next,
-				));
 
-			return rest.length === 0 ? [] : [symbol, ...rest];
+			if (exported !== undefined)
+				return exported.length === 0 ? "invalid" : [symbol, ...exported];
+
+			const target = yield* ask(() =>
+				source.project.checker.getImmediateAliasedSymbol(symbol),
+			);
+			const rest = target === undefined ? "invalid" : yield* link(source, target, next);
+
+			return typeof rest === "string" ? "invalid" : [symbol, ...rest];
 		});
+
+	/**
+	 * Like `chainOf`, but it follows what the program loads instead of what the compiler
+	 * picks. It is empty when the name has no value, or not exactly one.
+	 */
+	const valueChainOf = (source: Source, symbol: Symbol) =>
+		Effect.map(link(source, symbol, new Set()), (chain): ReadonlyArray<Symbol> =>
+			typeof chain === "string" ? [] : chain,
+		);
 
 	/**
 	 * The symbols from an exported name to its value. It gives `undefined` when only the
@@ -469,42 +621,41 @@ export const makeReader = (workspace: TypeScript.Workspace, files: Map<string, s
 			const values = new Map<number, ReadonlyArray<Symbol>>();
 			const seen = new Set<string>();
 			const queue = [module];
-			let resolved = true;
 
 			for (const current of queue) {
 				const exported = yield* exportsOf(source, current);
 
-				if (exported === undefined || exported.find("export=") !== undefined) {
-					if (current === module) return undefined;
-
-					resolved = false;
-					continue;
-				}
+				if (exported === undefined || exported.find("export=") !== undefined)
+					return current === module ? undefined : [];
 
 				if (seen.has(exported.path)) continue;
 
 				seen.add(exported.path);
 				const own = exported.find(name);
-				const chain = own === undefined ? [] : yield* valueChainOf(source, own, visiting);
-				const value = chain.at(-1);
+				const chain = own === undefined ? "erased" : yield* link(source, own, visiting);
 
-				if (value !== undefined) {
+				// A module's own export hides `export *`, so a broken one has no substitute.
+				if (chain === "invalid") return [];
+
+				const value = chain === "erased" ? undefined : chain.at(-1);
+
+				if (chain !== "erased" && value !== undefined) {
 					values.set(value.id, chain);
 					continue;
 				}
 
-				// A type of the same name does not exist when the program runs.
 				for (const star of name === "default" ? [] : exported.stars) {
 					if (star.typeOnly) continue;
 
-					if (star.module === undefined) resolved = false;
-					else queue.push(star.module);
+					if (star.module === undefined) return [];
+
+					queue.push(star.module);
 				}
 			}
 
 			const [chain, ...others] = values.values();
 
-			if (chain === undefined || others.length > 0 || !resolved) return [];
+			if (chain === undefined || others.length > 0) return [];
 
 			known.set(key, chain);
 
@@ -524,9 +675,7 @@ export const makeReader = (workspace: TypeScript.Workspace, files: Map<string, s
 	const constantOf = (source: Source, symbol: Symbol) =>
 		Effect.gen(function* () {
 			const [handle, ...others] = symbol.declarations.filter(
-				({ kind }) =>
-					kind !== SyntaxKind.TypeAliasDeclaration &&
-					kind !== SyntaxKind.InterfaceDeclaration,
+				({ kind }) => !typeKinds.has(kind),
 			);
 
 			if (handle === undefined || others.length > 0) return undefined;
@@ -597,51 +746,174 @@ export const makeReader = (workspace: TypeScript.Workspace, files: Map<string, s
 				: ((yield* memberOf(source, namespace, node.name.text)) ?? []);
 		});
 
-	/**
-	 * Follows an imported name and the members that code reads from it. `missing` means that
-	 * one of them has no value, and `whole` that code uses a workspace module as an object, so
-	 * its members are unknown.
-	 */
-	const follow = (source: Source, reference: Identifier, isValue: boolean) =>
+	/** The member `name` of what `evaluate` found. */
+	const evaluateMember = (
+		base: Evaluated,
+		name: string,
+		visited: ReadonlySet<Node>,
+	): Effect.Effect<Evaluated, Failure> =>
 		Effect.gen(function* () {
-			const symbols: Array<Symbol> = [];
-			const start = isValue ? undefined : yield* symbolAt(source, reference);
-			let chain: ReadonlyArray<Symbol> | undefined = isValue
-				? yield* resolve(source, reference)
-				: yield* start === undefined ? Effect.succeed([]) : chainOf(source, start);
-			let object: Node = reference;
+			if (base.kind === "object") {
+				const field = propertyOf(base.object, name);
 
-			for (;;) {
-				symbols.push(...chain);
-				const symbol: Symbol | undefined = chain.at(-1);
-
-				if (symbol === undefined) return { symbols, missing: isValue, whole: false };
-
-				if (!isNamespace(symbol)) return { symbols, missing: false, whole: false };
-
-				const access = memberAccess(object);
-
-				if (access === undefined) {
-					const path = sourceHandleOf(symbol)?.path;
-					const whole =
-						path !== undefined && !path.endsWith(".json") && pathOf(path) !== undefined;
-
-					return { symbols, missing: false, whole: isValue && whole };
-				}
-
-				if (isValue) {
-					chain = yield* memberOf(source, symbol, access.name);
-				} else {
-					const member = yield* listedMember(source, symbol, access.name);
-					yield* recordStars(source, symbol, access.name);
-					chain = member === undefined ? undefined : yield* chainOf(source, member);
-				}
-
-				// `export =` hides members from the module.
-				if (chain === undefined) return { symbols, missing: false, whole: false };
-
-				object = access.node;
+				return typeof field === "string"
+					? { kind: "other" }
+					: yield* evaluate(base.source, field, visited);
 			}
+
+			if (base.kind !== "namespace") return base;
+
+			const chain = yield* memberOf(base.source, base.symbol, name);
+
+			// `export =` hides members from the module.
+			if (chain === undefined) return { kind: "other" };
+
+			const symbol = chain.at(-1);
+
+			if (symbol === undefined) return { kind: "missing" };
+
+			if (isNamespace(symbol)) return { kind: "namespace", source: base.source, symbol };
+
+			const constant = yield* constantOf(base.source, symbol);
+			const initializer = constant?.declaration.initializer;
+
+			return constant === undefined || initializer === undefined
+				? { kind: "other" }
+				: yield* evaluate(constant.source, initializer, visited);
+		});
+
+	/** Follows constants and object literals to a namespace or a name without a value. */
+	const evaluate = (
+		source: Source,
+		expression: Expression,
+		visited: ReadonlySet<Node> = new Set(),
+	): Effect.Effect<Evaluated, Failure> =>
+		Effect.gen(function* () {
+			if (visited.has(expression)) return { kind: "other" };
+
+			const next = new Set(visited).add(expression);
+			const { expression: node, source: from } = yield* valueOf(source, expression);
+
+			if (isObjectLiteralExpression(node))
+				return { kind: "object", source: from, object: node };
+
+			if (isIdentifier(node)) {
+				const symbol = (yield* resolve(from, node)).at(-1);
+
+				if (symbol === undefined) return { kind: "missing" };
+
+				return isNamespace(symbol)
+					? { kind: "namespace", source: from, symbol }
+					: { kind: "other" };
+			}
+
+			const member = memberOfAccess(node);
+
+			return member === undefined
+				? { kind: "other" }
+				: yield* evaluateMember(
+						yield* evaluate(from, member.object, next),
+						member.name,
+						next,
+					);
+		});
+
+	/**
+	 * Follows a name and the members that code reads from it, also through constants.
+	 * `missing` means that one of them has no value, and `whole` that code uses a workspace
+	 * module as an object, so its members are unknown.
+	 */
+	const follow = (source: Source, reference: Identifier) =>
+		Effect.gen(function* () {
+			let found = yield* evaluate(source, reference);
+			let access = memberAccess(reference);
+
+			while (access !== undefined && found.kind !== "missing" && found.kind !== "other") {
+				found = yield* evaluateMember(found, access.name, new Set());
+				access = memberAccess(access.node);
+			}
+
+			const path =
+				found.kind === "namespace" ? sourceHandleOf(found.symbol)?.path : undefined;
+
+			return {
+				missing: found.kind === "missing",
+				whole: path !== undefined && !path.endsWith(".json") && pathOf(path) !== undefined,
+			};
+		});
+
+	/** What a file loads when it runs. `path` is absent when the compiler cannot find it. */
+	const importsFrom = (project: Project, fileName: string) =>
+		Effect.gen(function* () {
+			const source = yield* load(project, fileName);
+
+			if (source === undefined || isDeclarationFile(fileName) || fileName.endsWith(".json"))
+				return [];
+
+			const { dynamic, required } = loadsOf(source.file);
+			const specifiers = [
+				...source.file.imports
+					.filter(isStringLiteralLikeNode)
+					.filter((node) => !isErasedImport(node)),
+				...dynamic,
+				...required.map(({ specifier }) => specifier),
+			];
+
+			return yield* Effect.forEach(specifiers, (specifier) =>
+				Effect.map(
+					ask(() =>
+						project.program.getResolvedModuleFromModuleSpecifier(specifier, fileName),
+					),
+					(module) => ({ specifier: specifier.text, path: module?.resolvedFileName }),
+				),
+			);
+		});
+
+	/**
+	 * Every workspace module that a module loads, directly or through others. A module cannot
+	 * run when one of these is gone, whichever names it uses.
+	 */
+	const dependenciesOf = (project: Project, fileName: string) =>
+		Effect.gen(function* () {
+			const known = dependencies.get(project) ?? new Map<string, ReadonlyArray<Dependency>>();
+			dependencies.set(project, known);
+			const cached = known.get(fileName);
+
+			if (cached !== undefined) return cached;
+
+			const found: Array<Dependency> = [];
+			const modules = new Set([fileName]);
+
+			for (const module of modules) {
+				const from = pathOf(module);
+
+				if (from === undefined) continue;
+
+				for (const { path, specifier } of yield* importsFrom(project, module)) {
+					if (path !== undefined) {
+						const target = pathOf(path);
+
+						if (target === undefined) continue;
+
+						found.push({ from, specifier, path: target });
+						modules.add(path);
+						continue;
+					}
+
+					// The compiler does not resolve what a TypeScript file requires.
+					found.push({
+						from,
+						specifier,
+						path: isRelative(specifier)
+							? ReleaseSource.join(ReleaseSource.dirname(from), specifier)
+							: undefined,
+					});
+				}
+			}
+
+			known.set(fileName, found);
+
+			return found;
 		});
 
 	const declarationOf = (source: Source, expression: Expression, visited?: ReadonlySet<string>) =>
@@ -810,7 +1082,9 @@ export const makeReader = (workspace: TypeScript.Workspace, files: Map<string, s
 		symbolAt,
 		chainOf,
 		resolve,
+		typePathsOf,
 		follow,
+		dependenciesOf,
 		declarationOf,
 		valueOf,
 		stringOf,

@@ -6,6 +6,7 @@ import type {
 	NonNullExpression,
 	ObjectLiteralExpression,
 	ParenthesizedExpression,
+	QualifiedName,
 	SatisfiesExpression,
 	SourceFile,
 	TypeAssertion,
@@ -46,6 +47,9 @@ import {
 
 import type { Location } from "./contract.ts";
 
+/** Whether a specifier names a path from the module that contains it. */
+export const isRelative = (specifier: string) => /^\.{1,2}(?:\/|$)/.test(specifier);
+
 /** Whether a node only wraps an expression and keeps its value. */
 const isWrapper = (
 	node: Node,
@@ -79,7 +83,7 @@ const wrapped = (node: Node): Node => {
 	return current;
 };
 
-type MemberAccess = { readonly node: Node; readonly name: string };
+type MemberAccess = { readonly node: Expression | QualifiedName; readonly name: string };
 
 /** The member that code reads from `object` under a fixed name. */
 export const memberAccess = (object: Node): MemberAccess | undefined => {
@@ -97,6 +101,17 @@ export const memberAccess = (object: Node): MemberAccess | undefined => {
 	const name = literalText(unwrap(parent.argumentExpression));
 
 	return name === undefined ? undefined : { node: parent, name };
+};
+
+/** The object and the fixed name that a member access reads. */
+export const memberOfAccess = (node: Expression) => {
+	if (isPropertyAccessExpression(node)) return { object: node.expression, name: node.name.text };
+
+	if (!isElementAccessExpression(node)) return undefined;
+
+	const name = literalText(unwrap(node.argumentExpression));
+
+	return name === undefined ? undefined : { object: node.expression, name };
 };
 
 export const isExported = (statement: VariableStatement) =>

@@ -1,4 +1,5 @@
 import { Predicate } from "effect";
+import type { Project } from "typescript/async";
 
 /** The fields of a `package.json` that map specifiers to files. */
 export type ModuleMap = {
@@ -76,3 +77,14 @@ export const targetsOf = (
 
 	return key === "." ? leavesOf(exports) : [];
 };
+
+/** Whether a specifier looks like an alias from `paths` or a package's `imports`. */
+export const isAliasLike = ({ program }: Project, specifier: string) =>
+	/^(?:#|@\/|~)/.test(specifier) ||
+	Object.keys(program.getCompilerOptions().paths ?? {}).some((pattern) => {
+		const [start = "", end] = pattern.split("*");
+
+		return end === undefined
+			? specifier === pattern
+			: specifier.startsWith(start) && specifier.endsWith(end);
+	});

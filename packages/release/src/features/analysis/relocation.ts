@@ -18,8 +18,10 @@ import {
 
 import type { Context } from "./context.ts";
 import type { Import } from "./contract.ts";
+import { isAliasLike } from "./module-map.ts";
 import type { Source } from "./reader.ts";
 import { ask } from "./reader.ts";
+import { isRelative } from "./syntax.ts";
 
 type Name = Import["names"][number];
 type ImportStatement = {
@@ -152,6 +154,12 @@ export const relocate = (context: Context, source: Source, node: Node) =>
 
 		visit(node, false);
 
+		const isRemovable = (path: string) => {
+			const area = areas.areaOf(path);
+
+			return area === "pending" || area === "draft";
+		};
+
 		const available = importsOf(source);
 		const used = new Map<ImportStatement, Map<string, Name>>();
 		const globals = new Set<string>();
@@ -241,7 +249,7 @@ export const relocate = (context: Context, source: Source, node: Node) =>
 			// A barrel outside the pending directories can still re-export a pending change.
 			const chain = yield* reader.chainOf(source, symbol);
 
-			if (chain.length === 0) {
+			if (chain.symbols.length === 0) {
 				report(
 					source,
 					reference,
@@ -252,20 +260,12 @@ export const relocate = (context: Context, source: Source, node: Node) =>
 				continue;
 			}
 
-			const { missing, symbols, whole } = yield* reader.follow(
-				source,
-				reference,
-				values.has(reference),
-			);
-			const consumed = [...chain, ...symbols].flatMap(({ declarations }) => {
-				const [handle] = declarations;
-				const path =
-					handle === undefined || handle.path === file.path
-						? undefined
-						: reader.pathOf(handle.path);
-				const area = path === undefined ? "module" : areas.areaOf(path);
+			const isValue = values.has(reference);
+			const passed = isValue ? chain.paths : yield* reader.typePathsOf(source, reference);
+			const consumed = passed.flatMap((name) => {
+				const path = name === file.path ? undefined : reader.pathOf(name);
 
-				return path !== undefined && (area === "pending" || area === "draft") ? path : [];
+				return path !== undefined && isRemovable(path) ? path : [];
 			});
 
 			if (consumed.length > 0) {
@@ -278,6 +278,10 @@ export const relocate = (context: Context, source: Source, node: Node) =>
 				);
 				continue;
 			}
+
+			const { missing, whole } = isValue
+				? yield* reader.follow(source, reference)
+				: { missing: false, whole: false };
 
 			if (missing) {
 				report(
@@ -324,7 +328,7 @@ export const relocate = (context: Context, source: Source, node: Node) =>
 
 			const path = reader.pathOf(resolved.resolvedFileName);
 			const area = path === undefined ? "module" : areas.areaOf(path);
-			const relative = /^\.{1,2}(?:\/|$)/.test(specifier);
+			const relative = isRelative(specifier);
 			const add = (kind: Import["target"]["kind"]) =>
 				Effect.gen(function* () {
 					if (path !== undefined) yield* reader.load(project, resolved.resolvedFileName);
@@ -337,10 +341,30 @@ export const relocate = (context: Context, source: Source, node: Node) =>
 					});
 				});
 
-			if (area === "pending" || area === "draft") {
+			const broken = (
+				path === undefined || isRemovable(path)
+					? []
+					: yield* reader.dependenciesOf(project, resolved.resolvedFileName)
+			).find((dependency) =>
+				dependency.path === undefined
+					? isAliasLike(project, dependency.specifier)
+					: isRemovable(dependency.path),
+			);
+
+			if (path !== undefined && isRemovable(path)) {
 				report(source, at, "ConsumedImport", `A release can remove "${specifier}".`, [
 					specifier,
 				]);
+			} else if (broken !== undefined) {
+				report(
+					source,
+					at,
+					broken.path === undefined ? "UnresolvedBinding" : "ConsumedImport",
+					broken.path === undefined
+						? `"${specifier}" needs "${broken.specifier}" in ${broken.from}, which cannot be resolved.`
+						: `"${specifier}" needs ${broken.path}, which ${broken.from} loads and a release can remove.`,
+					[specifier],
+				);
 			} else if (relative && path === undefined) {
 				report(
 					source,
