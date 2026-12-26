@@ -39,18 +39,42 @@ describe("literalsOf", () => {
 		['import type { A } from "./a.ts";', true],
 		['export type { A } from "./a.ts";', true],
 		['import type from "./a.ts";', false],
+		['import type A from "./a.ts";', true],
+		['import type * as A from "./a.ts";', true],
+		['export type * from "./a.ts";', true],
+		['import type A = require("./a.ts");', true],
+		['import type { A /* first */, B as C } from "./a.ts";', true],
 		['import { type A } from "./a.ts";', false],
+		['export type State = number\nimport "./a.ts";', false],
+		['export type State = number\nexport * from "./a.ts";', false],
+		['export type State = number\nrequire("./a.ts");', false],
 	])("reads whether %s disappears: %s", (text, isErased) => {
 		expect(literalsOf(text)).toMatchObject([{ position: "static", isErased }]);
 	});
 
-	it.each(["import ", "require(", "import /*", "import type A "])(
-		"reads a long text after %s in time",
-		(start) => {
-			expect(literalsOf(`${start}${" ".repeat(200_000)}`)).toEqual([]);
-			expect(literalsOf(start.repeat(20_000))).toEqual([]);
-		},
-	);
+	it("reads no path in a type import", () => {
+		const [code, continued] = ["./my docs/a.ts", "./my docs/\\\na.ts"].map((path) =>
+			literalsOf(`import type { A } from "${path}";`),
+		);
+
+		expect(code).toMatchObject([{ isErased: true }]);
+		expect(continued?.filter(({ text }) => text.endsWith("a.ts"))).toMatchObject([
+			{ isErased: true },
+		]);
+	});
+
+	it.each([
+		"import ",
+		"require(",
+		"import /*",
+		"import type A ",
+		"import type {",
+		"import type A = require",
+		"import type * as ",
+	])("reads a long text after %s in time", (start) => {
+		expect(literalsOf(`${start}${" ".repeat(200_000)}`)).toEqual([]);
+		expect(literalsOf(start.repeat(20_000))).toEqual([]);
+	});
 
 	it.each([`"'`, `'"\\\\" `, `"a \\"b' `, `" \\\\`, "`\n\"'", "`\n'\\\\\"a=,", "\n\"a='b,"])(
 		"reads many quotes such as %s in time",

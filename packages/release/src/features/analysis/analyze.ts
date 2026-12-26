@@ -136,7 +136,8 @@ const nothing: Omit<Analysis, "evidence"> = {
  */
 export const analyze = Effect.fn("deltafold.release.analyze")(function* (options: AnalyzeOptions) {
 	const workspace = yield* TypeScript.Workspace;
-	const areas = makeAreas(workspace, options.packages);
+	const packages = options.packages.map((entry) => ({ ...entry }));
+	const areas = makeAreas(workspace, packages);
 	const directories = Object.values(areas.directories).flat();
 
 	for (const path of directories) {
@@ -179,6 +180,8 @@ export const analyze = Effect.fn("deltafold.release.analyze")(function* (options
 				unread: undefined,
 				targets: new Map(),
 				removable: [],
+				packages,
+				result: nothing,
 			},
 		} satisfies Analysis;
 
@@ -235,7 +238,7 @@ export const analyze = Effect.fn("deltafold.release.analyze")(function* (options
 		if (malformed.has(path)) pending.push({ path, changes: [], complete: false });
 	}
 
-	const registered = new Set(options.packages.map(({ name }) => name));
+	const registered = new Set(packages.map(({ name }) => name));
 	const drafts: Array<DraftContent> = [];
 
 	for (const { path, source } of parsed(draftMatch)) {
@@ -247,7 +250,7 @@ export const analyze = Effect.fn("deltafold.release.analyze")(function* (options
 
 	const indexes: Array<VersionIndex> = [];
 
-	for (const registeredPackage of options.packages) {
+	for (const registeredPackage of packages) {
 		const path = ReleaseSource.join(areas.versionsOf(registeredPackage), "index.ts");
 		const source = sources.get(path);
 
@@ -287,7 +290,7 @@ export const analyze = Effect.fn("deltafold.release.analyze")(function* (options
 		reader.isProven() ? change : { ...change, identity: "unverified" as const },
 	);
 
-	return {
+	const result: typeof nothing = {
 		changes: found,
 		pending: pending.map((file) => ({
 			...file,
@@ -297,6 +300,18 @@ export const analyze = Effect.fn("deltafold.release.analyze")(function* (options
 		indexes,
 		issues: [...issues, ...duplicateChanges(found), ...duplicateAssignments(drafts, changes)],
 		uncertain: [...uncertain],
-		evidence: { ...inputs, references, unread: unread?.path, targets, removable },
+	};
+
+	return {
+		...result,
+		evidence: {
+			...inputs,
+			references,
+			unread: unread?.path,
+			targets,
+			removable,
+			packages,
+			result,
+		},
 	} satisfies Analysis;
 }, Effect.scoped);

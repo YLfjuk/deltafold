@@ -49,9 +49,13 @@ const searchPattern =
 	/\.(?:split|join|replace|replaceAll|includes|startsWith|endsWith|indexOf|lastIndexOf)$/;
 const plusPattern = /\s*\+/y;
 const closingPattern = new RegExp(String.raw`${gap}[,)]`, "y");
-// A default import can have the name `type`.
+const identifier = String.raw`[^\s"'\`(){}[\]*,;:=<>/]+`;
+/**
+ * A whole type import or re-export up to its specifier. An alias such as `type A = B` can end
+ * without a semicolon, and then the next string belongs to other code.
+ */
 const erasedPattern = new RegExp(
-	String.raw`\b(?:import|export)\s+type\s+(?!from\b)[^"'\`;]{0,5000}${stringOf(String.raw`\1`)}`,
+	String.raw`\b(?:import|export)${gap}\btype\b${gap}(?:(?:\{[^{}"'\`;]{0,5000}\}|\*(?:${gap}as\s${gap}${identifier})?|${identifier})${gap}\bfrom|${identifier}${gap}=${gap}require${gap}\()${gap}${stringOf(String.raw`\1`)}`,
 	"g",
 );
 /**
@@ -143,7 +147,7 @@ export const unescaped = (text: string) =>
 	);
 
 /**
- * The arguments of a command that has quotes or escapes. They can have a space, and an
+ * The arguments of a command, without their quotes and escapes. They can have a space, and an
  * argument can be a command itself, as in `sh -c "node 'a b.ts'"`.
  */
 const argumentsOf = (command: string): ReadonlySet<string> => {
@@ -151,8 +155,6 @@ const argumentsOf = (command: string): ReadonlySet<string> => {
 	const pending = [command.replace(/\\\r?\n/g, "")];
 
 	for (const text of pending) {
-		if (!/["'\\]/.test(text)) continue;
-
 		for (const [word] of text.matchAll(
 			/(?:"(?:\\[\s\S]|[^"\\])*"|'[^']*'|\\[\s\S]|[^\s"'\\;&|<>()])+/g,
 		)) {
@@ -166,7 +168,14 @@ const argumentsOf = (command: string): ReadonlySet<string> => {
 				([, double, single = ""]) => double ?? single,
 			);
 
-			for (const part of [plain, ...plain.split(/[=,]/), ...quoted]) {
+			// A flag or a list can hold a path, and a path can also have these characters.
+			for (const part of [
+				plain,
+				plain.slice(plain.indexOf("=") + 1),
+				...plain.split(","),
+				...plain.split(/[=,]/),
+				...quoted,
+			]) {
 				if (found.has(part)) continue;
 
 				found.add(part);
@@ -180,9 +189,13 @@ const argumentsOf = (command: string): ReadonlySet<string> => {
 	return found;
 };
 
-/** The words of a command, and its arguments without their quotes. */
+/**
+ * The words of a command, and its arguments without their quotes. A file name can have any of
+ * the characters between words, so a word also counts with them.
+ */
 const wordsOf = (command: string) => [
 	...command.split(/[\s"'`,;=&|()<>]+/),
+	...command.split(/\s+/),
 	...argumentsOf(command),
 ];
 
@@ -256,13 +269,14 @@ export const literalsOf = (text: string): ReadonlyArray<Literal> => {
 			addAt(index, literal, literal);
 
 	// A string can be a command that holds a path between other words.
-	const commands = Array.from(found.values(), (literal) => literal.text).filter((literal) =>
-		/\s/.test(literal),
+	const commands = Array.from(found.values()).flatMap((literal) =>
+		/\s/.test(literal.text) && !literal.isErased ? literal.text : [],
 	);
 
 	for (const { index, text: written } of longStringsOf(text)) {
 		const plain = unescaped(written);
-		commands.push(written, plain);
+
+		if (!erased.has(index)) commands.push(written, plain);
 
 		if (plain !== written && !plain.includes("\n")) addAt(index, written, plain);
 	}

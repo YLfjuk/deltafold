@@ -99,7 +99,9 @@ export const readIndex = (context: Context, source: Source, path: string, packag
 							)
 						: undefined;
 				const target =
-					resolved === undefined ? undefined : reader.pathOf(resolved.resolvedFileName);
+					resolved === undefined
+						? undefined
+						: yield* reader.localPathOf(resolved.resolvedFileName);
 				const declared = yield* reader.declarationOf(source, element);
 				const initializer = declared?.declaration.initializer;
 				const call = initializer === undefined ? undefined : unwrap(initializer);

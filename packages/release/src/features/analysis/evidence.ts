@@ -2,7 +2,8 @@ import { Array as Arr, Effect, Order, Predicate, Schema } from "effect";
 
 import type { TypeScript } from "@deltafold/typescript";
 import { ReleaseSource } from "../workspace/index.ts";
-import type { References } from "./contract.ts";
+import type { RegisteredPackage } from "./areas.ts";
+import type { Analysis, References } from "./contract.ts";
 import { entryFilesOf, packageNameOf, readModuleMap, ruleTextOf } from "./module-map.ts";
 import { withoutByteOrderMark } from "./syntax.ts";
 
@@ -45,6 +46,10 @@ export type Evidence = {
 	>;
 	/** The pending files and drafts, which a release can remove. */
 	readonly removable: ReadonlyArray<string>;
+	/** The packages of the analysis, so that the same one can run again. */
+	readonly packages: ReadonlyArray<RegisteredPackage>;
+	/** What the analysis found, to compare with what it finds later. */
+	readonly result: Omit<Analysis, "evidence">;
 };
 
 /** Files changed while analysis read them. */

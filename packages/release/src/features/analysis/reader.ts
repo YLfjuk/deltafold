@@ -405,10 +405,10 @@ export const makeReader = (
 		});
 
 	/**
-	 * The directory of the package whose manifest maps a specifier, in the order of Node. A
-	 * project can lead to a package that is not installed.
+	 * The directory of the package whose manifest maps a specifier, in the order of Node. Only
+	 * the `paths` of a project can lead to a package that is not installed.
 	 */
-	const mapperOf = (from: string, specifier: string, module: string) =>
+	const mapperOf = (from: string, specifier: string, module: string, isMapped: boolean) =>
 		Effect.gen(function* () {
 			const around = yield* packageAt(from);
 
@@ -422,7 +422,7 @@ export const makeReader = (
 
 			const found = yield* installedAt(from, specifier);
 
-			if (found !== undefined) return found;
+			if (found !== undefined || !isMapped) return found;
 
 			const owner = yield* namedPackageAt(module);
 
@@ -518,7 +518,7 @@ export const makeReader = (
 							workspace.canonical(workspace.absolute(file)) ===
 							workspace.canonical(path),
 					));
-			const directory = yield* mapperOf(from, specifier, path);
+			const directory = yield* mapperOf(from, specifier, path, isMapped);
 
 			if (directory === undefined)
 				return emptyRoute(isMapped && agrees && !isDeclarationFile(path));
@@ -1236,9 +1236,12 @@ export const makeReader = (
 		});
 
 	const packageOf = (absolutePath: string) =>
-		Effect.map(packageAt(absolutePath), (found) => {
+		Effect.gen(function* () {
+			const found = yield* packageAt(absolutePath);
 			const path =
-				found === undefined ? undefined : pathOf(`${found.directory}/package.json`);
+				found === undefined
+					? undefined
+					: yield* localPathOf(`${found.directory}/package.json`);
 
 			if (found !== undefined && path !== undefined) files.set(path, found.text);
 

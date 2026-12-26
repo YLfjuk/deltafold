@@ -3039,6 +3039,11 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 					[`exec("node .'private'/run");`, ".private"],
 					['exec("node ./.private!");', ".private!"],
 					['exec("node .private!");', ".private!"],
+					['exec("node .private,ci/run");', ".private,ci"],
+					['exec("node .private=ci/run");', ".private=ci"],
+					['exec("node .private(ci)/run");', ".private(ci)"],
+					['exec("node --file=.private,ci/run");', ".private,ci"],
+					[`exec("sh -c 'node .private=ci/run'");`, ".private=ci"],
 				] as const
 			).map(
 				([command, directory]) =>
@@ -4203,6 +4208,14 @@ router.push("next");
 				helper,
 				{
 					"docs/helper.cts": `import type { guide as Guide } from "../.deltafold/drafts/later.cts";\nexport type { Guide };\n${text}`,
+				},
+				[],
+			],
+			[
+				"imports only types from a draft with a continued name",
+				helper,
+				{
+					"docs/helper.cts": `import type { guide as Guide } from "../.deltafold/drafts/la\\\nter.cts";\nexport type { Guide };\n${text}`,
 				},
 				[],
 			],
@@ -6178,6 +6191,13 @@ export const widgets = Package.make(name, {});
 				["UnresolvedBinding"],
 			],
 			[
+				"a value beside a missing import",
+				'import "missing-runtime";\nexport const guide = "text";',
+				"{ guide }",
+				"${guide}",
+				["UnresolvedBinding"],
+			],
+			[
 				"the whole module",
 				'export const guide = "text";',
 				"* as names",
@@ -6198,15 +6218,71 @@ export const widgets = Package.make(name, {});
 						"packages/widgets/package.json":
 							'{ "name": "@acme/widgets", "exports": "./index.ts" }',
 						"packages/widgets/index.ts": `${code}\n`,
-						"node_modules/names/package.json": linkTo("packages/widgets/package.json"),
-						"node_modules/names/index.ts": linkTo("packages/widgets/index.ts"),
-						[a]: `import ${imported} from "names";\n${pending("a").replace("`Text.`", `\`${text}\``)}`,
+						"node_modules/@acme/widgets/package.json": linkTo(
+							"packages/widgets/package.json",
+						),
+						"node_modules/@acme/widgets/index.ts": linkTo("packages/widgets/index.ts"),
+						[a]: `import ${imported} from "@acme/widgets";\n${pending("a").replace("`Text.`", `\`${text}\``)}`,
 						...(code.includes("b.ts") && {
 							"packages/widgets/.deltafold/changes/b.ts": `export type Text = string;\n${pending("b").replace("../", "../../../../.deltafold/")}`,
-							"node_modules/names/.deltafold/changes/b.ts": linkTo(
+							"node_modules/@acme/widgets/.deltafold/changes/b.ts": linkTo(
 								"packages/widgets/.deltafold/changes/b.ts",
 							),
 						}),
+						[next]: select(importItem),
+					});
+
+					expect(
+						result.reasons.filter((reason) => reason !== "UnsupportedDraft"),
+					).toEqual(reasons);
+				}),
+			);
+		}
+
+		it.effect("gives a helper from a linked package the path of its real file", () =>
+			Effect.gen(function* () {
+				const { changes } = yield* analyzeFiles({
+					"packages/names/package.json": '{ "name": "names", "exports": "./index.ts" }',
+					"packages/names/index.ts": 'export const guide = "text";\n',
+					"node_modules/names/package.json": linkTo("packages/names/package.json"),
+					"node_modules/names/index.ts": linkTo("packages/names/index.ts"),
+					[a]: `import { guide } from "names";\n${pending("a").replace("`Text.`", "`${guide}`")}`,
+					[next]: select(importItem),
+				});
+
+				expect(
+					changes.flatMap(({ source }) =>
+						"imports" in source ? source.imports.map(({ target }) => target) : [],
+					),
+				).toContainEqual({ kind: "package", path: "packages/names/index.ts" });
+			}),
+		);
+
+		for (const [name, home, reasons, specifier] of [
+			["only beside the link", ".deltafold/node_modules", ["UnresolvedBinding"], "values"],
+			["beside both paths", "node_modules", [], "values"],
+			["in its own package", ".deltafold/node_modules", [], "names/guide"],
+		] as const) {
+			it.effect(`checks a linked helper with a dependency ${name}`, () =>
+				Effect.gen(function* () {
+					const result = yield* outcome({
+						"tsconfig.json":
+							'{ "compilerOptions": { "module": "preserve", "allowImportingTsExtensions": true, "noEmit": true, "preserveSymlinks": true } }',
+						"packages/names/package.json":
+							'{ "name": "names", "exports": { ".": "./index.ts", "./guide": "./guide.ts" } }',
+						"packages/names/index.ts": `export { guide } from "${specifier}";\n`,
+						"packages/names/guide.ts": 'export const guide = "text";\n',
+						"packages/values/package.json":
+							'{ "name": "values", "exports": "./index.ts" }',
+						"packages/values/index.ts": 'export const guide = "text";\n',
+						".deltafold/node_modules/names/package.json": linkTo(
+							"packages/names/package.json",
+						),
+						".deltafold/node_modules/names/index.ts": linkTo("packages/names/index.ts"),
+						".deltafold/node_modules/names/guide.ts": linkTo("packages/names/guide.ts"),
+						[`${home}/values/package.json`]: linkTo("packages/values/package.json"),
+						[`${home}/values/index.ts`]: linkTo("packages/values/index.ts"),
+						[a]: `import { guide } from "names";\n${pending("a").replace("`Text.`", "`${guide}`")}`,
 						[next]: select(importItem),
 					});
 
@@ -6234,6 +6310,14 @@ export const widgets = Package.make(name, {});
 				"retain",
 			],
 			["an escape for another package", String.raw`require("jo\x63s");`, jobs, "consume"],
+			[
+				"an import after a type alias",
+				'export type State = number\nimport "jobs";',
+				jobs,
+				"retain",
+			],
+			["a type import", 'import type { State } from "jobs";', jobs, "consume"],
+			["an unrelated edit in a command", 'exec("node .hidden,jobs/run");', {}, "consume"],
 			[
 				"a package with exports that Node ignores",
 				'require("jobs");',
@@ -6611,6 +6695,87 @@ export const widgets = Package.make(name, {});
 				Effect.provide(memory.layer),
 			);
 		});
+
+		const installed = "node_modules/deltafold/package.json";
+		const declarations = "packages/widgets/.deltafold/changes/note.d.ts";
+		const importsGuide = `import { guide } from "../../docs/links.ts";\n${direct("deltafold")("a").replace("`Text.`", "`${guide}`")}`;
+
+		for (const [name, path, text] of [
+			[
+				"an edit of a helper",
+				"docs/links.ts",
+				'export const guide = "docs/guide.md"; // new\n',
+			],
+			["an edit of a pending file", a, `${importsGuide}// new\n`],
+			["a new declaration file", declarations, "export {};\n"],
+			[
+				"a new entry of an installed manifest",
+				installed,
+				'{ "name": "deltafold", "type": "module", "exports": { ".": { "types": "./index.d.ts", "default": "./index.js" } } }',
+			],
+			["no edit", undefined, ""],
+		] as const) {
+			it.effect(`compares the input again after ${name} before the new snapshot`, () => {
+				const memory = memoryWorkspace({
+					[a]: importsGuide,
+					[next]: select(importItem),
+				});
+
+				return Effect.gen(function* () {
+					const workspace = yield* TypeScript.Workspace;
+					const { evidence } = yield* analyze({ packages });
+					let matches = 0;
+					const changing: typeof workspace = {
+						...workspace,
+						match: (...parameters) => {
+							matches++;
+
+							// The quick comparison has ended, and the new analysis starts.
+							if (matches === evidence.matches.length + 1 && path !== undefined)
+								memory.files.set(`${root}/${path}`, text);
+
+							return workspace.match(...parameters);
+						},
+					};
+
+					expect(yield* changedPaths(changing, evidence)).toEqual(
+						path === undefined ? [] : [path],
+					);
+					expect(matches).toBeGreaterThan(evidence.matches.length);
+				}).pipe(
+					// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
+					Effect.provide(memory.layer),
+				);
+			});
+		}
+
+		for (const [name, text, expected] of [
+			["changes the result", "export {};\n", [a, next]],
+			["changes nothing in the result", undefined, []],
+		] as const) {
+			it.effect(`compares the result after an edit of an installed file that ${name}`, () => {
+				const index = `${root}/node_modules/deltafold/index.d.ts`;
+				const memory = memoryWorkspace({
+					[a]: direct("deltafold")("a"),
+					[next]: select(importItem),
+				});
+
+				return Effect.gen(function* () {
+					const workspace = yield* TypeScript.Workspace;
+					const before = yield* analyze({ packages });
+					expect(consumption(before, next)).toEqual([{ path: a, action: "consume" }]);
+
+					memory.files.set(index, text ?? `${memory.files.get(index)}// new\n`);
+					expect(yield* changedPaths(workspace, before.evidence)).toEqual(expected);
+					expect(consumption(yield* analyze({ packages }), next)).toMatchObject([
+						{ action: expected.length > 0 ? "retain" : "consume" },
+					]);
+				}).pipe(
+					// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
+					Effect.provide(memory.layer),
+				);
+			});
+		}
 
 		it.effect("opens no compiler without release files", () => {
 			const memory = memoryWorkspace({});

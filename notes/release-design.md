@@ -526,7 +526,8 @@ must also lead to one file:
 - For a name with `#` that leads to a package, that search starts at the manifest with the
   name, and not at the module.
 - With `preserveSymlinks`, the compiler searches from the path of a link, and Node searches
-  from the real path. For a module behind a link, both must lead to the same file.
+  from the real path. For a module behind a link, both must lead to the same file. A
+  package that is installed beside only one of them proves nothing.
 - For a name in the `paths` of a project, its pattern must have one target, which gives the
   file with its extension. An installed package with that name must lead to the same file.
 - For a relative path, no other file can fit it. With `tools.ts` and `tools.js`, the
@@ -598,7 +599,8 @@ find:
   linked module can load relative to its own path or to its real path. For a package in
   `node_modules`, its own path counts only when a project sets `preserveSymlinks`. The
   evidence has the text of the workspace file, whichever path the compiler reads it by.
-  The checks of its values and of its names also treat it as a workspace file.
+  The checks of its values and of its names also treat it as a workspace file. A linked
+  helper is reported when its real path does not find a package that the link does.
 - An import can add a query or a fragment to a path, such as `./a.ts?rev=1`. When no file has
   the whole name, analysis looks for the file without them. That also applies to a target in
   `exports` or `imports`, and to an import that only a `declare module` describes.
@@ -703,7 +705,8 @@ The search follows these rules:
 - A path that fits no workspace file could go through a link, so a relative path or an
   argument then counts by its last name.
 - In a command, a quoted or escaped argument is one path, also with a space and inside
-  another command. Variables and globs are not expanded. In a string of a code file, a
+  another command. A name can have a comma or an equals sign, as in `node .private,ci/run`,
+  so the whole word counts beside its parts. Variables and globs are not expanded. In a string of a code file, a
   command counts only for a path that has a separator or names a hidden directory. Without
   an extension, any other path must also have a directory, because `./a` in a sentence is
   often no path.
@@ -787,13 +790,24 @@ specifier, with their names and with their conditions in order. That includes th
 an installed package. It has the same for each import that identity depends on, and it notes
 where a package could be installed that would load instead. An edit of such an entry makes
 the evidence stale even when the same files could load. An edit of any other field of an
-installed manifest does not. The code of an installed package is not compared.
+installed manifest does not. The code of an installed package is not compared, but a new
+result because of it makes the evidence stale.
 
 `changedPaths` compares the evidence with the workspace and also finds new and removed
-drafts. If analysis read a release file, it then opens a new compiler snapshot. There
-it searches the workspace again and compares what leads to each pending file and draft,
-and where the recorded specifiers lead. An unrelated edit does not make the evidence stale. If
-the compiler fails, nothing confirms the evidence: do not write or remove files.
+drafts. If these match and analysis read a release file, it runs the whole analysis again
+on a new compiler snapshot, with the same packages. It compares, in this order:
+
+1. The exact input again, because a file can change after the first comparison.
+2. What leads to each pending file and draft, and where the recorded specifiers lead.
+3. The result for each file: changes with their identity, assignments, completeness,
+   indexes, issues, and uncertain files.
+4. Which files and manifests the two analyses used.
+
+The first of these with a difference gives the paths. The third gives the files with
+another result when nothing names the cause. An unrelated edit does not make the evidence
+stale. If the new analysis fails, nothing confirms the evidence: do not write or remove
+files. This comparison costs about as much as an analysis. It cannot find a reference that
+both analyses miss, so the limits above apply to it too.
 
 Read files through `TypeScript.Workspace` for this comparison, because it keeps the
 byte order mark. Analysis fails if a file changes while it runs.

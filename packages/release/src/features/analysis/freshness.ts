@@ -1,12 +1,9 @@
 import { Array as Arr, Effect, Order, Schema } from "effect";
 
-import type { TypeScript } from "@deltafold/typescript";
+import { TypeScript } from "@deltafold/typescript";
+import { analyze } from "./analyze.ts";
 import type { Evidence, Target } from "./evidence.ts";
 import { changedFiles, SourceChanged } from "./evidence.ts";
-import { makeGraph } from "./graph.ts";
-import { makeReader, openSources } from "./reader.ts";
-import { openRuntimeFiles } from "./runtime-files.ts";
-import { isDeclarationFile } from "./syntax.ts";
 
 const without = (targets: ReadonlyArray<Target>, others: ReadonlyArray<Target>) =>
 	targets.filter(
@@ -17,13 +14,128 @@ const without = (targets: ReadonlyArray<Target>, others: ReadonlyArray<Target>) 
 			),
 	);
 
+/** The keys that only one of two maps has. */
+const unshared = (before: ReadonlyMap<string, unknown>, after: ReadonlyMap<string, unknown>) => [
+	...[...before.keys()].filter((key) => !after.has(key)),
+	...[...after.keys()].filter((key) => !before.has(key)),
+];
+
+/** Everything that an analysis found about each file, as text to compare. */
+const outcomesOf = ({
+	changes,
+	drafts,
+	indexes,
+	issues,
+	pending,
+	uncertain,
+}: Evidence["result"]) => {
+	const found = new Map<string, Array<unknown>>();
+	const add = (path: string, outcome: unknown) =>
+		found.set(path, [...(found.get(path) ?? []), outcome]);
+
+	for (const entry of [...changes, ...issues]) add(entry.location.path, entry);
+
+	for (const entry of [...pending, ...drafts, ...indexes]) add(entry.path, entry);
+
+	for (const path of uncertain) add(path, "uncertain");
+
+	return new Map(Array.from(found, ([path, outcomes]) => [path, JSON.stringify(outcomes)]));
+};
+
+/** The paths whose exact input differs between two analyses that both read them. */
+const changedInputs = (before: Evidence, after: Evidence) => {
+	const changed = new Set<string>();
+
+	for (const [index, { paths }] of before.matches.entries()) {
+		const matched = after.matches[index]?.paths ?? [];
+
+		for (const path of [...Arr.difference(matched, paths), ...Arr.difference(paths, matched)])
+			changed.add(path);
+	}
+
+	for (const [path, text] of after.files)
+		if (before.files.has(path) && before.files.get(path) !== text) changed.add(path);
+
+	for (const [path, rules] of after.mappings) {
+		const known = before.mappings.get(path);
+
+		for (const [specifier, rule] of rules)
+			if (known?.has(specifier) === true && known.get(specifier) !== rule) changed.add(path);
+	}
+
+	return changed;
+};
+
+/** The files that lead to a removable file, or from an import, in only one of two analyses. */
+const changedLinks = (before: Evidence, after: Evidence) => {
+	const changed = new Set<string>();
+
+	if (after.unread !== before.unread)
+		for (const path of [after.unread, before.unread]) if (path !== undefined) changed.add(path);
+
+	for (const [path, known] of before.references)
+		for (const kind of ["importers", "mentions"] as const) {
+			const current = after.references.get(path)?.[kind] ?? [];
+
+			for (const from of [
+				...Arr.difference(current, known[kind]),
+				...Arr.difference(known[kind], current),
+			])
+				changed.add(from);
+		}
+
+	for (const [path, { isCompiled, targets }] of before.targets) {
+		const current = after.targets.get(path);
+
+		// No project loads the module now, so the text shows fewer targets than the compiler.
+		if (current === undefined || (isCompiled && !current.isCompiled)) continue;
+
+		const added = without(current.targets, targets);
+
+		for (const { target } of added.length > 0 ? added : without(targets, current.targets))
+			// A file outside the workspace is not evidence, so name the module that uses it.
+			changed.add(/^(?:\/|[A-Za-z]:)/.test(target) ? path : target);
+	}
+
+	return changed;
+};
+
+/** The files with another result. */
+const changedResults = (before: Evidence, after: Evidence) => {
+	const [known, current] = [before.result, after.result].map(outcomesOf);
+
+	return new Set(
+		[...(known?.keys() ?? []), ...(current?.keys() ?? [])].filter(
+			(path) => known?.get(path) !== current?.get(path),
+		),
+	);
+};
+
+/** The files and manifests that only one analysis used, or that only one had in a project. */
+const changedUse = (before: Evidence, after: Evidence) =>
+	new Set([
+		...unshared(before.files, after.files),
+		...[...before.mappings.keys(), ...after.mappings.keys()].filter(
+			(path) =>
+				unshared(
+					before.mappings.get(path) ?? new Map(),
+					after.mappings.get(path) ?? new Map(),
+				).length > 0,
+		),
+		...Array.from(before.targets).flatMap(([path, { isCompiled }]) =>
+			isCompiled === after.targets.get(path)?.isCompiled ? [] : path,
+		),
+	]);
+
 /**
  * The sorted paths that no longer match the evidence: files that were added, removed, or
  * changed, files that started or stopped leading to a pending file or a draft, and files to which an
  * import now leads instead. An unreadable file counts as changed.
  *
- * It opens a new compiler snapshot when files match and analysis read a release file. If the
- * compiler fails, the evidence is unconfirmed, so do not write or remove anything.
+ * When every file matches, it runs the whole analysis again on a new compiler snapshot. A
+ * different result makes the evidence stale too. If nothing shows the cause, the paths are the
+ * files with another result. If the analysis fails, the evidence is unconfirmed, so do not
+ * write or remove anything.
  */
 export const changedPaths = (workspace: TypeScript.Workspace, evidence: Evidence) =>
 	Effect.gen(function* () {
@@ -31,71 +143,20 @@ export const changedPaths = (workspace: TypeScript.Workspace, evidence: Evidence
 
 		if (changed.length > 0 || evidence.targets.size === 0) return changed;
 
-		const files = new Map(evidence.files);
-		const opened = evidence.matches.flatMap(({ paths }) =>
-			paths.flatMap((path) => {
-				const text = files.get(path);
-
-				return text === undefined || isDeclarationFile(path) ? [] : [[path, text] as const];
-			}),
+		const { evidence: current } = yield* analyze({ packages: evidence.packages }).pipe(
+			Effect.provideService(TypeScript.Workspace, workspace),
 		);
-		const { snapshot } = yield* openSources(workspace, new Map(opened));
-		const projects = snapshot.getProjects();
-		const runtime = yield* openRuntimeFiles(workspace, projects, evidence.removable);
-		const graph = yield* makeGraph(
-			workspace,
-			makeReader(workspace, files, runtime),
-			runtime,
-			projects,
-			evidence.removable,
-		);
-		const references = yield* graph.references;
-		const targets = yield* graph.targetsOf(evidence.targets.keys());
-		const unread = graph.unread()?.path;
-		const differences = new Set<string>();
 
-		if (unread !== evidence.unread)
-			for (const path of [unread, evidence.unread])
-				if (path !== undefined) differences.add(path);
+		// The first comparison with a difference names the paths that explain it best. The input
+		// comes first, because a file can change after the quick check and before this analysis.
+		for (const compare of [changedInputs, changedLinks, changedResults, changedUse]) {
+			const paths = compare(evidence, current);
 
-		for (const [path, before] of evidence.references) {
-			const after = references.get(path);
-
-			for (const kind of ["importers", "mentions"] as const) {
-				const current = after?.[kind] ?? [];
-
-				for (const from of [
-					...Arr.difference(current, before[kind]),
-					...Arr.difference(before[kind], current),
-				])
-					differences.add(from);
-			}
+			if (paths.size > 0) return Arr.sort(paths, Order.String);
 		}
 
-		const dropped: Array<string> = [];
-
-		for (const [path, before] of evidence.targets) {
-			const after = targets.get(path);
-
-			// No project loads the module now, because something that led to it changed.
-			if (after === undefined || (before.isCompiled && !after.isCompiled)) {
-				dropped.push(path);
-				continue;
-			}
-
-			const added = without(after.targets, before.targets);
-
-			for (const { target } of added.length > 0
-				? added
-				: without(before.targets, after.targets)) {
-				// A file outside the workspace is not evidence, so name the module that uses it.
-				differences.add(/^(?:\/|[A-Za-z]:)/.test(target) ? path : target);
-			}
-		}
-
-		return Arr.sort(differences.size > 0 ? differences : dropped, Order.String);
+		return [];
 	}).pipe(
-		Effect.scoped,
-		// The compiler read a file that changed after the comparison above.
+		// A file changed while the analysis ran.
 		Effect.catchIf(Schema.is(SourceChanged), ({ paths }) => Effect.succeed(paths)),
 	);

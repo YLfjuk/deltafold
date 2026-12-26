@@ -86,6 +86,18 @@ const linkedTypes = (code: string) => ({
 const names = (target: string) =>
 	JSON.stringify({ name: "names", type: "module", exports: target });
 
+/** A config that includes only the release files. */
+const linkedConfig = (options: object) =>
+	JSON.stringify({
+		compilerOptions: {
+			module: "preserve",
+			allowImportingTsExtensions: true,
+			noEmit: true,
+			...options,
+		},
+		include: [".deltafold/**/*", "packages/*/.deltafold/**/*"],
+	});
+
 const link = (root: string, [target, path]: readonly [target: string, path: string]) =>
 	// A junction on Windows, which needs no extra privileges; a directory link elsewhere.
 	Effect.promise(() => symlink(`${root}/${target}`, `${root}/${path}`, "junction"));
@@ -1000,6 +1012,136 @@ export const widgets = Package.make(name, {});
 					Effect.provide(TypeScriptNode.layer({ root })),
 				);
 			}),
+		);
+	}
+
+	const named = (specifier: string) => ({
+		"tools/use.ts": `export { name } from "${specifier}";\n`,
+		"packages/widgets/.deltafold/package.ts": `import { Package } from "deltafold";
+import { name } from "../../../tools/use.ts";
+export const widgets = Package.make(name, {});
+`,
+		[pendingPath]: timeout,
+		[draftPath]: draft(`../../${pendingPath}`),
+	});
+
+	for (const preserveSymlinks of [true, false]) {
+		it.effect(
+			`finds a new source behind a link with preserveSymlinks ${preserveSymlinks}`,
+			() =>
+				Effect.gen(function* () {
+					const root = yield* fixture({
+						"tsconfig.json": linkedConfig({
+							preserveSymlinks,
+							allowJs: true,
+							maxNodeModuleJsDepth: 3,
+						}),
+						"packages/names/package.json": names("./index.ts"),
+						"packages/names/index.ts": 'export { name } from "./other.js";\n',
+						"packages/names/other.js": 'export const name = "@acme/widgets";\n',
+						"node_modules/keep.txt": "",
+						...named("names"),
+					});
+					yield* link(root, ["packages/names", "node_modules/names"]);
+					yield* Effect.gen(function* () {
+						const workspace = yield* TypeScript.Workspace;
+						const before = yield* analyze({ packages });
+						expect(consumption(before, draftPath)).toMatchObject([
+							{ action: "consume" },
+						]);
+
+						yield* write(root, { "packages/names/unrelated.ts": "export {};\n" });
+						expect(yield* changedPaths(workspace, before.evidence)).toEqual([]);
+
+						yield* write(root, {
+							"packages/names/other.ts": 'export const name = "@acme/react";\n',
+						});
+						expect(yield* changedPaths(workspace, before.evidence)).toEqual([
+							"packages/names/other.ts",
+						]);
+						expect(consumption(yield* analyze({ packages }), draftPath)).toMatchObject([
+							{ action: "retain", reason: "unverified" },
+						]);
+					}).pipe(
+						// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
+						Effect.provide(TypeScriptNode.layer({ root })),
+					);
+				}),
+		);
+	}
+
+	for (const specifier of ["values", "#values"]) {
+		for (const isBesideBoth of [true, false]) {
+			it.effect(
+				`${isBesideBoth ? "verifies" : "does not verify"} ${specifier} from a link when its package is ${isBesideBoth ? "beside both paths" : "only beside the link"}`,
+				() =>
+					Effect.gen(function* () {
+						const root = yield* fixture({
+							"tsconfig.json": linkedConfig({ preserveSymlinks: true }),
+							"packages/names/package.json": JSON.stringify({
+								name: "names",
+								exports: "./index.ts",
+								imports: { "#values": "values" },
+							}),
+							"packages/names/index.ts": `export { name } from "${specifier}";\n`,
+							"packages/values/package.json":
+								'{ "name": "values", "exports": "./index.ts" }',
+							"packages/values/index.ts": 'export const name = "@acme/widgets";\n',
+							"tools/node_modules/keep.txt": "",
+							"packages/node_modules/keep.txt": "",
+							...named("names"),
+						});
+						yield* link(root, ["packages/names", "tools/node_modules/names"]);
+						yield* link(root, ["packages/values", "tools/node_modules/values"]);
+
+						if (isBesideBoth)
+							yield* link(root, ["packages/values", "packages/node_modules/values"]);
+
+						expect(
+							consumption(
+								yield* analyze({ packages }).pipe(
+									// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
+									Effect.provide(TypeScriptNode.layer({ root })),
+								),
+								draftPath,
+							),
+						).toMatchObject([
+							isBesideBoth
+								? { action: "consume" }
+								: { action: "retain", reason: "unverified" },
+						]);
+					}),
+			);
+		}
+	}
+
+	for (const preserveSymlinks of [true, false]) {
+		it.effect(
+			`reports a missing import in a linked helper with preserveSymlinks ${preserveSymlinks}`,
+			() =>
+				Effect.gen(function* () {
+					const root = yield* fixture({
+						"tsconfig.json": linkedConfig({ preserveSymlinks }),
+						"packages/names/package.json": names("./index.ts"),
+						"packages/names/index.ts":
+							'import "missing-runtime";\nexport const guide = "text";\n',
+						"node_modules/keep.txt": "",
+						...helped,
+						[pendingPath]: helped[pendingPath].replace(
+							"../../../../docs/helper.cts",
+							"names",
+						),
+					});
+					yield* link(root, ["packages/names", "node_modules/names"]);
+					const { issues } = yield* analyze({ packages }).pipe(
+						// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
+						Effect.provide(TypeScriptNode.layer({ root })),
+					);
+
+					expect(
+						issues.filter(({ location }) => location.path === pendingPath),
+					).toMatchObject([{ reason: "UnresolvedBinding" }]);
+				}),
 		);
 	}
 

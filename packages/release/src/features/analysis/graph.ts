@@ -29,7 +29,7 @@ import type { Reader } from "./reader.ts";
 import { ask } from "./reader.ts";
 import { hasCodeExtension, isCode, makeReferences } from "./references.ts";
 import type { Loadable, Resolved, RuntimeFiles } from "./runtime-files.ts";
-import { isBuiltin } from "./runtime-files.ts";
+import { isBuiltin, isWorkspacePath } from "./runtime-files.ts";
 import { isDeclarationFile, isErasedImport, isRelative } from "./syntax.ts";
 import { canonicalPath } from "./workspace-scan.ts";
 
@@ -42,7 +42,10 @@ const maximumRoutes = 16;
 
 type Specifier = {
 	readonly text: string;
-	/** Absolute. Absent when the compiler did not resolve the specifier. */
+	/**
+	 * Root-relative, or absolute for an installed file or one outside the root. Absent when the
+	 * compiler did not resolve the specifier.
+	 */
 	readonly paths: ReadonlyArray<string> | undefined;
 	/** Whether only a `declare module` describes it, which shows no file. */
 	readonly isDeclared: boolean;
@@ -72,7 +75,7 @@ type Broken =
 type Scanned = {
 	readonly project: Project;
 	readonly file: SourceFile;
-	/** Root-relative. */
+	/** Root-relative. A file that the compiler reads through `node_modules` has its real path. */
 	readonly from: string;
 	/** The specifiers that load relative to this file. */
 	readonly specifiers: ReadonlyArray<Specifier>;
@@ -84,8 +87,20 @@ const isJson = (path: string) => /\.json$/i.test(path);
 
 const sorted = (paths: Iterable<string>) => Arr.sort(new Set(paths), Order.String);
 
-const pathsIn = (reader: Reader, paths: Specifier["paths"]) =>
-	paths?.flatMap((path) => reader.pathOf(path) ?? []);
+const pathsIn = (paths: Specifier["paths"]) => paths?.filter(isWorkspacePath);
+
+/**
+ * One file that the compiler reads by two paths. The same specifier can lead elsewhere from
+ * each path, so the result has both.
+ */
+const merge = (first: Scanned, second: Scanned): Scanned => ({
+	...first,
+	specifiers: [...first.specifiers, ...second.specifiers],
+	own: {
+		names: new Set([...first.own.names, ...second.own.names]),
+		isPartial: first.own.isPartial || second.own.isPartial,
+	},
+});
 
 /** The specifiers of a module that no project includes. */
 const specifiersIn = (text: string): ReadonlyArray<Specifier> =>
@@ -124,10 +139,13 @@ export const makeGraph = (
 
 		const scan = (project: Project, fileName: string) =>
 			Effect.gen(function* () {
-				const file = yield* ask(() => project.program.getSourceFile(fileName));
-				const from = reader.pathOf(fileName);
+				const from = yield* reader.localPathOf(fileName);
 
-				if (file === undefined || from === undefined) return undefined;
+				if (from === undefined) return undefined;
+
+				const file = yield* ask(() => project.program.getSourceFile(fileName));
+
+				if (file === undefined) return undefined;
 
 				const { checker, program } = project;
 				const source = { path: from, file, project };
@@ -144,14 +162,21 @@ export const makeGraph = (
 
 				for (const [index, node] of nodes.entries()) {
 					const declarations = symbols[index]?.declarations;
-					const paths =
+					const names =
 						declarations?.map((handle) => handle.path) ??
 						(yield* ask(() =>
 							program.getResolvedModuleFromModuleSpecifier(node, fileName),
 						).pipe(Effect.map((module) => module && [module.resolvedFileName])));
 					specifiers.push({
 						text: node.text,
-						paths,
+						paths:
+							names &&
+							(yield* Effect.forEach(names, (name) =>
+								Effect.map(
+									reader.localPathOf(name),
+									(path) => path ?? workspace.canonical(name),
+								),
+							)),
 						isDeclared:
 							declarations !== undefined &&
 							declarations.length > 0 &&
@@ -170,13 +195,16 @@ export const makeGraph = (
 
 		for (const project of projects) {
 			const names = yield* ask(() => project.program.getSourceFileNames());
-			const local = names.filter((name) => reader.pathOf(name) !== undefined);
 			const scanned = new Map<string, Scanned>();
 
-			for (const found of yield* Effect.forEach(local, (name) => scan(project, name), {
+			for (const found of yield* Effect.forEach(names, (name) => scan(project, name), {
 				concurrency,
 			})) {
-				if (found !== undefined) scanned.set(canonicalPath(workspace, found.from), found);
+				if (found === undefined) continue;
+
+				const id = canonicalPath(workspace, found.from);
+				const other = scanned.get(id);
+				scanned.set(id, other === undefined ? found : merge(other, found));
 			}
 
 			scans.set(project, scanned);
@@ -228,15 +256,12 @@ export const makeGraph = (
 				const { files, inputs, status } = yield* runtime.resolve(
 					origin.path,
 					text,
-					pathsIn(reader, paths),
+					pathsIn(paths),
 				);
 				// An import can lead to a file that the search skips, such as one in a hidden
 				// directory, or to a known file through a link.
 				const next = isErased ? [] : files;
-				const direct = yield* Effect.forEach(
-					pathsIn(reader, paths) ?? [],
-					runtime.identify,
-				);
+				const direct = yield* Effect.forEach(pathsIn(paths) ?? [], runtime.identify);
 				const loaded = [...files.map(({ real }) => real), ...direct].filter((path) =>
 					isListed.has(path),
 				);
@@ -333,7 +358,7 @@ export const makeGraph = (
 
 					// The compiler can find declarations or a source where Node loads JSON.
 					if (!isErased && !(isRelative(name) && hasCodeExtension(name)))
-						add((yield* runtime.resolve(path, name, pathsIn(reader, paths))).files);
+						add((yield* runtime.resolve(path, name, pathsIn(paths))).files);
 				}
 
 				for (const name of own.names)
@@ -421,7 +446,7 @@ export const makeGraph = (
 									module.project,
 									reader.pathOf(module.project.configFileName ?? ""),
 									name,
-									pathsIn(reader, paths) ?? [],
+									pathsIn(paths) ?? [],
 								))) ||
 						// A file outside every project often has optional packages.
 						(status === "unknown" && (module !== undefined || isAlias)) ||
@@ -437,7 +462,7 @@ export const makeGraph = (
 					if (specifier.isErased) continue;
 
 					const { paths, text: name } = specifier;
-					const resolved = yield* runtime.resolve(path, name, pathsIn(reader, paths));
+					const resolved = yield* runtime.resolve(path, name, pathsIn(paths));
 					loads.push({
 						specifier: name,
 						files: resolved.files,
@@ -950,11 +975,10 @@ export const makeGraph = (
 							yield* reader.accept(project, module.file);
 
 							for (const { paths: resolved = [], text } of module.specifiers) {
-								for (const name of resolved) {
-									const target = reader.pathOf(name);
-									add(real, text, target ?? workspace.canonical(name));
+								for (const target of resolved) {
+									add(real, text, target);
 
-									if (target === undefined) continue;
+									if (!isWorkspacePath(target)) continue;
 
 									// A manifest decides whether a module is a public entry.
 									for (const { directory } of yield* runtime.packagesAround(

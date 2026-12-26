@@ -26,7 +26,7 @@ const extensionPattern = /\.[cm]?[jt]sx?$/i;
 const isHidden = (segment: string) => /^\.(?!\.?$)/.test(segment) && segment !== ".deltafold";
 /** Where a name with a dot can start in a string or a command. An escape can hide the dot. */
 const hiddenPattern =
-	/[/\\"'`}]\.(?!\.?[/\\"'`])|[\s=,(]\.["'`\\]|[\s=,(]\.[^\s./\\"'`(][^\s/\\"'`(]*(?:[\s/\\"'`]|$)|%2e|\\[ux\d]/i;
+	/[/\\"'`}]\.(?!\.?[/\\"'`])|[\s=,(]\.["'`\\]|[\s=,(]\.[^\s./\\"'`(][^\s/\\"'`(]*(?:[\s/\\"'`]|$)|\s\.[^\s/\\"'`]*\)[^\s/\\"'`]*[/\\]|%2e|\\[ux\d]/i;
 /** Where a name from the `imports` of a manifest can start. */
 const privatePattern = /["'`]#[^"'`\s]/;
 /** Limits for one pattern. The walker takes a pattern with too many alternatives literally. */

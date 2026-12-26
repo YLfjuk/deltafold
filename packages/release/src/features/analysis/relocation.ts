@@ -324,7 +324,7 @@ export const relocate = (context: Context, source: Source, node: Node) =>
 				continue;
 			}
 
-			const path = reader.pathOf(resolved.resolvedFileName);
+			const path = yield* reader.localPathOf(resolved.resolvedFileName);
 			const area = path === undefined ? "module" : areas.areaOf(path);
 			const relative = isRelative(specifier);
 			const add = (kind: Import["target"]["kind"]) =>

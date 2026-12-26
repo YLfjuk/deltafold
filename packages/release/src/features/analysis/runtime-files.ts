@@ -665,6 +665,9 @@ export const makeRuntimeFiles = (
 						}
 					}
 
+					/** Whether the link of a module leads to a package that its real path does not. */
+					let isBesideLink = false;
+
 					for (const { around, origin } of specifier.startsWith("#") ? [] : origins) {
 						const [nearest] = around;
 
@@ -677,6 +680,15 @@ export const makeRuntimeFiles = (
 
 							continue;
 						}
+
+						const isInstalled =
+							origins.length > 1 &&
+							!isBuiltin(specifier) &&
+							(yield* installedAt(origin, specifier)) !== undefined;
+
+						if (isBesideLink && !isInstalled) isIncomplete = true;
+
+						isBesideLink ||= isInstalled;
 
 						// An installed package can have an alias or other code than its types.
 						if (
