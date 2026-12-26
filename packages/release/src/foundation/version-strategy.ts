@@ -1,7 +1,7 @@
 import { Predicate } from "effect";
 import type { StandardSchemaV1 } from "effect/StandardSchema";
 
-import type { Change } from "deltafold";
+import type { Change, Definitions } from "deltafold";
 import * as PackageConfig from "../configs/package.ts";
 import type { DependencyKind } from "./dependency.ts";
 import type * as VersionScheme from "./version-scheme.ts";
@@ -143,6 +143,11 @@ export const make = <
 	options: {
 		readonly name: string;
 		readonly scheme: VersionScheme.VersionScheme<V, Limit>;
+		/**
+		 * Supplies the change metadata type of `calculate`. Read for types only.
+		 * @since @next
+		 */
+		readonly definitions?: Definitions.Definitions<M, any>;
 		readonly calculate: (context: Context<M, V, I>) => Calculation<V, D>;
 	} & InputOption<I>,
 ): VersionStrategy<M, V, I, D, Limit> => {

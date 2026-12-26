@@ -4,8 +4,10 @@ import { Result } from "effect";
 import {
 	DependentsPolicy,
 	ReleaseChange,
+	ReleaseDraft,
 	ReleaseFiles,
 	ReleaseGroup,
+	ReleasePlan,
 	SemVerStrategy,
 } from "@deltafold/release";
 import { History, Package, Version } from "deltafold";
@@ -30,7 +32,7 @@ const group = ReleaseGroup.make("widgets", {
 			files: ReleaseFiles.at("packages/adapter", { manifest: "package.json" }),
 		},
 	],
-	change: ProjectChange,
+	definitions: { change: ProjectChange },
 	versioning: { strategy: SemVerStrategy.make({ bump: (change) => change.metadata.bump }) },
 	dependents: DependentsPolicy.auto(),
 });
@@ -42,9 +44,10 @@ const timeout = ProjectChange.make("rename-timeout", {
 	area: "api",
 })`Rename timeout to requestTimeout.`;
 
-const planned = group.plan({
+const draft = ReleaseDraft.make(group, {
 	packages: [{ package: widgets, changes: [timeout] }, adapter],
 });
+const planned = ReleasePlan.calculate(draft);
 // #endregion change
 
 // #region plan

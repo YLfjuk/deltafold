@@ -3,8 +3,10 @@ import { Effect, Order, Result } from "effect";
 
 import {
 	DependentsPolicy,
+	ReleaseDraft,
 	ReleaseFiles,
 	ReleaseGroup,
+	ReleasePlan,
 	ReleaseSource,
 	SemVerStrategy,
 	VersionScheme,
@@ -32,7 +34,7 @@ const release = ReleaseGroup.make("widgets", {
 			files: { manifest: "packages/react/package.json", versions: "packages/react/versions" },
 		},
 	],
-	change: ProjectChange,
+	definitions: { change: ProjectChange },
 	versioning: { strategy: SemVerStrategy.make({ bump: (change) => change.metadata.bump }) },
 	replacements: [
 		{
@@ -46,13 +48,15 @@ const release = ReleaseGroup.make("widgets", {
 });
 
 const plan = (() => {
-	const result = release.plan({
-		packages: [
-			{ package: widgets, previous: "1.5.2", changes: [retries, headers] },
-			// The header fix ships in both packages; it keeps one identity.
-			{ package: react, previous: "1.5.2", changes: [headers] },
-		],
-	});
+	const result = ReleasePlan.calculate(
+		ReleaseDraft.make(release, {
+			packages: [
+				{ package: widgets, previous: "1.5.2", changes: [retries, headers] },
+				// The header fix ships in both packages; it keeps one identity.
+				{ package: react, previous: "1.5.2", changes: [headers] },
+			],
+		}),
+	);
 
 	if (Result.isFailure(result)) throw new Error(result.failure.message);
 
@@ -171,9 +175,11 @@ export const version = Version.make("1.6.0", {
 		"checks an omitted member's explicit predecessor before preparing and applying",
 		() => {
 			const { files, provide } = memoryFs(workspace());
-			const result = release.plan({
-				packages: [{ package: widgets, changes: [retries, headers] }],
-			});
+			const result = ReleasePlan.calculate(
+				ReleaseDraft.make(release, {
+					packages: [{ package: widgets, changes: [retries, headers] }],
+				}),
+			);
 
 			if (Result.isFailure(result)) throw result.failure;
 
@@ -256,12 +262,14 @@ export const version = Version.make("1.6.0", {
 				{ files: ["docs/overlap.md"], match: "next-tag", versionOf: react },
 			],
 		});
-		const result = overlapping.plan({
-			packages: [
-				{ package: widgets, previous: "1.5.2", changes: [retries, headers] },
-				{ package: react, previous: "1.5.2", changes: [headers] },
-			],
-		});
+		const result = ReleasePlan.calculate(
+			ReleaseDraft.make(overlapping, {
+				packages: [
+					{ package: widgets, previous: "1.5.2", changes: [retries, headers] },
+					{ package: react, previous: "1.5.2", changes: [headers] },
+				],
+			}),
+		);
 
 		if (Result.isFailure(result)) throw new Error(result.failure.message);
 
@@ -297,21 +305,26 @@ const planDependents = (input: {
 	readonly reactChanges: ReadonlyArray<typeof headers>;
 	readonly unchanged?: "align" | "drift";
 }) => {
-	const result = ReleaseGroup.make("widgets", {
-		...release.config,
-		versioning: {
-			...release.config.versioning,
-			drift: input.unchanged === "drift" ? "any" : "none",
-		},
-	}).plan({
-		dependents: input.dependents,
+	const result = ReleasePlan.calculate(
+		ReleaseDraft.make(
+			ReleaseGroup.make("widgets", {
+				...release.config,
+				versioning: {
+					...release.config.versioning,
+					drift: input.unchanged === "drift" ? "any" : "none",
+				},
+			}),
+			{
+				dependents: input.dependents,
 
-		requirements: [reactRequirement(input.range)],
-		packages: [
-			{ package: widgets, previous: "1.5.2", changes: [retries, headers] },
-			{ package: react, previous: "1.5.2", changes: input.reactChanges },
-		],
-	});
+				requirements: [reactRequirement(input.range)],
+				packages: [
+					{ package: widgets, previous: "1.5.2", changes: [retries, headers] },
+					{ package: react, previous: "1.5.2", changes: input.reactChanges },
+				],
+			},
+		),
+	);
 
 	if (Result.isFailure(result)) throw new Error(result.failure.message);
 
@@ -484,7 +497,7 @@ describe("resolving input from manifests", () => {
 					},
 				],
 			});
-			const result = independent.plan(input);
+			const result = ReleasePlan.calculate(ReleaseDraft.make(independent, input));
 
 			if (Result.isFailure(result)) throw new Error(result.failure.message);
 
@@ -507,7 +520,7 @@ describe("resolving input from manifests", () => {
 						(selection) => `${selection.package.name}@${selection.previous}`,
 					),
 				).toEqual(["@acme/widgets@1.5.2", "@acme/widgets-react@1.5.2"]);
-				const result = drifting.plan(input);
+				const result = ReleasePlan.calculate(ReleaseDraft.make(drifting, input));
 
 				if (Result.isFailure(result)) throw new Error(result.failure.message);
 
@@ -558,7 +571,7 @@ describe("resolving input from manifests", () => {
 
 		return Effect.gen(function* () {
 			const { input, snapshot } = yield* resolveWidgets;
-			const result = drifting.plan(input);
+			const result = ReleasePlan.calculate(ReleaseDraft.make(drifting, input));
 
 			if (Result.isFailure(result)) throw new Error(result.failure.message);
 
@@ -596,13 +609,15 @@ describe("resolving input from manifests", () => {
 describe("generated version files", () => {
 	it.effect("are named after the version verbatim and record no prerelease state", () => {
 		const { files, provide } = memoryFs(workspace());
-		const result = release.plan({
-			input: { pre: { tag: "beta", continue: false } },
-			packages: [
-				{ package: widgets, previous: "1.5.2", changes: [retries, headers] },
-				{ package: react, previous: "1.5.2", changes: [headers] },
-			],
-		});
+		const result = ReleasePlan.calculate(
+			ReleaseDraft.make(release, {
+				input: { pre: { tag: "beta", continue: false } },
+				packages: [
+					{ package: widgets, previous: "1.5.2", changes: [retries, headers] },
+					{ package: react, previous: "1.5.2", changes: [headers] },
+				],
+			}),
+		);
 
 		if (Result.isFailure(result)) throw new Error(result.failure.message);
 
@@ -634,7 +649,7 @@ describe("generated version files", () => {
 					files: ReleaseFiles.at("packages/odd", { manifest: "package.json" }),
 				},
 			],
-			change: ProjectChange,
+			definitions: { change: ProjectChange },
 			versioning: {
 				strategy: VersionStrategy.make<object, string>({
 					name: "identity",
@@ -643,17 +658,19 @@ describe("generated version files", () => {
 				}),
 			},
 		});
-		const result = group.plan({
-			packages: [
-				{
-					package: widgets,
-					previous: "1.5.2",
-					changes: [retries],
-					version: "zz/../../../escape",
-				},
-				{ package: odd, changes: [headers], version: "9" },
-			],
-		});
+		const result = ReleasePlan.calculate(
+			ReleaseDraft.make(group, {
+				packages: [
+					{
+						package: widgets,
+						previous: "1.5.2",
+						changes: [retries],
+						version: "zz/../../../escape",
+					},
+					{ package: odd, changes: [headers], version: "9" },
+				],
+			}),
+		);
 
 		if (Result.isFailure(result)) throw new Error(result.failure.message);
 
@@ -720,7 +737,7 @@ describe("bare packages in resolve input", () => {
 			expect(resolved.input.previous.has(empty.name)).toBe(false);
 			expectTypeOf(resolved.input.packages[0].previous).toEqualTypeOf<string | undefined>();
 			expect(resolved.input.packages[0].previous).toBeUndefined();
-			const result = group.plan(resolved.input);
+			const result = ReleasePlan.calculate(ReleaseDraft.make(group, resolved.input));
 
 			if (Result.isFailure(result)) throw result.failure;
 
@@ -746,7 +763,7 @@ describe("bare packages in resolve input", () => {
 				const stale = yield* ReleaseFiles.resolve(group, {
 					packages: [{ package: empty, previous: "9.9.9", changes: [retries] }],
 				});
-				expect(group.plan(stale.input)).toMatchObject({
+				expect(ReleasePlan.calculate(ReleaseDraft.make(group, stale.input))).toMatchObject({
 					failure: { reason: "UnknownPrevious", subjects: [widgets.name, "9.9.9"] },
 				});
 				const next = yield* ReleaseFiles.resolve(group, {
@@ -771,7 +788,7 @@ describe("bare packages in resolve input", () => {
 			const resolved = yield* ReleaseFiles.resolve(group, {
 				packages: [{ package: widgets, changes: [retries] }],
 			});
-			const result = group.plan(resolved.input);
+			const result = ReleasePlan.calculate(ReleaseDraft.make(group, resolved.input));
 
 			if (Result.isFailure(result)) throw result.failure;
 
@@ -784,7 +801,7 @@ describe("bare packages in resolve input", () => {
 	it.effect("refuses to resolve or prepare a release without file locations", () => {
 		const group = ReleaseGroup.make("widgets", { ...release.config, packages: [widgets] });
 		const input = { packages: [{ package: widgets, changes: [retries, headers] }] };
-		const result = group.plan(input);
+		const result = ReleasePlan.calculate(ReleaseDraft.make(group, input));
 
 		if (Result.isFailure(result)) throw result.failure;
 
@@ -1001,12 +1018,14 @@ describe("preparation details", () => {
 				{ files: ["**/*.ts", "docs/**/*.md"], match: "@next", versionOf: widgets },
 			],
 		});
-		const result = broad.plan({
-			packages: [
-				{ package: widgets, previous: "1.5.2", changes: [retries, headers] },
-				{ package: react, previous: "1.5.2", changes: [headers] },
-			],
-		});
+		const result = ReleasePlan.calculate(
+			ReleaseDraft.make(broad, {
+				packages: [
+					{ package: widgets, previous: "1.5.2", changes: [retries, headers] },
+					{ package: react, previous: "1.5.2", changes: [headers] },
+				],
+			}),
+		);
 
 		if (Result.isFailure(result)) throw new Error(result.failure.message);
 
@@ -1032,12 +1051,14 @@ describe("preparation details", () => {
 				},
 			],
 		});
-		const result = selective.plan({
-			packages: [
-				{ package: widgets, previous: "1.5.2", changes: [retries, headers] },
-				{ package: react, previous: "1.5.2", changes: [headers] },
-			],
-		});
+		const result = ReleasePlan.calculate(
+			ReleaseDraft.make(selective, {
+				packages: [
+					{ package: widgets, previous: "1.5.2", changes: [retries, headers] },
+					{ package: react, previous: "1.5.2", changes: [headers] },
+				],
+			}),
+		);
 
 		if (Result.isFailure(result)) throw new Error(result.failure.message);
 
@@ -1093,12 +1114,14 @@ describe("preparation details", () => {
 			],
 			replacements: [rule],
 		});
-		const result = mutable.plan({
-			packages: [
-				{ package: widgets, previous: "1.5.2", changes: [retries, headers] },
-				{ package: react, previous: "1.5.2", changes: [headers] },
-			],
-		});
+		const result = ReleasePlan.calculate(
+			ReleaseDraft.make(mutable, {
+				packages: [
+					{ package: widgets, previous: "1.5.2", changes: [retries, headers] },
+					{ package: react, previous: "1.5.2", changes: [headers] },
+				],
+			}),
+		);
 
 		if (Result.isFailure(result)) throw new Error(result.failure.message);
 
@@ -1204,7 +1227,7 @@ describe("manifest edits", () => {
 					},
 				},
 			],
-			change: ProjectChange,
+			definitions: { change: ProjectChange },
 			versioning: {
 				strategy: VersionStrategy.make<object, string>({
 					name: "identity",
@@ -1213,10 +1236,12 @@ describe("manifest edits", () => {
 				}),
 			},
 		});
-		const result = group.plan({
-			version: '2"quoted',
-			packages: [{ package: widgets, previous: "1.5.2", changes: [retries, headers] }],
-		});
+		const result = ReleasePlan.calculate(
+			ReleaseDraft.make(group, {
+				version: '2"quoted',
+				packages: [{ package: widgets, previous: "1.5.2", changes: [retries, headers] }],
+			}),
+		);
 
 		if (Result.isFailure(result)) throw new Error(result.failure.message);
 
@@ -1246,7 +1271,7 @@ describe("version index", () => {
 	const single = (pkg: typeof widgets, configured: ReleaseGroup.Files = files) =>
 		ReleaseGroup.make("widgets", {
 			packages: [{ package: pkg, files: configured }],
-			change: ProjectChange,
+			definitions: { change: ProjectChange },
 			versioning: {
 				strategy: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),
 			},
@@ -1257,9 +1282,11 @@ describe("version index", () => {
 		changes: ReadonlyArray<typeof retries>,
 		configured?: ReleaseGroup.Files,
 	) => {
-		const result = single(pkg, configured).plan({
-			packages: [{ package: pkg, previous, changes }],
-		});
+		const result = ReleasePlan.calculate(
+			ReleaseDraft.make(single(pkg, configured), {
+				packages: [{ package: pkg, previous, changes }],
+			}),
+		);
 
 		if (Result.isFailure(result)) throw new Error(result.failure.message);
 
@@ -1267,9 +1294,11 @@ describe("version index", () => {
 	};
 	const pending = { pending: [".changes/*.ts"] };
 	const refusal = (configured: ReleaseGroup.Files) => {
-		const result = single(widgets, configured).plan({
-			packages: [{ package: widgets, previous: "1.6.0", changes: [retries] }],
-		});
+		const result = ReleasePlan.calculate(
+			ReleaseDraft.make(single(widgets, configured), {
+				packages: [{ package: widgets, previous: "1.6.0", changes: [retries] }],
+			}),
+		);
 		return Result.isFailure(result) ? result.failure : undefined;
 	};
 
@@ -1376,21 +1405,29 @@ export const versions = [v1_6_0, v1_7_0] as const;
 			...start(),
 			"packages/react/package.json": `{\n\t"name": "@acme/widgets-react",\n\t"version": "1.5.2"\n}\n`,
 		});
-		const shared = ReleaseGroup.make("widgets", {
-			packages: [
-				{ package: widgets, files },
-				{ package: react, files: { ...files, manifest: "packages/react/package.json" } },
-			],
-			change: ProjectChange,
-			versioning: {
-				strategy: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),
-			},
-		}).plan({
-			packages: [
-				{ package: widgets, previous: "1.5.2", changes: [retries] },
-				{ package: react, previous: "1.5.2", changes: [] },
-			],
-		});
+		const shared = ReleasePlan.calculate(
+			ReleaseDraft.make(
+				ReleaseGroup.make("widgets", {
+					packages: [
+						{ package: widgets, files },
+						{
+							package: react,
+							files: { ...files, manifest: "packages/react/package.json" },
+						},
+					],
+					definitions: { change: ProjectChange },
+					versioning: {
+						strategy: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),
+					},
+				}),
+				{
+					packages: [
+						{ package: widgets, previous: "1.5.2", changes: [retries] },
+						{ package: react, previous: "1.5.2", changes: [] },
+					],
+				},
+			),
+		);
 
 		if (Result.isFailure(shared)) throw new Error(shared.failure.message);
 
@@ -1465,14 +1502,19 @@ export const versions = [v1_6_0, v1_7_0] as const;
 			[index]: `${header}\nimport { révision as v1_6_0 } from "./1.6.0.ts";\n\nexport const versions = [v1_6_0] as const;\n`,
 		});
 		const history = packageWith("@acme/widgets", ["1.5.2", "1.6.0"]);
-		const result = ReleaseGroup.make("widgets", {
-			packages: [{ package: history, files }],
-			change: ProjectChange,
-			versioning: {
-				strategy: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),
-			},
-			exportName: "current",
-		}).plan({ packages: [{ package: history, previous: "1.6.0", changes: [retries] }] });
+		const result = ReleasePlan.calculate(
+			ReleaseDraft.make(
+				ReleaseGroup.make("widgets", {
+					packages: [{ package: history, files }],
+					definitions: { change: ProjectChange },
+					versioning: {
+						strategy: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),
+					},
+					exportName: "current",
+				}),
+				{ packages: [{ package: history, previous: "1.6.0", changes: [retries] }] },
+			),
+		);
 
 		if (Result.isFailure(result)) throw new Error(result.failure.message);
 

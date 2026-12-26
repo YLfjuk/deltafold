@@ -1,6 +1,6 @@
 import { Array as Arr, Predicate, Result, Schema, SemVer } from "effect";
 
-import type { Change, Package, Version as DeltafoldVersion } from "deltafold";
+import type { Change, Definitions, Package, Version as DeltafoldVersion } from "deltafold";
 import { diagnose } from "../foundation/diagnostic.ts";
 import { PlanError } from "../foundation/error.ts";
 import { ValidateInitial } from "../foundation/initial.ts";
@@ -165,6 +165,11 @@ export const lineOf = (version: Version, ancestry: ReadonlyArray<Version>): Line
 
 /** @since 0.0.1 */
 export type Options<M extends object> = {
+	/**
+	 * Supplies the change metadata type of `bump`. Read for types only.
+	 * @since @next
+	 */
+	readonly definitions?: Definitions.Definitions<M, any>;
 	readonly bump: (change: Change.Change<M>) => Bump;
 	/**
 	 * Bump intent for each applicable dependency reason. Defaults to `"patch"`.
@@ -288,7 +293,10 @@ const onLine = (target: Version, tag: string, counter: number): Version =>
  *
  * @example
  * ```ts
- * const strategy = SemVerStrategy.make<ProjectMetadata>({ bump: (change) => change.metadata.bump });
+ * const strategy = SemVerStrategy.make({
+ * 	definitions: { change: ProjectChange },
+ * 	bump: (change) => change.metadata.bump,
+ * });
  * ```
  *
  * @since 0.0.1

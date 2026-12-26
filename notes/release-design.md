@@ -51,6 +51,9 @@ plan-level choice, not a property of individual changes.
 ## Group configuration and planning
 
 ```ts
+const definitions = Definitions.make({ change: ProjectChange, release: ProjectRelease });
+const strategy = SemVerStrategy.make({ definitions, bump: (change) => change.metadata.bump });
+
 const group = ReleaseGroup.make("widgets", {
 	packages: [
 		{
@@ -67,9 +70,9 @@ const group = ReleaseGroup.make("widgets", {
 			files: { manifest: "packages/tools/package.json", versions: "packages/tools/history" },
 		},
 	],
-	change: ProjectChange,
+	definitions,
 	versioning: {
-		strategy: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),
+		strategy,
 		baseline: { select: "highest", maxDrift: "minor" },
 		drift: "patch",
 	},
@@ -90,15 +93,44 @@ const resolved = ReleaseFiles.resolve(group, {
 	packages: [{ package: widgets, changes: widgetChanges }],
 	input: { pre: { tag: "beta", continue: true } },
 });
+const planned = Effect.map(resolved, ({ input }) =>
+	ReleasePlan.calculate(ReleaseDraft.make(group, input)),
+);
 ```
 
 `ReleaseGroup.make` takes a stable group ID. The resulting group has the tag
-`"ReleaseGroup"` and exposes that ID as `group.id`. A successful plan keeps the
-group at `plan.group` and the tag `"ReleasePlan"`. The group can release only
-registered packages. Plan input assigns changes to packages, so several
-packages can share a change.
+`"ReleaseGroup"` and exposes that ID as `group.id`. It is configuration and has
+no methods. The group can release only registered packages. A draft assigns
+changes to packages, so several packages can share a change.
 
-For in-memory planning, register packages directly with `packages: [widgets,
+`definitions` holds the project's factories. A group requires `change`, because
+its metadata type decides which changes the group accepts. `release` is optional,
+and its metadata type reaches `plan.group`. Without it, release metadata can be
+anything and reads as `unknown`. Planning does not call either factory.
+`SemVerStrategy.make` and `VersionStrategy.make` accept the same definitions, so
+a strategy created outside a group gets the change metadata type too. TypeScript
+cannot infer an inline strategy in these places, so create it first:
+
+- next to a SemVer limit in `baseline` or `drift`
+- as a member override in a group whose members follow different input rules
+- as a member override that adds its own `input` to a shared member
+
+### Drafts and plans
+
+`ReleaseDraft.make(group, input)` attaches the input to exactly one group. The
+draft is flat, plain data with the tag `"ReleaseDraft"`: `group`, `packages`, and
+the per-run options. It never fails, and input cannot replace the group or the
+tag. Edit a draft by copying it.
+
+`ReleasePlan.calculate(draft)` is the only way to calculate a plan. It is pure
+and returns a `Result` with the plan or a `PlanError`. Its parameter repeats the
+type checks of `ReleaseDraft.make`, so an edited copy still needs registered
+packages and every required strategy input. It also validates the group again,
+because a copied group skips `ReleaseGroup.make`. A successful plan keeps the
+group at `plan.group` and the tag `"ReleasePlan"`. When a draft's group is a
+union of group types, the draft must be valid for each of them.
+
+For planning in memory, register packages directly with `packages: [widgets,
 widgetsReact, { package: tools, versioning: toolsStrategy }]`. Omission from the
 plan means no changes or overrides. Members still participate in registration
 order, including alignment and dependent releases. Only workspace operations
@@ -143,9 +175,8 @@ is allowed for now: it can be intentional, or come from a stale manifest or a
 bad merge. The plan's explanations note each such fork and the later versions.
 A refusal with an explicit acknowledgement was considered and deferred.
 
-`ReleaseGroup.plan` builds a group and plans once. Bare members inherit
-`versioning.strategy` and share one calculation by default. With
-`mode: "independent"`, each member uses its own history. Only shared groups
+Bare members inherit `versioning.strategy` and share one calculation by default.
+With `mode: "independent"`, each member uses its own history. Only shared groups
 accept `baseline` and `drift`. A member with `versioning: "independent"` uses
 the inherited strategy separately. A member with `versioning: calendar`
 uses that strategy separately. Neither participates in shared calculations.

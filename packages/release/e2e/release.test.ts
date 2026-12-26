@@ -1,8 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Result } from "effect";
 
-import { ReleaseFiles } from "@deltafold/release";
-import type { DependencyMetadata } from "@deltafold/release";
+import { ReleaseDraft, ReleaseFiles, ReleasePlan } from "@deltafold/release";
+import type { DependencyMetadata, SemVerStrategy } from "@deltafold/release";
 import { ReleaseChangelog } from "@deltafold/release/changelog";
 import { History, Package, Release } from "deltafold";
 import { Changelog } from "deltafold/changelog";
@@ -34,13 +34,13 @@ const adapterManifest = "packages/adapter/package.json";
 // Tests that start the TypeScript compiler.
 const compilerTimeout = 15_000;
 
-const prepareFirst = (input?: Parameters<typeof group.plan>[0]["input"]) =>
+const prepareFirst = (input?: SemVerStrategy.Input) =>
 	Effect.gen(function* () {
 		const resolved = yield* ReleaseFiles.resolve(group, {
 			packages: [{ package: widgets, changes: [timeout] }],
 			input,
 		});
-		const result = group.plan(resolved.input);
+		const result = ReleasePlan.calculate(ReleaseDraft.make(group, resolved.input));
 
 		if (Result.isFailure(result)) throw result.failure;
 
@@ -208,7 +208,7 @@ describe("fixture workspace consumer", () => {
 				const stale = yield* ReleaseFiles.resolve(group, {
 					packages: [{ package: nextWidgets, changes: [headers] }, staleAdapter],
 				});
-				const refused = group.plan(stale.input);
+				const refused = ReleasePlan.calculate(ReleaseDraft.make(group, stale.input));
 
 				if (Result.isSuccess(refused))
 					throw new Error("Expected stale manual history to fail");
@@ -223,7 +223,7 @@ describe("fixture workspace consumer", () => {
 				const resolved = yield* ReleaseFiles.resolve(group, {
 					packages: [{ package: nextWidgets, changes: [headers] }, nextAdapter],
 				});
-				const result = group.plan(resolved.input);
+				const result = ReleasePlan.calculate(ReleaseDraft.make(group, resolved.input));
 
 				if (Result.isFailure(result)) throw result.failure;
 
@@ -318,7 +318,7 @@ describe("fixture workspace consumer", () => {
 					],
 					input: { pre: { tag: "beta", continue: true } },
 				});
-				const continued = group.plan(resolved.input);
+				const continued = ReleasePlan.calculate(ReleaseDraft.make(group, resolved.input));
 
 				if (Result.isFailure(continued)) throw continued.failure;
 

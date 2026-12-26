@@ -2,7 +2,7 @@ import type { Version } from "deltafold";
 import * as GenConfig from "../../configs/gen.ts";
 import { issue } from "../../foundation/error.ts";
 import type { Issue } from "../../foundation/error.ts";
-import type { ReleaseGroup } from "../planning/index.ts";
+import type { ReleasePlan } from "../planning/index.ts";
 import * as paths from "./paths.ts";
 
 /**
@@ -286,7 +286,7 @@ export type RenderInput = {
 	readonly declarations: ReadonlyArray<Declaration>;
 	readonly exportName: string;
 	/** Dependency updates for this version, recorded as release metadata. */
-	readonly dependencies: ReadonlyArray<ReleaseGroup.PlannedDependency>;
+	readonly dependencies: ReadonlyArray<ReleasePlan.PlannedDependency>;
 	/** Pending modules this release removes. Imports between them cannot be relocated. */
 	readonly consumed: ReadonlyArray<string>;
 };

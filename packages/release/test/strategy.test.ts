@@ -3,8 +3,10 @@ import { Effect, Order, Result, SemVer } from "effect";
 import type { StandardSchemaV1 } from "effect/StandardSchema";
 
 import {
+	ReleaseDraft,
 	ReleaseGroup,
 	ReleaseFiles,
+	ReleasePlan,
 	SemVerStrategy,
 	VersionScheme,
 	VersionStrategy,
@@ -40,7 +42,7 @@ const buildNumber = VersionScheme.make<number>({
 	order: Order.Number,
 });
 
-const ids = (plan: ReleaseGroup.Plan) => plan.versions.map((planned) => planned.version.id);
+const ids = (plan: ReleasePlan.ReleasePlan) => plan.versions.map((planned) => planned.version.id);
 
 const success = <A>(result: Result.Result<A, PlanError>): A => {
 	if (Result.isFailure(result))
@@ -80,7 +82,7 @@ const calendar = VersionStrategy.make<ProjectMetadata, SemVerStrategy.Version>({
 });
 
 const group = ReleaseGroup.make("widgets", {
-	change: ProjectChange,
+	definitions: { change: ProjectChange },
 	versioning: { strategy: semver },
 	packages: [
 		{
@@ -118,7 +120,7 @@ describe("independent versions", () => {
 		}),
 	});
 	const independent = ReleaseGroup.make("independent", {
-		change: ProjectChange,
+		definitions: { change: ProjectChange },
 		versioning: { strategy: semver, mode: "independent" },
 		packages: [
 			widgets,
@@ -134,10 +136,12 @@ describe("independent versions", () => {
 			{ package: react, changes: [headers] },
 			{ package: site, changes: [headers], input: { month: 12 } },
 		] as const;
-		const normal = success(independent.plan({ packages }));
+		const normal = success(ReleasePlan.calculate(ReleaseDraft.make(independent, { packages })));
 		expect(ids(normal)).toEqual(["1.6.0", "1.5.3", "2026.12.0"]);
 		expect(normal.unchanged).toMatchObject([{ package: adapter.name, version: "1.4.0" }]);
-		const exact = success(independent.plan({ packages, version: "3.0.0" }));
+		const exact = success(
+			ReleasePlan.calculate(ReleaseDraft.make(independent, { packages, version: "3.0.0" })),
+		);
 		expect(ids(exact)).toEqual(["3.0.0", "3.0.0", "1.5.3", "2026.12.0"]);
 		expect(exact.versions.map((item) => item.version.previous?.id)).toEqual([
 			"1.5.2",
@@ -148,97 +152,121 @@ describe("independent versions", () => {
 		expect(
 			ids(
 				success(
-					independent.plan({
-						version: "3.0.0",
-						packages: [...packages, { package: adapter, version: "2.0.0" }],
-					}),
+					ReleasePlan.calculate(
+						ReleaseDraft.make(independent, {
+							version: "3.0.0",
+							packages: [...packages, { package: adapter, version: "2.0.0" }],
+						}),
+					),
 				),
 			),
 		).toEqual(["3.0.0", "2.0.0", "1.5.3", "2026.12.0"]);
-		expect(failure(independent.plan({ version: "1.4.1", packages: [] })).reason).toBe(
-			"Downgrade",
-		);
+		expect(
+			failure(
+				ReleasePlan.calculate(
+					ReleaseDraft.make(independent, { version: "1.4.1", packages: [] }),
+				),
+			).reason,
+		).toBe("Downgrade");
 	});
 
 	it("uses each inherited strategy's input and skips calculation for literals", () => {
 		const plan = success(
-			independent.plan({
-				input: { pre: { tag: "beta", continue: false } },
-				packages: [
-					{ package: widgets, changes: [retries] },
-					{ package: adapter, changes: [headers], input: { target: "1.4.5" } },
-					{ package: react, changes: [headers], input: {} },
-				],
-			}),
+			ReleasePlan.calculate(
+				ReleaseDraft.make(independent, {
+					input: { pre: { tag: "beta", continue: false } },
+					packages: [
+						{ package: widgets, changes: [retries] },
+						{ package: adapter, changes: [headers], input: { target: "1.4.5" } },
+						{ package: react, changes: [headers], input: {} },
+					],
+				}),
+			),
 		);
 		expect(ids(plan)).toEqual(["1.6.0-beta.0", "1.4.5", "1.5.3"]);
-		const exact = ReleaseGroup.plan(
-			"exact",
-			{
-				change: ProjectChange,
-				packages: [widgets, adapter],
-				versioning: {
-					mode: "independent",
-					strategy: SemVerStrategy.make({
-						bump: () => {
-							throw new Error("unexpected bump");
-						},
-					}),
-				},
-			},
-			{ packages: [{ package: widgets, changes: [headers] }], version: "3.0.0" },
+		const exact = ReleasePlan.calculate(
+			ReleaseDraft.make(
+				ReleaseGroup.make("exact", {
+					definitions: { change: ProjectChange },
+					packages: [widgets, adapter],
+					versioning: {
+						mode: "independent",
+						strategy: SemVerStrategy.make({
+							bump: () => {
+								throw new Error("unexpected bump");
+							},
+						}),
+					},
+				}),
+				{ packages: [{ package: widgets, changes: [headers] }], version: "3.0.0" },
+			),
 		);
 		expect(ids(success(exact))).toEqual(["3.0.0", "3.0.0"]);
 		// @ts-expect-error The inherited strategy has SemVer input.
-		independent.plan({ packages: [{ package: adapter, input: { month: 10 } }] });
-		// @ts-expect-error The calendar requires a month.
-		independent.plan({ packages: [{ package: site, input: { target: "1.2.3" } }] });
+		ReleaseDraft.make(independent, { packages: [{ package: adapter, input: { month: 10 } }] });
+		ReleaseDraft.make(independent, {
+			// @ts-expect-error The calendar requires a month.
+			packages: [{ package: site, input: { target: "1.2.3" } }],
+		});
 		const mixed = (pkg: typeof widgets | typeof site) =>
-			// @ts-expect-error Only the SemVer member accepts a target.
-			independent.plan({ packages: [{ package: pkg, input: { target: "1.6.0" } }] });
-		expect(failure(mixed(site)).reason).toBe("InvalidInput");
+			ReleaseDraft.make(independent, {
+				// @ts-expect-error Only the SemVer member accepts a target.
+				packages: [{ package: pkg, input: { target: "1.6.0" } }],
+			});
+		// @ts-expect-error Calculation checks the draft's packages again.
+		expect(failure(ReleasePlan.calculate(mixed(site))).reason).toBe("InvalidInput");
 	});
 
 	it("requires selections to satisfy every possible member's input contract", () => {
 		const packages = [widgets, site].map((pkg) => ({ package: pkg, changes: [headers] }));
 		// @ts-expect-error The calendar member needs a month.
-		expect(failure(independent.plan({ packages })).reason).toBe("InvalidInput");
-		// @ts-expect-error One-shot plans check the same mixed selection.
-		ReleaseGroup.plan("independent", independent.config, { packages });
+		const draft = ReleaseDraft.make(independent, { packages });
+		// @ts-expect-error Calculation checks the draft's packages again.
+		expect(failure(ReleasePlan.calculate(draft)).reason).toBe("InvalidInput");
 		// @ts-expect-error Resolving manifests cannot supply a missing month.
 		const resolution = ReleaseFiles.resolve(independent, { packages });
 		expectTypeOf(resolution).not.toBeNever();
 
 		const inherited = [widgets, adapter].map((pkg) => ({ package: pkg, changes: [headers] }));
-		expect(ids(success(independent.plan({ packages: inherited })))).toEqual(["1.5.3", "1.4.1"]);
+		expect(
+			ids(
+				success(
+					ReleasePlan.calculate(ReleaseDraft.make(independent, { packages: inherited })),
+				),
+			),
+		).toEqual(["1.5.3", "1.4.1"]);
 	});
 
 	it("checks a single selection against mapped calendar registrations", () => {
 		const mapped = ReleaseGroup.make("mapped", {
-			change: ProjectChange,
+			definitions: { change: ProjectChange },
 			versioning: { strategy: semver, mode: "independent" },
 			packages: [site, widgets].map((pkg) => ({ package: pkg, versioning: clock })),
 		});
 		const packages = [{ package: site, changes: [headers] }];
 		// @ts-expect-error The mapped calendar requires a month.
-		expect(failure(mapped.plan({ packages })).reason).toBe("InvalidInput");
+		const draft = ReleaseDraft.make(mapped, { packages });
+		// @ts-expect-error Calculation checks the draft's packages again.
+		expect(failure(ReleasePlan.calculate(draft)).reason).toBe("InvalidInput");
 		// @ts-expect-error A bare package cannot supply a month.
-		expect(failure(mapped.plan({ packages: [site] })).reason).toBe("InvalidInput");
-		// @ts-expect-error One-shot plans also require the month.
-		ReleaseGroup.plan("mapped", mapped.config, { packages });
+		const bare = ReleaseDraft.make(mapped, { packages: [site] });
+		// @ts-expect-error Calculation checks the draft's packages again.
+		expect(failure(ReleasePlan.calculate(bare)).reason).toBe("InvalidInput");
 		// @ts-expect-error Resolving manifests still requires the month.
 		const resolution = ReleaseFiles.resolve(mapped, { packages });
 		expectTypeOf(resolution).not.toBeNever();
 
-		const plan = mapped.plan({
-			packages: [{ package: site, changes: [headers], input: { month: 12 } }],
-		});
+		const plan = ReleasePlan.calculate(
+			ReleaseDraft.make(mapped, {
+				packages: [{ package: site, changes: [headers], input: { month: 12 } }],
+			}),
+		);
 		expect(ids(success(plan))).toEqual(["2026.12.0"]);
 	});
 
 	it("checks every registration that can match a mapped selection", () => {
 		const mapped = ReleaseGroup.make("mapped", {
-			change: ProjectChange,
+			definitions: { change: ProjectChange },
 			versioning: { strategy: semver, mode: "independent" },
 			packages: [
 				...[site, widgets].map((pkg) => ({ package: pkg, versioning: clock })),
@@ -247,68 +275,95 @@ describe("independent versions", () => {
 		});
 		const packages = [site, adapter].map((pkg) => ({ package: pkg, changes: [headers] }));
 		// @ts-expect-error One selected member needs a month.
-		expect(failure(mapped.plan({ packages })).reason).toBe("InvalidInput");
-		const plan = mapped.plan({
-			packages: [{ package: adapter, changes: [headers], input: { target: "1.4.5" } }],
-		});
+		const draft = ReleaseDraft.make(mapped, { packages });
+		// @ts-expect-error Calculation checks the draft's packages again.
+		expect(failure(ReleasePlan.calculate(draft)).reason).toBe("InvalidInput");
+		const plan = ReleasePlan.calculate(
+			ReleaseDraft.make(mapped, {
+				packages: [{ package: adapter, changes: [headers], input: { target: "1.4.5" } }],
+			}),
+		);
 		expect(ids(success(plan))).toEqual(["1.4.5"]);
 	});
 
 	it("requires a month when one registration can use either strategy", () => {
 		const make = (versioning: typeof clock | typeof semver) =>
 			ReleaseGroup.make("mixed", {
-				change: ProjectChange,
+				definitions: { change: ProjectChange },
 				versioning: { strategy: semver, mode: "independent" },
 				packages: [{ package: site, versioning }],
 			});
 		const mixed = make(clock);
 		const packages = [{ package: site, changes: [headers] }];
 		// @ts-expect-error SemVer's optional input cannot waive the calendar's month.
-		expect(failure(mixed.plan({ packages })).reason).toBe("InvalidInput");
+		const draft = ReleaseDraft.make(mixed, { packages });
+		// @ts-expect-error Calculation checks the draft's packages again.
+		expect(failure(ReleasePlan.calculate(draft)).reason).toBe("InvalidInput");
 		// @ts-expect-error A bare package has no month.
-		expect(failure(mixed.plan({ packages: [site] })).reason).toBe("InvalidInput");
-		// @ts-expect-error One-shot plans need the same month.
-		ReleaseGroup.plan("mixed", mixed.config, { packages });
+		const bare = ReleaseDraft.make(mixed, { packages: [site] });
+		// @ts-expect-error Calculation checks the draft's packages again.
+		expect(failure(ReleasePlan.calculate(bare)).reason).toBe("InvalidInput");
 		// @ts-expect-error Resolving a manifest cannot supply the calendar input.
 		const resolution = ReleaseFiles.resolve(mixed, { packages: [site] });
 		expectTypeOf(resolution).not.toBeNever();
-		expect(success(mixed.plan({ packages: [] })).unchanged[0]?.package).toBe(site.name);
+		expect(
+			success(ReleasePlan.calculate(ReleaseDraft.make(mixed, { packages: [] }))).unchanged[0]
+				?.package,
+		).toBe(site.name);
 	});
 
 	it("checks required inputs on optional registrations and plan overrides", () => {
 		const registration: { readonly package: typeof site; readonly versioning?: typeof clock } =
 			{ package: site, versioning: clock };
 		const optional = ReleaseGroup.make("optional", {
-			change: ProjectChange,
+			definitions: { change: ProjectChange },
 			versioning: { strategy: semver },
 			packages: [registration],
 		});
 		const selection = { package: site, changes: [headers] };
 		// @ts-expect-error The registration may require a month.
-		expect(failure(optional.plan({ packages: [selection] })).reason).toBe("InvalidInput");
+		const draft = ReleaseDraft.make(optional, { packages: [selection] });
+		// @ts-expect-error Calculation checks the draft's packages again.
+		expect(failure(ReleasePlan.calculate(draft)).reason).toBe("InvalidInput");
 		// @ts-expect-error A bare selection cannot supply the required input.
-		expect(failure(optional.plan({ packages: [site] })).reason).toBe("InvalidInput");
+		const bare = ReleaseDraft.make(optional, { packages: [site] });
+		// @ts-expect-error Calculation checks the draft's packages again.
+		expect(failure(ReleasePlan.calculate(bare)).reason).toBe("InvalidInput");
 
 		const monthly = ReleaseGroup.make("monthly", {
-			change: ProjectChange,
+			definitions: { change: ProjectChange },
 			versioning: { strategy: clock },
 			packages: [site],
 		});
 		const input = { month: 11 };
 		const override = (version: typeof clock | string) =>
 			// @ts-expect-error A package strategy needs its own input even with a plan input.
-			monthly.plan({ input, packages: [{ ...selection, version }] });
-		expect(failure(override(clock)).reason).toBe("InvalidInput");
-		expect(ids(success(monthly.plan({ input, packages: [selection] })))).toEqual(["2026.11.0"]);
+			ReleaseDraft.make(monthly, { input, packages: [{ ...selection, version }] });
+		// @ts-expect-error Calculation checks the draft's packages again.
+		expect(failure(ReleasePlan.calculate(override(clock))).reason).toBe("InvalidInput");
+		expect(
+			ids(
+				success(
+					ReleasePlan.calculate(
+						ReleaseDraft.make(monthly, { input, packages: [selection] }),
+					),
+				),
+			),
+		).toEqual(["2026.11.0"]);
 		const selected = (version: typeof clock | string) =>
-			monthly.plan({ input, packages: [{ ...selection, version, input: { month: 12 } }] });
+			ReleasePlan.calculate(
+				ReleaseDraft.make(monthly, {
+					input,
+					packages: [{ ...selection, version, input: { month: 12 } }],
+				}),
+			);
 		expect(ids(success(selected(clock)))).toEqual(["2026.12.0"]);
 		expect(ids(success(selected("2027.1.0")))).toEqual(["2027.1.0"]);
 	});
 
 	it("keeps independent members out of shared baseline checks and alignment", () => {
 		const mixed = ReleaseGroup.make("mixed", {
-			change: ProjectChange,
+			definitions: { change: ProjectChange },
 			packages: [
 				{ package: adapter, versioning: "independent" },
 				widgets,
@@ -318,16 +373,18 @@ describe("independent versions", () => {
 			versioning: { strategy: semver, baseline: "require-matching" },
 		});
 		const plan = success(
-			mixed.plan({
-				packages: [
-					{ package: widgets, changes: [retries] },
-					{
-						package: adapter,
-						changes: [headers],
-						input: { pre: { tag: "rc", continue: false } },
-					},
-				],
-			}),
+			ReleasePlan.calculate(
+				ReleaseDraft.make(mixed, {
+					packages: [
+						{ package: widgets, changes: [retries] },
+						{
+							package: adapter,
+							changes: [headers],
+							input: { pre: { tag: "rc", continue: false } },
+						},
+					],
+				}),
+			),
 		);
 		expect(ids(plan)).toEqual(["1.4.1-rc.0", "1.6.0", "1.6.0"]);
 		expect(plan.versions.map((entry) => entry.source)).toEqual([
@@ -338,7 +395,7 @@ describe("independent versions", () => {
 	});
 
 	it("rejects shared settings in independent mode and conflicting baseline choices", () => {
-		const config = { change: ProjectChange, packages: [widgets] };
+		const config = { definitions: { change: ProjectChange }, packages: [widgets] };
 		expect(() =>
 			ReleaseGroup.make("widgets", {
 				...config,
@@ -386,11 +443,15 @@ describe("plan input types", () => {
 			readonly versioning?: typeof custom;
 		} = { package: widgets, versioning: custom };
 		const mixed = ReleaseGroup.make("widgets", {
-			change: ProjectChange,
+			definitions: { change: ProjectChange },
 			versioning: { strategy: semver },
 			packages: [react, { package: site }, registration],
 		});
-		const plan = success(mixed.plan({ packages: [{ package: widgets, changes: [retries] }] }));
+		const plan = success(
+			ReleasePlan.calculate(
+				ReleaseDraft.make(mixed, { packages: [{ package: widgets, changes: [retries] }] }),
+			),
+		);
 		expectTypeOf(plan.versions[0]?.details).toEqualTypeOf<
 			SemVerStrategy.Details | Build | undefined
 		>();
@@ -404,13 +465,17 @@ describe("plan input types", () => {
 			scheme: buildNumber,
 			calculate: ({ participants }) => ({ version: (participants[0]?.previous ?? 0) + 1 }),
 		});
-		const config = { change: ProjectChange, versioning: { strategy: semver } };
+		const config = { definitions: { change: ProjectChange }, versioning: { strategy: semver } };
 		const start = ReleaseGroup.make("builds", {
 			...config,
 			packages: [{ package: app, versioning: build, initial: "007" }],
 		});
 		const selection = { package: app, changes: [retries] };
-		expect(ids(success(start.plan({ packages: [selection] })))).toEqual(["007"]);
+		expect(
+			ids(
+				success(ReleasePlan.calculate(ReleaseDraft.make(start, { packages: [selection] }))),
+			),
+		).toEqual(["007"]);
 		ReleaseGroup.make("builds", {
 			...config,
 			// @ts-expect-error Even numeric schemes use a string version id.
@@ -420,7 +485,7 @@ describe("plan input types", () => {
 
 	it("infers metadata and keeps the input types of bare and independent members", () => {
 		const mixed = ReleaseGroup.make("widgets", {
-			change: ProjectChange,
+			definitions: { change: ProjectChange },
 			versioning: {
 				strategy: SemVerStrategy.make({
 					bump: (change) => {
@@ -431,24 +496,30 @@ describe("plan input types", () => {
 			},
 			packages: [widgets, react, { package: site, versioning: calendar }],
 		});
-		const plan = success(mixed.plan({ packages: [{ package: widgets, changes: [retries] }] }));
+		const plan = success(
+			ReleasePlan.calculate(
+				ReleaseDraft.make(mixed, { packages: [{ package: widgets, changes: [retries] }] }),
+			),
+		);
 		expectTypeOf(plan.versions[0]?.details).toEqualTypeOf<SemVerStrategy.Details | undefined>();
 		expect(ids(plan)).toEqual(["1.6.0", "1.6.0"]);
 		expect(plan.unchanged[0]?.package).toBe(site.name);
 		// @ts-expect-error Only registered packages can receive changes.
-		mixed.plan({ packages: [stranger] });
+		ReleaseDraft.make(mixed, { packages: [stranger] });
 		// @ts-expect-error A bare member inherits the shared strategy's input.
-		mixed.plan({ packages: [{ package: widgets, input: { target: "2.0.0" } }] });
+		ReleaseDraft.make(mixed, { packages: [{ package: widgets, input: { target: "2.0.0" } }] });
 		// @ts-expect-error The calendar strategy accepts no input.
-		mixed.plan({ packages: [{ package: site, input: { target: "2.0.0" } }] });
+		ReleaseDraft.make(mixed, { packages: [{ package: site, input: { target: "2.0.0" } }] });
 	});
 
 	it("types input per level and keeps per-package strategies to their registration", () => {
 		const plan = success(
-			group.plan({
-				input: { pre: { tag: "beta", continue: false } },
-				packages: [{ package: widgets, changes: [retries] }, react, site],
-			}),
+			ReleasePlan.calculate(
+				ReleaseDraft.make(group, {
+					input: { pre: { tag: "beta", continue: false } },
+					packages: [{ package: widgets, changes: [retries] }, react, site],
+				}),
+			),
 		);
 		expect(plan.versions.map((planned) => planned.version.id)).toEqual([
 			"1.6.0-beta.0",
@@ -459,24 +530,26 @@ describe("plan input types", () => {
 		expect(plan.versions[0]?.details?.line?.tag).toBe("beta");
 
 		const overridden = success(
-			group.plan({
-				packages: [
-					{
-						package: widgets,
-						changes: [retries],
-						version: semver,
-						input: { target: "3.0.0" },
-					},
-					react,
-					{ package: site, changes: [headers] },
-				],
-			}),
+			ReleasePlan.calculate(
+				ReleaseDraft.make(group, {
+					packages: [
+						{
+							package: widgets,
+							changes: [retries],
+							version: semver,
+							input: { target: "3.0.0" },
+						},
+						react,
+						{ package: site, changes: [headers] },
+					],
+				}),
+			),
 		);
 		expect(
 			overridden.versions.map((planned) => `${planned.package}@${planned.version.id}`),
 		).toEqual(["@acme/widgets@3.0.0", "@acme/site@2026.11.0"]);
 
-		group.plan({
+		ReleaseDraft.make(group, {
 			packages: [
 				// @ts-expect-error shared packages take the plan's input.
 				{ package: widgets, input: { pre: { tag: "beta", continue: true } } },
@@ -484,7 +557,7 @@ describe("plan input types", () => {
 				site,
 			],
 		});
-		group.plan({
+		ReleaseDraft.make(group, {
 			packages: [
 				widgets,
 				react,
@@ -492,7 +565,7 @@ describe("plan input types", () => {
 				{ package: site, input: { target: "1.0.0" } },
 			],
 		});
-		group.plan({
+		ReleaseDraft.make(group, {
 			packages: [
 				widgets,
 				react,
@@ -501,29 +574,34 @@ describe("plan input types", () => {
 			],
 		});
 		// @ts-expect-error unregistered packages are not plan entries.
-		group.plan({ packages: [widgets, react, site, stranger] });
+		ReleaseDraft.make(group, { packages: [widgets, react, site, stranger] });
 	});
 
 	it("names the package in the error for input on a shared package", () => {
-		type Entry = Parameters<
-			typeof group.plan<readonly [{ readonly package: typeof widgets }]>
-		>[0];
-		expectTypeOf<NonNullable<Entry["packages"][0]["input"]>>().toEqualTypeOf<
-			ReleaseGroup.SharedInputError<"@acme/widgets">
+		type Selection = ReleaseDraft.Selection<
+			ProjectMetadata,
+			typeof widgets,
+			typeof semver,
+			{ readonly package: typeof widgets }
+		>;
+		expectTypeOf<NonNullable<Selection["input"]>>().toEqualTypeOf<
+			ReleaseDraft.SharedInputError<"@acme/widgets">
 		>();
 	});
 
 	it("matches a package only by its registered type", () => {
 		const loaded: Package.Package = widgets;
-		// @ts-expect-error a package typed by a non-literal name matches no registration.
-		group.plan({ packages: [{ package: loaded, changes: [retries] }, react, site] });
+		ReleaseDraft.make(group, {
+			// @ts-expect-error a package typed by a non-literal name matches no registration.
+			packages: [{ package: loaded, changes: [retries] }, react, site],
+		});
 		expect(loaded.name).toBe("@acme/widgets");
 	});
 
 	it("gives strategies without a schema `undefined` input", () => {
 		expectTypeOf<VersionStrategy.InputOf<typeof calendar>>().toEqualTypeOf<undefined>();
 		const solo = ReleaseGroup.make("site", {
-			change: ProjectChange,
+			definitions: { change: ProjectChange },
 			versioning: { strategy: calendar },
 			packages: [
 				{
@@ -532,10 +610,15 @@ describe("plan input types", () => {
 				},
 			],
 		});
-		expect(
+		const draft = ReleaseDraft.make(solo, {
 			// @ts-expect-error an object literal is not undefined.
-			failure(solo.plan({ input: {}, packages: [{ package: site, changes: [headers] }] })),
-		).toMatchObject({ reason: "InvalidInput", subjects: ["calendar"] });
+			input: {},
+			packages: [{ package: site, changes: [headers] }],
+		});
+		expect(failure(ReleasePlan.calculate(draft))).toMatchObject({
+			reason: "InvalidInput",
+			subjects: ["calendar"],
+		});
 		expect(() =>
 			// @ts-expect-error an input type needs a schema behind it.
 			VersionStrategy.make<ProjectMetadata, number, { readonly step: number }>({
@@ -567,13 +650,20 @@ describe("schemes beyond SemVer", () => {
 		const selection = { packages: [{ package: b, changes: [headers] }] };
 		const builds = (strategy: typeof numeric) =>
 			ReleaseGroup.make("builds", {
-				change: ProjectChange,
+				definitions: { change: ProjectChange },
 				packages: [a, b],
 				versioning: { strategy },
 			});
-		const direct = success(builds(numeric).plan(selection));
+		const direct = success(
+			ReleasePlan.calculate(ReleaseDraft.make(builds(numeric), selection)),
+		);
 		const replaced = success(
-			builds(nextStringId(Order.String)).plan({ ...selection, version: numeric }),
+			ReleasePlan.calculate(
+				ReleaseDraft.make(builds(nextStringId(Order.String)), {
+					...selection,
+					version: numeric,
+				}),
+			),
 		);
 		expect(ids(replaced)).toEqual(["11", "11"]);
 		expect(ids(replaced)).toEqual(ids(direct));
@@ -606,17 +696,27 @@ describe("schemes beyond SemVer", () => {
 			{ drift: "toString" },
 		] as const) {
 			const builds = ReleaseGroup.make("builds", {
-				change: ProjectChange,
+				definitions: { change: ProjectChange },
 				packages: [app],
 				versioning: { strategy, ...settings },
 			});
-			const error = failure(builds.plan({ packages, version: daily }));
+			const error = failure(
+				ReleasePlan.calculate(ReleaseDraft.make(builds, { packages, version: daily })),
+			);
 			expect(error.reason).toBe("InvalidInput");
 			expect(error.message).toContain("day-number");
 			expect(error.subjects).toEqual([
 				"drift" in settings ? settings.drift : settings.baseline.maxDrift,
 			]);
-			expect(ids(success(builds.plan({ packages, version: "14" })))).toEqual(["14"]);
+			expect(
+				ids(
+					success(
+						ReleasePlan.calculate(
+							ReleaseDraft.make(builds, { packages, version: "14" }),
+						),
+					),
+				),
+			).toEqual(["14"]);
 		}
 	});
 
@@ -634,16 +734,21 @@ describe("schemes beyond SemVer", () => {
 		});
 		const app = Package.make("app", { history: historyOf(["11"]) });
 		const builds = (previous: string) =>
-			ReleaseGroup.make("builds", {
-				change: ProjectChange,
-				packages: [app, Package.make("tools", { history: historyOf([previous]) })],
-				versioning: { strategy, drift: "batch", baseline: { maxDrift: "batch" } },
-			}).plan({ packages: [{ package: app, changes: [headers] }] });
+			ReleasePlan.calculate(
+				ReleaseDraft.make(
+					ReleaseGroup.make("builds", {
+						definitions: { change: ProjectChange },
+						packages: [app, Package.make("tools", { history: historyOf([previous]) })],
+						versioning: { strategy, drift: "batch", baseline: { maxDrift: "batch" } },
+					}),
+					{ packages: [{ package: app, changes: [headers] }] },
+				),
+			);
 		expect(ids(success(builds("17")))).toEqual(["18"]);
 		expect(ids(success(builds("19")))).toEqual(["20", "20"]);
 		expect(failure(builds("21")).reason).toBe("BaselineMismatch");
 		ReleaseGroup.make("builds", {
-			change: ProjectChange,
+			definitions: { change: ProjectChange },
 			packages: [app],
 			// @ts-expect-error The scheme only supports batch, none and any.
 			versioning: { strategy, drift: "patch" },
@@ -678,7 +783,7 @@ describe("schemes beyond SemVer", () => {
 		});
 		const app = Package.make("app", { history: historyOf(["1", "7"]) });
 		const builds = ReleaseGroup.make("app", {
-			change: ProjectChange,
+			definitions: { change: ProjectChange },
 			versioning: { strategy: next },
 			packages: [
 				{ package: app, files: ReleaseFiles.at("apps/app", { manifest: "package.json" }) },
@@ -688,22 +793,43 @@ describe("schemes beyond SemVer", () => {
 		const groups: ReleaseGroup.ReleaseGroup[] = [group, builds];
 		expect(groups.map((entry) => entry.id)).toEqual(["widgets", "app"]);
 		const plan = success(
-			builds.plan({ input: { step: 2 }, packages: [{ package: app, changes: [headers] }] }),
+			ReleasePlan.calculate(
+				ReleaseDraft.make(builds, {
+					input: { step: 2 },
+					packages: [{ package: app, changes: [headers] }],
+				}),
+			),
 		);
 		expect(plan.versions.map((planned) => planned.version.id)).toEqual(["9"]);
 		expect(plan.versions[0]?.details).toEqual({ ancestry: 2 });
 		expect(
-			failure(builds.plan({ version: "3", packages: [{ package: app, changes: [headers] }] }))
-				.reason,
+			failure(
+				ReleasePlan.calculate(
+					ReleaseDraft.make(builds, {
+						version: "3",
+						packages: [{ package: app, changes: [headers] }],
+					}),
+				),
+			).reason,
 		).toBe("Downgrade");
 		// A literal keeps its spelling even when the scheme would encode it differently.
 		const literal = success(
-			builds.plan({ version: "08", packages: [{ package: app, changes: [headers] }] }),
+			ReleasePlan.calculate(
+				ReleaseDraft.make(builds, {
+					version: "08",
+					packages: [{ package: app, changes: [headers] }],
+				}),
+			),
 		);
 		expect(literal.versions.map((planned) => planned.version.id)).toEqual(["08"]);
 		expect(
 			failure(
-				builds.plan({ version: "v9", packages: [{ package: app, changes: [headers] }] }),
+				ReleasePlan.calculate(
+					ReleaseDraft.make(builds, {
+						version: "v9",
+						packages: [{ package: app, changes: [headers] }],
+					}),
+				),
 			),
 		).toMatchObject({
 			reason: "InvalidVersion",
@@ -720,7 +846,7 @@ describe("schemes beyond SemVer", () => {
 			}),
 		});
 		const solo = ReleaseGroup.make("solo", {
-			change: ProjectChange,
+			definitions: { change: ProjectChange },
 			versioning: { strategy: stray },
 			packages: [
 				{
@@ -730,7 +856,13 @@ describe("schemes beyond SemVer", () => {
 			],
 		});
 		expect(
-			failure(solo.plan({ packages: [{ package: widgets, changes: [timeout] }] })),
+			failure(
+				ReleasePlan.calculate(
+					ReleaseDraft.make(solo, {
+						packages: [{ package: widgets, changes: [timeout] }],
+					}),
+				),
+			),
 		).toMatchObject({
 			reason: "InvalidStrategyResult",
 			subjects: ["stray", "@acme/elsewhere"],
@@ -752,7 +884,7 @@ describe("the SemVer strategy", () => {
 
 	it("refuses a bump that is not major, minor, or patch", () => {
 		const loose = ReleaseGroup.make("widgets", {
-			change: ProjectChange,
+			definitions: { change: ProjectChange },
 			versioning: {
 				strategy: SemVerStrategy.make<ProjectMetadata>({
 					bump: () => JSON.parse('"huge"'),
@@ -766,7 +898,13 @@ describe("the SemVer strategy", () => {
 			],
 		});
 		expect(
-			failure(loose.plan({ packages: [{ package: widgets, changes: [retries] }] })),
+			failure(
+				ReleasePlan.calculate(
+					ReleaseDraft.make(loose, {
+						packages: [{ package: widgets, changes: [retries] }],
+					}),
+				),
+			),
 		).toMatchObject({ reason: "InvalidBump", subjects: ["add-retries"] });
 	});
 
@@ -836,13 +974,13 @@ describe("strategy input validation", () => {
 		});
 	const shared = (input: StandardSchemaV1<unknown, Step>) =>
 		ReleaseGroup.make("app", {
-			change: ProjectChange,
+			definitions: { change: ProjectChange },
 			versioning: { strategy: stepper(input) },
 			packages: [{ package: app, files }],
 		});
 	const own = (input: StandardSchemaV1<unknown, Step>) =>
 		ReleaseGroup.make("app", {
-			change: ProjectChange,
+			definitions: { change: ProjectChange },
 			versioning: { strategy: calendar },
 			packages: [{ package: app, files, versioning: stepper(input) }],
 		});
@@ -851,22 +989,36 @@ describe("strategy input validation", () => {
 		expect(
 			ids(
 				success(
-					shared(positive).plan({ packages: [{ package: app, changes: [headers] }] }),
+					ReleasePlan.calculate(
+						ReleaseDraft.make(shared(positive), {
+							packages: [{ package: app, changes: [headers] }],
+						}),
+					),
 				),
 			),
 		).toEqual(["9"]);
 		expect(
-			ids(success(own(positive).plan({ packages: [{ package: app, changes: [headers] }] }))),
+			ids(
+				success(
+					ReleasePlan.calculate(
+						ReleaseDraft.make(own(positive), {
+							packages: [{ package: app, changes: [headers] }],
+						}),
+					),
+				),
+			),
 		).toEqual(["9"]);
 	});
 
 	it("refuses input the schema rejects, at the plan and per package", () => {
 		expect(
 			failure(
-				shared(positive).plan({
-					input: { step: 0 },
-					packages: [{ package: app, changes: [headers] }],
-				}),
+				ReleasePlan.calculate(
+					ReleaseDraft.make(shared(positive), {
+						input: { step: 0 },
+						packages: [{ package: app, changes: [headers] }],
+					}),
+				),
 			),
 		).toMatchObject({
 			reason: "InvalidInput",
@@ -875,9 +1027,11 @@ describe("strategy input validation", () => {
 		});
 		expect(
 			failure(
-				own(positive).plan({
-					packages: [{ package: app, changes: [headers], input: { step: 0 } }],
-				}),
+				ReleasePlan.calculate(
+					ReleaseDraft.make(own(positive), {
+						packages: [{ package: app, changes: [headers], input: { step: 0 } }],
+					}),
+				),
 			),
 		).toMatchObject({
 			reason: "InvalidInput",
@@ -888,10 +1042,14 @@ describe("strategy input validation", () => {
 	it("refuses asynchronous validation", () => {
 		const later = schemaOf<Step>(async (value) => ({ value: stepInput(value) }));
 
+		const packages = [{ package: app, changes: [headers] }];
+
 		for (const release of [shared(later), own(later)]) {
-			expect(
-				failure(release.plan({ packages: [{ package: app, changes: [headers] }] })),
-			).toMatchObject({ reason: "InvalidInput", subjects: ["stepper"] });
+			const draft = ReleaseDraft.make(release, { packages });
+			expect(failure(ReleasePlan.calculate(draft))).toMatchObject({
+				reason: "InvalidInput",
+				subjects: ["stepper"],
+			});
 		}
 	});
 
@@ -906,7 +1064,13 @@ describe("strategy input validation", () => {
 		expect(foreignPromise()).not.toBeInstanceOf(Promise);
 		const foreign = schemaOf<Step>(foreignPromise);
 		expect(
-			failure(shared(foreign).plan({ packages: [{ package: app, changes: [headers] }] })),
+			failure(
+				ReleasePlan.calculate(
+					ReleaseDraft.make(shared(foreign), {
+						packages: [{ package: app, changes: [headers] }],
+					}),
+				),
+			),
 		).toMatchObject({ reason: "InvalidInput", subjects: ["stepper"] });
 	});
 
@@ -914,11 +1078,13 @@ describe("strategy input validation", () => {
 		expect(
 			ids(
 				success(
-					shared(positive).plan({
-						version: "20",
-						input: { step: 0 },
-						packages: [{ package: app, changes: [headers] }],
-					}),
+					ReleasePlan.calculate(
+						ReleaseDraft.make(shared(positive), {
+							version: "20",
+							input: { step: 0 },
+							packages: [{ package: app, changes: [headers] }],
+						}),
+					),
 				),
 			),
 		).toEqual(["20"]);
@@ -947,51 +1113,59 @@ describe("strategy input validation", () => {
 		});
 		const fresh = Package.make("fresh", { history: historyOf([]) });
 		const initial = ReleaseGroup.make("app", {
-			change: ProjectChange,
+			definitions: { change: ProjectChange },
 			versioning: { strategy: required },
 			packages: [{ package: fresh, initial: "7" }],
 		});
 		const first = success(
-			initial.plan({
-				input: { step: 3 },
-				packages: [{ package: fresh, changes: [headers] }],
-			}),
+			ReleasePlan.calculate(
+				ReleaseDraft.make(initial, {
+					input: { step: 3 },
+					packages: [{ package: fresh, changes: [headers] }],
+				}),
+			),
 		);
 		expect(ids(first)).toEqual(["7"]);
 		expect(calls).toBe(0);
 		const sharedRequired = ReleaseGroup.make("app", {
-			change: ProjectChange,
+			definitions: { change: ProjectChange },
 			versioning: { strategy: required },
 			packages: [{ package: app, files }],
 		});
-		expect(
-			// @ts-expect-error the shared strategy requires input.
-			failure(sharedRequired.plan({ packages: [{ package: app, changes: [headers] }] }))
-				.reason,
-		).toBe("InvalidInput");
+		const packages = [{ package: app, changes: [headers] }];
+		// @ts-expect-error the shared strategy requires input.
+		const missing = ReleaseDraft.make(sharedRequired, { packages });
+		expect(failure(ReleasePlan.calculate(missing)).reason).toBe("InvalidInput");
 		expect(
 			ids(
 				success(
-					sharedRequired.plan({
-						input: { step: 3 },
-						packages: [{ package: app, changes: [headers] }],
-					}),
+					ReleasePlan.calculate(
+						ReleaseDraft.make(sharedRequired, {
+							input: { step: 3 },
+							packages: [{ package: app, changes: [headers] }],
+						}),
+					),
 				),
 			),
 		).toEqual(["10"]);
 
 		const ownRequired = ReleaseGroup.make("app", {
-			change: ProjectChange,
+			definitions: { change: ProjectChange },
 			versioning: { strategy: calendar },
 			packages: [{ package: app, files, versioning: required }],
 		});
-		expect(success(ownRequired.plan({ packages: [] })).unchanged[0]?.version).toBe("7");
-		// @ts-expect-error a bare package cannot carry the input its strategy requires.
-		expect(failure(ownRequired.plan({ packages: [app] })).reason).toBe("InvalidInput");
 		expect(
-			// @ts-expect-error the package's own strategy requires input.
-			failure(ownRequired.plan({ packages: [{ package: app, changes: [headers] }] })).reason,
-		).toBe("InvalidInput");
+			success(ReleasePlan.calculate(ReleaseDraft.make(ownRequired, { packages: [] })))
+				.unchanged[0]?.version,
+		).toBe("7");
+		// @ts-expect-error a bare package cannot carry the input its strategy requires.
+		const bare = ReleaseDraft.make(ownRequired, { packages: [app] });
+		// @ts-expect-error Calculation checks the draft's packages again.
+		expect(failure(ReleasePlan.calculate(bare)).reason).toBe("InvalidInput");
+		// @ts-expect-error the package's own strategy requires input.
+		const draft = ReleaseDraft.make(ownRequired, { packages });
+		// @ts-expect-error Calculation checks the draft's packages again.
+		expect(failure(ReleasePlan.calculate(draft)).reason).toBe("InvalidInput");
 	});
 });
 
@@ -1003,7 +1177,7 @@ describe("strategy boundaries", () => {
 		history: historyOf(["1.0.0", "3.0.0-beta.1"]),
 	});
 	const lines = ReleaseGroup.make("lines", {
-		change: ProjectChange,
+		definitions: { change: ProjectChange },
 		versioning: { strategy: semver },
 		packages: [
 			{
@@ -1024,10 +1198,12 @@ describe("strategy boundaries", () => {
 	it("refuses to start one line from participants on different lines", () => {
 		expect(
 			failure(
-				lines.plan({
-					input: { pre: { tag: "rc", continue: false }, target: "4.0.0" },
-					packages: changed,
-				}),
+				ReleasePlan.calculate(
+					ReleaseDraft.make(lines, {
+						input: { pre: { tag: "rc", continue: false }, target: "4.0.0" },
+						packages: changed,
+					}),
+				),
 			),
 		).toMatchObject({
 			reason: "PrereleaseContext",
@@ -1037,7 +1213,7 @@ describe("strategy boundaries", () => {
 
 	it("refuses a SemVer target with build metadata, but keeps literal versions exact", () => {
 		const solo = ReleaseGroup.make("solo", {
-			change: ProjectChange,
+			definitions: { change: ProjectChange },
 			versioning: { strategy: semver },
 			packages: [
 				{
@@ -1048,17 +1224,21 @@ describe("strategy boundaries", () => {
 		});
 		expect(
 			failure(
-				solo.plan({
-					input: { target: "2.0.0+build.1" },
-					packages: [{ package: widgets, changes: [timeout] }],
-				}),
+				ReleasePlan.calculate(
+					ReleaseDraft.make(solo, {
+						input: { target: "2.0.0+build.1" },
+						packages: [{ package: widgets, changes: [timeout] }],
+					}),
+				),
 			),
 		).toMatchObject({ reason: "InvalidVersion", subjects: ["2.0.0+build.1"] });
 		const literal = success(
-			solo.plan({
-				version: "2.0.0+build.1",
-				packages: [{ package: widgets, changes: [timeout] }],
-			}),
+			ReleasePlan.calculate(
+				ReleaseDraft.make(solo, {
+					version: "2.0.0+build.1",
+					packages: [{ package: widgets, changes: [timeout] }],
+				}),
+			),
 		);
 		expect(literal.versions.map((planned) => planned.version.id)).toEqual(["2.0.0+build.1"]);
 	});
@@ -1068,7 +1248,7 @@ describe("strategy boundaries", () => {
 			history: historyOf(["1.0.0+build", "2.0.0-beta.0"]),
 		});
 		const solo = ReleaseGroup.make("built", {
-			change: ProjectChange,
+			definitions: { change: ProjectChange },
 			versioning: { strategy: semver },
 			packages: [
 				{
@@ -1079,10 +1259,12 @@ describe("strategy boundaries", () => {
 		});
 		expect(
 			failure(
-				solo.plan({
-					input: { pre: { tag: "beta", continue: true } },
-					packages: [{ package: built, changes: [headers] }],
-				}),
+				ReleasePlan.calculate(
+					ReleaseDraft.make(solo, {
+						input: { pre: { tag: "beta", continue: true } },
+						packages: [{ package: built, changes: [headers] }],
+					}),
+				),
 			),
 		).toMatchObject({ reason: "InvalidVersion", subjects: ["1.0.0+build"] });
 	});
@@ -1096,7 +1278,7 @@ describe("strategy boundaries", () => {
 			},
 		});
 		const solo = ReleaseGroup.make("solo", {
-			change: ProjectChange,
+			definitions: { change: ProjectChange },
 			versioning: { strategy: forged },
 			packages: [
 				{
@@ -1106,7 +1288,13 @@ describe("strategy boundaries", () => {
 			],
 		});
 		expect(
-			failure(solo.plan({ packages: [{ package: widgets, changes: [timeout] }] })),
+			failure(
+				ReleasePlan.calculate(
+					ReleaseDraft.make(solo, {
+						packages: [{ package: widgets, changes: [timeout] }],
+					}),
+				),
+			),
 		).toMatchObject({
 			reason: "InvalidStrategyResult",
 			message: "forged threw instead of refusing: fake",
