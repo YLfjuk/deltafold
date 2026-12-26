@@ -59,8 +59,7 @@ type Failure = AnalysisFailed | SourceChanged;
 export const ask = <A>(request: () => Promise<A>) =>
 	Effect.tryPromise({ try: request, catch: (cause) => new AnalysisFailed({ cause }) });
 
-const withoutByteOrderMark = (text: string) =>
-	text.startsWith("\uFEFF") ? text.slice(1) : text;
+const withoutByteOrderMark = (text: string) => (text.startsWith("\uFEFF") ? text.slice(1) : text);
 
 export const isDeclarationFile = (path: string) => /\.d\.[cm]?ts$/.test(path);
 

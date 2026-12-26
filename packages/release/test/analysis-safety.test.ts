@@ -433,6 +433,13 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 				`export const use = (require: (path: string) => unknown) => require(${load});`,
 			],
 			[
+				"an unresolved alias in an import",
+				"imported",
+				"src/use.ts",
+				'export * from "@/unknown";',
+			],
+			["a missing package", "consume", "src/use.ts", 'export * from "missing/other";'],
+			[
 				"another module",
 				"consume",
 				"src/use.cts",

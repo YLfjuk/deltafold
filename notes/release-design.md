@@ -517,12 +517,13 @@ Discovery has limits:
 - Importers are found only in the projects that the compiler loads for the release
   files. A module in another project can import a pending file unnoticed.
 - An importer must name the file in an `import`, `export`, `import()`, `require`, or
-  `require.resolve`. A path computed at run time goes unnoticed. An alias passed to
-  `require` counts as an import of each pending file with the same last segment.
+  `require.resolve`. A path computed at run time goes unnoticed. An alias that the
+  compiler does not resolve counts as an import of every pending file.
 - Hidden files and directories inside these directories are skipped.
-- TypeScript 7.1.2 crashes when it opens a file and the nearest `tsconfig.json`
-  selects no files, such as a root config with `"files": []` and `references`.
-  Analysis then never finishes.
+- A release file that no `tsconfig.json` includes does not get the options of nearby
+  configs. An alias from `paths` is then unresolved, and analysis reports the
+  declaration that uses it. Use relative imports, or name `.deltafold` in the
+  config's `include`, because `**/*` skips directories that start with a dot.
 
 The evidence holds the exact text of each file that analysis relied on, with any
 byte order mark, every path its patterns matched, and the importers of each pending

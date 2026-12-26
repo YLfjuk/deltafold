@@ -138,6 +138,151 @@ layer(NodeFileSystem.layer)("analyze on disk", (it) => {
 		}),
 	);
 
+	const compilerOptions = {
+		module: "preserve",
+		strict: true,
+		resolveJsonModule: true,
+		allowImportingTsExtensions: true,
+		noEmit: true,
+	};
+	const layouts: ReadonlyArray<readonly [name: string, files: Files]> = [
+		[
+			"a solution that selects no files",
+			{
+				"tsconfig.json": JSON.stringify({
+					files: [],
+					references: [{ path: "packages/widgets" }],
+				}),
+				"packages/widgets/tsconfig.json": JSON.stringify({
+					compilerOptions: { composite: true },
+					include: ["src"],
+				}),
+			},
+		],
+		[
+			"configs that include only some release files",
+			{
+				"tsconfig.json": JSON.stringify({
+					compilerOptions: {
+						...compilerOptions,
+						paths: { "@widgets/*": ["./packages/widgets/*"] },
+					},
+					include: ["src", ".deltafold/**/*"],
+				}),
+				"packages/widgets/tsconfig.json": JSON.stringify({
+					compilerOptions: { ...compilerOptions, paths: { "@/*": ["./*"] } },
+					include: ["src"],
+				}),
+			},
+		],
+	];
+	const defaultDraft = draft(`../../${pendingPath}`).replace(
+		"export const next =",
+		"export default",
+	);
+
+	for (const [name, configs] of layouts) {
+		for (const [form, text] of [
+			["named", draft(`../../${pendingPath}`)],
+			["default", defaultDraft],
+		] as const) {
+			it.effect(`reads a ${form} draft and package changes with ${name}`, () =>
+				Effect.gen(function* () {
+					const root = yield* fixture({
+						...configs,
+						"packages/widgets/src/index.ts": "export {};\n",
+						[pendingPath]: timeout,
+						[draftPath]: text,
+					});
+					yield* Effect.gen(function* () {
+						const workspace = yield* TypeScript.Workspace;
+						const analysis = yield* analyze({ packages });
+
+						expect(problems(analysis)).toEqual({ issues: [], uncertain: [] });
+						expect(consumption(analysis, draftPath)).toEqual([
+							{ path: pendingPath, action: "consume" },
+						]);
+
+						yield* write(root, {
+							"packages/widgets/src/index.ts": "export const a = 1;\n",
+						});
+						expect(yield* changedPaths(workspace, analysis.evidence)).toEqual([]);
+
+						yield* write(root, {
+							"packages/widgets/src/index.ts":
+								'export * from "../.deltafold/changes/timeout.ts";\n',
+						});
+						expect(yield* changedPaths(workspace, analysis.evidence)).toEqual([
+							"packages/widgets/src/index.ts",
+						]);
+					}).pipe(
+						// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
+						Effect.provide(TypeScriptNode.layer({ root })),
+					);
+				}),
+			);
+		}
+	}
+
+	const aliases: ReadonlyArray<
+		readonly [name: string, files: Files, expected: ReadonlyArray<object>]
+	> = [
+		[
+			"resolves an alias in a draft that a config includes",
+			{ [draftPath]: draft("@widgets/.deltafold/changes/timeout.ts") },
+			[{ path: pendingPath, action: "consume" }],
+		],
+		[
+			"keeps a file when a draft outside every config uses an alias",
+			{
+				[draftPath]: draft(`../../${pendingPath}`),
+				"packages/widgets/.deltafold/drafts/late.ts": draft(
+					"@/.deltafold/changes/timeout.ts",
+				)
+					.replace("../../packages/widgets/.deltafold/package.ts", "../package.ts")
+					.replace("../release.ts", "../../../../.deltafold/release.ts"),
+			},
+			[{ path: pendingPath, action: "retain", reason: "uncertain" }],
+		],
+		[
+			"keeps a file when a helper outside every config uses an alias",
+			{
+				[draftPath]: draft(`../../${pendingPath}`),
+				"packages/widgets/helper.ts": 'export * from "timeout-change";\n',
+				"packages/widgets/.deltafold/changes/other.ts":
+					'export * from "../../helper.ts";\nexport {};\n',
+			},
+			[
+				{ path: "packages/widgets/.deltafold/changes/other.ts", action: "retain" },
+				{
+					path: pendingPath,
+					action: "retain",
+					reason: "imported",
+					subjects: ["packages/widgets/helper.ts"],
+				},
+			],
+		],
+	];
+
+	for (const [name, files, expected] of aliases) {
+		it.effect(name, () =>
+			Effect.gen(function* () {
+				const root = yield* fixture({
+					...layouts[1]?.[1],
+					"packages/widgets/src/index.ts": "export {};\n",
+					[pendingPath]: timeout,
+					...files,
+				});
+				const analysis = yield* analyze({ packages }).pipe(
+					// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
+					Effect.provide(TypeScriptNode.layer({ root })),
+				);
+
+				expect(consumption(analysis, draftPath)).toMatchObject(expected);
+			}),
+		);
+	}
+
 	const edits: ReadonlyArray<readonly [name: string, path: string, text: string]> = [
 		["a changed file", pendingPath, `${timeout}// Edited\n`],
 		["a new draft", "packages/react/.deltafold/drafts/late.ts", "export {};\n"],
