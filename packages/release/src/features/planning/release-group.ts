@@ -1,7 +1,7 @@
 import type { Change, Definitions, Package } from "deltafold";
 import type * as VersionStrategy from "../../foundation/version-strategy.ts";
 import type { Policy, Requirement } from "./dependents-policy.ts";
-import type { Contribution, Reads, Scope, Step } from "./steps/step.ts";
+import type { Any, Contribution, ContributionFields, Reads, Step } from "./steps/step.ts";
 import { validateGroup } from "./validate-group.ts";
 
 type AnyPackage = Package.Package<any>;
@@ -128,13 +128,17 @@ export type Steps<M extends object, R> = {
 	 * `ReleaseFiles.stage` does. `ReleaseFiles.prepare` refuses a plan that has steps.
 	 */
 	readonly steps?: ReadonlyArray<
-		Step<"workspace", NoInfer<Reads<M, R>>, NoInfer<Contribution<R>>>
+		Step<
+			"workspace",
+			NoInfer<Reads<M, R>>,
+			NoInfer<Contribution<R>>,
+			NoInfer<ContributionFields<R>>
+		>
 	>;
 };
 
-// `make` checked these steps. The type fits any group, so a copied config needs no check for
-// steps it does not have.
-type CheckedSteps = { readonly steps?: ReadonlyArray<Step<Scope, unknown>> };
+/** Steps whose types only the group they came from has checked. */
+type AnySteps = ReadonlyArray<Step<"workspace", never, unknown, PropertyKey>>;
 
 /** @since @next */
 export type ReleaseGroup<
@@ -146,10 +150,14 @@ export type ReleaseGroup<
 	Limit extends string = any,
 	Coordination extends Mode = Mode,
 	R = any,
+	Ss extends ReadonlyArray<Any> = ReadonlyArray<Any>,
 > = {
 	readonly _tag: "ReleaseGroup";
 	readonly id: string;
-	readonly config: Config<M, V, I, D, Rs, Limit, Coordination, R> & CheckedSteps;
+	readonly config: Config<M, V, I, D, Rs, Limit, Coordination, R> & {
+		/** Keeps the type of each step, so a group that copies this config checks them again. */
+		readonly steps?: Ss;
+	};
 };
 
 /**
@@ -180,13 +188,12 @@ export const make = <
 	Limit extends string = never,
 	Coordination extends Mode = "shared",
 	R = unknown,
+	const Ss extends AnySteps = readonly [],
 >(
 	id: string,
-	config: Config<M, V, I, D, Rs, Limit, Coordination, R> & Steps<M, R>,
-): ReleaseGroup<M, V, I, D, Rs, Limit, Coordination, R> => {
-	// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the parameter's type checked every step against the definitions
-	const checked = config as Config<M, V, I, D, Rs, Limit, Coordination, R> & CheckedSteps;
-	validateGroup(id, checked);
+	config: Config<M, V, I, D, Rs, Limit, Coordination, R> & Steps<M, R> & { readonly steps?: Ss },
+): ReleaseGroup<M, V, I, D, Rs, Limit, Coordination, R, Ss> => {
+	validateGroup(id, config);
 
-	return { _tag: "ReleaseGroup", id, config: checked };
+	return { _tag: "ReleaseGroup", id, config };
 };

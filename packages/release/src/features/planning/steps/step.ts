@@ -1,6 +1,7 @@
 import type { Effect, PlatformError, Types } from "effect";
 
 import type { Change, Package } from "deltafold";
+import type { DependencyMetadata } from "../../../foundation/dependency.ts";
 import type { StepFailed } from "../../../foundation/error.ts";
 import type { ReleasePlan } from "../release-plan.ts";
 import { make } from "./operation.ts";
@@ -10,15 +11,17 @@ type AnyPackage = Package.Package<any>;
 
 /**
  * Every field is optional: a definition's type cannot prove which fields the steps set. Without
- * a release definition, fields can have any name and read as `unknown`.
+ * a release definition, fields can have any name and read as `unknown`. Planning generates
+ * `dependencies`, so its type does not come from the definition.
  *
  * @since @next
  */
-export type Metadata<R> = unknown extends R
-	? { readonly [field: string]: unknown }
-	: R extends object
-		? Partial<R>
-		: never;
+export type Metadata<R> = DependencyMetadata &
+	(unknown extends R
+		? { readonly [field: string]: unknown }
+		: R extends object
+			? { readonly [K in keyof R as Exclude<K, "dependencies">]?: R[K] }
+			: never);
 
 /**
  * The files as earlier steps left them. Paths and patterns resolve as they do in the step
@@ -100,11 +103,14 @@ export type Reads<M extends object = object, R = unknown> = {
 	readonly release: R;
 };
 
+// Distributes, because `keyof` a union has only the names that every member shares.
+type FieldsOf<A> = A extends unknown ? keyof A : never;
+
 /**
  * One release step. It is plain data: only `ReleaseFiles.stage` runs its callbacks.
  *
- * `Needs` is what the group's definitions must supply, and `Adds` is the metadata the step
- * contributes.
+ * `Needs` is what the group's definitions must supply, `Adds` is the metadata the step
+ * contributes, and `Fields` is the names of its fields.
  *
  * A callback in a step that is declared on its own gets a `ScopedContext`. Annotate the
  * constant to use the step without a scope.
@@ -119,7 +125,12 @@ export type Reads<M extends object = object, R = unknown> = {
  *
  * @since @next
  */
-export type Step<in S extends Scope = "workspace", in Needs = Reads, out Adds = never> = {
+export type Step<
+	in S extends Scope = "workspace",
+	in Needs = Reads,
+	out Adds = never,
+	out Fields extends PropertyKey = FieldsOf<Adds>,
+> = {
 	readonly _tag: "ReleaseStep";
 	readonly operation: Operation;
 	/** Exists only in types. */
@@ -127,11 +138,15 @@ export type Step<in S extends Scope = "workspace", in Needs = Reads, out Adds = 
 		readonly scope: (scope: S) => void;
 		readonly needs: (needs: Needs) => void;
 		readonly adds: Adds;
+		readonly fields: Fields;
 	};
 };
 
 /** @since @next */
-export type Any = Step<never, never, unknown>;
+export type Any = Step<never, never, unknown, PropertyKey>;
+
+// A step may add `readonly` arrays, which TypeScript infers for literals.
+type Frozen<T> = T extends ReadonlyArray<unknown> ? Readonly<T> : T;
 
 /**
  * Metadata that a step can add in a group whose releases have the metadata `R`. Planning
@@ -142,12 +157,21 @@ export type Any = Step<never, never, unknown>;
 export type Contribution<R> = (unknown extends R
 	? object
 	: R extends object
-		? Partial<Omit<R, "dependencies">>
+		? { readonly [K in keyof R as Exclude<K, "dependencies">]?: Frozen<R[K]> }
 		: never) & { readonly dependencies?: never };
 
-type NeedsOf<S> = S extends Step<never, infer Needs, unknown> ? Needs : never;
-type AddsOf<S> = S extends Step<never, never, infer Adds> ? Adds : never;
-type Scoped = Step<"package", never, unknown>;
+/**
+ * The fields that a step can add in the same group. A type with one known field can also have
+ * others, so the group checks the names too.
+ *
+ * @since @next
+ */
+export type ContributionFields<R> = unknown extends R ? PropertyKey : FieldsOf<R>;
+
+type NeedsOf<S> = S extends Step<never, infer Needs, unknown, PropertyKey> ? Needs : never;
+type AddsOf<S> = S extends Step<never, never, infer Adds, PropertyKey> ? Adds : never;
+type AddedFields<S> = S extends Step<never, never, unknown, infer Fields> ? Fields : never;
+type Scoped = Step<"package", never, unknown, PropertyKey>;
 
 /**
  * Runs its steps in order for one releasing package, then for the next, in registration order.
@@ -164,8 +188,12 @@ type Scoped = Step<"package", never, unknown>;
  */
 export const each = <const Steps extends ReadonlyArray<Scoped>>(
 	...steps: Steps
-): Step<"workspace", Types.UnionToIntersection<NeedsOf<Steps[number]>>, AddsOf<Steps[number]>> =>
-	make({ kind: "ReleaseStep.each", steps });
+): Step<
+	"workspace",
+	Types.UnionToIntersection<NeedsOf<Steps[number]>>,
+	AddsOf<Steps[number]>,
+	AddedFields<Steps[number]>
+> => make({ kind: "ReleaseStep.each", steps });
 
 /**
  * Runs its steps in order when the plan releases `pkg`, and skips them otherwise. Naming a
@@ -182,7 +210,11 @@ export const each = <const Steps extends ReadonlyArray<Scoped>>(
 const forPackage = <const Steps extends ReadonlyArray<Scoped>>(
 	pkg: AnyPackage,
 	...steps: Steps
-): Step<"workspace", Types.UnionToIntersection<NeedsOf<Steps[number]>>, AddsOf<Steps[number]>> =>
-	make({ kind: "ReleaseStep.for", package: pkg, steps });
+): Step<
+	"workspace",
+	Types.UnionToIntersection<NeedsOf<Steps[number]>>,
+	AddsOf<Steps[number]>,
+	AddedFields<Steps[number]>
+> => make({ kind: "ReleaseStep.for", package: pkg, steps });
 
 export { forPackage as for };

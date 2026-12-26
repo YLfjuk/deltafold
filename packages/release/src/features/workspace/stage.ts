@@ -8,6 +8,7 @@ import { rootOf } from "./bindings.ts";
 import { dependencyRecords } from "./dependency-records.ts";
 import type { FileKeys } from "./file-keys.ts";
 import type { Prepared } from "./files.ts";
+import { escapeGlob } from "./glob.ts";
 import { makeOverlay, refuse } from "./overlay.ts";
 import { join, paths } from "./paths.ts";
 import type { Snapshot } from "./resolve.ts";
@@ -82,10 +83,16 @@ export type Staged<R = unknown> = {
 	 */
 	readonly metadata: ReadonlyMap<string, ReleaseStep.Metadata<R>>;
 	readonly notices: ReadonlyArray<Notice>;
-	/** The contents on disk of every file a step looked at, `null` for a missing one. */
+	/**
+	 * The contents on disk of every file a step looked at, with any byte order mark. A missing
+	 * file is `null`.
+	 */
 	readonly reads: ReadonlyMap<string, string | null>;
 	readonly globs: ReadonlyArray<StagedGlob>;
-	/** Which file each changed path reached on disk. */
+	/**
+	 * Which file each changed path reached. The first key is the real path. A new file has only
+	 * that key: the place where it would be created.
+	 */
 	readonly files: ReadonlyMap<string, FileKeys>;
 };
 
@@ -96,7 +103,6 @@ type Target = {
 };
 
 const startsAtPackage = (path: string) => /^\.\.?(?:[\\/]|$)/.test(path);
-const escapeGlob = (path: string) => path.replace(/[\\*?[\]{}]/g, "\\$&");
 
 const callbackFailed = (step: StepTrace, message: string, cause?: unknown) =>
 	new StepFailed({
@@ -197,7 +203,11 @@ export const stage = <M extends object, D, R>(
 		}
 
 		const location = paths(rootOf(bindings));
-		const overlay = yield* makeOverlay(fs, location, bindings, snapshot);
+		const overlay = yield* makeOverlay(fs, location, {
+			bindings,
+			snapshot,
+			planned: plan.dependents.flatMap(({ manifest }) => manifest ?? []),
+		});
 		const notices: Array<Notice> = [];
 		const metadata = new Map(
 			plan.versions.map(({ package: name, dependencies }) => [
@@ -248,7 +258,7 @@ export const stage = <M extends object, D, R>(
 					patternFrom(step, dir, file),
 				);
 
-				return yield* overlay.select(patterns, excluded);
+				return yield* overlay.select(step, patterns, excluded);
 			});
 
 		const contextOf = (step: StepTrace, { dir, release }: Target) => {
@@ -263,7 +273,10 @@ export const stage = <M extends object, D, R>(
 				plan,
 				releases,
 				files: {
-					read: (path: string) => Effect.flatMap(pathFrom(step, dir, path), overlay.read),
+					read: (path: string) =>
+						Effect.flatMap(pathFrom(step, dir, path), (found) =>
+							overlay.read(step, found),
+						),
 					glob: (
 						files: string | ReadonlyArray<string>,
 						{ exclude = [] }: { readonly exclude?: ReadonlyArray<string> } = {},
@@ -346,20 +359,20 @@ export const stage = <M extends object, D, R>(
 			files: ReadonlyArray<string>,
 			inspected: number,
 			replacements: number,
-			token: string,
+			target: string,
 		) => {
 			if (inspected === 0 || replacements > 0) return;
 
 			notices.push({
 				severity: "info",
 				reason: "NoReplacements",
-				message: `${step.step} ${step.kind}: found no "${token}" in ${inspected} files.`,
+				message: `${step.step} ${step.kind}: replaced no ${target} in ${inspected} files.`,
 				subjects: files,
 				data: { step, filesInspected: inspected, replacements },
 			});
 		};
-		const contentOf = (path: string) =>
-			Effect.map(overlay.read(path), (content) => content ?? "");
+		const contentOf = (step: StepTrace, path: string) =>
+			Effect.map(overlay.read(step, path), (content) => content ?? "");
 
 		const annotate = (step: StepTrace, name: string, values: object, override: boolean) =>
 			Effect.gen(function* () {
@@ -471,7 +484,7 @@ export const stage = <M extends object, D, R>(
 
 					case "File.transform": {
 						for (const path of yield* selectFiles(step, target, operation.selection)) {
-							const file = { path, content: yield* contentOf(path) };
+							const file = { path, content: yield* contentOf(step, path) };
 							const result = yield* evaluate(step, target, operation.transform, file);
 
 							if (result === undefined) continue;
@@ -507,7 +520,7 @@ export const stage = <M extends object, D, R>(
 
 					case "File.rename": {
 						for (const path of yield* selectFiles(step, target, operation.selection)) {
-							const file = { path, content: yield* contentOf(path) };
+							const file = { path, content: yield* contentOf(step, path) };
 							const given = yield* evaluateText(
 								step,
 								target,
@@ -530,7 +543,7 @@ export const stage = <M extends object, D, R>(
 						let replacements = 0;
 
 						for (const path of selected) {
-							const file = { path, content: yield* contentOf(path) };
+							const file = { path, content: yield* contentOf(step, path) };
 							const parts = file.content.split(match);
 
 							if (parts.length === 1) continue;
@@ -554,7 +567,7 @@ export const stage = <M extends object, D, R>(
 							selection.files,
 							selected.length,
 							replacements,
-							match,
+							`"${match}"`,
 						);
 
 						break;
@@ -577,7 +590,7 @@ export const stage = <M extends object, D, R>(
 						let replacements = 0;
 
 						for (const path of selected) {
-							const file = { path, content: yield* contentOf(path) };
+							const file = { path, content: yield* contentOf(step, path) };
 							const stamped = stampSince(path, file.content, version);
 							replacements += stamped.count;
 							yield* overlay.update(step, file, { path, content: stamped.text });
@@ -598,7 +611,7 @@ export const stage = <M extends object, D, R>(
 							selection.files,
 							selected.length,
 							replacements,
-							"@since @next",
+							"eligible @since @next tags",
 						);
 					}
 				}

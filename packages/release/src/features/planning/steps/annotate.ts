@@ -1,3 +1,5 @@
+import type { Effect } from "effect";
+
 import { step } from "./operation.ts";
 import type { ContextOf, NoPackage, PackageOption, Returned, StepOptions } from "./operation.ts";
 import type { Contribution, Reads, Scope, Step } from "./step.ts";
@@ -7,6 +9,16 @@ export type Options<M extends object = object, R = unknown> = StepOptions<M, R> 
 	/** Replaces values that earlier steps set. Without it, a different value fails. */
 	readonly override?: boolean;
 };
+
+// Any object fits the metadata of a group without a release definition, including a function,
+// a Promise, or an Effect that needs services.
+type Plain<A> = A extends
+	| ((...args: never) => unknown)
+	| PromiseLike<unknown>
+	| Effect.Effect<any, any, any>
+	| ReadonlyArray<unknown>
+	? never
+	: A;
 
 type Values = object | ((context: never) => unknown);
 
@@ -28,7 +40,7 @@ export function metadata<
 	M extends object = object,
 	R = unknown,
 >(
-	values: ((context: ContextOf<"package", M, R>) => Returned<A>) | A,
+	values: ((context: ContextOf<"package", M, R>) => Returned<A & Plain<A>>) | (A & Plain<A>),
 	options: Options<M, R> & PackageOption,
 ): Step<"workspace", Reads<M, R>, A>;
 export function metadata<
@@ -37,14 +49,14 @@ export function metadata<
 	R = unknown,
 	S extends Scope = "package",
 >(
-	values: (context: ContextOf<S, M, R>) => Returned<A>,
+	values: (context: ContextOf<S, M, R>) => Returned<A & Plain<A>>,
 	options?: Options<M, R> & NoPackage,
 ): Step<S, Reads<M, R>, A>;
 export function metadata<
 	const A extends Contribution<NoInfer<R>>,
 	M extends object = object,
 	R = unknown,
->(values: A, options?: Options<M, R> & NoPackage): Step<Scope, Reads<M, R>, A>;
+>(values: A & Plain<A>, options?: Options<M, R> & NoPackage): Step<Scope, Reads<M, R>, A>;
 export function metadata(values: Values, options: Options & Partial<PackageOption> = {}) {
 	return step(
 		{ kind: "Annotate.metadata", metadata: values, override: options.override ?? false },

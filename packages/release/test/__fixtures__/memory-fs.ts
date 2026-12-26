@@ -116,6 +116,21 @@ export const memoryFs = (
 				? Effect.fail(notDirectory("access", path))
 				: Effect.succeed(files.has(path)),
 		realPath: (path) => Effect.succeed(options.links?.get(path) ?? path),
+		readDirectory: (path) => {
+			const entries = children(path);
+
+			return entries.size === 0
+				? Effect.fail(notFound("readDirectory", path))
+				: Effect.succeed([...entries.keys()]);
+		},
+		readFile: (path) => {
+			options.beforeRead?.(path);
+			const text = files.get(path);
+
+			return text === undefined
+				? Effect.fail(notFound("readFile", path))
+				: Effect.succeed(new TextEncoder().encode(text));
+		},
 		readFileString: (path) => {
 			options.beforeRead?.(path);
 			const text = files.get(path);

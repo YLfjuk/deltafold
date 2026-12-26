@@ -539,18 +539,25 @@ around one step. Scopes do not nest. A step never adds a package to the release.
   A glob keeps its matches on disk (`matched`) apart from what the step received
   (`selected`), because earlier steps can add and move files.
 
-Steps cannot write to manifests, versions directories, or links to either. They cannot
-edit one file by two paths, and new paths cannot differ from another only in letter case.
-Only UTF-8 text can be edited.
+Steps cannot write to manifests, versions directories, or links to either, and cannot read
+outside the workspace. Manifests include those that only the plan names. Once a step edits a
+file, later steps must use the same path for it, so a link never shows them old text. New
+paths cannot differ only in letter case from another step's path or from a file on disk.
+Text is decoded strictly and keeps its byte order mark. Bytes that are not UTF-8 can be read
+but not edited.
+
+`files` records the real path of each edited file. For a new file, that is where it would be
+created, so apply can tell when a link leads to another directory by then.
 
 A step's type records its scope, what it reads, and the metadata it adds. The group
-checks the last two against its `definitions`. TypeScript cannot infer the group's
-types inside nested step callbacks, so a step takes its own `definitions` to type what it
-reads. A step declared on its own is typed as scoped unless it is annotated.
+checks the last two against its `definitions`, including the names of added fields. Its
+config keeps the type of each step, so a copied config is checked again. TypeScript cannot
+infer the group's types inside nested step callbacks, so a step takes its own `definitions`
+to type what it reads. A step declared on its own is typed as scoped unless it is annotated.
 
 `Replace.since` reads text and is not a TypeScript parser. It follows strings, templates,
-comments, and regular expressions, and stops at the first slash that it could read in two
-ways. In `.tsx` files it skips a comment that could be JSX text. Every tag it leaves is
+comments, and regular expressions, and stops at the first character that it could read in two
+ways. In `.tsx` files it also skips a comment that could be JSX text. Every tag it leaves is
 reported as `SkippedTags`.
 
 When apply supports steps, it must also refuse a step that edits a pending change module,

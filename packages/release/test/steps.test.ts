@@ -612,12 +612,89 @@ describe("file steps", () => {
 		}),
 	);
 
-	it.effect("refuses to rewrite a file that is not text", () =>
+	it.effect("compares new paths with files on disk without letter case", () =>
 		Effect.gen(function* () {
-			const files = { "docs/logo.png": "\uFFFDPNG" };
-			expect(
-				yield* failure([File.rename({ files: "docs/*", to: "docs/icon.png" })], { files }),
-			).toMatchObject({ reason: "UnreadableText", subjects: ["docs/logo.png"] });
+			// This file system tells `note.md` from `Note.md`.
+			for (const path of ["blog/Widgets-next.md", "Blog/a.md"]) {
+				for (const step of [
+					File.create({ path, content: "" }),
+					File.rename({ files: "packages/widgets/src/index.ts", to: path }),
+				])
+					expect(yield* failure([step])).toMatchObject({ reason: "PathConflict" });
+			}
+		}),
+	);
+
+	it.effect("keeps the place of a missing versions directory free", () =>
+		Effect.gen(function* () {
+			for (const path of ["versions", "", "versions/9.0.0.ts"])
+				expect(
+					yield* failure([
+						File.create({
+							path: `packages/adapter/.deltafold/${path}`.replace(/\/$/, ""),
+							content: "",
+						}),
+					]),
+				).toMatchObject({ reason: "ProtectedPath" });
+		}),
+	);
+
+	it.effect("protects a manifest that only the plan names", () =>
+		Effect.gen(function* () {
+			const { provide } = memoryFs(
+				{
+					"/ws/packages/widgets/package.json": manifest(widgets),
+					"/ws/docs/package.json": JSON.stringify({
+						dependencies: { [widgets.name]: "^1.0.0" },
+					}),
+					"/ws/linked.json": "{}",
+				},
+				{ links: new Map([["/ws/linked.json", "/ws/docs/package.json"]]) },
+			);
+
+			for (const file of ["docs/package.json", "linked.json"]) {
+				const group = ReleaseGroup.make("docs", {
+					packages: [widgets],
+					definitions,
+					versioning: {
+						strategy: SemVerStrategy.make({
+							definitions,
+							bump: ({ metadata }) => metadata.bump,
+						}),
+					},
+					dependents: DependentsPolicy.auto({ external: "edit" }),
+					requirements: [
+						{
+							dependent: "docs",
+							dependency: widgets,
+							kind: "prod",
+							range: "^1.0.0",
+							manifest: "docs/package.json",
+						},
+					],
+					steps: [File.transform({ files: file, transform: () => "{}\n" })],
+				});
+				const staged = Effect.gen(function* () {
+					const { input, snapshot } = yield* Workspace.resolve(
+						Workspace.make({
+							root,
+							adapter: Npm,
+							packages: [{ dir: "packages/widgets", package: widgets }],
+						}),
+						group,
+						{ packages: [{ package: widgets, changes: [timeout] }] },
+					);
+					const plan = Result.getOrThrow(
+						ReleasePlan.calculate(ReleaseDraft.make(group, input)),
+					);
+
+					return yield* ReleaseFiles.stage(plan, { snapshot });
+				});
+				expect(yield* Effect.flip(staged).pipe(provide)).toMatchObject({
+					reason: "ProtectedPath",
+					subjects: [file, "docs/package.json"],
+				});
+			}
 		}),
 	);
 });
@@ -656,6 +733,8 @@ describe("Replace.since", () => {
 		["after an escaped backtick", "const a = `\\``;\n/** @since @next */"],
 		["after a regex with a quote", 'a.replace(/["`/*]/g, "x");\n/** @since @next */'],
 		["after a regex with slashes", "const a = /\\/\\//;\n/** @since @next */"],
+		["after two divisions and a comment", "const a = b / c; // d\n/** @since @next */"],
+		["after a longer closing fence", "/**\n * ```\n * a\n * ````\n * @since @next\n */"],
 		["after division", "const a = (b + c) / 2 / d;\n/** @since @next */"],
 		["after a URL string", 'const a = "https://a.b/`";\n/** @since @next */'],
 		["after a line comment", "// don't `\n/** @since @next */"],
@@ -673,7 +752,24 @@ describe("Replace.since", () => {
 		["a string", 'const a = "/** @since @next */";', [1]],
 		["a template", "const a = `\n/** @since @next */\n`;", [2]],
 		["a nested template", "const a = `${b}\n${`\n/** @since @next */`}`;", [3]],
-		["a regex", "const a = /\\/** @since @next *\\//;", [1]],
+		["a regex", "const a = /[/** @since @next */]/;", [1]],
+		["a regex after >", "const a = /\\>[/** @since @next */]/;", [1]],
+		["a regex that starts with >", "const a = />[/** @since @next */]/;", [1]],
+		["a string after a regex", 'const a = />"/; const b = "/** @since @next */";', [1]],
+		["a string after ++", 'const a = b++ / 2, c = "/** @since @next */ / ";', [1]],
+		["a string after a property", 'const a = b.in / 2, c = "/** @since @next */ / ";', [1]],
+		["a string continued after CRLF", 'const a = "b\\\r\n/** @since @next */";', [2]],
+		[
+			"a code block that holds another",
+			"/**\n * ~~~md\n * ```ts\n * @since @next\n * ```\n * ~~~\n */",
+			[4],
+		],
+		[
+			"a longer code block",
+			"/**\n * ````md\n * ```\n * @since @next\n * ```\n * ````\n */",
+			[4],
+		],
+		["a code block in a list", "/**\n * - ```ts\n *   @since @next\n *   ```\n */", [3]],
 		["a line comment", "// @since @next", [1]],
 		["a line comment that looks like a doc comment", "// /** @since @next */", [1]],
 		["a plain block comment", "/* @since @next */", [1]],
@@ -717,11 +813,37 @@ export const After = () => <><p>/** @since @next */</p></>;
 		}),
 	);
 
+	it.effect.each([
+		["a generic element", "const a = <Box<string>>/** @since @next */</Box>;"],
+		["spaces in tags", "const a = < Box >/** @since @next */</ Box >;"],
+		["/> in an attribute", 'const a = <p title="/>">/** @since @next */</p>;'],
+		["a tag in an attribute", 'const a = <p title="</p>">/** @since @next */</p>;'],
+		// The first backtick is text, so the second one opens a template.
+		["a backtick in text", "const a = <p>`</p>;\nconst b = `/** @since @next */`;"],
+		["a comment mark in text", "const a = <p>// `</p>;\nconst b = `\n/** @since @next */`;"],
+	] as const)("leaves JSX text alone: %s", ([, source]) =>
+		Effect.gen(function* () {
+			expect(yield* stamp(source, "index.tsx")).toEqual({
+				text: source,
+				skipped: [source.slice(0, source.indexOf("@since")).split("\n").length],
+			});
+		}),
+	);
+
+	it.effect("stamps tags after templates and comments in JSX expressions", () =>
+		Effect.gen(function* () {
+			const source =
+				"const a = <p className={`b ${c}`}>{/* `d` */}</p>;\n/** @since @next */\n";
+			expect((yield* stamp(source, "index.tsx")).text).toContain("@since 1.6.0");
+		}),
+	);
+
 	it.effect("reads only TypeScript files", () =>
 		Effect.gen(function* () {
 			const source = "/** @since @next */";
 			expect((yield* stamp(source, "a.md")).text).toBe(source);
 			expect((yield* stamp(source, "a.js")).text).toBe(source);
+			expect((yield* stamp(source, "a.mtsx")).text).toBe(source);
 			expect((yield* stamp(source, "a.mts")).text).toBe("/** @since 1.6.0 */");
 		}),
 	);

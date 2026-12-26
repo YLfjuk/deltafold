@@ -3,6 +3,20 @@ import type { FileSystem } from "effect";
 
 import type { Paths } from "./paths.ts";
 
+/** Discovery and steps never look inside these. */
+export const alwaysSkipped = ["**/node_modules", "**/.git"];
+
+/** Makes glob syntax in a path match as text. */
+export const escapeGlob = (path: string) => path.replace(/[\\*?[\]{}]/g, "\\$&");
+
+/** The directory in which every match of a pattern lies. */
+export const literalBase = (pattern: string) => {
+	const parts = pattern.split("/");
+	const wildcard = parts.findIndex((part) => /[\\*?[\]{}]/.test(part));
+
+	return parts.slice(0, wildcard === -1 ? -1 : wildcard).join("/");
+};
+
 const filterOf = (pattern: string, exclude: ReadonlyArray<string>) =>
 	PathFilter.select([
 		PathFilter.include(pattern, { dot: false }),

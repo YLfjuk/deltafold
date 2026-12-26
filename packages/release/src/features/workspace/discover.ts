@@ -5,7 +5,7 @@ import type { Adapter } from "../../foundation/adapter.ts";
 import { issue, PrepareError } from "../../foundation/error.ts";
 import type { Issue } from "../../foundation/error.ts";
 import { bind, rootOf } from "./bindings.ts";
-import { globAll } from "./glob.ts";
+import { alwaysSkipped, globAll } from "./glob.ts";
 import { paths } from "./paths.ts";
 import { parseRegistration } from "./registration.ts";
 import type { Workspace, WorkspacePackage } from "./workspace.ts";
@@ -28,7 +28,6 @@ export type DiscoverOptions<E, R> = {
 };
 
 const registrationPath = /^(?:(.+)\/)?\.deltafold\/package\.ts$/;
-const skipped = ["**/node_modules", "**/.git"];
 
 /**
  * Finds `.deltafold/package.ts` modules. Each must export a package model, or the result of
@@ -68,7 +67,7 @@ export const discover = <E, R>(
 				return [];
 			});
 		const include = patterns(options.include ?? ["**/.deltafold/package.ts"]);
-		const exclude = [...patterns(options.exclude ?? []), ...skipped];
+		const exclude = [...patterns(options.exclude ?? []), ...alwaysSkipped];
 		const packages: Array<WorkspacePackage> = [];
 		const reads = new Map<string, string>();
 		const matched = yield* globAll(fs, location, include, exclude);

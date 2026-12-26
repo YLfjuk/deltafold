@@ -578,14 +578,17 @@ Annotate.metadata(({ changes }) => ({ areas: changes.map(({ metadata }) => metad
 });
 ```
 
-Without them, fields read as `unknown`. The types cannot tell whether your steps set
-every required field, so all fields in `staged.metadata` are optional.
+Without them, fields read as `unknown`. `dependencies` always has the type of the generated
+records. The types cannot tell whether your steps set every required field, so all fields in
+`staged.metadata` are optional.
 
 ### What stage checks
 
 `stage` fails with `StepFailed` and returns no edits if a callback fails or if a step:
 
-- writes to a path that is taken
+- writes to a path that is taken, or that differs from another only in letter case
+- reads a file outside the workspace, or edits text that is not UTF-8
+- uses another path, such as a link, to a file that an earlier step edited
 - changes a workspace manifest or a file in a package's versions directory
 - gives a metadata field a different value without `override: true`
 - sets `dependencies`, which planning generates

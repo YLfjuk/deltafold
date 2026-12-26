@@ -28,6 +28,13 @@ const change = ReleaseChange.define();
 
 type Steps = ReleaseGroup.Steps<ReleaseChange.Metadata, unknown>["steps"];
 
+/** Copies what a step reads at `path`. */
+const copyOf = (path: string): ReleaseStep.Step =>
+	File.create({
+		path: "copy.md",
+		content: ({ files }) => Effect.map(files.read(path), (text) => text ?? ""),
+	});
+
 const inWorkspace = <A, E>(
 	use: (
 		root: string,
@@ -58,6 +65,9 @@ const inWorkspace = <A, E>(
 		symlinkSync(`${root}/../outside`, `${root}/escape`, "junction");
 		symlinkSync(`${root}/widgets/.deltafold/versions`, `${root}/history`, "junction");
 		symlinkSync(`${root}/missing`, `${root}/dangling`, "junction");
+		symlinkSync(`${root}/widgets/src`, `${root}/alias`, "junction");
+		yield* fs.writeFileString(`${root}/widgets/.deltafold/versions/0.9.0.ts`, "");
+		linkSync(`${root}/widgets/.deltafold/versions/0.9.0.ts`, `${root}/old.ts`);
 		linkSync(`${root}/note.md`, `${root}/note-again.md`);
 		linkSync(`${root}/widgets/package.json`, `${root}/manifest.json`);
 
@@ -115,7 +125,7 @@ describe("staging on disk", () => {
 						// Matches directories and the link to nowhere, which are not files.
 						Replace.content({
 							files: "**",
-							exclude: ["escape/**"],
+							exclude: ["escape/**", "note-again.md"],
 							match: "absent",
 							with: "",
 						}),
@@ -129,7 +139,9 @@ describe("staging on disk", () => {
 					],
 				]);
 				expect(staged.files.get("note.md")).toHaveLength(2);
-				expect(staged.files.get("docs/note.md")).toEqual([]);
+				expect(staged.files.get("docs/note.md")).toEqual([
+					expect.stringMatching(/\/workspace\/docs\/note\.md$/),
+				]);
 				expect(yield* fs.exists(`${root}/docs`)).toBe(false);
 				expect(yield* fs.readFileString(`${root}/note.md`)).toBe("note");
 				expect(yield* fs.readFileString(`${root}/widgets/src/index.ts`)).toContain("@next");
@@ -140,21 +152,104 @@ describe("staging on disk", () => {
 	it.effect("refuses paths that lead somewhere they must not", () =>
 		inWorkspace((_, stage) =>
 			Effect.gen(function* () {
-				const cases = [
+				const cases: ReadonlyArray<readonly [string, ReleaseStep.Step]> = [
 					["OutsideWorkspace", at("escape/new/b.md")],
 					["OutsideWorkspace", edit("escape/a.md")],
 					["ProtectedPath", at("history/2.0.0.ts")],
-					["ProtectedPath", at("widgets/.DELTAFOLD/Versions/2.0.0.ts")],
+					["PathConflict", at("widgets/.DELTAFOLD/Versions/2.0.0.ts")],
 					["ProtectedPath", edit("manifest.json")],
+					["ProtectedPath", edit("old.ts")],
+					[
+						"OutsideWorkspace",
+						File.transform({ files: "escape/*", transform: () => undefined }),
+					],
 					["PathConflict", edit("note*.md")],
 					["PathConflict", at("widgets/src")],
 					["PathConflict", at("note.md/a.md")],
 					["PathConflict", at("dangling")],
 					["PathConflict", at("dangling/b.md")],
-				] as const;
+				];
 
 				for (const [reason, step] of cases)
 					expect(yield* stage([step])).toMatchObject({ failure: { reason } });
+			}),
+		),
+	);
+
+	it.effect("does not let a callback read outside the workspace", () =>
+		inWorkspace((_, stage) =>
+			Effect.gen(function* () {
+				for (const path of ["escape/a.md", "escape/missing.md"]) {
+					expect(yield* stage([copyOf(path)])).toMatchObject({
+						failure: { reason: "OutsideWorkspace", subjects: [path] },
+					});
+				}
+			}),
+		),
+	);
+
+	it.effect("refuses another path to a file that a step edited, moved, or created", () =>
+		inWorkspace((_, stage) =>
+			Effect.gen(function* () {
+				const file = "widgets/src/index.ts";
+				const cases: ReadonlyArray<readonly [string, ReadonlyArray<ReleaseStep.Step>]> = [
+					["alias/index.ts", [edit(file), copyOf("alias/index.ts")]],
+					["alias/index.ts", [edit(file), edit("alias/*")]],
+					[
+						"alias/index.ts",
+						[File.rename({ files: file, to: "moved.ts" }), copyOf("alias/index.ts")],
+					],
+					["alias/new.ts", [at("widgets/src/new.ts"), at("alias/new.ts")]],
+					["alias/new.ts", [at("widgets/src/new.ts"), copyOf("alias/new.ts")]],
+					["alias/new.ts", [at("widgets/src/new.ts"), edit("alias/n*.ts")]],
+					["note-again.md", [edit("note.md"), copyOf("note-again.md")]],
+				];
+
+				for (const [path, steps] of cases)
+					expect(yield* stage(steps)).toMatchObject({
+						failure: { reason: "PathConflict", subjects: [path, expect.any(String)] },
+					});
+			}),
+		),
+	);
+
+	it.effect("keeps every character of UTF-8 text and refuses other bytes", () =>
+		inWorkspace((root, stage) =>
+			Effect.gen(function* () {
+				const fs = yield* FileSystem.FileSystem;
+				const text = "\uFEFFabc \uFFFD\r\n";
+				yield* fs.writeFileString(`${root}/text.txt`, text);
+				yield* fs.writeFile(`${root}/binary.bin`, Uint8Array.of(0x61, 0xff, 0x62));
+				const staged = Result.getOrThrow(
+					yield* stage([File.rename({ files: "text.txt", to: "moved.txt" })]),
+				);
+				expect(staged.changes).toMatchObject([
+					{
+						before: { path: "text.txt", content: text },
+						after: { path: "moved.txt", content: text },
+					},
+				]);
+				expect(
+					yield* stage([File.rename({ files: "binary.bin", to: "moved.bin" })]),
+				).toMatchObject({
+					failure: { reason: "UnreadableText", subjects: ["binary.bin"] },
+				});
+			}),
+		),
+	);
+
+	it.effect("reports a link cycle instead of reading it as a missing file", () =>
+		inWorkspace((root, stage) =>
+			Effect.gen(function* () {
+				symlinkSync(`${root}/loop`, `${root}/loop`, "junction");
+				const read: ReleaseStep.Step = File.create({
+					path: "copy.md",
+					content: ({ files }) =>
+						Effect.map(files.read("loop"), (text) => text ?? "none"),
+				});
+				expect(yield* stage([read])).toMatchObject({
+					failure: { reason: "StepCallback" },
+				});
 			}),
 		),
 	);
