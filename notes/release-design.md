@@ -378,6 +378,37 @@ Preparation refuses stale manifests (`StaleRequirement`), missing manifests for
 required edits (`MissingSource`), and unselected explicit dependents
 (`MissingSelection`).
 
+## Workspaces and adapters
+
+Three choices stay separate. A workspace registers where packages live and which
+adapter handles each one. A release group selects which packages release together,
+and owns `initial`. The `manifests` globs find dependents that no package registers.
+Registering a package never releases it or adopts its manifest version.
+
+`Workspace.discover` finds `.deltafold/package.ts` modules whose default export is a
+package model or `definePackage(model, options)`. The directory that holds
+`.deltafold` is the package directory, and versions always live in
+`.deltafold/versions` with an index. The caller supplies `load`, so module loading
+stays at the runtime boundary. `Workspace.make` takes the same data directly.
+
+An `Adapter` creates a `ManifestHandler` and has a `RangeHandler`. Handlers are pure
+functions over text. Only `@deltafold/release/npm` knows about `package.json`. A
+handler without `setVersion` does not manage versions, so its manifest version is
+ignored and the previous version comes from the selection or the sole history head.
+
+A package's `manifest` wins over its `adapter`, which wins over the workspace
+`adapter`. Ranges follow the same order for the dependent, after an explicit `ranges`
+on the policy. `Workspace.resolve` returns that dispatch as `input.defaultRanges`,
+and planning passes it to the policy as `context.defaultRanges` on every pass. The
+planner itself never sees a workspace, an adapter, or a file system.
+
+The snapshot holds the locations and handlers that resolution chose. Preparation
+uses those, so changing the workspace object afterwards cannot redirect an approved
+plan. Preparation refuses a different root, and changed registration modules or
+globs make the snapshot stale like any other source. `Workspace.resolve` refuses
+members that are unregistered, that also set `files`, or whose history differs from
+the registered model. Follow-ups such as lockfile updates are reported, never run.
+
 ## Files, pending inputs, and replacements
 
 Global and package-local pending locations are authoring conveniences; folder
@@ -421,9 +452,9 @@ Workspace registrations need `files` with a `manifest` path and a `versions`
 directory, written by hand or built by `ReleaseFiles.at(dir, { manifest,
 versions?, index? })`. `versions` defaults to `.deltafold/versions` inside `dir`.
 deltafold never assumes a manifest name. A registration has no separate `dir`,
-so a directory and explicit files can never conflict. The manifest is a path for
-now; manifest adapters (for example `NpmManifest.at` or `CargoManifest.at`) may
-replace it when other ecosystems arrive.
+so a directory and explicit files can never conflict. `ReleaseFiles.resolve` reads
+these manifests as npm `package.json`. A workspace replaces `files` and supports
+other ecosystems (see [Workspaces and adapters](#workspaces-and-adapters)).
 
 Relative paths in configuration and options resolve against the release config
 file's directory, passed to the file layer as `base`; the release CLI will supply

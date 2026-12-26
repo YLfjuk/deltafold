@@ -31,6 +31,7 @@ export const Reason = Schema.Literals([
 	"PrereleaseContext",
 	"NotPrerelease",
 	"MissingSource",
+	"InvalidRegistration",
 	"UnplannedPending",
 	"UnsupportedRelocation",
 	"NameCollision",

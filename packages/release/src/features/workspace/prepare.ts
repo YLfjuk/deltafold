@@ -1,9 +1,9 @@
-import { Array as Arr, Effect, FileSystem, Order } from "effect";
+import { Array as Arr, Effect, FileSystem, Order, Result } from "effect";
 import type { PlatformError } from "effect";
 
 import { issue, PrepareError } from "../../foundation/error.ts";
 import type { Issue } from "../../foundation/error.ts";
-import { findRange, jsonContent, locate, npmFieldForKind } from "../../foundation/npm/index.ts";
+import { manifest as npmManifest } from "../npm.ts";
 import type { ReleaseGroup, ReleasePlan } from "../planning/index.ts";
 import type { Edit, Prepared, PrepareOptions, ReplacementReport } from "./files.ts";
 import { globAll } from "./glob.ts";
@@ -42,7 +42,38 @@ export const prepare = (
 ): Effect.Effect<Prepared, PrepareError | PlatformError.PlatformError, FileSystem.FileSystem> =>
 	Effect.gen(function* () {
 		const fs = yield* FileSystem.FileSystem;
-		const location = paths(options);
+		const bindings = options.snapshot?.bindings;
+
+		if (
+			bindings !== undefined &&
+			options.root !== undefined &&
+			join(options.root) !== join(bindings.root ?? "")
+		) {
+			return yield* new PrepareError({
+				issues: [
+					issue(
+						"InvalidInput",
+						`The release was resolved in "${bindings.root ?? ""}", but preparation got the root "${options.root}".`,
+						[options.root],
+					),
+				],
+			});
+		}
+
+		const root = options.root ?? bindings?.root;
+		const location = paths({ ...options, ...(root === undefined ? {} : { root }) });
+		const bound = [...(bindings?.packages ?? [])];
+		const planFiles =
+			bindings === undefined
+				? plan.files
+				: new Map(bound.map(([name, { files }]) => [name, files] as const));
+		const handlers = new Map(
+			bound.map(([, { files, manifest }]) => [files.manifest, manifest] as const),
+		);
+		const defaultHandler = bindings?.manifest ?? npmManifest();
+		const handlerOf = (path: string) => handlers.get(path) ?? defaultHandler;
+		const manifestOf = (path: string, text: string | null) =>
+			text === null ? undefined : Result.getOrUndefined(handlerOf(path).read(text));
 		const reads = new Map<string, string | null>();
 		// Keys are workspace-relative paths; the file system receives them through the location.
 		const read = (key: string) =>
@@ -63,6 +94,9 @@ export const prepare = (
 			return undefined;
 		};
 		const fromBase = (path: string) => resolved(location.fromBase(path));
+		// A workspace registers files relative to its root, and a group relative to `base`.
+		const locateFile = bindings === undefined ? location.fromBase : location.fromRoot;
+		const fileAt = (path: string) => resolved(locateFile(path));
 		const fromRoot = (path: string) => resolved(location.fromRoot(path));
 		const allFromBase = (patterns: ReadonlyArray<string>) =>
 			patterns.flatMap((pattern) => fromBase(pattern) ?? []);
@@ -70,7 +104,7 @@ export const prepare = (
 		const exportName = plan.exportName;
 
 		for (const entry of plan.versions) {
-			if (!plan.files.has(entry.package)) {
+			if (!planFiles.has(entry.package)) {
 				issues.push(
 					issue(
 						"MissingSource",
@@ -105,7 +139,8 @@ export const prepare = (
 		}
 
 		for (const glob of options.snapshot?.globs ?? []) {
-			const matched = yield* globAll(fs, location, glob.pattern, []);
+			const exclude = glob.exclude ?? [];
+			const matched = yield* globAll(fs, location, glob.pattern, exclude);
 			const added = matched.filter((path) => !glob.matched.includes(path));
 			const removed = glob.matched.filter((path) => !matched.includes(path));
 
@@ -113,13 +148,13 @@ export const prepare = (
 				issues.push(
 					issue(
 						"StaleSource",
-						"The manifests matched while resolving input have changed; resolve and plan again.",
+						"The files matched while resolving input have changed; resolve and plan again.",
 						[...added, ...removed],
 					),
 				);
 			}
 
-			globs.push({ pattern: glob.pattern, exclude: [], except: [], matched: glob.matched });
+			globs.push({ pattern: glob.pattern, exclude, except: [], matched: glob.matched });
 		}
 
 		const pendingPatterns = allFromBase(options.pending);
@@ -179,16 +214,16 @@ export const prepare = (
 
 		// Version modules, written before anything is consumed.
 		const registration = (entry: ReleasePlan.PlannedVersion) => {
-			const files = plan.files.get(entry.package);
+			const files = planFiles.get(entry.package);
 			return files === undefined ? undefined : { files };
 		};
 		const indexed = new Map<string, Array<string>>();
 
-		for (const [name, files] of plan.files) {
+		for (const [name, files] of planFiles) {
 			if (files.index === false) continue;
 
 			// Paths outside the workspace are reported where they are used.
-			const dir = location.fromBase(files.versions);
+			const dir = locateFile(files.versions);
 
 			if (typeof dir === "string") indexed.set(dir, [...(indexed.get(dir) ?? []), name]);
 		}
@@ -207,8 +242,7 @@ export const prepare = (
 
 		for (const entry of plan.versions) {
 			const configured = registration(entry)?.files;
-			const versionsDir =
-				configured === undefined ? undefined : fromBase(configured.versions);
+			const versionsDir = configured === undefined ? undefined : fileAt(configured.versions);
 
 			if (versionsDir === undefined) continue;
 
@@ -336,31 +370,48 @@ export const prepare = (
 			stage(indexPath, renderIndex([...listed, { id: entry.version.id, exportName }]));
 		}
 
+		const editedManifests = new Set<string>();
+
 		for (const entry of plan.versions) {
 			const configured = registration(entry)?.files.manifest;
-			const path = configured === undefined ? undefined : fromBase(configured);
+			const path = configured === undefined ? undefined : fileAt(configured);
 
 			if (path === undefined) continue;
 
+			const { setVersion } = handlerOf(path);
+
+			if (setVersion === undefined) continue;
+
 			const text = yield* current(path);
-			const field = text === null ? undefined : locate(text, ["version"]);
+			const found = manifestOf(path, text)?.version;
 			const previousId = entry.version.previous?.id;
 
-			if (text === null || field === undefined || field.value !== previousId) {
+			if (text === null || found === undefined || found !== previousId) {
 				issues.push(
 					issue(
 						"ManifestMismatch",
-						`${path} must have version ${previousId ?? "(none)"}; found ${field?.value ?? "no top-level version field"}.`,
+						`${path} must have version ${previousId ?? "(none)"}; found ${found ?? "no version"}.`,
 						[path],
 					),
 				);
 				continue;
 			}
 
-			stage(
-				path,
-				`${text.slice(0, field.start)}${jsonContent(entry.version.id)}${text.slice(field.end)}`,
-			);
+			const edited = setVersion(text, { from: found, to: entry.version.id });
+
+			if (Result.isFailure(edited)) {
+				issues.push(
+					issue(
+						"ManifestMismatch",
+						`${path}: cannot set the version: ${edited.failure}.`,
+						[path],
+					),
+				);
+				continue;
+			}
+
+			stage(path, edited.success);
+			editedManifests.add(path);
 		}
 
 		const staleReported = new Set<string>();
@@ -383,7 +434,9 @@ export const prepare = (
 
 				if (path !== undefined) {
 					const text = yield* read(path);
-					const declaredName = text === null ? undefined : locate(text, ["name"])?.value;
+					const handler = handlerOf(path);
+					const manifest = manifestOf(path, text);
+					const declaredName = manifest?.name;
 					const ownerKey = JSON.stringify([path, decision.dependent]);
 
 					if (
@@ -401,20 +454,18 @@ export const prepare = (
 						);
 					}
 
-					const field = npmFieldForKind(decision.kind);
-
-					if (field === undefined) {
+					if (!handler.kinds.includes(decision.kind)) {
 						if (decision.edit !== null) {
 							issues.push(
 								issue(
 									"UnsupportedRange",
-									`${path}: kind "${decision.kind}" has no npm manifest field for "${decision.dependency}".`,
+									`${path}: ${handler.name} manifests cannot declare "${decision.dependency}" as a "${decision.kind}" dependency.`,
 									[path, decision.dependent, decision.dependency, decision.kind],
 								),
 							);
 						}
 					} else {
-						const slot = JSON.stringify([path, field, decision.dependency]);
+						const slot = JSON.stringify([path, decision.kind, decision.dependency]);
 						const owner = slotOwners.get(slot);
 
 						if (owner === undefined) {
@@ -428,7 +479,7 @@ export const prepare = (
 								issues.push(
 									issue(
 										"RequirementConflict",
-										`${path}: both ${owner} and ${decision.dependent} reference ${field}["${decision.dependency}"].`,
+										`${path}: both ${owner} and ${decision.dependent} declare the ${decision.kind} dependency "${decision.dependency}".`,
 										[
 											path,
 											owner,
@@ -442,23 +493,23 @@ export const prepare = (
 						}
 
 						if (decision.range !== undefined) {
-							const found =
-								text === null
-									? undefined
-									: findRange(text, field, decision.dependency);
+							const found = manifest?.requirements.find(
+								({ kind, dependency }) =>
+									kind === decision.kind && dependency === decision.dependency,
+							)?.range;
 							const staleKey = JSON.stringify([
 								path,
-								field,
+								decision.kind,
 								decision.dependency,
 								decision.range,
 							]);
 
-							if (found?.range !== decision.range && !staleReported.has(staleKey)) {
+							if (found !== decision.range && !staleReported.has(staleKey)) {
 								staleReported.add(staleKey);
 								issues.push(
 									issue(
 										"StaleRequirement",
-										`${path}: ${field}["${decision.dependency}"] is ${found === undefined ? "missing" : `"${found.range}"`}, but the plan used "${decision.range}". Resolve requirements and plan again.`,
+										`${path}: the ${decision.kind} dependency "${decision.dependency}" is ${found === undefined ? "missing" : `"${found}"`}, but the plan used "${decision.range}". Resolve requirements and plan again.`,
 										[
 											path,
 											decision.dependent,
@@ -490,13 +541,12 @@ export const prepare = (
 			if (update.manifest === undefined) continue;
 
 			const path = location.fromRoot(update.manifest);
-			const field = npmFieldForKind(update.kind);
 
-			if (typeof path !== "string" || field === undefined) continue;
+			if (typeof path !== "string" || !handlerOf(path).kinds.includes(update.kind)) continue;
 
 			if (mismatchedOwners.has(JSON.stringify([path, update.dependent]))) continue;
 
-			const slot = JSON.stringify([path, field, update.dependency]);
+			const slot = JSON.stringify([path, update.kind, update.dependency]);
 
 			if (conflictedSlots.has(slot)) continue;
 
@@ -507,7 +557,7 @@ export const prepare = (
 					issues.push(
 						issue(
 							"RequirementConflict",
-							`${path}: conflicting edits for ${field}["${update.dependency}"] (${prior.from} -> ${prior.to} vs ${update.from} -> ${update.to}).`,
+							`${path}: conflicting edits for the ${update.kind} dependency "${update.dependency}" (${prior.from} -> ${prior.to} vs ${update.from} -> ${update.to}).`,
 							[path, update.dependent, update.dependency, update.kind],
 						),
 					);
@@ -517,15 +567,30 @@ export const prepare = (
 			}
 
 			const text = yield* current(path);
-			const found = text === null ? undefined : findRange(text, field, update.dependency);
+			const found = manifestOf(path, text)?.requirements.find(
+				({ kind, dependency }) => kind === update.kind && dependency === update.dependency,
+			)?.range;
 
-			if (text === null || found === undefined || found.range !== update.from) continue;
+			// Reported above as a stale requirement.
+			if (text === null || found !== update.from) continue;
 
-			appliedSlots.set(slot, { from: update.from, to: update.to });
-			stage(
-				path,
-				`${text.slice(0, found.start)}${jsonContent(update.to)}${text.slice(found.end)}`,
-			);
+			const { dependency, kind, from, to } = update;
+			const edited = handlerOf(path).setRange(text, { dependency, kind, from, to });
+
+			if (Result.isFailure(edited)) {
+				issues.push(
+					issue(
+						"UnsupportedRange",
+						`${path}: cannot update the ${kind} dependency "${dependency}": ${edited.failure}.`,
+						[path, update.dependent, dependency, kind],
+					),
+				);
+				continue;
+			}
+
+			appliedSlots.set(slot, { from, to });
+			stage(path, edited.success);
+			editedManifests.add(path);
 		}
 
 		const reports: Array<ReplacementReport> = [];
@@ -638,8 +703,11 @@ export const prepare = (
 			plan,
 			edits,
 			replacements: reports,
-			location: { root: options.root, base: options.base },
+			location: { root, base: options.base },
 			reads,
 			globs,
+			followUps: Arr.dedupe(
+				[...editedManifests].flatMap((path) => handlerOf(path).followUp ?? []),
+			),
 		} satisfies Prepared;
 	}).pipe(Effect.withSpan("ReleaseFiles.prepare"));

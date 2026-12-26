@@ -24,6 +24,7 @@ export default defineConfig({
 			index: "src/index.ts",
 			changelog: "src/changelog.ts",
 			npm: "src/npm.ts",
+			workspace: "src/workspace.ts",
 		},
 		format: ["esm"],
 		platform: "neutral",

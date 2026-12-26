@@ -2,7 +2,7 @@ import { Order, Predicate, Result } from "effect";
 import type { StandardSchemaV1 } from "effect/StandardSchema";
 
 import { Version } from "deltafold";
-import type { DependencyKind } from "../../foundation/dependency.ts";
+import type { DependencyKind, RangeHandler } from "../../foundation/dependency.ts";
 import { isDiagnostic } from "../../foundation/diagnostic.ts";
 import { issue, PlanError } from "../../foundation/error.ts";
 import { ValidateInitial } from "../../foundation/initial.ts";
@@ -142,6 +142,7 @@ type LooseDraft = SelectionInput & {
 	readonly version?: LooseSetting;
 	readonly input?: unknown;
 	readonly dependents?: Policy;
+	readonly defaultRanges?: RangeHandler;
 	readonly replacements?: ReadonlyArray<Replacement>;
 	readonly requirements?: ReadonlyArray<Requirement>;
 };
@@ -626,6 +627,7 @@ const buildPlan = (draft: LooseDraft): ReleasePlan => {
 	let evaluated = evaluatePolicy({
 		groupId: id,
 		policy,
+		defaultRanges: draft.defaultRanges,
 		requirements,
 		members,
 		released: versionsOf(calculated.versions),
@@ -654,6 +656,7 @@ const buildPlan = (draft: LooseDraft): ReleasePlan => {
 		evaluated = evaluatePolicy({
 			groupId: id,
 			policy,
+			defaultRanges: draft.defaultRanges,
 			requirements,
 			members,
 			released: versionsOf(calculated.versions),

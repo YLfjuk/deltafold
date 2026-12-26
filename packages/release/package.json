@@ -42,6 +42,10 @@
 			"@deltafold/dev.src": "./src/npm.ts",
 			"default": "./dist/npm.js"
 		},
+		"./workspace": {
+			"@deltafold/dev.src": "./src/workspace.ts",
+			"default": "./dist/workspace.js"
+		},
 		"./package.json": "./package.json"
 	},
 	"publishConfig": {
@@ -49,6 +53,7 @@
 			".": "./dist/index.js",
 			"./changelog": "./dist/changelog.js",
 			"./npm": "./dist/npm.js",
+			"./workspace": "./dist/workspace.js",
 			"./package.json": "./package.json"
 		},
 		"access": "public"
@@ -62,6 +67,7 @@
 	"devDependencies": {
 		"@arethetypeswrong/core": "catalog:",
 		"@ark/attest": "catalog:",
+		"@effect/platform-node-shared": "catalog:",
 		"@effect/vitest": "catalog:",
 		"@tanstack/oracles": "0.0.7",
 		"@types/node": "catalog:",

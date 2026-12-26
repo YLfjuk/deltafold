@@ -119,6 +119,11 @@ export type Context = {
 	 * @since @next
 	 */
 	readonly previous: ReadonlyMap<string, string | undefined>;
+	/**
+	 * The draft's `defaultRanges`. `auto` and `explicit` use it unless they set `ranges`.
+	 * @since @next
+	 */
+	readonly defaultRanges?: RangeHandler;
 };
 
 /**
@@ -172,7 +177,8 @@ export type Options = {
 	 */
 	readonly releaseKinds?: ReadonlyArray<DependencyKind>;
 	/**
-	 * Range checker and rewriter. Defaults to `Npm.ranges` from `@deltafold/release/npm`.
+	 * Range checker and rewriter for every dependent. Defaults to the context's
+	 * `defaultRanges`, then to `Npm.ranges` from `@deltafold/release/npm`.
 	 * @since @next
 	 */
 	readonly ranges?: RangeHandler;
@@ -264,7 +270,7 @@ const decide = (
 	const rangeless = options.rangeless ?? "release";
 	const externalMode = options.external ?? "report";
 	const releaseKinds = options.releaseKinds ?? defaultReleaseKinds;
-	const ranges = options.ranges ?? npmRanges;
+	const ranges = options.ranges ?? context.defaultRanges ?? npmRanges;
 	const memberSet = new Set(context.members);
 
 	return context.requirements.map((requirement): Proposal => {

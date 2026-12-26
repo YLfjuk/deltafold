@@ -108,6 +108,11 @@ export type Prepared = {
 		readonly except: ReadonlyArray<string>;
 		readonly matched: ReadonlyArray<string>;
 	}>;
+	/**
+	 * What to do after `apply`, from the adapters of the manifests it edits.
+	 * @since @next
+	 */
+	readonly followUps: ReadonlyArray<string>;
 };
 
 /** @since 0.0.1 */

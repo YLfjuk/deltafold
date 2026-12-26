@@ -1,6 +1,7 @@
 import type { Types } from "effect";
 
 import type { Change, Package, Version } from "deltafold";
+import type { RangeHandler } from "../../foundation/dependency.ts";
 import type * as VersionStrategy from "../../foundation/version-strategy.ts";
 import type { Policy, Requirement } from "./dependents-policy.ts";
 import type { Member, Mode, ReleaseGroup, Replacement } from "./release-group.ts";
@@ -177,6 +178,12 @@ type Settings<M extends object, V, I, D> = Options<M, V, I, D> & {
 	 */
 	readonly previous?: ReadonlyMap<string, string>;
 	readonly requirements?: ReadonlyArray<Requirement>;
+	/**
+	 * Range handling for a dependents policy that sets no `ranges` of its own.
+	 * `Workspace.resolve` supplies one that follows each dependent's adapter.
+	 * @since @next
+	 */
+	readonly defaultRanges?: RangeHandler;
 };
 
 type SettingsOf<G> =
