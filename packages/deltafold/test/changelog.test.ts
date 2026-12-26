@@ -340,6 +340,9 @@ describe("scenarios 13 and 15: release history", () => {
 
 type Dated = { readonly date: string };
 type Hashed = Dated & { readonly hash?: string };
+type Variant =
+	| { readonly kind: 1; readonly area?: string }
+	| { readonly kind: 2; readonly count?: number };
 
 const datePlugin = Document.Plugin.make<Dated>("date", {
 	scope: Document.Release,
@@ -356,6 +359,22 @@ const optionalHashPlugin = Document.Plugin.make<{ readonly hash?: string }>("opt
 	at: Document.Title.post,
 	resolve: ({ metadata }) => Document.Paragraph(metadata.hash?.trim() ?? "no hash"),
 });
+const maybeHashPlugin = Document.Plugin.make<Hashed | undefined>("maybe-hash", {
+	scope: Document.Release,
+	at: Document.Title.post,
+	resolve: ({ metadata }) =>
+		Document.Paragraph(metadata?.hash?.trim() ?? metadata?.date ?? "empty"),
+});
+const forwardDraft = <D extends Change.Any>(draft: D): readonly [D, Document.Document] => [
+	draft,
+	Changelog.make().change(draft),
+];
+const forwardDrafts = <D extends ReadonlyArray<Change.Any>>(
+	drafts: D,
+): readonly [D, Document.Document] => [drafts, Changelog.make().change(drafts)];
+const forwardDated = <D extends Change.Any | ReadonlyArray<Change.Any>>(
+	drafts: D,
+): readonly [D, Document.Document] => [drafts, Changelog.make<Dated>().change(drafts)];
 const genericChangelog = <M extends Dated>(release: Release.Definition<M>) =>
 	Changelog.make({ definitions: { release }, plugins: [datePlugin] });
 const explicitGenericChangelog = <M extends Hashed>(release: Release.Definition<M>) =>
@@ -644,6 +663,110 @@ describe("changelog definitions", () => {
 		expect(Markdown.render(Changelog.make().change([numeric, plain]))).toBe(
 			"# Unreleased\n\n## Changes\n\n- Numeric.\n- No metadata.\n",
 		);
+	});
+
+	it("checks every branch of a conditional draft", () => {
+		const optional = { change: Change.define<{ readonly area?: string }>() };
+		const typed = Changelog.make({
+			definitions: optional,
+			sections: [
+				Changelog.section("area", {
+					definitions: optional,
+					title: "Command line",
+					select: ({ metadata }) => metadata.area?.trim() === "cli",
+				}),
+			],
+		});
+		const numeric = Change.define<Readonly<Record<string, number>>>().make("numeric", {
+			area: 2,
+		})`Numeric.`;
+		const text = Change.define<Readonly<Record<string, string>>>().make("text", {
+			area: "cli",
+		})`Text.`;
+		// @ts-expect-error one branch has a numeric `area`.
+		const single = (flag: boolean) => typed.change(flag ? numeric : text);
+		// @ts-expect-error one branch has a numeric `area`.
+		const list = (flag: boolean) => typed.change(flag ? [numeric] : [text]);
+
+		expect(() => single(true)).toThrow(TypeError);
+		expect(() => list(true)).toThrow(TypeError);
+		expect(Markdown.render(single(false))).toContain("## Command line");
+		expect(Markdown.render(list(false))).toContain("## Command line");
+	});
+
+	it("compares a dictionary with the variant that its discriminant selects", () => {
+		const variants = { change: Change.define<Variant>(), release: Release.define<Variant>() };
+		const area = Changelog.section("area", {
+			definitions: variants,
+			title: "Command line",
+			select: ({ metadata }) => metadata.kind === 1 && metadata.area?.trim() === "cli",
+		});
+		const plugin = Document.Plugin.make<Variant>("area", {
+			scope: Document.Release,
+			at: Document.Title.post,
+			resolve: ({ metadata }) =>
+				Document.Paragraph(
+					metadata.kind === 1 ? (metadata.area?.trim() ?? "none") : "count",
+				),
+		});
+		const typed = Changelog.make({ definitions: variants, sections: [area] });
+		const first: { readonly kind: 1 } & Readonly<Record<string, number>> = { kind: 1, area: 2 };
+		const second: { readonly kind: 2 } & Readonly<Record<string, number>> = {
+			kind: 2,
+			count: 2,
+		};
+		const conflicting = Changelog.make({
+			definitions: variants,
+			plugins: [plugin],
+			// @ts-expect-error `area` is a string in the first variant.
+			missingMetadata: () => first,
+		});
+		const matching = Changelog.make({
+			definitions: variants,
+			plugins: [plugin],
+			missingMetadata: () => second,
+		});
+
+		// @ts-expect-error `area` is a string in the first variant.
+		expect(() => typed.change(Change.make("first", first)`First.`)).toThrow(TypeError);
+		// @ts-expect-error `area` is a string in the first variant.
+		expect(() => typed.change([Change.make("first", first)`First.`])).toThrow(TypeError);
+		expect(Markdown.render(typed.change(Change.make("second", second)`Second.`))).toBe(
+			"# Unreleased\n\n## Other changes\n\n- Second.\n",
+		);
+		expect(() => conflicting.history(tool, { releases: [] })).toThrow(TypeError);
+		expect(Markdown.render(matching.history(tool, { releases: [], versions: [v1] }))).toContain(
+			"count",
+		);
+	});
+
+	it("checks object metadata of a plugin that also accepts undefined", () => {
+		const undeclared = Changelog.make({
+			definitions: { release: Release.define<Dated>() },
+			// @ts-expect-error the definition declares no `hash`.
+			plugins: [maybeHashPlugin],
+			missingMetadata: () => ({ date: "today", hash: 2 }),
+		});
+		const declared = Changelog.make({
+			definitions: { release: Release.define<Hashed | undefined>() },
+			plugins: [maybeHashPlugin],
+			missingMetadata: ({ version }) => (version === v1 ? { date: "today" } : undefined),
+		});
+		const empty = Release.make(v2, undefined);
+
+		expect(() => undeclared.history(tool, { releases: [] })).toThrow(TypeError);
+		expect(Markdown.render(declared.release(tool, empty))).toContain("empty");
+		expect(Markdown.render(declared.history(tool, { releases: [], versions: [v1] }))).toContain(
+			"today",
+		);
+	});
+
+	it("forwards generic drafts to a changelog without a change definition", () => {
+		const expected = Markdown.render(Changelog.make().change([dropNode]));
+
+		expect(Markdown.render(forwardDraft(dropNode)[1])).toBe(expected);
+		expect(Markdown.render(forwardDrafts([dropNode])[1])).toBe(expected);
+		expect(Markdown.render(forwardDated([dropNode])[1])).toBe(expected);
 	});
 
 	it("requires the release definition to declare the optional fields a plugin reads", () => {

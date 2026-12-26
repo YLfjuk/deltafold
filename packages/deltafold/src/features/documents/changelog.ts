@@ -22,8 +22,11 @@ type KnownKeys<C> = C extends unknown
 	? keyof { [K in keyof C as {} extends Record<K, true> ? never : K]: true }
 	: never;
 
-/** The named fields of each union member with the type read from them, none optional. */
-type FieldsOf<C> = C extends unknown ? { readonly [K in KnownKeys<C> & keyof C]: C[K] } : never;
+/**
+ * The named fields of each union member with the type read from them, none optional. A member
+ * that is not an object, such as `undefined`, stays as it is.
+ */
+type FieldsOf<C> = C extends object ? { readonly [K in KnownKeys<C> & keyof C]: C[K] } : C;
 
 // Metadata without a declared field type, such as `Change.Metadata`, fits any object.
 type Accepted<C extends object> = Untyped extends C
@@ -32,44 +35,72 @@ type Accepted<C extends object> = Untyped extends C
 		: C
 	: C;
 
-// The fields of `F` that an index signature in `M` supplies with another type. TypeScript
-// assigns such metadata to an optional field without comparing the two.
-type Conflicts<M, F> = {
-	[K in keyof F]: K extends KnownKeys<M>
-		? never
-		: K extends keyof M
-			? unknown extends M[K]
-				? never
-				: M[K] extends F[K]
-					? never
-					: K
-			: never;
-}[keyof F];
+// What an index signature in `M` supplies for fields that `M` does not name.
+type IndexOf<M> = M extends object ? (string extends keyof M ? M[keyof M] : never) : never;
 
-type FitsSome<M, F> = F extends unknown
-	? [Conflicts<M, F>] extends [never]
-		? true
-		: false
+// The named fields of `M` that rule out the variant `F`, as a discriminant does.
+type Excludes<M, F> = {
+	[K in KnownKeys<M> & keyof M & keyof F]: [M[K] & F[K]] extends [never] ? K : never;
+}[KnownKeys<M> & keyof M & keyof F];
+
+// The fields of variant `F` that an index signature in `M` supplies with another type.
+// TypeScript assigns such metadata to an optional field without comparing the two.
+type Conflicts<M, F> = F extends object
+	? [Excludes<M, F>] extends [never]
+		? {
+				[K in keyof F]: K extends KnownKeys<M>
+					? never
+					: K extends keyof M
+						? unknown extends M[K]
+							? never
+							: M[K] extends F[K]
+								? never
+								: K
+						: never;
+			}[keyof F]
+		: never
 	: never;
 
-type Misfits<M, F> = M extends unknown ? (true extends FitsSome<M, F> ? never : M) : never;
+type Misfits<M, F> = M extends unknown ? ([Conflicts<M, F>] extends [never] ? never : M) : never;
 
-// The first comparison settles named fields, and generic callers whose two sides are the same
-// type. The second one lets a draft leave optional fields out. All drafts of a list are
-// compared at once, so that a fitting one cannot hide another.
-type CheckedDraft<D, F> = [D] extends [{ readonly metadata: infer M }]
-	? [FieldsOf<M>] extends [F]
+// No value has this property, so intersecting with it rejects the argument. The compiler error
+// then lists the declared fields.
+type Rejected<C> = { readonly "~fields": FieldsOf<C> };
+
+// Accepts `M` when all of its members fit what `C` declares. The first comparison settles
+// named fields, and generic callers whose two sides are the same type. The second one lets
+// `M` leave optional fields out.
+type Checked<M, C> = [FieldsOf<M>, IndexOf<M>] extends [FieldsOf<C>, IndexOf<C>]
+	? unknown
+	: [Misfits<M, FieldsOf<C>>] extends [never]
 		? unknown
-		: [Misfits<M, F>] extends [never]
-			? unknown
-			: { readonly metadata: F }
-	: unknown;
+		: Rejected<C>;
 
-type CheckedDrafts<D, F> =
-	D extends ReadonlyArray<infer E> ? ReadonlyArray<CheckedDraft<E, F>> : CheckedDraft<D, F>;
+type MetadataOf<D> =
+	D extends ReadonlyArray<infer E>
+		? MetadataOf<E>
+		: D extends { readonly metadata: infer M }
+			? M
+			: never;
+
+// Compares all possible drafts at once, so that a fitting one cannot hide another. Without
+// named fields there is nothing to compare, and generic drafts have to stay assignable.
+type CheckedDrafts<D, C> = [KnownKeys<C>] extends [never] ? unknown : Checked<MetadataOf<D>, C>;
 
 type OptionalKeys<X> = X extends unknown
 	? { [K in KnownKeys<X> & keyof X]: {} extends Pick<X, K> ? K : never }[KnownKeys<X> & keyof X]
+	: never;
+
+type CheckedPlugin<P, M> = [P] extends [Document.Plugin<infer X>]
+	? [OptionalKeys<X>] extends [never]
+		? unknown
+		: [FieldsOf<M>] extends [FieldsOf<X>]
+			? unknown
+			: Rejected<X>
+	: unknown;
+
+type AllOf<U> = (U extends unknown ? (value: U) => void : never) extends (value: infer I) => void
+	? I
 	: never;
 
 // Requires a release definition to name every optional field that a plugin reads. Ordinary
@@ -77,15 +108,7 @@ type OptionalKeys<X> = X extends unknown
 // `unknown` without a release definition, and for calls with explicit type arguments.
 type CheckedPlugins<P, M, R> = unknown extends R
 	? unknown
-	: {
-			readonly [I in keyof P]: P[I] extends Document.Plugin<infer X>
-				? [OptionalKeys<X>] extends [never]
-					? unknown
-					: [FieldsOf<M>] extends [FieldsOf<X>]
-						? unknown
-						: { readonly "~fields": FieldsOf<X> }
-				: unknown;
-		};
+	: AllOf<{ readonly [I in keyof P]: CheckedPlugin<P[I], M> }>;
 
 /**
  * First matching `select` wins; each change appears in at most one section.
@@ -174,7 +197,7 @@ export type Changelog<M, C extends object = Untyped, F extends object = FieldsOf
 	readonly change: <
 		D extends Change.Change<Accepted<C>> | ReadonlyArray<Change.Change<Accepted<C>>>,
 	>(
-		change: D & CheckedDrafts<D, F>,
+		change: D & CheckedDrafts<D, C>,
 		options?: { readonly title?: string },
 	) => Document.Document;
 	readonly release: (pkg: Package, release: Release<M>) => Document.Document;
@@ -198,15 +221,10 @@ type MissingMetadata<M> = (
 	context: Omit<Document.ReleaseContext<M>, "metadata">,
 ) => NoInfer<M> | undefined;
 
-// Compares like `CheckedDraft`.
 type CheckedFallback<S, M, R> = unknown extends R
 	? unknown
-	: S extends (...args: never) => (infer T) | undefined
-		? [FieldsOf<T>] extends [FieldsOf<M>]
-			? unknown
-			: [Misfits<T, FieldsOf<M>>] extends [never]
-				? unknown
-				: (...args: never) => FieldsOf<M> | undefined
+	: [S] extends [(...args: never) => (infer T) | undefined]
+		? Checked<T, M>
 		: unknown;
 
 /** @since 0.0.1 */

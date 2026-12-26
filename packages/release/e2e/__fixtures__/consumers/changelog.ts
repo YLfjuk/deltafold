@@ -316,3 +316,73 @@ Changelog.make({
 export const genericOptional = <M extends Dated>(release: Release.Definition<M>) =>
 	// @ts-expect-error optional fields cannot be compared while `M` is generic.
 	Changelog.make({ definitions: { release }, plugins: [hash] });
+
+type Variant =
+	| { readonly kind: 1; readonly area?: string }
+	| { readonly kind: 2; readonly count?: number };
+
+declare const flag: boolean;
+declare const first: { readonly kind: 1 } & Record<string, number>;
+declare const second: { readonly kind: 2 } & Record<string, number>;
+const text = Change.define<Record<string, string>>().make("text", { area: "api" })`Text.`;
+const variantDefinitions = {
+	change: Change.define<Variant>(),
+	release: Release.define<Variant>(),
+};
+const variantLog = Changelog.make({ definitions: variantDefinitions });
+const maybeHash = Document.Plugin.make<Hashed | undefined>("maybe-hash", {
+	scope: Document.Release,
+	at: Document.Title.post,
+	resolve: ({ metadata }) => Document.Paragraph(metadata?.hash?.trim() ?? "none"),
+});
+const untypedLog = Changelog.make();
+const datedLog = Changelog.make<Dated>();
+
+export const forwardOne = <D extends Change.Any>(draft: D) => ({
+	draft,
+	document: untypedLog.change(draft),
+});
+export const forwardMany = <D extends ReadonlyArray<Change.Any>>(drafts: D) => ({
+	drafts,
+	document: untypedLog.change(drafts),
+});
+export const forwardEither = <D extends Change.Any | ReadonlyArray<Change.Any>>(drafts: D) => ({
+	drafts,
+	document: datedLog.change(drafts),
+});
+export const eitherDraft = optionalLog.change(flag ? text : [untagged]);
+export const secondVariant = variantLog.change(Change.make("second", second)`Second.`);
+export const maybeChecked = Changelog.make({
+	definitions: { release: Release.define<Hashed | undefined>() },
+	plugins: [maybeHash],
+	missingMetadata: ({ version }) => (version.id === "1.0.0" ? { date: "today" } : undefined),
+});
+
+// @ts-expect-error one branch has a numeric `area`.
+optionalLog.change(flag ? numeric : text);
+// @ts-expect-error one branch has a numeric `area`.
+optionalLog.change(flag ? [numeric] : [text]);
+// @ts-expect-error `area` is a string in the first variant.
+variantLog.change(Change.make("first", first)`First.`);
+// @ts-expect-error `area` is a string in the first variant.
+variantLog.change([Change.make("first", first)`First.`]);
+Changelog.make({
+	definitions: variantDefinitions,
+	// @ts-expect-error `area` is a string in the first variant.
+	missingMetadata: () => first,
+});
+Changelog.make({
+	definitions: dependencyRelease,
+	// @ts-expect-error one of the functions returns numbers.
+	missingMetadata: flag ? () => numbers : () => undefined,
+});
+Changelog.make({
+	definitions: dateRelease,
+	// @ts-expect-error the definition declares no `hash`.
+	plugins: [maybeHash],
+});
+Changelog.make({
+	definitions: dateRelease,
+	// @ts-expect-error one of the lists reads `hash`.
+	plugins: [date] as Array<Document.Plugin<Dated>> | Array<Document.Plugin<Hashed>>,
+});
