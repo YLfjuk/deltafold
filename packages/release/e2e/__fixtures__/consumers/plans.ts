@@ -1,0 +1,150 @@
+import { Order, Result, Schema } from "effect";
+
+import {
+	ReleaseChange,
+	ReleaseDraft,
+	ReleaseGroup,
+	ReleasePlan,
+	SemVerStrategy,
+	VersionScheme,
+	VersionStrategy,
+} from "@deltafold/release";
+import type { DependencyMetadata, PlanError, ReleaseFiles } from "@deltafold/release";
+import { Definitions, History, Package, Release, Version } from "deltafold";
+
+type Equals<X, Y> = [X] extends [Y] ? ([Y] extends [X] ? true : false) : false;
+
+const packageAt = <const N extends string>(name: N, id: string) =>
+	Package.make(name, {
+		history: History.make({ versions: [Version.make(id, { changes: [] })], migrations: [] }),
+	});
+
+const widgets = packageAt("@acme/widgets", "1.5.2");
+const adapter = packageAt("@acme/adapter", "1.4.0");
+const site = packageAt("@acme/site", "7");
+const fresh = Package.make("@acme/fresh", {
+	history: History.make({ versions: [], migrations: [] }),
+});
+const stranger = packageAt("@acme/stranger", "1.0.0");
+
+const ProjectChange = ReleaseChange.define<{ readonly area: "api" | "docs" }>();
+const definitions = Definitions.make({
+	change: ProjectChange,
+	release: Release.define<DependencyMetadata>(),
+});
+const retries = ProjectChange.make("add-retries", { bump: "minor", area: "api" })`Add retries.`;
+
+const build = VersionStrategy.make({
+	name: "build",
+	definitions,
+	scheme: VersionScheme.make<number>({
+		name: "build",
+		decode: (id) => (/^\d+$/.test(id) ? Result.succeed(Number(id)) : Result.fail(id)),
+		encode: String,
+		order: Order.Number,
+	}),
+	input: Schema.toStandardSchemaV1(Schema.Struct({ step: Schema.Finite })),
+	calculate: ({ participants, input }) => ({
+		version: input.step,
+		details: {
+			areas: participants.flatMap(({ changes }) =>
+				changes.map((change) => change.metadata.area),
+			),
+		},
+	}),
+});
+
+const strategy = SemVerStrategy.make({ definitions, bump: (change) => change.metadata.bump });
+
+export const group = ReleaseGroup.make("widgets", {
+	packages: [
+		widgets,
+		adapter,
+		{ package: fresh, initial: "0.1.0" },
+		{ package: site, versioning: build },
+	],
+	definitions,
+	versioning: {
+		strategy,
+		baseline: { select: "highest", maxDrift: "minor" },
+		drift: "patch",
+	},
+});
+
+export const draft = ReleaseDraft.make(group, {
+	packages: [{ package: widgets, changes: [retries] }],
+});
+export const result = ReleasePlan.calculate(draft);
+export const failure: Equals<Result.Result.Failure<typeof result>, PlanError> = true;
+
+type Plan = Result.Result.Success<typeof result>;
+export const details: Equals<
+	Plan["versions"][number]["details"],
+	SemVerStrategy.Details | { areas: Array<"api" | "docs"> } | undefined
+> = true;
+export const release: Equals<
+	Plan["group"]["config"]["definitions"]["release"],
+	Release.Definition<DependencyMetadata> | undefined
+> = true;
+
+const added = { package: site, changes: [retries], input: { step: 8 } };
+export const edited = ReleasePlan.calculate({ ...draft, packages: [...draft.packages, added] });
+export const exact = ReleasePlan.calculate({ ...draft, version: "2.0.0", input: {} });
+export const first = ReleasePlan.calculate({
+	...draft,
+	packages: [{ package: fresh, changes: [retries] }],
+});
+export const structural = ReleaseGroup.make("widgets", {
+	...group.config,
+	definitions: { change: ProjectChange },
+});
+export const annotated: ReleaseDraft.ReleaseDraft<typeof group> = draft;
+
+export const planResolved = (
+	resolved: ReleaseFiles.Resolved<
+		ReleaseChange.Metadata & { readonly area: "api" | "docs" },
+		SemVerStrategy.Version,
+		SemVerStrategy.Input | undefined,
+		SemVerStrategy.Details,
+		typeof group.config.packages,
+		readonly [{ readonly package: typeof widgets }]
+	>,
+) => ReleasePlan.calculate(ReleaseDraft.make(group, resolved.input));
+
+const mapped = ReleaseGroup.make("mapped", {
+	packages: [site, adapter].map((pkg) => ({ package: pkg, versioning: build })),
+	definitions,
+	versioning: { strategy: SemVerStrategy.make({ bump: (change) => change.metadata.bump }) },
+});
+export const mappedDraft = ReleaseDraft.make(mapped, {
+	packages: [{ package: adapter, input: { step: 2 } }],
+});
+
+// @ts-expect-error the group does not contain this package.
+ReleaseDraft.make(group, { packages: [stranger] });
+// @ts-expect-error the build strategy requires a step.
+ReleaseDraft.make(group, { packages: [{ package: site, changes: [retries] }] });
+// @ts-expect-error a bare package cannot supply the step.
+ReleaseDraft.make(group, { packages: [site] });
+// @ts-expect-error every mapped registration requires a step.
+ReleaseDraft.make(mapped, { packages: [{ package: adapter }] });
+// @ts-expect-error shared packages take the draft's input.
+ReleaseDraft.make(group, { packages: [{ package: widgets, input: {} }] });
+// @ts-expect-error the shared strategy takes SemVer input.
+ReleaseDraft.make(group, { packages: [], input: { step: 1 } });
+
+// @ts-expect-error an edited draft cannot add a package from outside the group.
+ReleasePlan.calculate({ ...draft, packages: [stranger] });
+// @ts-expect-error an edited draft still needs the step.
+ReleasePlan.calculate({ ...draft, packages: [...draft.packages, { package: site }] });
+// @ts-expect-error an edited draft keeps the shared strategy's input type.
+ReleasePlan.calculate({ ...draft, input: { step: 1 } });
+// @ts-expect-error a group is not a draft.
+ReleasePlan.calculate(group);
+
+// @ts-expect-error a group needs a change factory.
+ReleaseGroup.make("widgets", { ...group.config, definitions: { release: definitions.release } });
+// @ts-expect-error plans come from ReleasePlan.calculate.
+export const method = group.plan;
+// @ts-expect-error plans come from ReleasePlan.calculate.
+export const direct = ReleaseGroup.plan;

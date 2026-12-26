@@ -1,4 +1,4 @@
-import type { ReleaseGroup } from "../planning/index.ts";
+import type { ReleaseGroup, ReleasePlan } from "../planning/index.ts";
 import { join } from "./paths.ts";
 import type { Location } from "./paths.ts";
 import type { Snapshot } from "./resolve.ts";
@@ -94,7 +94,7 @@ export type ReplacementReport = {
  */
 export type Prepared = {
 	readonly _tag: "PreparedRelease";
-	readonly plan: ReleaseGroup.Plan;
+	readonly plan: ReleasePlan.ReleasePlan;
 	readonly edits: ReadonlyArray<Edit>;
 	readonly replacements: ReadonlyArray<ReplacementReport>;
 	/** Reused by `apply`. */

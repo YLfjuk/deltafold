@@ -92,7 +92,7 @@ export const examples: ReadonlyArray<Example> = [
 			code: region(releaseSource, "change"),
 		},
 		output: {
-			title: "release.plan(…)",
+			title: "ReleasePlan.calculate(draft)",
 			badge: "plan",
 			language: "ts",
 			code: region(releaseSource, "plan"),

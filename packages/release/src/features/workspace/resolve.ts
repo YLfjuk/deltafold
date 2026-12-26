@@ -7,7 +7,7 @@ import type { Issue } from "../../foundation/error.ts";
 import { readManifest } from "../../foundation/npm/index.ts";
 import type { Manifest } from "../../foundation/npm/index.ts";
 import { registrationOf } from "../planning/index.ts";
-import type { DependentsPolicy, ReleaseGroup } from "../planning/index.ts";
+import type { DependentsPolicy, ReleaseDraft, ReleaseGroup } from "../planning/index.ts";
 import { globAll } from "./glob.ts";
 import { paths } from "./paths.ts";
 import type { Location } from "./paths.ts";
@@ -56,7 +56,7 @@ export type Resolved<
 	Ps extends ReadonlyArray<unknown>,
 > = {
 	/** Selections keep their fields. Omitted members use the versions in `previous`. */
-	readonly input: ReleaseGroup.Options<M, V, I, D> & {
+	readonly input: ReleaseDraft.Options<M, V, I, D> & {
 		readonly packages: {
 			readonly [K in keyof Ps]: ResolvedEntry<WithPrevious<Ps[K]>, InitialName<Rs[number]>>;
 		};
@@ -77,8 +77,8 @@ export type ResolveOptions<
 	Ps extends ReadonlyArray<unknown>,
 	Coordination extends ReleaseGroup.Mode = "shared",
 > = Location &
-	ReleaseGroup.Options<M, V, I, D> & {
-		readonly packages: ReleaseGroup.Packages<M, V, I, D, Rs, Ps, Coordination>;
+	ReleaseDraft.Options<M, V, I, D> & {
+		readonly packages: ReleaseDraft.Packages<M, V, I, D, Rs, Ps, Coordination>;
 		/**
 		 * Glob patterns of other manifests to scan for dependents outside the group. They are
 		 * reported as external requirements, never added.
@@ -104,7 +104,7 @@ export const resolve = <
 	I,
 	D,
 	Rs extends ReadonlyArray<ReleaseGroup.Member<M>>,
-	const Ps extends ReadonlyArray<ReleaseGroup.Entry<Rs>>,
+	const Ps extends ReadonlyArray<ReleaseDraft.Entry<Rs>>,
 	Limit extends string,
 	Coordination extends ReleaseGroup.Mode,
 >(

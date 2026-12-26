@@ -3,7 +3,7 @@ import { differs, oracleProperty, pass } from "@tanstack/oracles";
 import { Result } from "effect";
 import * as fc from "fast-check";
 
-import { ReleaseGroup, SemVerStrategy } from "@deltafold/release";
+import { ReleaseDraft, ReleaseGroup, ReleasePlan, SemVerStrategy } from "@deltafold/release";
 import { headers, packageWith, ProjectChange, timeout } from "./__fixtures__/packages.ts";
 import type { ProjectMetadata } from "./__fixtures__/packages.ts";
 
@@ -21,18 +21,19 @@ const plan = (
 ) => {
 	const a = packageWith("a", [start]);
 	const b = packageWith("b", [other]);
-	const result = ReleaseGroup.plan(
-		"pair",
-		{
-			packages: [a, b],
-			change: ProjectChange,
-			versioning: { strategy, drift, baseline: options.baseline },
-		},
-		{
-			version: options.version,
-			input: options.input,
-			packages: [{ package: a, changes: [options.change ?? headers] }],
-		},
+	const result = ReleasePlan.calculate(
+		ReleaseDraft.make(
+			ReleaseGroup.make("pair", {
+				packages: [a, b],
+				definitions: { change: ProjectChange },
+				versioning: { strategy, drift, baseline: options.baseline },
+			}),
+			{
+				version: options.version,
+				input: options.input,
+				packages: [{ package: a, changes: [options.change ?? headers] }],
+			},
+		),
 	);
 	return Result.isFailure(result)
 		? result.failure.reason
@@ -64,14 +65,15 @@ describe("shared versions", () => {
 		const b = packageWith("b", ["1.2.0-beta.4"]);
 		const fresh = { package: packageWith("new", []), initial: "0.1.0" };
 		const check = (third: string, maxDrift: SemVerStrategy.Drift) => {
-			const result = ReleaseGroup.plan(
-				"beta",
-				{
-					change: ProjectChange,
-					packages: [a, b, packageWith("c", [third]), fresh],
-					versioning: { strategy, baseline: { maxDrift }, drift: "any" },
-				},
-				{ packages: [{ package: a, changes: [headers] }] },
+			const result = ReleasePlan.calculate(
+				ReleaseDraft.make(
+					ReleaseGroup.make("beta", {
+						definitions: { change: ProjectChange },
+						packages: [a, b, packageWith("c", [third]), fresh],
+						versioning: { strategy, baseline: { maxDrift }, drift: "any" },
+					}),
+					{ packages: [{ package: a, changes: [headers] }] },
+				),
 			);
 			return Result.isFailure(result)
 				? result.failure.reason

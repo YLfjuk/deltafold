@@ -1,4 +1,10 @@
-export { DependentsPolicy, heads, ReleaseGroup } from "./features/planning/index.ts";
+export {
+	DependentsPolicy,
+	heads,
+	ReleaseDraft,
+	ReleaseGroup,
+	ReleasePlan,
+} from "./features/planning/index.ts";
 /** @since 0.0.1 */
 export * as ReleaseChange from "./features/release-change.ts";
 export { ReleaseFiles, ReleaseSource } from "./features/workspace/index.ts";

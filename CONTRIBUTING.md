@@ -70,8 +70,8 @@ to `turbo.json` itself, selects every package. CI always runs the full check,
 so run `pnpm run check` before you push.
 
 `@deltafold/release` tests also compare type instantiation counts with the
-baselines in [its bench](packages/release/bench/definitions.ts), and fail when a
-count grows by more than 20%. The counts depend on the TypeScript version and the
+baselines in [its benches](packages/release/bench), and fail when a count grows
+by more than 20%. The counts depend on the TypeScript version and the
 types, not on timing. After an intended change, delete the arguments of the
 affected `.types()` calls and run
 `pnpm --filter @deltafold/release run bench:types` to record new ones.

@@ -1,5 +1,5 @@
 import { ReleaseChange, ReleaseFiles } from "@deltafold/release";
-import type { ReleaseGroup } from "@deltafold/release";
+import type { ReleaseGroup, ReleasePlan } from "@deltafold/release";
 import { History, Package, Version } from "deltafold";
 import type { Change } from "deltafold";
 
@@ -21,7 +21,7 @@ export const packageWith = (name: string, ids: ReadonlyArray<string>): Package.P
 /** Returns the package with a planned version appended to its history. */
 export const advance = (
 	pkg: Package.Package,
-	planned: ReleaseGroup.PlannedVersion,
+	planned: ReleasePlan.PlannedVersion,
 ): Package.Package =>
 	Package.make(pkg.name, {
 		history: History.make({

@@ -1,0 +1,313 @@
+import { describe, expect, expectTypeOf, it } from "@effect/vitest";
+import { Effect, Order, Result, Schema } from "effect";
+
+import {
+	ReleaseChange,
+	ReleaseDraft,
+	ReleaseFiles,
+	ReleaseGroup,
+	ReleasePlan,
+	SemVerStrategy,
+	VersionScheme,
+	VersionStrategy,
+} from "@deltafold/release";
+import type { DependencyMetadata } from "@deltafold/release";
+import { Change, Definitions, History, Package, Release, Version } from "deltafold";
+import { memoryFs } from "./__fixtures__/memory-fs.ts";
+import { headers, ProjectChange, retries, timeout } from "./__fixtures__/packages.ts";
+import type { ProjectMetadata } from "./__fixtures__/packages.ts";
+
+const packageAt = <const N extends string>(name: N, id: string) =>
+	Package.make(name, {
+		history: History.make({ versions: [Version.make(id, { changes: [] })], migrations: [] }),
+	});
+
+const widgets = packageAt("widgets", "1.5.2");
+const react = packageAt("react", "1.5.2");
+const site = packageAt("site", "7");
+const stranger = packageAt("stranger", "1.0.0");
+
+const build = VersionStrategy.make({
+	name: "build",
+	definitions: { change: ProjectChange },
+	scheme: VersionScheme.make<number>({
+		name: "build",
+		decode: (id) =>
+			/^\d+$/.test(id) ? Result.succeed(Number(id)) : Result.fail(`"${id}" is not a build.`),
+		encode: String,
+		order: Order.Number,
+	}),
+	input: Schema.toStandardSchemaV1(Schema.Struct({ step: Schema.Finite })),
+	calculate: ({ participants, input }) => ({
+		version: (participants[0]?.previous ?? 0) + input.step,
+		details: { areas: participants[0]?.changes.map((change) => change.metadata.area) },
+	}),
+});
+
+const semver = SemVerStrategy.make({
+	definitions: { change: ProjectChange },
+	bump: (change) => change.metadata.bump,
+});
+
+const group = ReleaseGroup.make("widgets", {
+	packages: [widgets, react, { package: site, versioning: build }],
+	definitions: { change: ProjectChange, release: Release.define<DependencyMetadata>() },
+	versioning: { strategy: semver },
+});
+
+const draft = ReleaseDraft.make(group, { packages: [{ package: widgets, changes: [headers] }] });
+
+const ids = (result: Result.Result<ReleasePlan.ReleasePlan, Error>) => {
+	if (Result.isFailure(result)) throw result.failure;
+
+	return result.success.versions.map((planned) => `${planned.package}@${planned.version.id}`);
+};
+
+const reason = <A>(result: Result.Result<A, { readonly reason: string }>) =>
+	Result.isFailure(result) ? result.failure.reason : undefined;
+
+const at = (name: string) => ({
+	files: ReleaseFiles.at(name, { manifest: "package.json" }),
+});
+
+const manifest = (name: string, version: string) => JSON.stringify({ name, version });
+
+describe("editing a draft", () => {
+	it("calculates a copy without changing the original draft or its plan", () => {
+		const before = ReleasePlan.calculate(draft);
+		const breaking = {
+			...draft,
+			packages: [
+				...draft.packages,
+				{ package: react, changes: [timeout] },
+				{ package: site, changes: [headers], input: { step: 3 } },
+			],
+		};
+		const beta = { ...breaking, input: { pre: { tag: "beta", continue: false } } };
+
+		expect(ids(ReleasePlan.calculate(breaking))).toEqual([
+			"widgets@2.0.0",
+			"react@2.0.0",
+			"site@10",
+		]);
+		expect(ids(ReleasePlan.calculate(beta))).toEqual([
+			"widgets@2.0.0-beta.0",
+			"react@2.0.0-beta.0",
+			"site@10",
+		]);
+		expect(ids(ReleasePlan.calculate({ ...draft, version: "3.0.0" }))).toEqual([
+			"widgets@3.0.0",
+			"react@3.0.0",
+		]);
+		expect(ids(before)).toEqual(["widgets@1.5.3", "react@1.5.3"]);
+		expect(ReleasePlan.calculate(draft)).toEqual(before);
+		expect(draft.packages).toEqual([{ package: widgets, changes: [headers] }]);
+	});
+
+	it("checks the copy's packages and input again", () => {
+		const outside = { ...draft, packages: [{ package: stranger, changes: [headers] }] };
+		// @ts-expect-error The group does not contain this package.
+		expect(reason(ReleasePlan.calculate(outside))).toBe("OutsideGroup");
+
+		const missing = { ...draft, packages: [{ package: site, changes: [headers] }] };
+		// @ts-expect-error The build strategy needs a step.
+		expect(reason(ReleasePlan.calculate(missing))).toBe("InvalidInput");
+
+		const bare = { ...draft, packages: [site] };
+		// @ts-expect-error A bare package has no step.
+		expect(reason(ReleasePlan.calculate(bare))).toBe("InvalidInput");
+
+		const wrong = { ...draft, input: { step: 3 } };
+		// @ts-expect-error The shared strategy takes SemVer input.
+		ReleasePlan.calculate(wrong);
+		// @ts-expect-error A draft names its packages.
+		ReleasePlan.calculate({ _tag: "ReleaseDraft", group });
+
+		const Other = Change.define<{ readonly breaking: boolean }>();
+		const foreign = Other.make("drop-node", { breaking: true })`Drop Node.js 22.`;
+		const changed = { ...draft, packages: [{ package: widgets, changes: [foreign] }] };
+		// @ts-expect-error The change comes from another factory.
+		expect(reason(ReleasePlan.calculate(changed))).toBe("InvalidBump");
+	});
+
+	it("keeps the required input of a shared strategy", () => {
+		const builds = ReleaseGroup.make("site", {
+			packages: [site],
+			definitions: { change: ProjectChange },
+			versioning: { strategy: build },
+		});
+		const packages = [{ package: site, changes: [headers] }];
+		const stepped = ReleaseDraft.make(builds, { packages, input: { step: 1 } });
+		const { input, ...unset } = stepped;
+
+		expect(ids(ReleasePlan.calculate({ ...stepped, input: { step: 5 } }))).toEqual(["site@12"]);
+		expect(ids(ReleasePlan.calculate({ ...unset, input }))).toEqual(["site@8"]);
+		// @ts-expect-error The build strategy needs a step.
+		expect(reason(ReleasePlan.calculate(unset))).toBe("InvalidInput");
+	});
+
+	it("does not let input data replace the attached group or tag", () => {
+		const other = ReleaseGroup.make("other", { ...group.config, packages: [stranger] });
+		const input = { packages: [widgets], group: other, _tag: "ReleasePlan" };
+		const attached = ReleaseDraft.make(group, input);
+
+		expect(attached.group).toBe(group);
+		expect(attached._tag).toBe("ReleaseDraft");
+		expectTypeOf(attached.group).toEqualTypeOf(group);
+		expectTypeOf(attached._tag).toEqualTypeOf<"ReleaseDraft">();
+	});
+
+	it.effect("keeps the group and selection types through resolution", () => {
+		const located = ReleaseGroup.make("widgets", {
+			...group.config,
+			packages: [
+				{ package: widgets, ...at("widgets") },
+				{ package: site, versioning: build, ...at("site") },
+			],
+		});
+		return Effect.gen(function* () {
+			const resolved = yield* ReleaseFiles.resolve(located, {
+				packages: [{ package: site, changes: [headers], input: { step: 2 } }],
+			});
+			const loaded = ReleaseDraft.make(located, resolved.input);
+			const [selection] = loaded.packages;
+
+			expectTypeOf(loaded.group).toEqualTypeOf(located);
+			expectTypeOf(selection.package).toEqualTypeOf(site);
+			expectTypeOf(selection.input).toEqualTypeOf<{ readonly step: 2 }>();
+			expect(ids(ReleasePlan.calculate(loaded))).toEqual(["site@9"]);
+
+			const added = { ...loaded, packages: [selection, { package: stranger }] };
+			// @ts-expect-error The group does not contain this package.
+			expect(reason(ReleasePlan.calculate(added))).toBe("OutsideGroup");
+		}).pipe(
+			memoryFs({
+				"widgets/package.json": manifest("widgets", "1.5.2"),
+				"site/package.json": manifest("site", "7"),
+			}).provide,
+		);
+	});
+});
+
+describe("groups with different strategies", () => {
+	const builds = ReleaseGroup.make("site", {
+		packages: [site],
+		definitions: { change: ProjectChange },
+		versioning: { strategy: build },
+	});
+	const own = ReleaseGroup.make("site", {
+		packages: [{ package: site, versioning: "independent" }],
+		definitions: { change: ProjectChange },
+		versioning: { strategy: semver },
+	});
+
+	it("accepts input that is valid for every possible group", () => {
+		for (const either of [builds, own]) {
+			const edited = ReleaseDraft.make(either, { packages: [site], input: { step: 1 } });
+
+			expectTypeOf(edited.group).toEqualTypeOf<typeof builds | typeof own>();
+			expect(edited.packages).toEqual([site]);
+		}
+	});
+
+	it("requires the input that one possible group needs", () => {
+		for (const either of [builds, own]) {
+			// @ts-expect-error The build strategy needs a step.
+			const edited = ReleaseDraft.make(either, { packages: [site] });
+			expect(edited.group).toBe(either);
+		}
+	});
+});
+
+describe("definitions", () => {
+	const plain = { change: ProjectChange, release: Release.define<DependencyMetadata>() };
+	const config = { packages: [widgets, react], versioning: { strategy: semver } };
+
+	it("accepts a plain object and Definitions.make alike", () => {
+		const structural = ReleaseGroup.make("widgets", { ...config, definitions: plain });
+		const made = ReleaseGroup.make("widgets", {
+			...config,
+			definitions: Definitions.make(plain),
+		});
+		const packages = [{ package: widgets, changes: [retries] }];
+
+		expectTypeOf(made).toEqualTypeOf(structural);
+		expect(ids(ReleasePlan.calculate(ReleaseDraft.make(made, { packages })))).toEqual(
+			ids(ReleasePlan.calculate(ReleaseDraft.make(structural, { packages }))),
+		);
+	});
+
+	it("carries the release metadata type to the plan", () => {
+		const planned = Result.getOrThrow(ReleasePlan.calculate(draft));
+		type Defined = NonNullable<typeof planned.group.config.definitions.release>;
+
+		expectTypeOf<Defined>().toEqualTypeOf<Release.Definition<DependencyMetadata>>();
+		expect(planned.group.config.definitions).toBe(group.config.definitions);
+	});
+
+	it("leaves release metadata open to write and unknown to read without a definition", () => {
+		const open = ReleaseGroup.make("widgets", {
+			...config,
+			definitions: { change: ProjectChange },
+		});
+		type Defined = NonNullable<typeof open.config.definitions.release>;
+
+		expectTypeOf<Parameters<Defined["make"]>[1]>().toBeUnknown();
+		expectTypeOf<ReturnType<Defined["make"]>["metadata"]>().toBeUnknown();
+		expect(open.config.definitions).not.toHaveProperty("release");
+	});
+
+	it("requires a change factory on groups and rejects unknown definitions", () => {
+		// @ts-expect-error A group needs a change factory.
+		ReleaseGroup.make("widgets", { ...config, definitions: { release: plain.release } });
+		// @ts-expect-error A group needs definitions.
+		ReleaseGroup.make("widgets", config);
+		ReleaseGroup.make("widgets", {
+			...config,
+			// @ts-expect-error `releases` is not a definition.
+			definitions: { change: ProjectChange, releases: plain.release },
+		});
+		ReleaseGroup.make("widgets", {
+			...config,
+			// @ts-expect-error The strategy reads bump metadata that this factory does not have.
+			definitions: { change: Change.define<{ readonly breaking: boolean }>() },
+		});
+		expect(semver.name).toBe("semver");
+	});
+
+	it("infers a strategy's change metadata, standalone or inline", () => {
+		expectTypeOf(semver).toEqualTypeOf(
+			SemVerStrategy.make<ProjectMetadata>({ bump: (change) => change.metadata.bump }),
+		);
+		expectTypeOf<VersionStrategy.InputOf<typeof build>>().toEqualTypeOf<{
+			readonly step: number;
+		}>();
+		expectTypeOf<VersionStrategy.VersionOf<typeof build>>().toEqualTypeOf<number>();
+		expectTypeOf<VersionStrategy.DetailsOf<typeof build>>().toEqualTypeOf<{
+			areas: Array<"api" | "docs"> | undefined;
+		}>();
+
+		const inline = ReleaseGroup.make("widgets", {
+			packages: [widgets],
+			definitions: Definitions.make({
+				change: ReleaseChange.define<{ readonly team: 1 | 2 }>(),
+			}),
+			versioning: {
+				strategy: SemVerStrategy.make({
+					bump: (change) => {
+						expectTypeOf(change.metadata.team).toEqualTypeOf<1 | 2>();
+						return change.metadata.bump;
+					},
+				}),
+			},
+		});
+		expect(inline.id).toBe("widgets");
+
+		SemVerStrategy.make({
+			// Release definitions say nothing about changes.
+			definitions: { release: plain.release },
+			// @ts-expect-error The change metadata is unknown.
+			bump: (change) => change.metadata.bump,
+		});
+	});
+});

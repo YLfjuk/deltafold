@@ -2,7 +2,7 @@ import { differs, oracleProperty, pass } from "@tanstack/oracles";
 import { Result } from "effect";
 import * as fc from "fast-check";
 
-import { ReleaseGroup, SemVerStrategy } from "@deltafold/release";
+import { ReleaseDraft, ReleaseGroup, ReleasePlan, SemVerStrategy } from "@deltafold/release";
 import { History, Package, Version } from "deltafold";
 import { ProjectChange } from "./__fixtures__/packages.ts";
 
@@ -60,15 +60,19 @@ oracleProperty({
 		});
 		const group = ReleaseGroup.make("widgets", {
 			packages: [pkg],
-			change: ProjectChange,
+			definitions: { change: ProjectChange },
 			versioning: {
 				strategy: SemVerStrategy.make({ bump: (change) => change.metadata.bump }),
 			},
 		});
 		const result =
 			previous === null
-				? group.plan({ packages: [] })
-				: group.plan({ packages: [{ package: pkg, previous: id(previous) }] });
+				? ReleasePlan.calculate(ReleaseDraft.make(group, { packages: [] }))
+				: ReleasePlan.calculate(
+						ReleaseDraft.make(group, {
+							packages: [{ package: pkg, previous: id(previous) }],
+						}),
+					);
 
 		if (Result.isFailure(result)) observe("previous", result.failure.reason);
 		else {

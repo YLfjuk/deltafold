@@ -4,7 +4,7 @@ import type { PlatformError } from "effect";
 import { issue, PrepareError } from "../../foundation/error.ts";
 import type { Issue } from "../../foundation/error.ts";
 import { findRange, jsonContent, locate, npmFieldForKind } from "../../foundation/npm/index.ts";
-import type { ReleaseGroup } from "../planning/index.ts";
+import type { ReleaseGroup, ReleasePlan } from "../planning/index.ts";
 import type { Edit, Prepared, PrepareOptions, ReplacementReport } from "./files.ts";
 import { globAll } from "./glob.ts";
 import { join, paths, relative } from "./paths.ts";
@@ -37,7 +37,7 @@ const plainFileName = /^(?!\.{1,2}$)[^/\\:\0]+$/;
  * @since 0.0.1
  */
 export const prepare = (
-	plan: ReleaseGroup.Plan,
+	plan: ReleasePlan.ReleasePlan,
 	options: PrepareOptions,
 ): Effect.Effect<Prepared, PrepareError | PlatformError.PlatformError, FileSystem.FileSystem> =>
 	Effect.gen(function* () {
@@ -178,7 +178,7 @@ export const prepare = (
 		};
 
 		// Version modules, written before anything is consumed.
-		const registration = (entry: ReleaseGroup.PlannedVersion) => {
+		const registration = (entry: ReleasePlan.PlannedVersion) => {
 			const files = plan.files.get(entry.package);
 			return files === undefined ? undefined : { files };
 		};

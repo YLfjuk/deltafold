@@ -5,8 +5,10 @@ import * as fc from "fast-check";
 
 import {
 	DependentsPolicy,
+	ReleaseDraft,
 	ReleaseFiles,
 	ReleaseGroup,
+	ReleasePlan,
 	SemVerStrategy,
 	VersionScheme,
 	VersionStrategy,
@@ -36,7 +38,7 @@ const failure = <A>(result: Result.Result<A, PlanError>): PlanError => {
 	return result.failure;
 };
 
-const versionsSummary = (plan: ReleaseGroup.Plan) =>
+const versionsSummary = (plan: ReleasePlan.ReleasePlan) =>
 	plan.versions.map((entry) => `${entry.package}@${entry.version.id}:${entry.reason}`);
 
 const rangedReq = (range: string): DependentsPolicy.RangedRequirement => ({
@@ -55,7 +57,7 @@ describe("dependency edges: manual, resolved, dedup, and conflicts", () => {
 	it("merges package refs and string ids, fills unspecified facts, and normalizes private after merge", () => {
 		const group = ReleaseGroup.make("suite", {
 			packages: [core, ui, app],
-			change: ProjectChange,
+			definitions: { change: ProjectChange },
 			versioning: { strategy: semver, mode: "independent" },
 			dependents: DependentsPolicy.auto(),
 			requirements: [
@@ -67,47 +69,10 @@ describe("dependency edges: manual, resolved, dedup, and conflicts", () => {
 		});
 
 		const forward = success(
-			group.plan({
-				packages: [{ package: core, changes: [timeout] }],
-				requirements: [
-					{
-						dependent: "@acme/ui",
-						dependency: "@acme/core",
-						kind: "prod",
-						range: "^1.0.0",
-						manifest: "packages/ui/package.json",
-						private: false,
-					},
-					{
-						dependent: "@acme/app",
-						dependency: "@acme/core",
-						kind: "prod",
-						range: "^1.0.0",
-						manifest: "packages/app/package.json",
-						private: true,
-					},
-				],
-			}),
-		);
-
-		// Reversed order must produce identical plan and never prematurely default private to false.
-		const reversed = success(
-			ReleaseGroup.plan(
-				"suite",
-				{
-					packages: [core, ui, app],
-					change: ProjectChange,
-					versioning: { strategy: semver, mode: "independent" },
-					dependents: DependentsPolicy.auto(),
+			ReleasePlan.calculate(
+				ReleaseDraft.make(group, {
+					packages: [{ package: core, changes: [timeout] }],
 					requirements: [
-						{
-							dependent: "@acme/app",
-							dependency: "@acme/core",
-							kind: "prod",
-							range: "^1.0.0",
-							manifest: "packages/app/package.json",
-							private: true,
-						},
 						{
 							dependent: "@acme/ui",
 							dependency: "@acme/core",
@@ -116,15 +81,55 @@ describe("dependency edges: manual, resolved, dedup, and conflicts", () => {
 							manifest: "packages/ui/package.json",
 							private: false,
 						},
+						{
+							dependent: "@acme/app",
+							dependency: "@acme/core",
+							kind: "prod",
+							range: "^1.0.0",
+							manifest: "packages/app/package.json",
+							private: true,
+						},
 					],
-				},
-				{
-					packages: [{ package: core, changes: [timeout] }],
-					requirements: [
-						{ dependent: app, dependency: core, kind: "prod" },
-						{ dependent: ui, dependency: core },
-					],
-				},
+				}),
+			),
+		);
+
+		// Reversed order must produce identical plan and never prematurely default private to false.
+		const reversed = success(
+			ReleasePlan.calculate(
+				ReleaseDraft.make(
+					ReleaseGroup.make("suite", {
+						packages: [core, ui, app],
+						definitions: { change: ProjectChange },
+						versioning: { strategy: semver, mode: "independent" },
+						dependents: DependentsPolicy.auto(),
+						requirements: [
+							{
+								dependent: "@acme/app",
+								dependency: "@acme/core",
+								kind: "prod",
+								range: "^1.0.0",
+								manifest: "packages/app/package.json",
+								private: true,
+							},
+							{
+								dependent: "@acme/ui",
+								dependency: "@acme/core",
+								kind: "prod",
+								range: "^1.0.0",
+								manifest: "packages/ui/package.json",
+								private: false,
+							},
+						],
+					}),
+					{
+						packages: [{ package: core, changes: [timeout] }],
+						requirements: [
+							{ dependent: app, dependency: core, kind: "prod" },
+							{ dependent: ui, dependency: core },
+						],
+					},
+				),
 			),
 		);
 
@@ -166,19 +171,21 @@ describe("dependency edges: manual, resolved, dedup, and conflicts", () => {
 	it("keeps distinct kinds on the same pair separate and diagnoses all explicit conflicts together", () => {
 		const group = ReleaseGroup.make("suite", {
 			packages: [core, ui],
-			change: ProjectChange,
+			definitions: { change: ProjectChange },
 			versioning: { strategy: semver, mode: "independent" },
 			dependents: DependentsPolicy.auto(),
 		});
 
 		const multiKind = success(
-			group.plan({
-				packages: [{ package: core, changes: [timeout] }],
-				requirements: [
-					{ dependent: ui, dependency: core, kind: "peer", range: "^1.0.0" },
-					{ dependent: ui, dependency: core, kind: "dev", range: "1.0.0" },
-				],
-			}),
+			ReleasePlan.calculate(
+				ReleaseDraft.make(group, {
+					packages: [{ package: core, changes: [timeout] }],
+					requirements: [
+						{ dependent: ui, dependency: core, kind: "peer", range: "^1.0.0" },
+						{ dependent: ui, dependency: core, kind: "dev", range: "1.0.0" },
+					],
+				}),
+			),
 		);
 		expect(
 			multiKind.dependents.map((d) => [d.kind, d.edit?.to, d.release?.status ?? null]),
@@ -188,35 +195,37 @@ describe("dependency edges: manual, resolved, dedup, and conflicts", () => {
 		]);
 
 		const conflict = failure(
-			group.plan({
-				packages: [{ package: core, changes: [timeout] }],
-				requirements: [
-					// Omitted private followed by conflicting explicit true vs false.
-					{ dependent: ui, dependency: core, kind: "prod" },
-					{ dependent: ui, dependency: core, kind: "prod", private: true },
-					{
-						dependent: "@acme/ui",
-						dependency: "@acme/core",
-						kind: "prod",
-						private: false,
-					},
-					// Conflicting ranges and manifests on peer.
-					{
-						dependent: ui,
-						dependency: core,
-						kind: "peer",
-						range: "^1.0.0",
-						manifest: "a/package.json",
-					},
-					{
-						dependent: ui,
-						dependency: core,
-						kind: "peer",
-						range: "^2.0.0",
-						manifest: "b/package.json",
-					},
-				],
-			}),
+			ReleasePlan.calculate(
+				ReleaseDraft.make(group, {
+					packages: [{ package: core, changes: [timeout] }],
+					requirements: [
+						// Omitted private followed by conflicting explicit true vs false.
+						{ dependent: ui, dependency: core, kind: "prod" },
+						{ dependent: ui, dependency: core, kind: "prod", private: true },
+						{
+							dependent: "@acme/ui",
+							dependency: "@acme/core",
+							kind: "prod",
+							private: false,
+						},
+						// Conflicting ranges and manifests on peer.
+						{
+							dependent: ui,
+							dependency: core,
+							kind: "peer",
+							range: "^1.0.0",
+							manifest: "a/package.json",
+						},
+						{
+							dependent: ui,
+							dependency: core,
+							kind: "peer",
+							range: "^2.0.0",
+							manifest: "b/package.json",
+						},
+					],
+				}),
+			),
 		);
 		expect(conflict.reason).toBe("RequirementConflict");
 		expect(conflict.message).toContain("@acme/ui (peer) -> @acme/core");
@@ -238,16 +247,17 @@ describe("injectable ranges, preserved ranges, external dependents, and custom p
 		];
 		const baseConfig = {
 			packages: [core, ui, cli],
-			change: ProjectChange,
+			definitions: { change: ProjectChange },
 			versioning: { strategy: semver, mode: "independent" as const },
 		};
 
 		// Default: text preserved, no unconditional forced release.
 		const preservedDefault = success(
-			ReleaseGroup.plan(
-				"ws",
-				{ ...baseConfig, dependents: DependentsPolicy.auto() },
-				{ packages: [{ package: core, changes: [timeout] }], requirements: reqs },
+			ReleasePlan.calculate(
+				ReleaseDraft.make(
+					ReleaseGroup.make("ws", { ...baseConfig, dependents: DependentsPolicy.auto() }),
+					{ packages: [{ package: core, changes: [timeout] }], requirements: reqs },
+				),
 			),
 		);
 		expect(versionsSummary(preservedDefault)).toEqual(["@acme/core@2.0.0:changes"]);
@@ -258,20 +268,21 @@ describe("injectable ranges, preserved ranges, external dependents, and custom p
 
 		// Configured: release without editing workspace:/catalog: text, carrying rangeless metadata.
 		const releasePreserved = success(
-			ReleaseGroup.plan(
-				"ws",
-				{
-					...baseConfig,
-					versioning: {
-						strategy: SemVerStrategy.make<ProjectMetadata>({
-							bump: (change) => change.metadata.bump,
-							dependencyBump: "minor",
-						}),
-						mode: "independent",
-					},
-					dependents: DependentsPolicy.auto({ preservedRanges: "release" }),
-				},
-				{ packages: [{ package: core, changes: [timeout] }], requirements: reqs },
+			ReleasePlan.calculate(
+				ReleaseDraft.make(
+					ReleaseGroup.make("ws", {
+						...baseConfig,
+						versioning: {
+							strategy: SemVerStrategy.make<ProjectMetadata>({
+								bump: (change) => change.metadata.bump,
+								dependencyBump: "minor",
+							}),
+							mode: "independent",
+						},
+						dependents: DependentsPolicy.auto({ preservedRanges: "release" }),
+					}),
+					{ packages: [{ package: core, changes: [timeout] }], requirements: reqs },
+				),
 			),
 		);
 		expect(versionsSummary(releasePreserved)).toEqual([
@@ -293,20 +304,21 @@ describe("injectable ranges, preserved ranges, external dependents, and custom p
 
 	it("never forces a release when rewritten range text is unchanged under updateRanges: always", () => {
 		const plan = success(
-			ReleaseGroup.plan(
-				"unchanged",
-				{
-					packages: [core, ui],
-					change: ProjectChange,
-					versioning: { strategy: semver, mode: "independent" },
-					dependents: DependentsPolicy.auto({ updateRanges: "always" }),
-				},
-				{
-					packages: [{ package: core, changes: [retries] }],
-					requirements: [
-						{ dependent: ui, dependency: core, kind: "prod", range: "^1.6.0" },
-					],
-				},
+			ReleasePlan.calculate(
+				ReleaseDraft.make(
+					ReleaseGroup.make("unchanged", {
+						packages: [core, ui],
+						definitions: { change: ProjectChange },
+						versioning: { strategy: semver, mode: "independent" },
+						dependents: DependentsPolicy.auto({ updateRanges: "always" }),
+					}),
+					{
+						packages: [{ package: core, changes: [retries] }],
+						requirements: [
+							{ dependent: ui, dependency: core, kind: "prod", range: "^1.6.0" },
+						],
+					},
+				),
 			),
 		);
 		expect(versionsSummary(plan)).toEqual(["@acme/core@1.6.0:changes"]);
@@ -327,15 +339,19 @@ describe("injectable ranges, preserved ranges, external dependents, and custom p
 		];
 		const baseConfig = {
 			packages: [core],
-			change: ProjectChange,
+			definitions: { change: ProjectChange },
 			versioning: { strategy: semver, mode: "independent" as const },
 		};
 
 		const reported = success(
-			ReleaseGroup.plan(
-				"ext",
-				{ ...baseConfig, dependents: DependentsPolicy.auto() },
-				{ packages: [{ package: core, changes: [timeout] }], requirements: reqs },
+			ReleasePlan.calculate(
+				ReleaseDraft.make(
+					ReleaseGroup.make("ext", {
+						...baseConfig,
+						dependents: DependentsPolicy.auto(),
+					}),
+					{ packages: [{ package: core, changes: [timeout] }], requirements: reqs },
+				),
 			),
 		);
 		expect(reported.versions.map((v) => v.package)).toEqual(["@acme/core"]);
@@ -356,10 +372,14 @@ describe("injectable ranges, preserved ranges, external dependents, and custom p
 		]);
 
 		const edited = success(
-			ReleaseGroup.plan(
-				"ext",
-				{ ...baseConfig, dependents: DependentsPolicy.auto({ external: "edit" }) },
-				{ packages: [{ package: core, changes: [timeout] }], requirements: reqs },
+			ReleasePlan.calculate(
+				ReleaseDraft.make(
+					ReleaseGroup.make("ext", {
+						...baseConfig,
+						dependents: DependentsPolicy.auto({ external: "edit" }),
+					}),
+					{ packages: [{ package: core, changes: [timeout] }], requirements: reqs },
+				),
 			),
 		);
 		expect(edited.versions.map((v) => v.package)).toEqual(["@acme/core"]);
@@ -382,14 +402,15 @@ describe("injectable ranges, preserved ranges, external dependents, and custom p
 
 		// A custom policy trying to release a non-member is refused.
 		const refused = failure(
-			ReleaseGroup.plan(
-				"ext",
-				{
-					...baseConfig,
-					dependents: ({ requirements }) =>
-						requirements.map((req) => ({ ...req, release: { mode: "auto" } })),
-				},
-				{ packages: [{ package: core, changes: [timeout] }], requirements: reqs },
+			ReleasePlan.calculate(
+				ReleaseDraft.make(
+					ReleaseGroup.make("ext", {
+						...baseConfig,
+						dependents: ({ requirements }) =>
+							requirements.map((req) => ({ ...req, release: { mode: "auto" } })),
+					}),
+					{ packages: [{ package: core, changes: [timeout] }], requirements: reqs },
+				),
 			),
 		);
 		expect(refused).toMatchObject({ reason: "InvalidPolicyResult", subjects: ["@acme/site"] });
@@ -402,15 +423,19 @@ describe("injectable ranges, preserved ranges, external dependents, and custom p
 		];
 		const baseConfig = {
 			packages: [core, ui, cli],
-			change: ProjectChange,
+			definitions: { change: ProjectChange },
 			versioning: { strategy: semver, mode: "independent" as const },
 		};
 
 		const failed = failure(
-			ReleaseGroup.plan(
-				"agg",
-				{ ...baseConfig, dependents: DependentsPolicy.auto({ ranges: Npm.ranges }) },
-				{ packages: [{ package: core, changes: [timeout] }], requirements: reqs },
+			ReleasePlan.calculate(
+				ReleaseDraft.make(
+					ReleaseGroup.make("agg", {
+						...baseConfig,
+						dependents: DependentsPolicy.auto({ ranges: Npm.ranges }),
+					}),
+					{ packages: [{ package: core, changes: [timeout] }], requirements: reqs },
+				),
 			),
 		);
 		expect(failed.reason).toBe("UnsupportedRange");
@@ -426,10 +451,14 @@ describe("injectable ranges, preserved ranges, external dependents, and custom p
 				(req.range === ">=1 <2" ? `>=${version} <3` : `^${version}`),
 		};
 		const handled = success(
-			ReleaseGroup.plan(
-				"agg",
-				{ ...baseConfig, dependents: DependentsPolicy.auto({ ranges: customRanges }) },
-				{ packages: [{ package: core, changes: [timeout] }], requirements: reqs },
+			ReleasePlan.calculate(
+				ReleaseDraft.make(
+					ReleaseGroup.make("agg", {
+						...baseConfig,
+						dependents: DependentsPolicy.auto({ ranges: customRanges }),
+					}),
+					{ packages: [{ package: core, changes: [timeout] }], requirements: reqs },
+				),
 			),
 		);
 		expect(handled.dependencyUpdates.map((u) => [u.dependent, u.to])).toEqual([
@@ -440,30 +469,31 @@ describe("injectable ranges, preserved ranges, external dependents, and custom p
 
 	it("normalizes omitted release/edit in custom policies to null and keeps edit-only from forcing release", () => {
 		const plan = success(
-			ReleaseGroup.plan(
-				"custom-policy",
-				{
-					packages: [core, ui, cli],
-					change: ProjectChange,
-					versioning: { strategy: semver, mode: "independent" },
-					dependents: ({ requirements }) =>
-						requirements.map((req) => {
-							if (req.dependent === ui.name) {
-								// Omit release: edit-only must NOT force release.
-								return { ...req, edit: { to: "^2.0.0" } };
-							}
+			ReleasePlan.calculate(
+				ReleaseDraft.make(
+					ReleaseGroup.make("custom-policy", {
+						packages: [core, ui, cli],
+						definitions: { change: ProjectChange },
+						versioning: { strategy: semver, mode: "independent" },
+						dependents: ({ requirements }) =>
+							requirements.map((req) => {
+								if (req.dependent === ui.name) {
+									// Omit release: edit-only must NOT force release.
+									return { ...req, edit: { to: "^2.0.0" } };
+								}
 
-							// Omit edit: release-only with edit normalized to null.
-							return { ...req, release: { mode: "auto", reason: "policy-bump" } };
-						}),
-				},
-				{
-					packages: [{ package: core, changes: [timeout] }],
-					requirements: [
-						{ dependent: ui, dependency: core, kind: "prod", range: "^1.5.0" },
-						{ dependent: cli, dependency: core, kind: "prod" },
-					],
-				},
+								// Omit edit: release-only with edit normalized to null.
+								return { ...req, release: { mode: "auto", reason: "policy-bump" } };
+							}),
+					}),
+					{
+						packages: [{ package: core, changes: [timeout] }],
+						requirements: [
+							{ dependent: ui, dependency: core, kind: "prod", range: "^1.5.0" },
+							{ dependent: cli, dependency: core, kind: "prod" },
+						],
+					},
+				),
 			),
 		);
 
@@ -498,33 +528,34 @@ describe("injectable ranges, preserved ranges, external dependents, and custom p
 
 	it("fills facts a custom policy omits from the matching requirement", () => {
 		const plan = success(
-			ReleaseGroup.plan(
-				"omitted-facts",
-				{
-					packages: [core, ui],
-					change: ProjectChange,
-					versioning: { strategy: semver, mode: "independent" },
-					dependents: ({ requirements }) =>
-						requirements.map(({ dependent, dependency, kind }) => ({
-							dependent,
-							dependency,
-							kind,
-							edit: { to: "^2.0.0" },
-						})),
-				},
-				{
-					packages: [{ package: core, changes: [timeout] }],
-					requirements: [
-						{
-							dependent: ui,
-							dependency: core,
-							kind: "peer",
-							range: "^1.5.0",
-							manifest: "packages/ui/package.json",
-							private: true,
-						},
-					],
-				},
+			ReleasePlan.calculate(
+				ReleaseDraft.make(
+					ReleaseGroup.make("omitted-facts", {
+						packages: [core, ui],
+						definitions: { change: ProjectChange },
+						versioning: { strategy: semver, mode: "independent" },
+						dependents: ({ requirements }) =>
+							requirements.map(({ dependent, dependency, kind }) => ({
+								dependent,
+								dependency,
+								kind,
+								edit: { to: "^2.0.0" },
+							})),
+					}),
+					{
+						packages: [{ package: core, changes: [timeout] }],
+						requirements: [
+							{
+								dependent: ui,
+								dependency: core,
+								kind: "peer",
+								range: "^1.5.0",
+								manifest: "packages/ui/package.json",
+								private: true,
+							},
+						],
+					},
+				),
 			),
 		);
 
@@ -547,7 +578,7 @@ describe("injectable ranges, preserved ranges, external dependents, and custom p
 	it("supports build and custom kinds via releaseKinds, rangeless opt-out, and refuses edits on rangeless edges", () => {
 		const baseConfig = {
 			packages: [core, ui, cli],
-			change: ProjectChange,
+			definitions: { change: ProjectChange },
 			versioning: { strategy: semver, mode: "independent" as const },
 		};
 		const reqs: ReadonlyArray<DependentsPolicy.Requirement> = [
@@ -557,10 +588,14 @@ describe("injectable ranges, preserved ranges, external dependents, and custom p
 
 		// Default releaseKinds excludes "build" and custom kinds.
 		const defaultKinds = success(
-			ReleaseGroup.plan(
-				"kinds",
-				{ ...baseConfig, dependents: DependentsPolicy.auto() },
-				{ packages: [{ package: core, changes: [timeout] }], requirements: reqs },
+			ReleasePlan.calculate(
+				ReleaseDraft.make(
+					ReleaseGroup.make("kinds", {
+						...baseConfig,
+						dependents: DependentsPolicy.auto(),
+					}),
+					{ packages: [{ package: core, changes: [timeout] }], requirements: reqs },
+				),
 			),
 		);
 		expect(versionsSummary(defaultKinds)).toEqual(["@acme/core@2.0.0:changes"]);
@@ -570,15 +605,16 @@ describe("injectable ranges, preserved ranges, external dependents, and custom p
 
 		// Opting build + custom kind into releaseKinds releases both.
 		const optedIn = success(
-			ReleaseGroup.plan(
-				"kinds",
-				{
-					...baseConfig,
-					dependents: DependentsPolicy.auto({
-						releaseKinds: ["build", "runtime-plugin"],
+			ReleasePlan.calculate(
+				ReleaseDraft.make(
+					ReleaseGroup.make("kinds", {
+						...baseConfig,
+						dependents: DependentsPolicy.auto({
+							releaseKinds: ["build", "runtime-plugin"],
+						}),
 					}),
-				},
-				{ packages: [{ package: core, changes: [timeout] }], requirements: reqs },
+					{ packages: [{ package: core, changes: [timeout] }], requirements: reqs },
+				),
 			),
 		);
 		expect(versionsSummary(optedIn)).toEqual([
@@ -589,33 +625,35 @@ describe("injectable ranges, preserved ranges, external dependents, and custom p
 
 		// rangeless: "none" disables releases on rangeless edges.
 		const noRangeless = success(
-			ReleaseGroup.plan(
-				"kinds",
-				{
-					...baseConfig,
-					dependents: DependentsPolicy.auto({
-						releaseKinds: ["runtime-plugin"],
-						rangeless: "none",
+			ReleasePlan.calculate(
+				ReleaseDraft.make(
+					ReleaseGroup.make("kinds", {
+						...baseConfig,
+						dependents: DependentsPolicy.auto({
+							releaseKinds: ["runtime-plugin"],
+							rangeless: "none",
+						}),
 					}),
-				},
-				{ packages: [{ package: core, changes: [timeout] }], requirements: reqs },
+					{ packages: [{ package: core, changes: [timeout] }], requirements: reqs },
+				),
 			),
 		);
 		expect(versionsSummary(noRangeless)).toEqual(["@acme/core@2.0.0:changes"]);
 
 		// A custom policy attempting to edit a rangeless edge is refused.
 		const invalidEdit = failure(
-			ReleaseGroup.plan(
-				"kinds",
-				{
-					...baseConfig,
-					dependents: ({ requirements }) =>
-						requirements.map((req) => ({ ...req, edit: { to: "^2.0.0" } })),
-				},
-				{
-					packages: [{ package: core, changes: [timeout] }],
-					requirements: [{ dependent: cli, dependency: core, kind: "prod" }],
-				},
+			ReleasePlan.calculate(
+				ReleaseDraft.make(
+					ReleaseGroup.make("kinds", {
+						...baseConfig,
+						dependents: ({ requirements }) =>
+							requirements.map((req) => ({ ...req, edit: { to: "^2.0.0" } })),
+					}),
+					{
+						packages: [{ package: core, changes: [timeout] }],
+						requirements: [{ dependent: cli, dependency: core, kind: "prod" }],
+					},
+				),
 			),
 		);
 		expect(invalidEdit.reason).toBe("InvalidPolicyResult");
@@ -633,24 +671,25 @@ describe("propagation, stronger dependency reasons, cycles, custom schemes, and 
 
 		for (const policy of [DependentsPolicy.auto(), DependentsPolicy.explicit()]) {
 			const plan = success(
-				ReleaseGroup.plan(
-					"strongest",
-					{
-						packages: [core, ui],
-						change: ProjectChange,
-						versioning: { strategy: peerMajor, mode: "independent" },
-						dependents: policy,
-					},
-					{
-						packages: [
-							{ package: core, changes: [timeout] },
-							// Selected with only a patch change; peer dependency reason escalates to major!
-							{ package: ui, changes: [headers] },
-						],
-						requirements: [
-							{ dependent: ui, dependency: core, kind: "peer", range: "^1.0.0" },
-						],
-					},
+				ReleasePlan.calculate(
+					ReleaseDraft.make(
+						ReleaseGroup.make("strongest", {
+							packages: [core, ui],
+							definitions: { change: ProjectChange },
+							versioning: { strategy: peerMajor, mode: "independent" },
+							dependents: policy,
+						}),
+						{
+							packages: [
+								{ package: core, changes: [timeout] },
+								// Selected with only a patch change; peer dependency reason escalates to major!
+								{ package: ui, changes: [headers] },
+							],
+							requirements: [
+								{ dependent: ui, dependency: core, kind: "peer", range: "^1.0.0" },
+							],
+						},
+					),
 				),
 			);
 
@@ -678,22 +717,23 @@ describe("propagation, stronger dependency reasons, cycles, custom schemes, and 
 		// Pass 3: a depends on c (^1.0.0, peer -> major!) -> a recomputes from original 1.0.0 -> 2.0.0!
 		// Pass 4: b sees a@2.0.0, stays 1.0.1; c sees b@1.0.1, stays 2.0.0; stable!
 		const plan = success(
-			ReleaseGroup.plan(
-				"cycle",
-				{
-					packages: [a, b, c],
-					change: ProjectChange,
-					versioning: { strategy, mode: "independent" },
-					dependents: DependentsPolicy.auto(),
-				},
-				{
-					packages: [{ package: a, changes: [headers] }],
-					requirements: [
-						{ dependent: b, dependency: a, kind: "prod", range: "1.0.0" },
-						{ dependent: c, dependency: b, kind: "peer", range: "1.0.0" },
-						{ dependent: a, dependency: c, kind: "peer", range: "^1.0.0" },
-					],
-				},
+			ReleasePlan.calculate(
+				ReleaseDraft.make(
+					ReleaseGroup.make("cycle", {
+						packages: [a, b, c],
+						definitions: { change: ProjectChange },
+						versioning: { strategy, mode: "independent" },
+						dependents: DependentsPolicy.auto(),
+					}),
+					{
+						packages: [{ package: a, changes: [headers] }],
+						requirements: [
+							{ dependent: b, dependency: a, kind: "prod", range: "1.0.0" },
+							{ dependent: c, dependency: b, kind: "peer", range: "1.0.0" },
+							{ dependent: a, dependency: c, kind: "peer", range: "^1.0.0" },
+						],
+					},
+				),
 			),
 		);
 
@@ -716,18 +756,21 @@ describe("propagation, stronger dependency reasons, cycles, custom schemes, and 
 		const c = packageWith("c", ["1.4.0"]);
 
 		const aligned = success(
-			ReleaseGroup.plan(
-				"aligned",
-				{
-					packages: [a, b, c],
-					change: ProjectChange,
-					versioning: { strategy: semver },
-					dependents: DependentsPolicy.auto(),
-				},
-				{
-					packages: [{ package: a, changes: [timeout] }],
-					requirements: [{ dependent: b, dependency: a, kind: "peer", range: "^1.5.0" }],
-				},
+			ReleasePlan.calculate(
+				ReleaseDraft.make(
+					ReleaseGroup.make("aligned", {
+						packages: [a, b, c],
+						definitions: { change: ProjectChange },
+						versioning: { strategy: semver },
+						dependents: DependentsPolicy.auto(),
+					}),
+					{
+						packages: [{ package: a, changes: [timeout] }],
+						requirements: [
+							{ dependent: b, dependency: a, kind: "peer", range: "^1.5.0" },
+						],
+					},
+				),
 			),
 		);
 		// b has a broken peer dep -> dependencies; c has no broken dep -> pure alignment.
@@ -738,24 +781,27 @@ describe("propagation, stronger dependency reasons, cycles, custom schemes, and 
 		]);
 
 		const driftingMinor = success(
-			ReleaseGroup.plan(
-				"drifting",
-				{
-					packages: [a, b],
-					change: ProjectChange,
-					versioning: {
-						drift: "any",
-						strategy: SemVerStrategy.make<ProjectMetadata>({
-							bump: (change) => change.metadata.bump,
-							dependencyBump: "minor",
-						}),
+			ReleasePlan.calculate(
+				ReleaseDraft.make(
+					ReleaseGroup.make("drifting", {
+						packages: [a, b],
+						definitions: { change: ProjectChange },
+						versioning: {
+							drift: "any",
+							strategy: SemVerStrategy.make<ProjectMetadata>({
+								bump: (change) => change.metadata.bump,
+								dependencyBump: "minor",
+							}),
+						},
+						dependents: DependentsPolicy.auto(),
+					}),
+					{
+						packages: [{ package: a, changes: [headers] }],
+						requirements: [
+							{ dependent: b, dependency: a, kind: "prod", range: "1.5.2" },
+						],
 					},
-					dependents: DependentsPolicy.auto(),
-				},
-				{
-					packages: [{ package: a, changes: [headers] }],
-					requirements: [{ dependent: b, dependency: a, kind: "prod", range: "1.5.2" }],
-				},
+				),
 			),
 		);
 		// a keeps its own patch (1.5.3); drifting dependency-only b gets its own minor (1.5.0).
@@ -767,33 +813,34 @@ describe("propagation, stronger dependency reasons, cycles, custom schemes, and 
 		const ui = packageWith("@acme/ui", ["1.0.0", "1.0.1-beta.0"]);
 
 		const raised = success(
-			ReleaseGroup.plan(
-				"pre-dep-bump",
-				{
-					packages: [core, ui],
-					change: ProjectChange,
-					versioning: {
-						strategy: SemVerStrategy.make<ProjectMetadata>({
-							bump: (change) => change.metadata.bump,
-							dependencyBump: "minor",
-						}),
-						mode: "independent",
-					},
-					dependents: DependentsPolicy.auto(),
-				},
-				{
-					packages: [
-						{ package: core, changes: [timeout] },
-						{
-							package: ui,
-							changes: [headers],
-							input: { pre: { tag: "beta", continue: true } },
+			ReleasePlan.calculate(
+				ReleaseDraft.make(
+					ReleaseGroup.make("pre-dep-bump", {
+						packages: [core, ui],
+						definitions: { change: ProjectChange },
+						versioning: {
+							strategy: SemVerStrategy.make<ProjectMetadata>({
+								bump: (change) => change.metadata.bump,
+								dependencyBump: "minor",
+							}),
+							mode: "independent",
 						},
-					],
-					requirements: [
-						{ dependent: ui, dependency: core, kind: "prod", range: "^1.0.0" },
-					],
-				},
+						dependents: DependentsPolicy.auto(),
+					}),
+					{
+						packages: [
+							{ package: core, changes: [timeout] },
+							{
+								package: ui,
+								changes: [headers],
+								input: { pre: { tag: "beta", continue: true } },
+							},
+						],
+						requirements: [
+							{ dependent: ui, dependency: core, kind: "prod", range: "^1.0.0" },
+						],
+					},
+				),
 			),
 		);
 		expect(versionsSummary(raised)).toEqual([
@@ -802,25 +849,26 @@ describe("propagation, stronger dependency reasons, cycles, custom schemes, and 
 		]);
 
 		const badBump = failure(
-			ReleaseGroup.plan(
-				"bad-dep-bump",
-				{
-					packages: [core, ui],
-					change: ProjectChange,
-					versioning: {
-						strategy: SemVerStrategy.make<ProjectMetadata>({
-							bump: (change) => change.metadata.bump,
-							// @ts-expect-error invalid bump value tested at runtime.
-							dependencyBump: () => "huge",
-						}),
-						mode: "independent",
+			ReleasePlan.calculate(
+				ReleaseDraft.make(
+					ReleaseGroup.make("bad-dep-bump", {
+						packages: [core, ui],
+						definitions: { change: ProjectChange },
+						versioning: {
+							strategy: SemVerStrategy.make<ProjectMetadata>({
+								bump: (change) => change.metadata.bump,
+								// @ts-expect-error invalid bump value tested at runtime.
+								dependencyBump: () => "huge",
+							}),
+							mode: "independent",
+						},
+						dependents: DependentsPolicy.auto(),
+					}),
+					{
+						packages: [{ package: core, changes: [timeout] }],
+						requirements: [{ dependent: ui, dependency: core, kind: "prod" }],
 					},
-					dependents: DependentsPolicy.auto(),
-				},
-				{
-					packages: [{ package: core, changes: [timeout] }],
-					requirements: [{ dependent: ui, dependency: core, kind: "prod" }],
-				},
+				),
 			),
 		);
 		expect(badBump).toMatchObject({ reason: "InvalidBump", subjects: ["@acme/core"] });
@@ -832,21 +880,27 @@ describe("propagation, stronger dependency reasons, cycles, custom schemes, and 
 		const downstream = packageWith("downstream", ["3.0.0"]);
 
 		const plan = success(
-			ReleaseGroup.plan(
-				"initial-chain",
-				{
-					packages: [a, { package: fresh, initial: "0.1.0" }, downstream],
-					change: ProjectChange,
-					versioning: { strategy: semver, mode: "independent" },
-					dependents: DependentsPolicy.auto(),
-				},
-				{
-					packages: [{ package: a, changes: [timeout] }],
-					requirements: [
-						{ dependent: fresh, dependency: a, kind: "prod", range: "^1.0.0" },
-						{ dependent: downstream, dependency: fresh, kind: "prod", range: "^0.0.1" },
-					],
-				},
+			ReleasePlan.calculate(
+				ReleaseDraft.make(
+					ReleaseGroup.make("initial-chain", {
+						packages: [a, { package: fresh, initial: "0.1.0" }, downstream],
+						definitions: { change: ProjectChange },
+						versioning: { strategy: semver, mode: "independent" },
+						dependents: DependentsPolicy.auto(),
+					}),
+					{
+						packages: [{ package: a, changes: [timeout] }],
+						requirements: [
+							{ dependent: fresh, dependency: a, kind: "prod", range: "^1.0.0" },
+							{
+								dependent: downstream,
+								dependency: fresh,
+								kind: "prod",
+								range: "^0.0.1",
+							},
+						],
+					},
+				),
 			),
 		);
 
@@ -893,18 +947,19 @@ describe("propagation, stronger dependency reasons, cycles, custom schemes, and 
 		const a = packageWith("a", ["100"]);
 		const b = packageWith("b", ["200"]);
 		const plan = success(
-			ReleaseGroup.plan(
-				"builds",
-				{
-					packages: [a, b],
-					change: ProjectChange,
-					versioning: { strategy: buildStrategy, mode: "independent" },
-					dependents: DependentsPolicy.auto({ ranges: buildRanges }),
-				},
-				{
-					packages: [{ package: a, changes: [headers] }],
-					requirements: [{ dependent: b, dependency: a, kind: "peer", range: "100" }],
-				},
+			ReleasePlan.calculate(
+				ReleaseDraft.make(
+					ReleaseGroup.make("builds", {
+						packages: [a, b],
+						definitions: { change: ProjectChange },
+						versioning: { strategy: buildStrategy, mode: "independent" },
+						dependents: DependentsPolicy.auto({ ranges: buildRanges }),
+					}),
+					{
+						packages: [{ package: a, changes: [headers] }],
+						requirements: [{ dependent: b, dependency: a, kind: "peer", range: "100" }],
+					},
+				),
 			),
 		);
 
@@ -951,21 +1006,22 @@ describe("propagation, stronger dependency reasons, cycles, custom schemes, and 
 			},
 		});
 		const diverged = failure(
-			ReleaseGroup.plan(
-				"diverge",
-				{
-					packages: [a, b],
-					change: ProjectChange,
-					versioning: { strategy: diverging, mode: "independent" },
-					dependents: DependentsPolicy.auto(),
-				},
-				{
-					packages: [{ package: a, changes: [headers] }],
-					requirements: [
-						{ dependent: b, dependency: a, kind: "prod" },
-						{ dependent: a, dependency: b, kind: "prod" },
-					],
-				},
+			ReleasePlan.calculate(
+				ReleaseDraft.make(
+					ReleaseGroup.make("diverge", {
+						packages: [a, b],
+						definitions: { change: ProjectChange },
+						versioning: { strategy: diverging, mode: "independent" },
+						dependents: DependentsPolicy.auto(),
+					}),
+					{
+						packages: [{ package: a, changes: [headers] }],
+						requirements: [
+							{ dependent: b, dependency: a, kind: "prod" },
+							{ dependent: a, dependency: b, kind: "prod" },
+						],
+					},
+				),
 			),
 		);
 		expect(diverged.reason).toBe("NonConvergent");
@@ -990,21 +1046,22 @@ describe("propagation, stronger dependency reasons, cycles, custom schemes, and 
 			rewrite: (_req, version) => version,
 		};
 		const oscillated = failure(
-			ReleaseGroup.plan(
-				"oscillate",
-				{
-					packages: [a, b],
-					change: ProjectChange,
-					versioning: { strategy: oscillating, mode: "independent" },
-					dependents: DependentsPolicy.auto({ ranges: exactRanges }),
-				},
-				{
-					packages: [{ package: a, changes: [headers] }],
-					requirements: [
-						{ dependent: b, dependency: a, kind: "prod", range: "2" },
-						{ dependent: a, dependency: b, kind: "prod", range: "1" },
-					],
-				},
+			ReleasePlan.calculate(
+				ReleaseDraft.make(
+					ReleaseGroup.make("oscillate", {
+						packages: [a, b],
+						definitions: { change: ProjectChange },
+						versioning: { strategy: oscillating, mode: "independent" },
+						dependents: DependentsPolicy.auto({ ranges: exactRanges }),
+					}),
+					{
+						packages: [{ package: a, changes: [headers] }],
+						requirements: [
+							{ dependent: b, dependency: a, kind: "prod", range: "2" },
+							{ dependent: a, dependency: b, kind: "prod", range: "1" },
+						],
+					},
+				),
 			),
 		);
 		expect(oscillated.reason).toBe("NonConvergent");
@@ -1025,7 +1082,7 @@ describe("workspace integration: manual + resolved, preserved ranges, and opt-in
 				files: ReleaseFiles.at("packages/ui", { manifest: "package.json" }),
 			},
 		],
-		change: ProjectChange,
+		definitions: { change: ProjectChange },
 		versioning: { strategy: semver, mode: "independent" },
 		dependents: DependentsPolicy.auto({ preservedRanges: "release", external: "edit" }),
 	});
@@ -1052,7 +1109,9 @@ describe("workspace integration: manual + resolved, preserved ranges, and opt-in
 					],
 				});
 
-				const plan = success(group.plan(resolved.input));
+				const plan = success(
+					ReleasePlan.calculate(ReleaseDraft.make(group, resolved.input)),
+				);
 				expect(versionsSummary(plan)).toEqual([
 					"@acme/core@2.0.0:changes",
 					"@acme/ui@1.0.1:dependencies",
@@ -1127,9 +1186,10 @@ describe("workspace integration: manual + resolved, preserved ranges, and opt-in
 						{ dependent: ui, dependency: core, kind: "prod", range: "^1.0.0" },
 					],
 				});
-				expect(failure(group.plan(resolvedConflict.input)).reason).toBe(
-					"RequirementConflict",
-				);
+				expect(
+					failure(ReleasePlan.calculate(ReleaseDraft.make(group, resolvedConflict.input)))
+						.reason,
+				).toBe("RequirementConflict");
 
 				// explicit({ preservedRanges: "release" }) refuses unselected ui in prepare.
 				const explicitGroup = ReleaseGroup.make("ws-explicit", {
@@ -1139,7 +1199,9 @@ describe("workspace integration: manual + resolved, preserved ranges, and opt-in
 				const resolvedExplicit = yield* ReleaseFiles.resolve(explicitGroup, {
 					packages: [{ package: core, changes: [timeout] }],
 				});
-				const explicitPlan = success(explicitGroup.plan(resolvedExplicit.input));
+				const explicitPlan = success(
+					ReleasePlan.calculate(ReleaseDraft.make(explicitGroup, resolvedExplicit.input)),
+				);
 				expect(explicitPlan.dependents[0]?.release).toEqual({
 					mode: "explicit",
 					status: "missing-selection",
@@ -1158,10 +1220,12 @@ describe("workspace integration: manual + resolved, preserved ranges, and opt-in
 
 				// Manual rangeless edge without manifest prepares cleanly when edit is null.
 				const rangelessPlan = success(
-					group.plan({
-						packages: [{ package: core, changes: [timeout] }],
-						requirements: [{ dependent: ui, dependency: core, kind: "peer" }],
-					}),
+					ReleasePlan.calculate(
+						ReleaseDraft.make(group, {
+							packages: [{ package: core, changes: [timeout] }],
+							requirements: [{ dependent: ui, dependency: core, kind: "peer" }],
+						}),
+					),
 				);
 				const preparedRangeless = yield* ReleaseFiles.prepare(rangelessPlan, {
 					pending: [".changes/*.ts"],
@@ -1172,12 +1236,14 @@ describe("workspace integration: manual + resolved, preserved ranges, and opt-in
 
 				// Manual ranged edit without manifest fails prepare with MissingSource.
 				const missingManifestPlan = success(
-					group.plan({
-						packages: [{ package: core, changes: [timeout] }],
-						requirements: [
-							{ dependent: ui, dependency: core, kind: "peer", range: "^1.0.0" },
-						],
-					}),
+					ReleasePlan.calculate(
+						ReleaseDraft.make(group, {
+							packages: [{ package: core, changes: [timeout] }],
+							requirements: [
+								{ dependent: ui, dependency: core, kind: "peer", range: "^1.0.0" },
+							],
+						}),
+					),
 				);
 				const missingSrc = yield* Effect.flip(
 					ReleaseFiles.prepare(missingManifestPlan, {
@@ -1209,7 +1275,9 @@ describe("workspace integration: manual + resolved, preserved ranges, and opt-in
 					const resolved = yield* ReleaseFiles.resolve(group, {
 						packages: [{ package: core, changes: [timeout] }],
 					});
-					const plan = success(group.plan(resolved.input));
+					const plan = success(
+						ReleasePlan.calculate(ReleaseDraft.make(group, resolved.input)),
+					);
 					const prepared = yield* ReleaseFiles.prepare(plan, {
 						pending: [".changes/*.ts"],
 						snapshot: resolved.snapshot,
@@ -1228,25 +1296,27 @@ describe("workspace integration: manual + resolved, preserved ranges, and opt-in
 				// 1) @acme/ui (passing ^1.0.0) sorts BEFORE @acme/z-alias (stale ~1.0.0) so StaleRequirement
 				//    must NOT be masked by the earlier passing check, and ownership conflict is reported.
 				const staleOverlapPlan = success(
-					group.plan({
-						packages: [{ package: core, changes: [timeout] }],
-						requirements: [
-							{
-								dependent: "@acme/ui",
-								dependency: core,
-								kind: "prod",
-								range: "^1.0.0",
-								manifest: "packages/ui/package.json",
-							},
-							{
-								dependent: "@acme/z-alias",
-								dependency: core,
-								kind: "prod",
-								range: "~1.0.0",
-								manifest: "packages/ui/package.json",
-							},
-						],
-					}),
+					ReleasePlan.calculate(
+						ReleaseDraft.make(group, {
+							packages: [{ package: core, changes: [timeout] }],
+							requirements: [
+								{
+									dependent: "@acme/ui",
+									dependency: core,
+									kind: "prod",
+									range: "^1.0.0",
+									manifest: "packages/ui/package.json",
+								},
+								{
+									dependent: "@acme/z-alias",
+									dependency: core,
+									kind: "prod",
+									range: "~1.0.0",
+									manifest: "packages/ui/package.json",
+								},
+							],
+						}),
+					),
 				);
 				const staleFs = memoryFs({
 					...baseFiles,
@@ -1262,38 +1332,39 @@ describe("workspace integration: manual + resolved, preserved ranges, and opt-in
 
 				// 2) Two updates with matching `from` and different `to` on the same physical slot -> refused.
 				const conflictEditPlan = success(
-					ReleaseGroup.plan(
-						"conflict-edits",
-						{
-							...group.config,
-							dependents: ({ requirements }) =>
-								requirements.map((req) => ({
-									...req,
-									edit: {
-										to: req.dependent === "@acme/ui" ? "^2.0.0" : ">=2.0.0",
+					ReleasePlan.calculate(
+						ReleaseDraft.make(
+							ReleaseGroup.make("conflict-edits", {
+								...group.config,
+								dependents: ({ requirements }) =>
+									requirements.map((req) => ({
+										...req,
+										edit: {
+											to: req.dependent === "@acme/ui" ? "^2.0.0" : ">=2.0.0",
+										},
+										release: null,
+									})),
+							}),
+							{
+								packages: [{ package: core, changes: [timeout] }],
+								requirements: [
+									{
+										dependent: "@acme/ui",
+										dependency: core,
+										kind: "prod",
+										range: "^1.0.0",
+										manifest: "packages/ui/package.json",
 									},
-									release: null,
-								})),
-						},
-						{
-							packages: [{ package: core, changes: [timeout] }],
-							requirements: [
-								{
-									dependent: "@acme/ui",
-									dependency: core,
-									kind: "prod",
-									range: "^1.0.0",
-									manifest: "packages/ui/package.json",
-								},
-								{
-									dependent: "@acme/z-alias",
-									dependency: core,
-									kind: "prod",
-									range: "^1.0.0",
-									manifest: "packages/ui/package.json",
-								},
-							],
-						},
+									{
+										dependent: "@acme/z-alias",
+										dependency: core,
+										kind: "prod",
+										range: "^1.0.0",
+										manifest: "packages/ui/package.json",
+									},
+								],
+							},
+						),
 					),
 				);
 				const conflictErr = yield* Effect.flip(
@@ -1328,7 +1399,9 @@ describe("workspace integration: manual + resolved, preserved ranges, and opt-in
 							},
 						],
 					});
-					const planned = success(reportOnlyGroup.plan(resolved.input));
+					const planned = success(
+						ReleasePlan.calculate(ReleaseDraft.make(reportOnlyGroup, resolved.input)),
+					);
 					return yield* Effect.flip(
 						ReleaseFiles.prepare(planned, {
 							pending: [".changes/*.ts"],
@@ -1350,18 +1423,20 @@ describe("workspace integration: manual + resolved, preserved ranges, and opt-in
 					"packages/ui/package.json": `{"name":"@acme/ui","version":"1.0.0","dependencies":{"@acme/core":"^1.0.0`,
 				});
 				const brokenPlan = success(
-					group.plan({
-						packages: [{ package: core, changes: [timeout] }],
-						requirements: [
-							{
-								dependent: ui,
-								dependency: core,
-								kind: "prod",
-								range: "^1.0.0",
-								manifest: "packages/ui/package.json",
-							},
-						],
-					}),
+					ReleasePlan.calculate(
+						ReleaseDraft.make(group, {
+							packages: [{ package: core, changes: [timeout] }],
+							requirements: [
+								{
+									dependent: ui,
+									dependency: core,
+									kind: "prod",
+									range: "^1.0.0",
+									manifest: "packages/ui/package.json",
+								},
+							],
+						}),
+					),
 				);
 				const brokenErr = yield* Effect.flip(
 					ReleaseFiles.prepare(brokenPlan, { pending: [".changes/*.ts"] }),
@@ -1370,18 +1445,20 @@ describe("workspace integration: manual + resolved, preserved ranges, and opt-in
 
 				// 4) Non-npm kind ("build") with a manifest edit fails prepare with UnsupportedRange.
 				const nonNpmPlan = success(
-					group.plan({
-						packages: [{ package: core, changes: [timeout] }],
-						requirements: [
-							{
-								dependent: ui,
-								dependency: core,
-								kind: "build",
-								range: "^1.0.0",
-								manifest: "packages/ui/package.json",
-							},
-						],
-					}),
+					ReleasePlan.calculate(
+						ReleaseDraft.make(group, {
+							packages: [{ package: core, changes: [timeout] }],
+							requirements: [
+								{
+									dependent: ui,
+									dependency: core,
+									kind: "build",
+									range: "^1.0.0",
+									manifest: "packages/ui/package.json",
+								},
+							],
+						}),
+					),
 				);
 				const nonNpmErr = yield* Effect.flip(
 					ReleaseFiles.prepare(nonNpmPlan, { pending: [".changes/*.ts"] }),
@@ -1393,18 +1470,20 @@ describe("workspace integration: manual + resolved, preserved ranges, and opt-in
 
 				// 5) Out-of-workspace manifest reports a single OutsideWorkspace issue (not duplicated by dependencyUpdates).
 				const outsidePlan = success(
-					group.plan({
-						packages: [{ package: core, changes: [timeout] }],
-						requirements: [
-							{
-								dependent: "@acme/ext",
-								dependency: core,
-								kind: "prod",
-								range: "^1.0.0",
-								manifest: "../outside/package.json",
-							},
-						],
-					}),
+					ReleasePlan.calculate(
+						ReleaseDraft.make(group, {
+							packages: [{ package: core, changes: [timeout] }],
+							requirements: [
+								{
+									dependent: "@acme/ext",
+									dependency: core,
+									kind: "prod",
+									range: "^1.0.0",
+									manifest: "../outside/package.json",
+								},
+							],
+						}),
+					),
 				);
 				const outsideErr = yield* Effect.flip(
 					ReleaseFiles.prepare(outsidePlan, { pending: [".changes/*.ts"] }),
@@ -1425,25 +1504,26 @@ describe("review regression coverage", () => {
 
 		for (const policy of [DependentsPolicy.auto(), DependentsPolicy.explicit()]) {
 			const plan = success(
-				ReleaseGroup.plan(
-					"aligned-initial",
-					{
-						packages: [established, { package: fresh, initial: "2.0.0" }],
-						change: ProjectChange,
-						versioning: { strategy: semver },
-						dependents: policy,
-					},
-					{
-						packages: [{ package: fresh, changes: [headers] }],
-						requirements: [
-							{
-								dependent: established,
-								dependency: fresh,
-								kind: "prod",
-								range: "^1.0.0",
-							},
-						],
-					},
+				ReleasePlan.calculate(
+					ReleaseDraft.make(
+						ReleaseGroup.make("aligned-initial", {
+							packages: [established, { package: fresh, initial: "2.0.0" }],
+							definitions: { change: ProjectChange },
+							versioning: { strategy: semver },
+							dependents: policy,
+						}),
+						{
+							packages: [{ package: fresh, changes: [headers] }],
+							requirements: [
+								{
+									dependent: established,
+									dependency: fresh,
+									kind: "prod",
+									range: "^1.0.0",
+								},
+							],
+						},
+					),
 				),
 			);
 
@@ -1475,20 +1555,21 @@ describe("review regression coverage", () => {
 		});
 
 		const patchDrift = success(
-			ReleaseGroup.plan(
-				"bounded-patch",
-				{
-					packages: [a, b, c, { package: core, versioning: "independent" }],
-					change: ProjectChange,
-					versioning: { strategy: minorDep, drift: "patch" },
-					dependents: DependentsPolicy.auto(),
-				},
-				{
-					packages: [{ package: core, changes: [timeout] }],
-					requirements: [
-						{ dependent: a, dependency: core, kind: "prod", range: "^1.0.0" },
-					],
-				},
+			ReleasePlan.calculate(
+				ReleaseDraft.make(
+					ReleaseGroup.make("bounded-patch", {
+						packages: [a, b, c, { package: core, versioning: "independent" }],
+						definitions: { change: ProjectChange },
+						versioning: { strategy: minorDep, drift: "patch" },
+						dependents: DependentsPolicy.auto(),
+					}),
+					{
+						packages: [{ package: core, changes: [timeout] }],
+						requirements: [
+							{ dependent: a, dependency: core, kind: "prod", range: "^1.0.0" },
+						],
+					},
+				),
 			),
 		);
 		expect(versionsSummary(patchDrift)).toEqual([
@@ -1500,20 +1581,21 @@ describe("review regression coverage", () => {
 
 		// Under drift: "minor", b@1.5.0 and c@1.4.0 stay within the same major (1.x) of 1.6.0.
 		const minorDrift = success(
-			ReleaseGroup.plan(
-				"bounded-minor",
-				{
-					packages: [a, b, c, { package: core, versioning: "independent" }],
-					change: ProjectChange,
-					versioning: { strategy: minorDep, drift: "minor" },
-					dependents: DependentsPolicy.auto(),
-				},
-				{
-					packages: [{ package: core, changes: [timeout] }],
-					requirements: [
-						{ dependent: a, dependency: core, kind: "prod", range: "^1.0.0" },
-					],
-				},
+			ReleasePlan.calculate(
+				ReleaseDraft.make(
+					ReleaseGroup.make("bounded-minor", {
+						packages: [a, b, c, { package: core, versioning: "independent" }],
+						definitions: { change: ProjectChange },
+						versioning: { strategy: minorDep, drift: "minor" },
+						dependents: DependentsPolicy.auto(),
+					}),
+					{
+						packages: [{ package: core, changes: [timeout] }],
+						requirements: [
+							{ dependent: a, dependency: core, kind: "prod", range: "^1.0.0" },
+						],
+					},
+				),
 			),
 		);
 		expect(versionsSummary(minorDrift)).toEqual([
@@ -1542,36 +1624,37 @@ describe("review regression coverage", () => {
 			const dependency = options.initial === undefined ? core : fresh;
 			return versionsSummary(
 				success(
-					ReleaseGroup.plan(
-						"bounded-dependent",
-						{
-							packages: [
-								options.initial === undefined
-									? core
-									: { package: fresh, initial: options.initial },
-								ui,
-							],
-							change: ProjectChange,
-							versioning: {
-								strategy: SemVerStrategy.make<ProjectMetadata>({
-									bump: (change) => change.metadata.bump,
-									dependencyBump: options.dependencyBump,
-								}),
-								drift,
-							},
-							dependents: options.policy ?? DependentsPolicy.auto(),
-						},
-						{
-							packages: [{ package: dependency, changes: [timeout] }],
-							requirements: [
-								{
-									dependent: ui,
-									dependency,
-									kind: "peer",
-									range: options.range ?? "^1.4.0",
+					ReleasePlan.calculate(
+						ReleaseDraft.make(
+							ReleaseGroup.make("bounded-dependent", {
+								packages: [
+									options.initial === undefined
+										? core
+										: { package: fresh, initial: options.initial },
+									ui,
+								],
+								definitions: { change: ProjectChange },
+								versioning: {
+									strategy: SemVerStrategy.make<ProjectMetadata>({
+										bump: (change) => change.metadata.bump,
+										dependencyBump: options.dependencyBump,
+									}),
+									drift,
 								},
-							],
-						},
+								dependents: options.policy ?? DependentsPolicy.auto(),
+							}),
+							{
+								packages: [{ package: dependency, changes: [timeout] }],
+								requirements: [
+									{
+										dependent: ui,
+										dependency,
+										kind: "peer",
+										range: options.range ?? "^1.4.0",
+									},
+								],
+							},
+						),
 					),
 				),
 			);
@@ -1600,21 +1683,27 @@ describe("review regression coverage", () => {
 		expect(
 			versionsSummary(
 				success(
-					ReleaseGroup.plan(
-						"bounded-line",
-						{
-							packages: [beta, ui],
-							change: ProjectChange,
-							versioning: { strategy: semver, drift: "patch" },
-							dependents: DependentsPolicy.auto(),
-						},
-						{
-							packages: [{ package: beta, changes: [headers] }],
-							input: { pre: { tag: "beta", continue: true } },
-							requirements: [
-								{ dependent: ui, dependency: beta, kind: "peer", range: "^1.4.0" },
-							],
-						},
+					ReleasePlan.calculate(
+						ReleaseDraft.make(
+							ReleaseGroup.make("bounded-line", {
+								packages: [beta, ui],
+								definitions: { change: ProjectChange },
+								versioning: { strategy: semver, drift: "patch" },
+								dependents: DependentsPolicy.auto(),
+							}),
+							{
+								packages: [{ package: beta, changes: [headers] }],
+								input: { pre: { tag: "beta", continue: true } },
+								requirements: [
+									{
+										dependent: ui,
+										dependency: beta,
+										kind: "peer",
+										range: "^1.4.0",
+									},
+								],
+							},
+						),
 					),
 				),
 			),
@@ -1655,18 +1744,19 @@ describe("review regression coverage", () => {
 		const fresh = packageWith("fresh", []);
 		const detailsAt = (initial: string) =>
 			success(
-				ReleaseGroup.plan(
-					"initial-details",
-					{
-						packages: [dependent, highest, idle, { package: fresh, initial }],
-						change: ProjectChange,
-						versioning: { strategy: steps, drift: "step" },
-						dependents: DependentsPolicy.auto(),
-					},
-					{
-						packages: [{ package: fresh, changes: [headers] }],
-						requirements: [{ dependent, dependency: fresh, kind: "prod" }],
-					},
+				ReleasePlan.calculate(
+					ReleaseDraft.make(
+						ReleaseGroup.make("initial-details", {
+							packages: [dependent, highest, idle, { package: fresh, initial }],
+							definitions: { change: ProjectChange },
+							versioning: { strategy: steps, drift: "step" },
+							dependents: DependentsPolicy.auto(),
+						}),
+						{
+							packages: [{ package: fresh, changes: [headers] }],
+							requirements: [{ dependent, dependency: fresh, kind: "prod" }],
+						},
+					),
 				),
 			).versions.map((planned) => [planned.package, planned.version.id, planned.details]);
 
@@ -1685,18 +1775,19 @@ describe("review regression coverage", () => {
 		]);
 
 		const ordinary = success(
-			ReleaseGroup.plan(
-				"calculated-details",
-				{
-					packages: [dependent, highest],
-					change: ProjectChange,
-					versioning: { strategy: steps, drift: "step" },
-					dependents: DependentsPolicy.auto(),
-				},
-				{
-					packages: [{ package: highest, changes: [headers] }],
-					requirements: [{ dependent, dependency: highest, kind: "prod" }],
-				},
+			ReleasePlan.calculate(
+				ReleaseDraft.make(
+					ReleaseGroup.make("calculated-details", {
+						packages: [dependent, highest],
+						definitions: { change: ProjectChange },
+						versioning: { strategy: steps, drift: "step" },
+						dependents: DependentsPolicy.auto(),
+					}),
+					{
+						packages: [{ package: highest, changes: [headers] }],
+						requirements: [{ dependent, dependency: highest, kind: "prod" }],
+					},
+				),
 			),
 		);
 		expect(
@@ -1716,20 +1807,21 @@ describe("review regression coverage", () => {
 		const idle = packageWith("@acme/idle", ["1.4.0"]);
 		const fresh = packageWith("@acme/fresh", []);
 		const plan = success(
-			ReleaseGroup.plan(
-				"initial-line",
-				{
-					packages: [ui, idle, { package: fresh, initial: "2.0.0-beta.3" }],
-					change: ProjectChange,
-					versioning: { strategy: semver, drift: "patch" },
-					dependents: DependentsPolicy.auto(),
-				},
-				{
-					packages: [{ package: fresh, changes: [headers] }],
-					requirements: [
-						{ dependent: ui, dependency: fresh, kind: "prod", range: "^1.4.0" },
-					],
-				},
+			ReleasePlan.calculate(
+				ReleaseDraft.make(
+					ReleaseGroup.make("initial-line", {
+						packages: [ui, idle, { package: fresh, initial: "2.0.0-beta.3" }],
+						definitions: { change: ProjectChange },
+						versioning: { strategy: semver, drift: "patch" },
+						dependents: DependentsPolicy.auto(),
+					}),
+					{
+						packages: [{ package: fresh, changes: [headers] }],
+						requirements: [
+							{ dependent: ui, dependency: fresh, kind: "prod", range: "^1.4.0" },
+						],
+					},
+				),
 			),
 		);
 
@@ -1748,18 +1840,21 @@ describe("review regression coverage", () => {
 		const c = packageWith("c", ["1.5.2"]);
 		const d = packageWith("d", ["1.0.0"]);
 		const plan = success(
-			ReleaseGroup.plan(
-				"independent-trigger",
-				{
-					packages: [a, b, c, { package: d, versioning: "independent" }],
-					change: ProjectChange,
-					versioning: { strategy: semver, drift: "patch" },
-					dependents: DependentsPolicy.auto(),
-				},
-				{
-					packages: [{ package: d, changes: [headers] }],
-					requirements: [{ dependent: a, dependency: d, kind: "prod", range: "1.0.0" }],
-				},
+			ReleasePlan.calculate(
+				ReleaseDraft.make(
+					ReleaseGroup.make("independent-trigger", {
+						packages: [a, b, c, { package: d, versioning: "independent" }],
+						definitions: { change: ProjectChange },
+						versioning: { strategy: semver, drift: "patch" },
+						dependents: DependentsPolicy.auto(),
+					}),
+					{
+						packages: [{ package: d, changes: [headers] }],
+						requirements: [
+							{ dependent: a, dependency: d, kind: "prod", range: "1.0.0" },
+						],
+					},
+				),
 			),
 		);
 
@@ -1775,21 +1870,22 @@ describe("review regression coverage", () => {
 		const b = packageWith("b", ["2.0.0"]);
 		const c = packageWith("c", ["1.0.0"]);
 		const plan = success(
-			ReleaseGroup.plan(
-				"mutual-drift",
-				{
-					packages: [a, b, c],
-					change: ProjectChange,
-					versioning: { strategy: semver, drift: "minor" },
-					dependents: DependentsPolicy.auto(),
-				},
-				{
-					packages: [{ package: c, changes: [timeout] }],
-					requirements: [
-						{ dependent: a, dependency: b, kind: "prod", range: "^2.0.0" },
-						{ dependent: b, dependency: a, kind: "peer", range: "~1.5.0" },
-					],
-				},
+			ReleasePlan.calculate(
+				ReleaseDraft.make(
+					ReleaseGroup.make("mutual-drift", {
+						packages: [a, b, c],
+						definitions: { change: ProjectChange },
+						versioning: { strategy: semver, drift: "minor" },
+						dependents: DependentsPolicy.auto(),
+					}),
+					{
+						packages: [{ package: c, changes: [timeout] }],
+						requirements: [
+							{ dependent: a, dependency: b, kind: "prod", range: "^2.0.0" },
+							{ dependent: b, dependency: a, kind: "peer", range: "~1.5.0" },
+						],
+					},
+				),
 			),
 		);
 
@@ -1810,36 +1906,37 @@ describe("review regression coverage", () => {
 			factory: typeof DependentsPolicy.auto | typeof DependentsPolicy.explicit,
 		) =>
 			success(
-				ReleaseGroup.plan(
-					"never-ranges",
-					{
-						packages: [core, ordinary, workspaceDep, rangelessDep],
-						change: ProjectChange,
-						versioning: { strategy: semver, mode: "independent" },
-						dependents: factory({
-							updateRanges: "never",
-							preservedRanges: "release",
-							rangeless: "release",
+				ReleasePlan.calculate(
+					ReleaseDraft.make(
+						ReleaseGroup.make("never-ranges", {
+							packages: [core, ordinary, workspaceDep, rangelessDep],
+							definitions: { change: ProjectChange },
+							versioning: { strategy: semver, mode: "independent" },
+							dependents: factory({
+								updateRanges: "never",
+								preservedRanges: "release",
+								rangeless: "release",
+							}),
 						}),
-					},
-					{
-						packages: [{ package: core, changes: [timeout] }],
-						requirements: [
-							{
-								dependent: ordinary,
-								dependency: core,
-								kind: "prod",
-								range: "^1.0.0",
-							},
-							{
-								dependent: workspaceDep,
-								dependency: core,
-								kind: "prod",
-								range: "workspace:^",
-							},
-							{ dependent: rangelessDep, dependency: core, kind: "prod" },
-						],
-					},
+						{
+							packages: [{ package: core, changes: [timeout] }],
+							requirements: [
+								{
+									dependent: ordinary,
+									dependency: core,
+									kind: "prod",
+									range: "^1.0.0",
+								},
+								{
+									dependent: workspaceDep,
+									dependency: core,
+									kind: "prod",
+									range: "workspace:^",
+								},
+								{ dependent: rangelessDep, dependency: core, kind: "prod" },
+							],
+						},
+					),
 				),
 			);
 
@@ -1887,20 +1984,21 @@ describe("review regression coverage", () => {
 		const core = packageWith("@acme/core", ["1.0.0"]);
 		const ui = packageWith("@acme/ui", ["1.0.0"]);
 		const first = success(
-			ReleaseGroup.plan(
-				"build-meta",
-				{
-					packages: [core, ui],
-					change: ProjectChange,
-					versioning: { strategy: semver, mode: "independent" },
-					dependents: DependentsPolicy.auto(),
-				},
-				{
-					packages: [{ package: core, version: "2.0.0+build.1", changes: [timeout] }],
-					requirements: [
-						{ dependent: ui, dependency: core, kind: "prod", range: "^1.0.0" },
-					],
-				},
+			ReleasePlan.calculate(
+				ReleaseDraft.make(
+					ReleaseGroup.make("build-meta", {
+						packages: [core, ui],
+						definitions: { change: ProjectChange },
+						versioning: { strategy: semver, mode: "independent" },
+						dependents: DependentsPolicy.auto(),
+					}),
+					{
+						packages: [{ package: core, version: "2.0.0+build.1", changes: [timeout] }],
+						requirements: [
+							{ dependent: ui, dependency: core, kind: "prod", range: "^1.0.0" },
+						],
+					},
+				),
 			),
 		);
 		expect(first.versions[0]?.version.id).toBe("2.0.0+build.1");
@@ -1911,20 +2009,21 @@ describe("review regression coverage", () => {
 		const coreV2 = packageWith("@acme/core", ["1.0.0", "2.0.0+build.1"]);
 		const uiV2 = packageWith("@acme/ui", ["1.0.0", "1.0.1"]);
 		const second = success(
-			ReleaseGroup.plan(
-				"build-meta",
-				{
-					packages: [coreV2, uiV2],
-					change: ProjectChange,
-					versioning: { strategy: semver, mode: "independent" },
-					dependents: DependentsPolicy.auto(),
-				},
-				{
-					packages: [{ package: coreV2, version: "3.0.0", changes: [timeout] }],
-					requirements: [
-						{ dependent: uiV2, dependency: coreV2, kind: "prod", range: "^2.0.0" },
-					],
-				},
+			ReleasePlan.calculate(
+				ReleaseDraft.make(
+					ReleaseGroup.make("build-meta", {
+						packages: [coreV2, uiV2],
+						definitions: { change: ProjectChange },
+						versioning: { strategy: semver, mode: "independent" },
+						dependents: DependentsPolicy.auto(),
+					}),
+					{
+						packages: [{ package: coreV2, version: "3.0.0", changes: [timeout] }],
+						requirements: [
+							{ dependent: uiV2, dependency: coreV2, kind: "prod", range: "^2.0.0" },
+						],
+					},
+				),
 			),
 		);
 		expect(second.dependencyUpdates).toMatchObject([
@@ -1954,15 +2053,16 @@ describe("review regression coverage", () => {
 		];
 		const run = (requirements: ReadonlyArray<DependentsPolicy.Requirement>) =>
 			failure(
-				ReleaseGroup.plan(
-					"order-conflict",
-					{
-						packages: [a, b],
-						change: ProjectChange,
-						versioning: { strategy: semver, mode: "independent" },
-						dependents: DependentsPolicy.auto(),
-					},
-					{ packages: [{ package: a, changes: [timeout] }], requirements },
+				ReleasePlan.calculate(
+					ReleaseDraft.make(
+						ReleaseGroup.make("order-conflict", {
+							packages: [a, b],
+							definitions: { change: ProjectChange },
+							versioning: { strategy: semver, mode: "independent" },
+							dependents: DependentsPolicy.auto(),
+						}),
+						{ packages: [{ package: a, changes: [timeout] }], requirements },
+					),
 				),
 			);
 		const forward = run(reqs);
@@ -2013,25 +2113,31 @@ describe("review regression coverage", () => {
 
 		const group = ReleaseGroup.make("req-input", {
 			packages: [a, { package: b, versioning: needsInput }],
-			change: ProjectChange,
+			definitions: { change: ProjectChange },
 			versioning: { strategy: semver, mode: "independent" },
 			dependents: DependentsPolicy.auto(),
 			requirements: [{ dependent: b, dependency: a, kind: "prod", range: "^1.0.0" }],
 		});
 
 		// Omitted b pulled in by auto() fails with InvalidInput because its strategy requires input.
-		expect(failure(group.plan({ packages: [{ package: a, changes: [timeout] }] })).reason).toBe(
-			"InvalidInput",
-		);
+		expect(
+			failure(
+				ReleasePlan.calculate(
+					ReleaseDraft.make(group, { packages: [{ package: a, changes: [timeout] }] }),
+				),
+			).reason,
+		).toBe("InvalidInput");
 
 		// Supplying { package: b, input } without changes allows auto() to pull b in cleanly.
 		const supplied = success(
-			group.plan({
-				packages: [
-					{ package: a, changes: [timeout] },
-					{ package: b, input: { tag: "rc" } },
-				],
-			}),
+			ReleasePlan.calculate(
+				ReleaseDraft.make(group, {
+					packages: [
+						{ package: a, changes: [timeout] },
+						{ package: b, input: { tag: "rc" } },
+					],
+				}),
+			),
 		);
 		expect(versionsSummary(supplied)).toEqual([
 			"@acme/a@2.0.0:changes",
@@ -2044,21 +2150,24 @@ describe("review regression coverage", () => {
 			dependencyBump: "minor",
 		});
 		const literalPlan = success(
-			ReleaseGroup.plan(
-				"literal-dep",
-				{
-					packages: [a, b],
-					change: ProjectChange,
-					versioning: { strategy: minorDep, mode: "independent" },
-					dependents: DependentsPolicy.explicit(),
-				},
-				{
-					packages: [
-						{ package: a, changes: [timeout] },
-						{ package: b, version: "1.0.5" },
-					],
-					requirements: [{ dependent: b, dependency: a, kind: "prod", range: "^1.0.0" }],
-				},
+			ReleasePlan.calculate(
+				ReleaseDraft.make(
+					ReleaseGroup.make("literal-dep", {
+						packages: [a, b],
+						definitions: { change: ProjectChange },
+						versioning: { strategy: minorDep, mode: "independent" },
+						dependents: DependentsPolicy.explicit(),
+					}),
+					{
+						packages: [
+							{ package: a, changes: [timeout] },
+							{ package: b, version: "1.0.5" },
+						],
+						requirements: [
+							{ dependent: b, dependency: a, kind: "prod", range: "^1.0.0" },
+						],
+					},
+				),
 			),
 		);
 		expect(versionsSummary(literalPlan)).toEqual([
@@ -2075,129 +2184,137 @@ describe("review regression coverage", () => {
 			const b = packageWith("@acme/b", ["1.0.0"]);
 			const base = {
 				packages: [a, b],
-				change: ProjectChange,
+				definitions: { change: ProjectChange },
 				versioning: { strategy: semver, mode: "independent" as const },
 			};
 			const req = { dependent: b, dependency: a, kind: "prod" as const, range: "^1.0.0" };
 
 			expect(
 				failure(
-					ReleaseGroup.plan(
-						"bad-policy",
-						{
-							...base,
-							// @ts-expect-error non-array policy output tested at runtime.
-							dependents: () => "bad",
-						},
-						{ packages: [{ package: a, changes: [timeout] }], requirements: [req] },
-					),
-				).reason,
-			).toBe("InvalidPolicyResult");
-
-			expect(
-				failure(
-					ReleaseGroup.plan(
-						"unreleased-dep",
-						{
-							...base,
-							dependents: () => [{ dependent: a, dependency: b, kind: "prod" }],
-						},
-						{ packages: [{ package: a, changes: [timeout] }] },
-					),
-				).reason,
-			).toBe("InvalidPolicyResult");
-
-			expect(
-				failure(
-					ReleaseGroup.plan(
-						"dup-conflict",
-						{
-							...base,
-							dependents: ({ requirements }) => [
-								...requirements.map((r) => ({ ...r, edit: { to: "^2.0.0" } })),
-								...requirements.map((r) => ({ ...r, edit: { to: "~2.0.0" } })),
-							],
-						},
-						{ packages: [{ package: a, changes: [timeout] }], requirements: [req] },
-					),
-				).reason,
-			).toBe("InvalidPolicyResult");
-
-			expect(
-				failure(
-					ReleaseGroup.plan(
-						"bad-check",
-						{
-							...base,
-							dependents: DependentsPolicy.auto({
-								ranges: {
-									// @ts-expect-error invalid check value tested at runtime.
-									check: () => "maybe",
-									rewrite: () => "^2.0.0",
-								},
+					ReleasePlan.calculate(
+						ReleaseDraft.make(
+							ReleaseGroup.make("bad-policy", {
+								...base,
+								// @ts-expect-error non-array policy output tested at runtime.
+								dependents: () => "bad",
 							}),
-						},
-						{ packages: [{ package: a, changes: [timeout] }], requirements: [req] },
+							{ packages: [{ package: a, changes: [timeout] }], requirements: [req] },
+						),
 					),
 				).reason,
 			).toBe("InvalidPolicyResult");
 
 			expect(
 				failure(
-					ReleaseGroup.plan(
-						"async-check",
-						{
-							...base,
-							dependents: DependentsPolicy.auto({
-								ranges: {
-									// @ts-expect-error async range check tested at runtime.
-									check: () => Promise.reject(new Error("async check")),
-									rewrite: () => "^2.0.0",
-								},
+					ReleasePlan.calculate(
+						ReleaseDraft.make(
+							ReleaseGroup.make("unreleased-dep", {
+								...base,
+								dependents: () => [{ dependent: a, dependency: b, kind: "prod" }],
 							}),
-						},
-						{ packages: [{ package: a, changes: [timeout] }], requirements: [req] },
+							{ packages: [{ package: a, changes: [timeout] }] },
+						),
 					),
 				).reason,
 			).toBe("InvalidPolicyResult");
 
 			expect(
 				failure(
-					ReleaseGroup.plan(
-						"async-rewrite",
-						{
-							...base,
-							dependents: DependentsPolicy.auto({
-								ranges: {
-									check: () => "unsatisfied",
-									// @ts-expect-error async range rewrite tested at runtime.
-									rewrite: () => Promise.reject(new Error("async rewrite")),
-								},
+					ReleasePlan.calculate(
+						ReleaseDraft.make(
+							ReleaseGroup.make("dup-conflict", {
+								...base,
+								dependents: ({ requirements }) => [
+									...requirements.map((r) => ({ ...r, edit: { to: "^2.0.0" } })),
+									...requirements.map((r) => ({ ...r, edit: { to: "~2.0.0" } })),
+								],
 							}),
-						},
-						{ packages: [{ package: a, changes: [timeout] }], requirements: [req] },
+							{ packages: [{ package: a, changes: [timeout] }], requirements: [req] },
+						),
 					),
 				).reason,
 			).toBe("InvalidPolicyResult");
 
 			expect(
 				failure(
-					ReleaseGroup.plan(
-						"async-dep-bump",
-						{
-							packages: [a, b],
-							change: ProjectChange,
-							versioning: {
-								strategy: SemVerStrategy.make<ProjectMetadata>({
-									bump: (change) => change.metadata.bump,
-									// @ts-expect-error async dependencyBump tested at runtime.
-									dependencyBump: () => Promise.reject(new Error("async bump")),
+					ReleasePlan.calculate(
+						ReleaseDraft.make(
+							ReleaseGroup.make("bad-check", {
+								...base,
+								dependents: DependentsPolicy.auto({
+									ranges: {
+										// @ts-expect-error invalid check value tested at runtime.
+										check: () => "maybe",
+										rewrite: () => "^2.0.0",
+									},
 								}),
-								mode: "independent",
-							},
-							dependents: DependentsPolicy.auto(),
-						},
-						{ packages: [{ package: a, changes: [timeout] }], requirements: [req] },
+							}),
+							{ packages: [{ package: a, changes: [timeout] }], requirements: [req] },
+						),
+					),
+				).reason,
+			).toBe("InvalidPolicyResult");
+
+			expect(
+				failure(
+					ReleasePlan.calculate(
+						ReleaseDraft.make(
+							ReleaseGroup.make("async-check", {
+								...base,
+								dependents: DependentsPolicy.auto({
+									ranges: {
+										// @ts-expect-error async range check tested at runtime.
+										check: () => Promise.reject(new Error("async check")),
+										rewrite: () => "^2.0.0",
+									},
+								}),
+							}),
+							{ packages: [{ package: a, changes: [timeout] }], requirements: [req] },
+						),
+					),
+				).reason,
+			).toBe("InvalidPolicyResult");
+
+			expect(
+				failure(
+					ReleasePlan.calculate(
+						ReleaseDraft.make(
+							ReleaseGroup.make("async-rewrite", {
+								...base,
+								dependents: DependentsPolicy.auto({
+									ranges: {
+										check: () => "unsatisfied",
+										// @ts-expect-error async range rewrite tested at runtime.
+										rewrite: () => Promise.reject(new Error("async rewrite")),
+									},
+								}),
+							}),
+							{ packages: [{ package: a, changes: [timeout] }], requirements: [req] },
+						),
+					),
+				).reason,
+			).toBe("InvalidPolicyResult");
+
+			expect(
+				failure(
+					ReleasePlan.calculate(
+						ReleaseDraft.make(
+							ReleaseGroup.make("async-dep-bump", {
+								packages: [a, b],
+								definitions: { change: ProjectChange },
+								versioning: {
+									strategy: SemVerStrategy.make<ProjectMetadata>({
+										bump: (change) => change.metadata.bump,
+										// @ts-expect-error async dependencyBump tested at runtime.
+										dependencyBump: () =>
+											Promise.reject(new Error("async bump")),
+									}),
+									mode: "independent",
+								},
+								dependents: DependentsPolicy.auto(),
+							}),
+							{ packages: [{ package: a, changes: [timeout] }], requirements: [req] },
+						),
 					),
 				).reason,
 			).toBe("InvalidBump");
@@ -2380,31 +2497,33 @@ oracleProperty({
 		const orderedReqs = history.reverseInput ? Arr.reverse(rawRequirements) : rawRequirements;
 		const orderedPkgs = history.reverseInput ? Arr.reverse(selections) : selections;
 		const plan = success(
-			ReleaseGroup.plan(
-				"oracle",
-				{
-					packages: pkgs,
-					change: ProjectChange,
-					versioning: { strategy: semver, mode: "independent" },
-					dependents: DependentsPolicy.auto(),
-				},
-				{ packages: orderedPkgs, requirements: orderedReqs },
+			ReleasePlan.calculate(
+				ReleaseDraft.make(
+					ReleaseGroup.make("oracle", {
+						packages: pkgs,
+						definitions: { change: ProjectChange },
+						versioning: { strategy: semver, mode: "independent" },
+						dependents: DependentsPolicy.auto(),
+					}),
+					{ packages: orderedPkgs, requirements: orderedReqs },
+				),
 			),
 		);
 
 		const opposite = success(
-			ReleaseGroup.plan(
-				"oracle",
-				{
-					packages: pkgs,
-					change: ProjectChange,
-					versioning: { strategy: semver, mode: "independent" },
-					dependents: DependentsPolicy.auto(),
-				},
-				{
-					packages: Arr.reverse(orderedPkgs),
-					requirements: Arr.reverse(orderedReqs),
-				},
+			ReleasePlan.calculate(
+				ReleaseDraft.make(
+					ReleaseGroup.make("oracle", {
+						packages: pkgs,
+						definitions: { change: ProjectChange },
+						versioning: { strategy: semver, mode: "independent" },
+						dependents: DependentsPolicy.auto(),
+					}),
+					{
+						packages: Arr.reverse(orderedPkgs),
+						requirements: Arr.reverse(orderedReqs),
+					},
+				),
 			),
 		);
 		const sameOrder =
@@ -2581,25 +2700,26 @@ oracleProperty({
 				dep.kind === "peer" ? history.depBumpByKind.peer : history.depBumpByKind.prod,
 		});
 		const plan = success(
-			ReleaseGroup.plan(
-				"escalation",
-				{
-					packages: pkgs,
-					change: ProjectChange,
-					versioning: { strategy, mode: "independent" },
-					dependents: DependentsPolicy.auto(),
-				},
-				{
-					packages: pkgs.flatMap((pkg, index) => {
-						const changes = changeForBump(history.authored[index] ?? "none");
-						return changes.length > 0 ? [{ package: pkg, changes }] : [];
+			ReleasePlan.calculate(
+				ReleaseDraft.make(
+					ReleaseGroup.make("escalation", {
+						packages: pkgs,
+						definitions: { change: ProjectChange },
+						versioning: { strategy, mode: "independent" },
+						dependents: DependentsPolicy.auto(),
 					}),
-					requirements: history.edges.map((edge) => ({
-						dependent: `p${edge.dependent}`,
-						dependency: `p${edge.dependency}`,
-						kind: edge.kind,
-					})),
-				},
+					{
+						packages: pkgs.flatMap((pkg, index) => {
+							const changes = changeForBump(history.authored[index] ?? "none");
+							return changes.length > 0 ? [{ package: pkg, changes }] : [];
+						}),
+						requirements: history.edges.map((edge) => ({
+							dependent: `p${edge.dependent}`,
+							dependency: `p${edge.dependency}`,
+							kind: edge.kind,
+						})),
+					},
+				),
 			),
 		);
 		observe(
@@ -2738,26 +2858,27 @@ oracleProperty({
 			dependencyBump: (dep) => (dep.kind === "peer" ? "major" : "patch"),
 		});
 		const plan = success(
-			ReleaseGroup.plan(
-				"ranged-escalation",
-				{
-					packages: pkgs,
-					change: ProjectChange,
-					versioning: { strategy, mode: "independent" },
-					dependents: DependentsPolicy.auto(),
-				},
-				{
-					packages: pkgs.flatMap((pkg, index) => {
-						const changes = changeForBump(history.authored[index] ?? "none");
-						return changes.length > 0 ? [{ package: pkg, changes }] : [];
+			ReleasePlan.calculate(
+				ReleaseDraft.make(
+					ReleaseGroup.make("ranged-escalation", {
+						packages: pkgs,
+						definitions: { change: ProjectChange },
+						versioning: { strategy, mode: "independent" },
+						dependents: DependentsPolicy.auto(),
 					}),
-					requirements: history.edges.map((edge) => ({
-						dependent: `p${edge.dependent}`,
-						dependency: `p${edge.dependency}`,
-						kind: edge.kind,
-						range: edge.range,
-					})),
-				},
+					{
+						packages: pkgs.flatMap((pkg, index) => {
+							const changes = changeForBump(history.authored[index] ?? "none");
+							return changes.length > 0 ? [{ package: pkg, changes }] : [];
+						}),
+						requirements: history.edges.map((edge) => ({
+							dependent: `p${edge.dependent}`,
+							dependency: `p${edge.dependency}`,
+							kind: edge.kind,
+							range: edge.range,
+						})),
+					},
+				),
 			),
 		);
 		observe(

@@ -25,20 +25,27 @@ pnpm add -D @deltafold/release deltafold effect
 `@deltafold/release` requires `deltafold` and `effect` 4 as peer dependencies.
 Its workspace file helpers use Effect's `FileSystem` service.
 
-- `@deltafold/release`: release groups, SemVer strategies, dependent policies,
-  `ReleaseFiles` workspace helpers, and the `DependencyMetadata` type.
+- `@deltafold/release`: release groups, drafts and plans, SemVer strategies,
+  dependent policies, `ReleaseFiles` workspace helpers, and the
+  `DependencyMetadata` type.
 - `@deltafold/release/changelog`: `bySignificance` sections and the
   `dependencies` plugin for `deltafold/changelog`.
 - `@deltafold/release/npm`: `Npm.ranges` for injectable npm SemVer range handling.
 
 ## Plan in memory
 
-Register the whole group. Pass only the members with changes or overrides to
-`plan`. In this example, `adapter` still shares the version calculated for
-`widgets`.
+Register the whole group, then draft a release with only the members that have
+changes or overrides. In this example, `adapter` still shares the version
+calculated for `widgets`.
 
 ```ts
-import { ReleaseChange, ReleaseGroup, SemVerStrategy } from "@deltafold/release";
+import {
+	ReleaseChange,
+	ReleaseDraft,
+	ReleaseGroup,
+	ReleasePlan,
+	SemVerStrategy,
+} from "@deltafold/release";
 import { adapter } from "./packages/adapter/.deltafold/package.ts";
 import { widgets } from "./packages/widgets/.deltafold/package.ts";
 
@@ -48,11 +55,29 @@ const retries = ProjectChange.make("add-retries", { bump: "minor" })`
 `;
 const group = ReleaseGroup.make("widgets", {
 	packages: [widgets, adapter],
-	change: ProjectChange,
+	definitions: { change: ProjectChange },
 	versioning: { strategy: SemVerStrategy.make({ bump: (change) => change.metadata.bump }) },
 });
-const result = group.plan({ packages: [{ package: widgets, changes: [retries] }] });
+const draft = ReleaseDraft.make(group, {
+	packages: [{ package: widgets, changes: [retries] }],
+});
+const result = ReleasePlan.calculate(draft);
 ```
+
+A draft holds one group and what you want to release from it. It is plain data, so
+you can copy it to try another plan. The copy is checked against the group again,
+and the first draft does not change.
+
+```ts
+const beta = ReleasePlan.calculate({
+	...draft,
+	input: { pre: { tag: "beta", continue: false } },
+});
+```
+
+`ReleasePlan.calculate` returns a `Result`. It reads and writes nothing, and
+reports invalid packages or input as a `PlanError`. A successful plan keeps the
+group at `plan.group`.
 
 The planner uses the sole head of each history. If the history branches,
 `heads(pkg)` from `@deltafold/release` lists the choices. Pass a selection like
@@ -85,11 +110,12 @@ can lag. For example, these settings require members to start on the same
 major. An unchanged member at `1.4.0` can skip `1.4.9` but joins `1.5.0`.
 
 ```ts
-const strategy = SemVerStrategy.make<ReleaseChange.Metadata>({
+const strategy = SemVerStrategy.make({
+	definitions: { change: ProjectChange },
 	bump: (change) => change.metadata.bump,
 });
 const shared = ReleaseGroup.make("widgets", {
-	change: ProjectChange,
+	definitions: { change: ProjectChange },
 	packages: [widgets, adapter],
 	versioning: {
 		strategy,
@@ -121,13 +147,15 @@ bare members, even when you omit `adapter`.
 
 ```ts
 const separate = ReleaseGroup.make("widgets", {
-	change: ProjectChange,
+	definitions: { change: ProjectChange },
 	packages: [widgets, adapter, { package: tools, versioning: "independent" }],
 	versioning: { strategy, mode: "independent" },
 });
-const packages = [{ package: widgets, changes: [retries] }];
-separate.plan({ packages });
-separate.plan({ packages, version: "3.0.0" });
+const separateDraft = ReleaseDraft.make(separate, {
+	packages: [{ package: widgets, changes: [retries] }],
+});
+ReleasePlan.calculate(separateDraft);
+ReleasePlan.calculate({ ...separateDraft, version: "3.0.0" });
 ```
 
 The explicit `"independent"` registration keeps `tools` on its own schedule
@@ -180,7 +208,7 @@ export const group = ReleaseGroup.make("widgets", {
 			files: ReleaseFiles.at("packages/adapter", { manifest: "package.json", index: false }),
 		},
 	],
-	change: ProjectChange,
+	definitions: { change: ProjectChange },
 	versioning: { strategy: SemVerStrategy.make({ bump: (change) => change.metadata.bump }) },
 	dependents: DependentsPolicy.auto(),
 	replacements: [
@@ -196,6 +224,11 @@ export const group = ReleaseGroup.make("widgets", {
 - `ReleaseChange.define` creates a headless `deltafold` `Change` factory whose
   metadata carries `bump` as `"major"`, `"minor"`, or `"patch"`. Any
   `Change.define` factory also works.
+- `definitions` gives the group your change factory and, optionally, your release
+  factory. TypeScript takes their metadata types from it. Pass a plain object or
+  the result of `Definitions.make` from `deltafold`. `SemVerStrategy.make` and
+  `VersionStrategy.make` accept the same object. Pass it to a strategy that you
+  create outside the group.
 - `ReleaseFiles.at` defaults the versions directory to `.deltafold/versions` and
   keeps an `index.ts` module unless `index: false` is set.
 - `SemVerStrategy.make` calculates stable and prerelease SemVer versions across
@@ -213,11 +246,6 @@ export const group = ReleaseGroup.make("widgets", {
 - `replacements` replaces literal tokens such as `@next` across matched files
   when the target package releases.
 
-Call `group.plan(input)` to reuse the configuration, or
-`ReleaseGroup.plan("widgets", config, input)` to plan once. Both return a
-`Result`. On success, the `ReleaseGroup.Plan` points back to the group. Here
-`plan.group.id` is `"widgets"`.
-
 ## Resolve, plan, and apply
 
 Pending change modules live on disk before a release assigns versions to them,
@@ -231,13 +259,13 @@ export const timeout = ProjectChange.make("rename-timeout", { bump: "major", are
 `;
 ```
 
-Use `ReleaseFiles.resolve`, `group.plan`, `ReleaseFiles.prepare`, and
-`ReleaseFiles.apply` to inspect and apply edits:
+Resolve the manifests, draft and calculate the plan, then prepare the edits so
+you can inspect them before applying:
 
 ```ts
 import { Effect, Result } from "effect";
 
-import { ReleaseFiles } from "@deltafold/release";
+import { ReleaseDraft, ReleaseFiles, ReleasePlan } from "@deltafold/release";
 import { group } from "./deltafold.config.ts";
 import { timeout } from "./packages/widgets/.deltafold/changes/timeout.ts";
 import { widgets } from "./packages/widgets/.deltafold/package.ts";
@@ -247,7 +275,8 @@ export const runRelease = Effect.gen(function* () {
 		packages: [{ package: widgets, changes: [timeout] }],
 	});
 
-	const planned = group.plan(resolved.input);
+	const draft = ReleaseDraft.make(group, resolved.input);
+	const planned = ReleasePlan.calculate(draft);
 	if (Result.isFailure(planned)) return yield* Effect.fail(planned.failure);
 
 	const prepared = yield* ReleaseFiles.prepare(planned.success, {
@@ -328,25 +357,30 @@ const annotated = ProjectRelease.make(release.version, {
 
 ## Update existing projects
 
-Upgrade `deltafold` and `@deltafold/release` together. Import `ReleaseGroup`
-and `heads` from `@deltafold/release`, and `Release` from `deltafold/release`.
+Upgrade `deltafold` and `@deltafold/release` together. Import `ReleaseGroup`,
+`ReleaseDraft`, `ReleasePlan`, and `heads` from `@deltafold/release`, and
+`Release` from `deltafold/release`.
 
-| Before                                     | After                                                                                        |
-| ------------------------------------------ | -------------------------------------------------------------------------------------------- |
-| `Release.make(id, config)`                 | `ReleaseGroup.make(id, config)`                                                              |
-| `Release.plan(id, config, input)`          | `ReleaseGroup.plan(id, config, input)`                                                       |
-| `Release.Release`, `Release.Plan`          | `ReleaseGroup.ReleaseGroup`, `ReleaseGroup.Plan`                                             |
-| `Release.heads(pkg)`                       | `heads(pkg)`                                                                                 |
-| `group.group`, `plan.release`              | `group.id`, `plan.group`                                                                     |
-| `group._tag === "Release"`                 | `group._tag === "ReleaseGroup"`                                                              |
-| `Version.withMetadata(v, data)`            | `Release.make(v, data)`                                                                      |
-| `Version.Release<M>`                       | `Release.Release<M>`                                                                         |
-| `DependentsPolicy.propose()`               | `DependentsPolicy.auto()`                                                                    |
-| `requirement.field`                        | `requirement.kind` (`"prod"`, `"peer"`, `"dev"`, `"optional"`, `"build"`, or custom)         |
-| `proposal.action`                          | `proposal.release` and `proposal.edit` (optional on `Proposal`, `null` on `Decision`)        |
-| `action === "cross-group"`                 | `decision.external` on `plan.dependents`                                                     |
-| `participant.dependencies: string[]`       | `participant.dependencies: ReadonlyArray<VersionStrategy.DependencyReason>`                  |
-| `planned.dependencies: DependencyUpdate[]` | `planned.dependencies: ReadonlyArray<ReleaseGroup.PlannedDependency>` (optional `from`/`to`) |
+| Before                                             | After                                                                                       |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `Release.make(id, config)`                         | `ReleaseGroup.make(id, config)`                                                             |
+| `group.plan(input)`                                | `ReleasePlan.calculate(ReleaseDraft.make(group, input))`                                    |
+| `Release.plan(id, config, input)`                  | `ReleaseGroup.make(id, config)`, then the same two calls                                    |
+| `change: ProjectChange` in a group                 | `definitions: { change: ProjectChange }`                                                    |
+| `Release.Release`, `Release.Plan`                  | `ReleaseGroup.ReleaseGroup`, `ReleasePlan.ReleasePlan`                                      |
+| Other plan types, such as `Release.PlannedVersion` | The same name on `ReleasePlan`                                                              |
+| Input types, such as `Release.Selection`           | The same name on `ReleaseDraft`. `Input` takes the group type                               |
+| `Release.heads(pkg)`                               | `heads(pkg)`                                                                                |
+| `group.group`, `plan.release`                      | `group.id`, `plan.group`                                                                    |
+| `group._tag === "Release"`                         | `group._tag === "ReleaseGroup"`                                                             |
+| `Version.withMetadata(v, data)`                    | `Release.make(v, data)`                                                                     |
+| `Version.Release<M>`                               | `Release.Release<M>`                                                                        |
+| `DependentsPolicy.propose()`                       | `DependentsPolicy.auto()`                                                                   |
+| `requirement.field`                                | `requirement.kind` (`"prod"`, `"peer"`, `"dev"`, `"optional"`, `"build"`, or custom)        |
+| `proposal.action`                                  | `proposal.release` and `proposal.edit` (optional on `Proposal`, `null` on `Decision`)       |
+| `action === "cross-group"`                         | `decision.external` on `plan.dependents`                                                    |
+| `participant.dependencies: string[]`               | `participant.dependencies: ReadonlyArray<VersionStrategy.DependencyReason>`                 |
+| `planned.dependencies: DependencyUpdate[]`         | `planned.dependencies: ReadonlyArray<ReleasePlan.PlannedDependency>` (optional `from`/`to`) |
 
 Update existing generated modules that call `Version.withMetadata` to use
 `Release.make`, and replace `field` on recorded dependency metadata with `kind`
