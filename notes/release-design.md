@@ -513,7 +513,10 @@ must also lead to one file:
 - For a package, the manifest that Node uses must name that file. It is the importing
   package's own manifest, or the one in the nearest `node_modules`. The directory of the
   file does not show this, because a link can rename a package and a package can export a
-  file of another one.
+  file of another one. Analysis compares the real path of the file itself, because a link
+  can lead to the manifest alone.
+- For a name with `#` that leads to a package, that search starts at the manifest with the
+  name, and not at the module.
 - For a name in the `paths` of a project, its pattern must have one target, which gives the
   file with its extension. An installed package with that name must lead to the same file.
 - For a relative path, no other file can fit it. With `tools.ts` and `tools.js`, the
@@ -522,11 +525,13 @@ must also lead to one file:
   proves nothing.
 
 If one import can lead elsewhere, analysis does not verify the changes that depend on it,
-whatever file it read first. It still reads a draft or a version index that depends on such
-an import, and then it verifies no change. A matching type is not proof, and neither is
-another function in the same package. Analysis finds a member in the namespace that its
-object evaluates to. Any other factory could change the id, so the consumer must evaluate
-the change and compare ids before it removes the file.
+whatever file it read first. A factory counts only when its own imports go through a public
+module, and not when another file shows that the two are the same. Analysis still reads a
+draft or a version index that depends on such an import, and then it verifies no change. A
+matching type is not proof, and neither is another function in the same package. Analysis
+finds a member in the namespace that its object evaluates to. Any other factory could
+change the id, so the consumer must evaluate the change and compare ids before it removes
+the file.
 
 A name must lead to one value. Analysis follows the exports that exist when the program
 runs, so it ignores `export type`. It reports a name that a module declares twice, a
@@ -585,7 +590,8 @@ find:
 - An import can add a query or a fragment to a path, such as `./a.ts?rev=1`. When no file has
   the whole name, analysis looks for the file without them. That also applies to a target in
   `exports` or `imports`, and to an import that only a `declare module` describes.
-- A name with `#` follows the `imports` of the nearest manifest above the module.
+- A name with `#` follows the `imports` of the nearest manifest above the module. When that
+  names a package, analysis looks for it from the manifest, as Node does.
 - Analysis does not know which condition of `exports` or `imports` applies, and Node does
   not try another target when one is missing. So a copied declaration needs every file and
   every package that the selected rule names. Only a source can stand for a missing file:
@@ -614,7 +620,8 @@ A `require` can name another package. Analysis looks for it in this order:
    hidden directory or under another name. Any other package is installed, and analysis
    does not read it, unless its manifest has the same text as one in the workspace. Then
    it is a copy, and analysis follows the workspace package. A link that cannot be
-   followed is reported.
+   followed is reported, and so is a name that the `exports` of an installed package do not
+   have.
 3. Without an installed package, analysis follows each workspace package that has the
    name, whether or not the caller passed it.
 
@@ -709,12 +716,14 @@ Discovery has limits:
 - A missing file can go unreported when its path reaches a loader in another way, such as in a
   constant from another module.
 - A path that a program computes goes unnoticed, such as a directory listing, a glob, a
-  name inside a template, or a string with escapes. So does a path in a file that is not
-  code or a manifest, such as a workflow or a shell script.
+  name inside a template, or a string with escapes that is not a command. So does a path
+  in a file that is not code or a manifest, such as a workflow or a shell script.
 - A loader from another module goes unnoticed when it gets only `./index` or `.`, or a path
   through a link that hides the name. The same is true when it reaches code in a hidden
   directory through a link, by the name of a package, or by a name that only the `imports`
   of the loader's package maps.
+- When a helper needs a package that is installed above the workspace root, an edit of that
+  package's manifest goes unnoticed.
 - The code of an installed package is not read. Analysis trusts that a published declaration
   describes the file beside it, and that `deltafold` and `@deltafold/release` are the real
   packages.
@@ -745,11 +754,11 @@ each pending file and draft, with the files that mention them.
 The evidence also records where each specifier in these modules leads. A new file, a
 moved link, or an edited manifest can redirect one without a change to the module. For a
 module that loads at run time, the evidence also has the manifest entries that apply to the
-specifier, with their names and with their conditions in order. It has the same for each
-import that identity depends on, also in an installed package, and it notes where a package
-could be installed that would load instead. An edit of such an entry makes the evidence
-stale even when the same files could load. An edit of any other field of an installed
-manifest does not. The code of an installed package is not compared.
+specifier, with their names and with their conditions in order. That includes the entry of
+an installed package. It has the same for each import that identity depends on, and it notes
+where a package could be installed that would load instead. An edit of such an entry makes
+the evidence stale even when the same files could load. An edit of any other field of an
+installed manifest does not. The code of an installed package is not compared.
 
 `changedPaths` compares the evidence with the workspace and also finds new and removed
 drafts. If analysis read a release file, it then opens a new compiler snapshot. There

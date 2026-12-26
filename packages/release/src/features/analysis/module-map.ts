@@ -265,14 +265,11 @@ export const entryFilesOf = (manifest: ModuleMap, specifier: string) => {
 	};
 };
 
-/**
- * The entry that decides where a specifier leads, as text to compare later. `directory` is
- * the real one, because a link can lead to another copy of a package.
- */
-export const ruleTextOf = (manifest: ModuleMap, specifier: string, directory: string) => {
-	const { key, value } = selectedRuleOf(manifest, specifier) ?? {};
+/** The entry that decides where a specifier leads, as text to compare later. */
+export const ruleTextOf = (manifest: ModuleMap, specifier: string) => {
+	const { isLoose, key, value } = selectedRuleOf(manifest, specifier) ?? {};
 
-	return JSON.stringify([directory, key, value]);
+	return JSON.stringify([key, value, isLoose]);
 };
 
 const hasNull = (value: unknown): boolean =>

@@ -29,6 +29,8 @@ const extensionPattern = /\.([cm]?[jt]sx?)$/;
 const gap = String.raw`(?:\s|\/\*(?:(?!\*\/)[\s\S]){0,500}\*\/)*`;
 const quote = String.raw`(["'\`])((?:(?!\1)[^\n])+)\1`;
 const quotedPattern = new RegExp(`(?=${quote})`, "g");
+/** A whole string with its escapes. Only a command needs it, so it has a limit. */
+const escapedPattern = /(?=(["'`])((?:\\[\s\S]|(?!\1)[^\\\n]){1,1000})\1)/g;
 // A loader can have the name `from`, so parentheses count only after the other two.
 const staticPattern = new RegExp(
 	String.raw`(?:(?<![.\w$])require(?:\.resolve)?${gap}\(|(?<![.\w$])import(?:${gap}\()?|(?<![.\w$])from)${gap}${quote}`,
@@ -89,9 +91,55 @@ export const isPackageManifest = (path: string) => /(?:^|\/)package\.json$/i.tes
 const startOf = (match: RegExpExecArray, literal: string) =>
 	match.index + match[0].length - literal.length - 2;
 
+/** A text with the characters that its escapes stand for. */
+const unescaped = (text: string) =>
+	text.replace(/\\(?:u([\da-f]{4})|([\s\S]))/gi, (_, code?: string, character = "") => {
+		if (code !== undefined) return String.fromCharCode(Number.parseInt(code, 16));
+
+		return /[bfnrt]/.test(character) ? " " : character;
+	});
+
 /**
- * The strings of a module. It does not parse the text, so it also finds strings in comments
- * and the text between two strings.
+ * The arguments of a command that has quotes or escapes. They can have a space, and an
+ * argument can be a command itself, as in `sh -c "node 'a b.ts'"`.
+ */
+const argumentsOf = (command: string): ReadonlyArray<string> => {
+	if (!/["'\\]/.test(command)) return [];
+
+	return Array.from(
+		command.matchAll(/(?:"(?:\\[\s\S]|[^"\\])*"|'[^']*'|\\[\s\S]|[^\s"'\\;&|<>()])+/g),
+		([word]) => word,
+	).flatMap((word) => {
+		const plain = word.replace(
+			/"((?:\\[\s\S]|[^"\\])*)"|'([^']*)'|\\([\s\S])/g,
+			(_, double?: string, single?: string, escaped = "") =>
+				double?.replace(/\\(["\\$`])/g, "$1") ?? single ?? escaped,
+		);
+		const quoted = Array.from(
+			word.matchAll(/"((?:\\[\s\S]|[^"\\])*)"|'([^']*)'/g),
+			([, double, single = ""]) => double ?? single,
+		);
+
+		// A word that does not get shorter has nothing left to read.
+		return [...new Set([plain, ...plain.split(/[=,]/), ...quoted])].flatMap((part) =>
+			part.length < command.length ? [part, ...argumentsOf(part)] : [part],
+		);
+	});
+};
+
+/** The words of a command, and its arguments without their quotes. */
+const wordsOf = (command: string) => [
+	...command.split(/[\s"'`,;=&|()<>]+/),
+	...argumentsOf(command),
+];
+
+/** The paths to code in a command: those with a separator and an extension. */
+const pathsInCommand = (command: string) =>
+	wordsOf(command).filter((word) => /[\\/].*\.[cm]?[jt]sx?$/i.test(word));
+
+/**
+ * The strings of a module, and the paths in those that are commands. It does not parse the
+ * text, so it also finds strings in comments and the text between two strings.
  */
 export const literalsOf = (text: string): ReadonlyArray<Literal> => {
 	const positions = new Map<number, Literal["position"]>();
@@ -138,6 +186,22 @@ export const literalsOf = (text: string): ReadonlyArray<Literal> => {
 		};
 		found.set(JSON.stringify(entry), entry);
 	}
+
+	// A string can be a command that holds a path between other words.
+	const commands = Array.from(found.values(), (literal) => literal.text).filter((literal) =>
+		/\s/.test(literal),
+	);
+
+	for (const [, , literal = ""] of text.includes("\\") ? text.matchAll(escapedPattern) : [])
+		if (literal.includes("\\")) commands.push(unescaped(literal));
+
+	for (const path of new Set(commands.flatMap(pathsInCommand)))
+		found.set(`command:${path}`, {
+			text: path,
+			position: "other",
+			isErased: false,
+			isPart: true,
+		});
 
 	return [...found.values()];
 };
@@ -237,48 +301,6 @@ export const endsLike = (text: string, file: Named) =>
 			file.forms.some((form) => form.endsWith(`/${stem.slice(stem.lastIndexOf("/") + 1)}`)),
 	);
 
-/** The text of a JSON file with the characters that its escapes stand for. */
-const unescaped = (text: string) =>
-	text.replace(/\\(?:u([\da-f]{4})|([\s\S]))/gi, (_, code?: string, character = "") => {
-		if (code !== undefined) return String.fromCharCode(Number.parseInt(code, 16));
-
-		return /[bfnrt]/.test(character) ? " " : character;
-	});
-
-/**
- * The arguments of a command that has quotes or escapes. They can have a space, and an
- * argument can be a command itself, as in `sh -c "node 'a b.ts'"`.
- */
-const argumentsOf = (command: string): ReadonlyArray<string> => {
-	if (!/["'\\]/.test(command)) return [];
-
-	return Array.from(
-		command.matchAll(/(?:"(?:\\[\s\S]|[^"\\])*"|'[^']*'|\\[\s\S]|[^\s"'\\;&|<>()])+/g),
-		([word]) => word,
-	).flatMap((word) => {
-		const plain = word.replace(
-			/"((?:\\[\s\S]|[^"\\])*)"|'([^']*)'|\\([\s\S])/g,
-			(_, double?: string, single?: string, escaped = "") =>
-				double?.replace(/\\(["\\$`])/g, "$1") ?? single ?? escaped,
-		);
-		const quoted = Array.from(
-			word.matchAll(/"((?:\\[\s\S]|[^"\\])*)"|'([^']*)'/g),
-			([, double, single = ""]) => double ?? single,
-		);
-
-		// A word that does not get shorter has nothing left to read.
-		return [plain, ...plain.split(/[=,]/), ...quoted].flatMap((part) =>
-			part.length < command.length ? [part, ...argumentsOf(part)] : [part],
-		);
-	});
-};
-
-/** The words of a command, and its arguments without their quotes. */
-export const wordsOf = (command: string) => [
-	...command.split(/[\s"'`,;=&|()<>]+/),
-	...argumentsOf(command),
-];
-
 /**
  * The parts of a manifest that can be paths: each word, also inside a command, and each whole
  * string, because a path can have a space.
@@ -288,7 +310,7 @@ export const tokensOf = (text: string) =>
 		...(text.includes("\\") ? [text, unescaped(text)] : [text]).flatMap((source) =>
 			source.split(/[\s"'`,;=&|()<>]+/),
 		),
-		...Array.from(text.matchAll(/"((?:[^"\\\n]|\\.)+)"/g), ([, string = ""]) =>
+		...Array.from(text.matchAll(/"((?:[^"\\\n]|\\.)*)"/g), ([, string = ""]) =>
 			unescaped(string),
 		).flatMap((string) => [string, ...wordsOf(string)]),
 	].flatMap((token) => (token === "" ? [] : spellingsOf(token)));

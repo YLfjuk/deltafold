@@ -33,10 +33,9 @@ import type { NodeHandle, Project, Symbol, Type } from "typescript/async";
 import type { TypeScript } from "@deltafold/typescript";
 import * as PackageConfig from "../../configs/package.ts";
 import type { Location } from "./contract.ts";
-import { mappingOf, readPackage, SourceChanged } from "./evidence.ts";
+import { readMapping, SourceChanged } from "./evidence.ts";
 import type { ModuleMap } from "./module-map.ts";
 import {
-	entryFilesOf,
 	packageNameOf,
 	pathTargetsOf,
 	putsAt,
@@ -86,6 +85,19 @@ type Value = {
 	/** The constants on the way to the expression. */
 	readonly visited: ReadonlySet<string>;
 };
+
+/** What a lookup went through on the way to a value. */
+type Route = {
+	/** Whether an import could lead to another file. */
+	isProven: boolean;
+	/**
+	 * The public modules of deltafold and this package, which hold the genuine factories. One is
+	 * proven when an import can lead to no other file.
+	 */
+	readonly entries: Map<number, { readonly module: Symbol; readonly isProven: boolean }>;
+};
+
+const emptyRoute = (isProven: boolean): Route => ({ isProven, entries: new Map() });
 
 type Package = {
 	readonly directory: string;
@@ -223,19 +235,10 @@ export const makeReader = (
 	const present = new Map<string, boolean>();
 	/** The manifest entries that map imports, by manifest and specifier. */
 	const mappings = new Map<string, Map<string, string | undefined>>();
-	/**
-	 * The public modules of deltafold and this package that sources import, by project. One is
-	 * proven when an import can lead to no other file.
-	 */
-	const entries = new Map<
-		Project,
-		Map<number, { readonly module: Symbol; readonly isProven: boolean }>
-	>();
-	/** Whether the current lookup used an import that could lead to another file. */
-	let usesUnproven = false;
+	let route = emptyRoute(true);
 	const exportedValues = new Map<
 		Project,
-		Map<string, { readonly chain: ReadonlyArray<Symbol>; readonly isProven: boolean }>
+		Map<string, { readonly chain: ReadonlyArray<Symbol>; readonly route: Route }>
 	>();
 
 	for (const path of files.keys()) names.set(workspace.canonical(workspace.absolute(path)), path);
@@ -284,17 +287,25 @@ export const makeReader = (
 			return file === undefined ? undefined : yield* accept(project, file);
 		});
 
-	/** Runs a lookup by itself, and tells whether every import that it used is proven. */
+	/** Runs a lookup by itself, and gives what it went through. */
 	const traced = <A, E, R>(lookup: Effect.Effect<A, E, R>) =>
 		Effect.gen(function* () {
-			const before = usesUnproven;
-			usesUnproven = false;
+			const before = route;
+			const own = emptyRoute(true);
+			route = own;
 			const value = yield* lookup;
-			const isProven = !usesUnproven;
-			usesUnproven = before;
+			route = before;
 
-			return { value, isProven };
+			return { value, isProven: own.isProven, route: own };
 		});
+
+	/** Adds what a part of the current lookup went through. */
+	const passThrough = ({ entries, isProven }: Route) => {
+		route.isProven &&= isProven;
+
+		for (const [id, entry] of entries)
+			if (route.entries.get(id)?.isProven !== true) route.entries.set(id, entry);
+	};
 
 	/** The path by which the workspace reads a file inside or outside its root. */
 	const readableOf = (absolutePath: string) => {
@@ -404,21 +415,21 @@ export const makeReader = (
 	/**
 	 * Whether a specifier in `from` can lead to no other module than the one that the compiler
 	 * found. The manifest that maps it must name one file, and `paths` must agree. It also
-	 * remembers the public modules of deltafold and this package, which hold the factories.
+	 * tells whether the specifier is one of the public modules that hold the factories.
 	 */
-	const isCertain = (
+	const routeOf = (
 		source: Source,
 		from: string,
 		specifier: string,
 		module: Symbol,
-	): Effect.Effect<boolean> =>
+	): Effect.Effect<Route> =>
 		Effect.gen(function* () {
 			const path = sourceHandleOf(module)?.path;
 
 			// Nothing shows what loads for a `declare module`.
-			if (path === undefined) return false;
+			if (path === undefined) return emptyRoute(false);
 
-			if (isRelative(specifier)) return yield* isSoleFile(from, specifier, path);
+			if (isRelative(specifier)) return emptyRoute(yield* isSoleFile(from, specifier, path));
 
 			const { project } = source;
 			const local = pathOf(path);
@@ -443,46 +454,48 @@ export const makeReader = (
 					));
 			const directory = yield* mapperOf(from, specifier, path);
 
-			if (directory === undefined) return isMapped && agrees && !isDeclarationFile(path);
+			if (directory === undefined)
+				return emptyRoute(isMapped && agrees && !isDeclarationFile(path));
 
 			const manifestPath = readableOf(`${directory}/package.json`);
-			const found = yield* readPackage(workspace, manifestPath);
+			const found = yield* readMapping(workspace, manifestPath, specifier);
 
-			if (found === undefined) return false;
+			if (found?.entry === undefined) return emptyRoute(false);
 
-			recordMapping(manifestPath, specifier, mappingOf(found, specifier));
+			recordMapping(manifestPath, specifier, found.rule);
 
-			const manifest = { ...found.manifest, name: packageNameOf(specifier) };
-			const { files: entryFiles, isProven } = entryFilesOf(manifest, specifier);
-			const [entry] = entryFiles;
-
-			if (entry === undefined) return false;
-
-			// Only `imports` can lead to another package.
-			if (specifier.startsWith("#") && !/^[.#]/.test(entry))
-				return isProven && agrees && (yield* isCertain(source, from, entry, module));
-
-			const isEntry = entryFiles.some((file) =>
-				[directory, found.directory].some(
-					(base) =>
-						workspace.canonical(`${base}/${file.replace(/^\.\//, "")}`) ===
-						workspace.canonical(path),
-				),
-			);
-			const isSole = isEntry && isProven && agrees;
-
-			if (isEntry && publicModules.get(specifier) === found.manifest.name) {
-				const known =
-					entries.get(project) ??
-					new Map<number, { readonly module: Symbol; readonly isProven: boolean }>();
-				known.set(module.id, {
+			// Only `imports` can lead to another package, which Node looks for from the manifest.
+			if (specifier.startsWith("#") && !/^[.#]/.test(found.entry)) {
+				const next = yield* routeOf(
+					source,
+					`${directory}/package.json`,
+					found.entry,
 					module,
-					isProven: isSole || known.get(module.id)?.isProven === true,
-				});
-				entries.set(project, known);
+				);
+
+				return { ...next, isProven: next.isProven && found.isProven && agrees };
 			}
 
-			return isSole;
+			const real = yield* workspace
+				.realPath(readableOf(path))
+				.pipe(Effect.orElseSucceed(() => undefined));
+			const isEntry =
+				real !== undefined &&
+				found.targets.some(
+					(file) =>
+						file !== undefined &&
+						workspace.canonical(file) === workspace.canonical(real),
+				);
+			const isProven = isEntry && found.isProven && agrees;
+
+			return {
+				isProven,
+				entries: new Map(
+					isEntry && publicModules.get(specifier) === found.name
+						? [[module.id, { module, isProven }]]
+						: [],
+				),
+			};
 		});
 
 	/**
@@ -508,7 +521,7 @@ export const makeReader = (
 			const stars: Array<{
 				readonly module: Symbol | undefined;
 				readonly typeOnly: boolean;
-				readonly isProven: boolean;
+				readonly route: Route | undefined;
 			}> = [];
 
 			for (const statement of file.statements) {
@@ -524,9 +537,10 @@ export const makeReader = (
 				stars.push({
 					module: target,
 					typeOnly: statement.isTypeOnly,
-					isProven:
-						target === undefined ||
-						(yield* isCertain(source, file.fileName, specifier.text, target)),
+					route:
+						target === undefined
+							? undefined
+							: yield* routeOf(source, file.fileName, specifier.text, target),
 				});
 			}
 
@@ -581,15 +595,23 @@ export const makeReader = (
 
 			const specifier = moduleSpecifierOf(node);
 
-			if (specifier === undefined) return { node, module: undefined, isProven: true };
+			if (specifier === undefined) return { node, module: undefined, route: undefined };
 
 			const module = yield* ask(() => source.project.checker.getSymbolAtLocation(specifier));
 
-			const isProven =
-				module === undefined ||
-				(yield* isCertain(source, node.getSourceFile().fileName, specifier.text, module));
-
-			return { node, module, isProven };
+			return {
+				node,
+				module,
+				route:
+					module === undefined
+						? undefined
+						: yield* routeOf(
+								source,
+								node.getSourceFile().fileName,
+								specifier.text,
+								module,
+							),
+			};
 		});
 
 	/** Whether the module that declares a symbol gives its name to something else too. */
@@ -705,7 +727,7 @@ export const makeReader = (
 
 			if (isTypeOnlyAlias(alias.node)) return "erased";
 
-			usesUnproven ||= !alias.isProven;
+			if (alias.route !== undefined) passThrough(alias.route);
 
 			// `import name = object.member` can pass through a type-only name.
 			if (isImportEqualsDeclaration(alias.node) && alias.module === undefined)
@@ -780,7 +802,8 @@ export const makeReader = (
 
 					if (star.module === undefined) return [];
 
-					usesUnproven ||= !star.isProven;
+					if (star.route !== undefined) passThrough(star.route);
+
 					queue.push(star.module);
 				}
 			}
@@ -790,7 +813,7 @@ export const makeReader = (
 			return chain === undefined || others.length > 0 ? [] : chain;
 		});
 
-	/** Like `readExportedValue`, but it reads a value once and keeps whether it is proven. */
+	/** Like `readExportedValue`, but it reads a value once and keeps its route. */
 	const exportedValue = (
 		source: Source,
 		module: Symbol,
@@ -800,26 +823,23 @@ export const makeReader = (
 		Effect.gen(function* () {
 			const known =
 				exportedValues.get(source.project) ??
-				new Map<
-					string,
-					{ readonly chain: ReadonlyArray<Symbol>; readonly isProven: boolean }
-				>();
+				new Map<string, { readonly chain: ReadonlyArray<Symbol>; readonly route: Route }>();
 			exportedValues.set(source.project, known);
 			const key = `${module.id}:${name}`;
 			const cached = known.get(key);
 
 			if (cached !== undefined) {
-				usesUnproven ||= !cached.isProven;
+				passThrough(cached.route);
 
 				return cached.chain;
 			}
 
-			const { isProven, value: chain } = yield* traced(
+			const { route: own, value: chain } = yield* traced(
 				readExportedValue(source, module, name, visiting),
 			);
-			usesUnproven ||= !isProven;
+			passThrough(own);
 
-			if (chain !== undefined && chain.length > 0) known.set(key, { chain, isProven });
+			if (chain !== undefined && chain.length > 0) known.set(key, { chain, route: own });
 
 			return chain;
 		});
@@ -1113,13 +1133,16 @@ export const makeReader = (
 		name: string,
 	) =>
 		Effect.gen(function* () {
-			const target = (yield* resolve(source, callee)).at(-1);
+			const { route: own, value: chain } = yield* traced(resolve(source, callee));
+			passThrough(own);
+			const target = chain.at(-1);
 
 			if (target === undefined) return false;
 
 			let isDoubtful = false;
 
-			for (const { isProven, module } of entries.get(source.project)?.values() ?? []) {
+			// Only the entries on this route count, so other files cannot change the answer.
+			for (const { isProven, module } of own.entries.values()) {
 				for (const namespace of namespaces) {
 					const match = yield* traced(
 						Effect.gen(function* () {
@@ -1140,7 +1163,7 @@ export const makeReader = (
 			}
 
 			// The function has the right name, but only some conditions make it the public one.
-			usesUnproven ||= isDoubtful;
+			if (isDoubtful) route.isProven = false;
 
 			return isDoubtful;
 		});
@@ -1196,10 +1219,10 @@ export const makeReader = (
 		mappings,
 		/** Marks the current lookup, because its value has a source that analysis did not read. */
 		distrust: () => {
-			usesUnproven = true;
+			route.isProven = false;
 		},
-		/** Whether a lookup outside `traced` used an import that could lead to another file. */
-		usesUnproven: () => usesUnproven,
+		/** Whether every import that a lookup outside `traced` used leads to one file. */
+		isProven: () => route.isProven,
 	};
 };
 

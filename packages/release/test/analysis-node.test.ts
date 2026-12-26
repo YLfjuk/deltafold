@@ -83,6 +83,9 @@ const linkedTypes = (code: string) => ({
 	"packages/linked/index.cjs": code,
 });
 
+const names = (target: string) =>
+	JSON.stringify({ name: "names", type: "module", exports: target });
+
 const link = (root: string, [target, path]: readonly [target: string, path: string]) =>
 	// A junction on Windows, which needs no extra privileges; a directory link elsewhere.
 	Effect.promise(() => symlink(`${root}/${target}`, `${root}/${path}`, "junction"));
@@ -783,6 +786,91 @@ layer(NodeFileSystem.layer)("analyze on disk", (it) => {
 					Effect.provide(TypeScriptNode.layer({ root })),
 				);
 			}),
+	);
+
+	it.effect("looks for a package behind a private name from the manifest of that name", () =>
+		Effect.gen(function* () {
+			const run = ".hidden/jobs/run.cjs";
+			const root = yield* fixture({
+				[pendingPath]: timeout,
+				[draftPath]: draft(`../../${pendingPath}`),
+				"tools/package.json": '{ "imports": { "#job": "jobs" } }',
+				"tools/node_modules/keep.txt": "",
+				"tools/scripts/run.cjs": 'require("#job");\n',
+				"tools/scripts/node_modules/jobs/package.json":
+					'{ "name": "jobs", "main": "./other.cjs" }',
+				"tools/scripts/node_modules/jobs/other.cjs": "exports.other = 1;\n",
+				".hidden/jobs/package.json": '{ "name": "jobs", "main": "./run.cjs" }',
+				[run]: "exports.run = 1;\n",
+			});
+			yield* link(root, [".hidden/jobs", "tools/node_modules/jobs"]);
+			yield* Effect.gen(function* () {
+				const workspace = yield* TypeScript.Workspace;
+				const before = yield* analyze({ packages });
+				expect(consumption(before, draftPath)).toMatchObject([{ action: "consume" }]);
+
+				yield* write(root, { [run]: 'require("../../.deltafold/drafts/next.ts");\n' });
+				expect(yield* changedPaths(workspace, before.evidence)).toEqual([run]);
+				expect(consumption(yield* analyze({ packages }), draftPath)).toMatchObject([
+					{ action: "retain", reason: "draft-in-use" },
+				]);
+			}).pipe(
+				// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
+				Effect.provide(TypeScriptNode.layer({ root })),
+			);
+		}),
+	);
+
+	it.effect("proves a package behind a private name from the manifest of that name", () =>
+		Effect.gen(function* () {
+			const root = yield* fixture({
+				"tsconfig.json": JSON.stringify({
+					compilerOptions: {
+						module: "preserve",
+						allowImportingTsExtensions: true,
+						allowJs: true,
+						noEmit: true,
+						paths: { "#name": ["./packages/names/index.js"] },
+					},
+					include: [".deltafold/**/*", "packages/*/.deltafold/**/*"],
+				}),
+				"package.json": '{ "name": "acme", "imports": { "#name": "names" } }',
+				"packages/names/package.json": names("./index.js"),
+				"packages/names/index.js": 'export const name = "@acme/widgets";\n',
+				"packages/names/react.js": 'export const name = "@acme/react";\n',
+				"tools/node_modules/keep.txt": "",
+				"tools/use.ts": 'export { name } from "#name";\n',
+				"packages/widgets/.deltafold/package.ts": `import { Package } from "deltafold";
+import { name } from "../../../tools/use.ts";
+export const widgets = Package.make(name, {});
+`,
+				[pendingPath]: timeout,
+				[draftPath]: draft(`../../${pendingPath}`),
+			});
+			yield* link(root, ["packages/names", "tools/node_modules/names"]);
+			yield* link(root, ["packages/names", "node_modules/names"]);
+			yield* Effect.gen(function* () {
+				const workspace = yield* TypeScript.Workspace;
+				const before = yield* analyze({ packages });
+				expect(consumption(before, draftPath)).toMatchObject([{ action: "consume" }]);
+
+				// The root gets its own copy, and the link nearer to the module stays.
+				const fs = yield* FileSystem.FileSystem;
+				yield* fs.remove(`${root}/node_modules/names`);
+				yield* write(root, {
+					"node_modules/names/package.json": names("./react.js"),
+					"node_modules/names/index.js": 'export const name = "@acme/widgets";\n',
+					"node_modules/names/react.js": 'export const name = "@acme/react";\n',
+				});
+				expect(yield* changedPaths(workspace, before.evidence)).not.toEqual([]);
+				expect(consumption(yield* analyze({ packages }), draftPath)).toMatchObject([
+					{ action: "retain", reason: "unverified" },
+				]);
+			}).pipe(
+				// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
+				Effect.provide(TypeScriptNode.layer({ root })),
+			);
+		}),
 	);
 
 	for (const [name, exports, expected] of [

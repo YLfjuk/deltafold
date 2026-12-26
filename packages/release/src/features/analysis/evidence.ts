@@ -3,8 +3,7 @@ import { Array as Arr, Effect, Order, Schema } from "effect";
 import type { TypeScript } from "@deltafold/typescript";
 import { ReleaseSource } from "../workspace/index.ts";
 import type { References } from "./contract.ts";
-import type { ModuleMap } from "./module-map.ts";
-import { packageNameOf, readModuleMap, ruleTextOf } from "./module-map.ts";
+import { entryFilesOf, packageNameOf, readModuleMap, ruleTextOf } from "./module-map.ts";
 import { withoutByteOrderMark } from "./syntax.ts";
 
 /** A file that an import leads to. */
@@ -58,31 +57,33 @@ export class SourceChanged extends Schema.TaggedError<
 	}
 }
 
-/** Reads the manifest at a path, with the real directory of its package. */
-export const readPackage = (workspace: TypeScript.Workspace, path: string) =>
+/**
+ * Reads the entry of a manifest for a specifier, with the real path of each file that it
+ * names. A link can put a directory, a manifest, or one file of a package elsewhere.
+ */
+export const readMapping = (workspace: TypeScript.Workspace, path: string, specifier: string) =>
 	Effect.gen(function* () {
 		const manifest = readModuleMap(withoutByteOrderMark(yield* workspace.read(path)));
-		const real = yield* workspace.realPath(path);
 
-		return manifest === undefined
-			? undefined
-			: {
-					manifest,
-					directory: ReleaseSource.dirname(
-						/^(?:\/|[A-Za-z]:)/.test(real) ? real : workspace.absolute(real),
-					),
-				};
+		if (manifest === undefined) return undefined;
+
+		// A dependency can have another name than its package.
+		const named = { ...manifest, name: packageNameOf(specifier) };
+		const { files, isProven } = entryFilesOf(named, specifier);
+		const targets = yield* Effect.forEach(files, (file) =>
+			workspace
+				.realPath(`${ReleaseSource.dirname(path)}/${file}`)
+				.pipe(Effect.orElseSucceed(() => undefined)),
+		);
+
+		return {
+			name: manifest.name,
+			entry: files[0],
+			targets,
+			isProven,
+			rule: JSON.stringify([manifest.name, ruleTextOf(named, specifier), targets]),
+		};
 	}).pipe(Effect.orElseSucceed(() => undefined));
-
-/** The entry of a package that maps a specifier. A dependency can have another name. */
-export const mappingOf = (
-	{ directory, manifest }: { readonly directory: string; readonly manifest: ModuleMap },
-	specifier: string,
-) =>
-	JSON.stringify([
-		manifest.name,
-		ruleTextOf({ ...manifest, name: packageNameOf(specifier) }, specifier, directory),
-	]);
 
 /** The files that differ from the evidence, which does not cover new references or targets. */
 export const changedFiles = (
@@ -108,12 +109,10 @@ export const changedFiles = (
 			if (current !== text) changed.add(path);
 		}
 
-		for (const [path, rules] of evidence.mappings) {
-			const found = yield* readPackage(workspace, path);
-
+		for (const [path, rules] of evidence.mappings)
 			for (const [specifier, rule] of rules)
-				if ((found && mappingOf(found, specifier)) !== rule) changed.add(path);
-		}
+				if ((yield* readMapping(workspace, path, specifier))?.rule !== rule)
+					changed.add(path);
 
 		return Arr.sort(changed, Order.String);
 	});

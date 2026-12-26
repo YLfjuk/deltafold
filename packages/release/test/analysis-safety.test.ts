@@ -9,7 +9,14 @@ import { analyze, changedPaths, consumption } from "../src/features/analysis/ind
 import { makeRuntimeFiles } from "../src/features/analysis/runtime-files.ts";
 import { analyzeFiles, CompilerProcess, memoryWorkspace, root } from "./__fixtures__/analysis.ts";
 import type { Files } from "./__fixtures__/release-workspace.ts";
-import { change, draft, linkTo, packages, problems } from "./__fixtures__/release-workspace.ts";
+import {
+	change,
+	draft,
+	linkPackage,
+	linkTo,
+	packages,
+	problems,
+} from "./__fixtures__/release-workspace.ts";
 
 const a = ".deltafold/changes/a.ts";
 const b = ".deltafold/changes/b.ts";
@@ -21,6 +28,9 @@ export const item = ${change(id)};
 const select = (imports: string, element = "item") =>
 	draft(`{ package: widgets, changes: [${element}] }`, imports);
 const importItem = 'import { item } from "../changes/a.ts";';
+
+const formatter = (map: object, release = "1.0.0") =>
+	JSON.stringify({ name: "formatter", version: release, exports: map });
 
 /** A change with the factory of a module. */
 const direct = (specifier: string) => (id: string) =>
@@ -844,37 +854,37 @@ export const item = api.ReleaseChange.make("a", { bump: "patch" })\`Text.\`;
 			it.effect(`gives ${expected} for a wrapper behind an alias ${name}`, () =>
 				Effect.gen(function* () {
 					const directory = target.slice(0, target.lastIndexOf("/") + 1);
-					const result = yield* outcome({
-						"tsconfig.json": JSON.stringify({
-							compilerOptions: {
-								module: "preserve",
-								allowImportingTsExtensions: true,
-								noEmit: true,
-								paths: {
-									"deltafold/release": [`./packages/deltafold/${target}.ts`],
+					const result = yield* outcome(
+						linkPackage({
+							"tsconfig.json": JSON.stringify({
+								compilerOptions: {
+									module: "preserve",
+									allowImportingTsExtensions: true,
+									noEmit: true,
+									paths: {
+										"deltafold/release": [`./packages/deltafold/${target}.ts`],
+									},
 								},
-							},
-							include: [".deltafold/**/*"],
-						}),
-						"node_modules/deltafold/package.json": linkTo(
-							"packages/deltafold/package.json",
-						),
-						"packages/deltafold/package.json": JSON.stringify({
-							name: "deltafold",
-							exports: { ".": "./index.js", "./release": "./release.ts", ...exports },
-						}),
-						"packages/deltafold/index.js": "export {};\n",
-						"packages/deltafold/index.d.ts":
-							'export * from "../../node_modules/deltafold/index.js";\n',
-						[`packages/deltafold/${target}.ts`]:
-							'export * as Change from "./tools.ts";\n',
-						[`packages/deltafold/${directory}tools.ts`]:
-							'import { Change } from "deltafold";\nexport const make = (id: string) => Change.make("prefix/" + id);\n',
-						[a]: `import { Change } from "deltafold/release";
+								include: [".deltafold/**/*"],
+							}),
+							"packages/deltafold/package.json": JSON.stringify({
+								name: "deltafold",
+								exports: {
+									".": "./index.js",
+									"./release": "./release.ts",
+									...exports,
+								},
+							}),
+							[`packages/deltafold/${target}.ts`]:
+								'export * as Change from "./tools.ts";\n',
+							[`packages/deltafold/${directory}tools.ts`]:
+								'import { Change } from "deltafold";\nexport const make = (id: string) => Change.make("prefix/" + id);\n',
+							[a]: `import { Change } from "deltafold/release";
 export const item = Change.make("a")\`Text.\`;
 `,
-						[next]: select(importItem),
-					});
+							[next]: select(importItem),
+						}),
+					);
 
 					expect(result.ids).toEqual(["a"]);
 					expect(result.files).toEqual({ [a]: expected });
@@ -933,44 +943,44 @@ export const item = Change.make("a")\`Text.\`;
 				`gives ${expected} for ${alias} as an entry of ${JSON.stringify(target)}`,
 				() =>
 					Effect.gen(function* () {
-						const result = yield* outcome({
-							"tsconfig.json": JSON.stringify({
-								compilerOptions: {
-									module: "preserve",
-									allowImportingTsExtensions: true,
-									allowJs: true,
-									noEmit: true,
-									paths: {
-										"deltafold/release": [`./packages/deltafold/${alias}`],
+						const result = yield* outcome(
+							linkPackage({
+								"tsconfig.json": JSON.stringify({
+									compilerOptions: {
+										module: "preserve",
+										allowImportingTsExtensions: true,
+										allowJs: true,
+										noEmit: true,
+										paths: {
+											"deltafold/release": [`./packages/deltafold/${alias}`],
+										},
 									},
-								},
-								include: [".deltafold/**/*"],
-							}),
-							"node_modules/deltafold/package.json": linkTo(
-								"packages/deltafold/package.json",
-							),
-							"packages/deltafold/package.json": JSON.stringify({
-								name: "deltafold",
-								exports: { ".": "./index.js", "./release": target },
-							}),
-							...Object.fromEntries(
-								(typeof target === "string" ? [target] : Object.values(target)).map(
-									(path) => [
+									include: [".deltafold/**/*"],
+								}),
+								"packages/deltafold/package.json": JSON.stringify({
+									name: "deltafold",
+									exports: { ".": "./index.js", "./release": target },
+								}),
+								...Object.fromEntries(
+									(typeof target === "string"
+										? [target]
+										: Object.values(target)
+									).map((path) => [
 										`packages/deltafold/${path.slice(2)}`,
 										"export {};\n",
-									],
+									]),
 								),
-							),
-							[`packages/deltafold/${alias}`]:
-								'export * as Change from "deltafold-change";\n',
-							"node_modules/deltafold-change/package.json":
-								'{ "name": "deltafold-change", "types": "./index.d.ts" }',
-							"node_modules/deltafold-change/index.d.ts": genuine,
-							[a]: `import { Change } from "deltafold/release";
+								[`packages/deltafold/${alias}`]:
+									'export * as Change from "deltafold-change";\n',
+								"node_modules/deltafold-change/package.json":
+									'{ "name": "deltafold-change", "types": "./index.d.ts" }',
+								"node_modules/deltafold-change/index.d.ts": genuine,
+								[a]: `import { Change } from "deltafold/release";
 export const item = Change.make("a")\`Text.\`;
 `,
-							[next]: select(importItem),
-						});
+								[next]: select(importItem),
+							}),
+						);
 
 						expect(result.files).toEqual({ [a]: expected });
 					}),
@@ -1280,7 +1290,7 @@ export const item = Change.make("a")\`\${text}\`;
 		> = [
 			[
 				"a public entry with a condition",
-				{
+				linkPackage({
 					"tsconfig.json": JSON.stringify({
 						compilerOptions: {
 							module: "preserve",
@@ -1290,9 +1300,6 @@ export const item = Change.make("a")\`\${text}\`;
 						},
 						include: [".deltafold/**/*"],
 					}),
-					"node_modules/deltafold/package.json": linkTo(
-						"packages/deltafold/package.json",
-					),
 					"packages/deltafold/package.json": JSON.stringify({
 						name: "deltafold",
 						exports: {
@@ -1300,18 +1307,34 @@ export const item = Change.make("a")\`\${text}\`;
 							"./release": { browser: "./other.ts", default: "./entry.ts" },
 						},
 					}),
-					"packages/deltafold/index.js": "export {};\n",
-					"packages/deltafold/index.d.ts":
-						'export * from "../../node_modules/deltafold/index.js";\n',
 					"packages/deltafold/other.ts": factory,
 					"packages/deltafold/entry.ts": 'export * as Change from "./tools.ts";\n',
 					"packages/deltafold/tools.ts":
 						'import { Change } from "deltafold";\nexport const make = (id: string) => Change.make("prefix/" + id);\n',
-				},
+				}),
 				direct("deltafold/release"),
 				(id) =>
 					`import { make } from "../../packages/deltafold/tools.ts";\nexport const item = make("${id}")\`Text.\`;\n`,
 				"unverified",
+			],
+			[
+				"the package that a public entry takes its functions from",
+				{
+					"node_modules/deltafold/package.json": JSON.stringify({
+						name: "deltafold",
+						type: "module",
+						exports: { ".": "./index.js", "./release": "./entry.js" },
+					}),
+					"node_modules/deltafold/entry.d.ts":
+						'export * as Change from "deltafold-change";\n',
+					"node_modules/deltafold-change/package.json":
+						'{ "name": "deltafold-change", "types": "./index.d.ts" }',
+					"node_modules/deltafold-change/index.d.ts": genuine,
+				},
+				(id) =>
+					`import { make } from "deltafold-change";\nexport const item = make("${id}")\`Text.\`;\n`,
+				direct("deltafold/release"),
+				"consume",
 			],
 			[
 				"a file behind a star",
@@ -1359,6 +1382,43 @@ export const item = Change.make("a")\`\${text}\`;
 					}),
 				);
 			}
+		}
+
+		for (const [name, link, expected] of [
+			["a link to the package", linkTo("packages/names/index.js"), "consume"],
+			["a link to its manifest", 'export const name = "@acme/react";\n', "unverified"],
+		] as const) {
+			it.effect(`gives ${expected} for an alias of a package behind ${name}`, () =>
+				Effect.gen(function* () {
+					const result = yield* outcome({
+						"tsconfig.json": JSON.stringify({
+							compilerOptions: {
+								module: "preserve",
+								allowImportingTsExtensions: true,
+								allowJs: true,
+								noEmit: true,
+								paths: { names: ["./packages/names/index.js"] },
+							},
+							include: [".deltafold/**/*"],
+						}),
+						"packages/names/package.json":
+							'{ "name": "names", "type": "module", "exports": "./index.js" }',
+						"packages/names/index.js": 'export const name = "@acme/widgets";\n',
+						"node_modules/names/package.json": linkTo("packages/names/package.json"),
+						"node_modules/names/index.js": link,
+						"tools/use.ts": 'export { name } from "names";\n',
+						"packages/widgets/.deltafold/package.ts": `import { Package } from "deltafold";
+import { name } from "../../../tools/use.ts";
+export const widgets = Package.make(name, {});
+`,
+						[a]: direct("deltafold")("a"),
+						[next]: select(importItem),
+					});
+
+					expect(result.issues).toEqual([]);
+					expect(result.files).toEqual({ [a]: expected });
+				}),
+			);
 		}
 
 		// The genuine function is also public under a name that always leads to one file.
@@ -1453,47 +1513,48 @@ export const item = Change.make("a")\`Text.\`;
 		for (const [specifier, alias, target, expected, isGenuine = false] of entries) {
 			it.effect(`gives ${expected} for ${alias} when ${specifier} is ${target}`, () =>
 				Effect.gen(function* () {
-					const result = yield* outcome({
-						"tsconfig.json": JSON.stringify({
-							compilerOptions: {
-								module: "preserve",
-								allowImportingTsExtensions: true,
-								noEmit: true,
-								paths: { [specifier]: [`./packages/deltafold/${alias}`] },
-							},
-							include: [".deltafold/**/*"],
-						}),
-						"node_modules/deltafold/package.json": linkTo(
-							"packages/deltafold/package.json",
-						),
-						"packages/deltafold/package.json": JSON.stringify({
-							name: "deltafold",
-							exports: {
-								".": "./index.js",
-								"./release": "./main.ts",
-								[specifier === "deltafold" ? "." : "./release"]: target,
-							},
-						}),
-						"packages/deltafold/change.ts":
-							'export { make } from "../../tools/genuine.js";\n',
-						"tools/genuine.d.ts": genuine,
-						"tools/genuine.js": "exports.make = () => {};\n",
-						...(target.endsWith("js") && {
-							[`packages/deltafold/${target.slice(2)}`]:
-								'export * as Change from "./change.js";\n',
-						}),
-						"packages/deltafold/index.ts": nothing,
-						"packages/deltafold/release.ts": nothing,
-						[`packages/deltafold/${alias}`]: isGenuine
-							? nothing
-							: 'export * as Change from "./tools.ts";\nexport * as Package from "../../node_modules/deltafold/package.js";\n',
-						"packages/deltafold/tools.ts":
-							'import { Change } from "../../node_modules/deltafold/index.js";\nexport const make = (id: string) => Change.make("prefix/" + id);\n',
-						[a]: `import { Change } from "${specifier}";
+					const result = yield* outcome(
+						linkPackage({
+							"tsconfig.json": JSON.stringify({
+								compilerOptions: {
+									module: "preserve",
+									allowImportingTsExtensions: true,
+									noEmit: true,
+									paths: { [specifier]: [`./packages/deltafold/${alias}`] },
+								},
+								include: [".deltafold/**/*"],
+							}),
+							"packages/deltafold/package.json": JSON.stringify({
+								name: "deltafold",
+								exports: {
+									".": "./index.js",
+									"./release": "./main.ts",
+									[specifier === "deltafold" ? "." : "./release"]: target,
+								},
+							}),
+							"packages/deltafold/change.ts":
+								'export { make } from "../../tools/genuine.js";\n',
+							"tools/genuine.d.ts": genuine,
+							"tools/genuine.js": "exports.make = () => {};\n",
+							...(target.endsWith("js") && {
+								[`packages/deltafold/${target.slice(2)}`]:
+									'export * as Change from "./change.js";\n',
+							}),
+							...(specifier === "deltafold" && {
+								"packages/deltafold/index.ts": nothing,
+							}),
+							"packages/deltafold/release.ts": nothing,
+							[`packages/deltafold/${alias}`]: isGenuine
+								? nothing
+								: 'export * as Change from "./tools.ts";\nexport * as Package from "../../node_modules/genuine/package.js";\n',
+							"packages/deltafold/tools.ts":
+								'import { Change } from "../../node_modules/genuine/index.js";\nexport const make = (id: string) => Change.make("prefix/" + id);\n',
+							[a]: `import { Change } from "${specifier}";
 export const item = Change.make("a")\`Text.\`;
 `,
-						[next]: select(importItem),
-					});
+							[next]: select(importItem),
+						}),
+					);
 
 					expect(result.issues).toEqual([]);
 					expect(result.ids).toEqual(["a"]);
@@ -4703,7 +4764,7 @@ export const item = ReleaseChange.make("a", { bump: "patch" })\`\${title()}\`;
 				"an installed package that takes over a helper's require",
 				"node_modules/@acme/react/package.json",
 				siblingPackage("./published.cjs"),
-				["packages/react/package.json", "packages/react/safe.cjs"],
+				["node_modules/@acme/react/package.json"],
 			],
 			[
 				"an edit of the file that a directory's manifest names",
@@ -5737,6 +5798,23 @@ export const widgets = Package.make(name, {});
 				}),
 			],
 			[
+				"the kind of an installed entry",
+				{
+					"node_modules/deltafold/package.json": JSON.stringify({
+						name: "deltafold",
+						version: "1.0.0",
+						type: "module",
+						main: "./index.js",
+					}),
+				},
+				"node_modules/deltafold/package.json",
+				JSON.stringify({
+					name: "deltafold",
+					type: "module",
+					exports: { ".": "./index.js" },
+				}),
+			],
+			[
 				"the installed entry of a draft",
 				{},
 				"node_modules/@deltafold/release/package.json",
@@ -5779,6 +5857,56 @@ export const widgets = Package.make(name, {});
 
 		const spaced = ".deltafold/changes/payment fix.ts";
 
+		for (const [name, exports, issues] of [
+			["removes the entry of a helper", { "./other": "./two.cjs" }, ["UnresolvedBinding"]],
+			[
+				"blocks the entry of a helper",
+				{ ".": null, "./other": "./two.cjs" },
+				["UnresolvedBinding"],
+			],
+			[
+				"gives a helper another file",
+				{ ".": { types: "./index.d.ts", default: "./two.cjs" } },
+				[],
+			],
+		] as const) {
+			it.effect(`finds an installed manifest that ${name}`, () => {
+				const manifest = "node_modules/formatter/package.json";
+				const before = { ".": { types: "./index.d.ts", default: "./one.cjs" } };
+				const memory = memoryWorkspace({
+					[manifest]: formatter(before),
+					"node_modules/formatter/index.d.ts": "export declare const guide: string;\n",
+					"node_modules/formatter/one.cjs": 'exports.guide = "one";\n',
+					"node_modules/formatter/two.cjs": 'exports.guide = "two";\n',
+					"docs/helper.cts": 'export const guide = require("formatter").guide;\n',
+					[a]: `import { guide } from "../../docs/helper.cts";\n${pending("a").replace("`Text.`", "`${guide}`")}`,
+					[next]: select(importItem),
+				});
+
+				return Effect.gen(function* () {
+					const workspace = yield* TypeScript.Workspace;
+					const first = yield* analyze({ packages });
+					expect(first.issues).toEqual([]);
+					expect(consumption(first, next)).toEqual([{ path: a, action: "consume" }]);
+
+					memory.files.set(`${root}/${manifest}`, formatter(before, "1.0.1"));
+					expect(yield* changedPaths(workspace, first.evidence)).toEqual([]);
+
+					memory.files.set(`${root}/${manifest}`, formatter(exports));
+					expect(yield* changedPaths(workspace, first.evidence)).toContain(manifest);
+					const { issues: found } = yield* analyze({ packages });
+					expect(
+						found.flatMap(({ reason }) =>
+							reason === "UnsupportedDraft" ? [] : reason,
+						),
+					).toEqual(issues);
+				}).pipe(
+					// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
+					Effect.provide(memory.layer),
+				);
+			});
+		}
+
 		for (const [script, expected] of [
 			[`node "../${spaced}"`, "retain"],
 			[`node '../${spaced}'`, "retain"],
@@ -5809,7 +5937,11 @@ export const widgets = Package.make(name, {});
 
 					memory.files.set(
 						`${root}/tools/package.json`,
-						JSON.stringify({ name: "tools", scripts: { show: script } }),
+						JSON.stringify({
+							name: "tools",
+							description: "",
+							scripts: { show: script },
+						}),
 					);
 					expect(yield* changedPaths(workspace, before.evidence)).toEqual(
 						expected === "retain" ? ["tools/package.json"] : [],
@@ -5828,19 +5960,27 @@ export const widgets = Package.make(name, {});
 			['exec("node .deltafold/changes/a.ts --run");', "retain"],
 			[`exec("node \\".deltafold/changes/a.ts\\"");`, "retain"],
 			["$`tsx ./.deltafold/changes/a.ts`;", "retain"],
+			[`exec("node .deltafold/changes/payment' fix'.ts");`, "retain"],
+			[`exec('node .deltafold/changes/payment" fix".ts');`, "retain"],
+			['exec("node .deltafold/changes/\\"payment fix\\".ts");', "retain"],
+			['exec("node .deltafold/changes/payment\\\\ fix.ts");', "retain"],
+			['exec("", "node \\"./.deltafold/changes/payment fix.ts\\"");', "retain"],
 			['exec("node .deltafold/changes/other.ts");', "consume"],
+			[`exec("node .deltafold/changes/payment' other'.ts");`, "consume"],
 			['print("Read the changes in ./a before a release");', "consume"],
 		] as const) {
 			it.effect(`gives ${expected} for a file and the command in ${code}`, () => {
+				// The name of another pending file could hide that a name is not found.
+				const file = code.includes("payment") ? spaced : a;
 				const memory = memoryWorkspace({
-					[a]: pending("a"),
-					[next]: select(importItem),
+					[file]: pending("a"),
+					[next]: select(`import { item } from "../../${file}";`),
 				});
 
 				return Effect.gen(function* () {
 					const workspace = yield* TypeScript.Workspace;
 					const before = yield* analyze({ packages });
-					expect(consumption(before, next)).toEqual([{ path: a, action: "consume" }]);
+					expect(consumption(before, next)).toEqual([{ path: file, action: "consume" }]);
 
 					memory.files.set(`${root}/tools/run.ts`, `${code}\n`);
 					expect(yield* changedPaths(workspace, before.evidence)).toEqual(

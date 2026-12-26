@@ -98,6 +98,36 @@ export const linkTo = (path: string) => `${linkPrefix}${path}`;
 export const linkTargetOf = (text: string) =>
 	text.startsWith(linkPrefix) ? text.slice(linkPrefix.length) : undefined;
 
+/**
+ * A package in `packages/deltafold`, which `node_modules` links to. Its index has everything
+ * that the installed package has, unless `files` gives another one.
+ */
+export const linkPackage = (files: Files): Files => {
+	const own: Files = {
+		"packages/deltafold/index.js": "export {};\n",
+		"packages/deltafold/index.d.ts": 'export * from "../../node_modules/genuine/index.js";\n',
+		...files,
+	};
+
+	return {
+		...own,
+		...Object.fromEntries(
+			Object.entries(installed).flatMap(([path, text]) =>
+				path.startsWith("node_modules/deltafold/")
+					? [[path.replace("deltafold", "genuine"), text]]
+					: [],
+			),
+		),
+		...Object.fromEntries(
+			Object.keys(own).flatMap((path) =>
+				path.startsWith("packages/deltafold/")
+					? [[path.replace("packages", "node_modules"), linkTo(path)]]
+					: [],
+			),
+		),
+	};
+};
+
 /** Every file of the base workspace, with more files on top. */
 export const workspaceFiles = (files: Files): Files => ({ ...installed, ...base, ...files });
 

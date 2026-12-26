@@ -37,4 +37,27 @@ describe("literalsOf", () => {
 			expect(literalsOf(start.repeat(20_000))).toEqual([]);
 		},
 	);
+
+	it.each([`"'`, `'"\\\\" `, `"a \\"b' `, `" \\\\`])(
+		"reads many quotes such as %s in time",
+		(part) => {
+			expect(literalsOf(part.repeat(5000)).filter(({ text }) => text === "./a.ts")).toEqual(
+				[],
+			);
+		},
+	);
+
+	it.each([
+		['exec("node ./a.ts");', "./a.ts"],
+		['exec("node \\"./a b.ts\\" --run");', "./a b.ts"],
+		[`exec("node ./a' b'.ts");`, "./a b.ts"],
+		['exec("node ./a\\\\ b.ts");', "./a b.ts"],
+	])("reads the path in the command of %s", (code, path) => {
+		expect(literalsOf(code)).toContainEqual({
+			text: path,
+			position: "other",
+			isErased: false,
+			isPart: true,
+		});
+	});
 });

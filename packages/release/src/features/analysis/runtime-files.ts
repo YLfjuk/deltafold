@@ -10,6 +10,7 @@ import {
 	packageNameOf,
 	readModuleMap,
 	rulesOf,
+	ruleTextOf,
 	selectedTargetsOf,
 	sourcesFor,
 	targetsOf,
@@ -445,6 +446,34 @@ export const makeRuntimeFiles = (
 				);
 			});
 
+		/**
+		 * The entry of an installed package, whose files analysis does not read. Without an entry
+		 * for the specifier, Node does not load it.
+		 */
+		const readInstalled = (from: string, specifier: string) =>
+			Effect.gen(function* () {
+				const name = packageNameOf(specifier);
+				const installed = yield* installedManifest(from, name);
+				const found =
+					installed === undefined
+						? undefined
+						: readModuleMap(withoutByteOrderMark(installed.text));
+
+				if (installed === undefined || found === undefined)
+					return { ...nothing, status: "outside" } as const;
+
+				const manifest = { ...found, name };
+
+				return {
+					files: [],
+					inputs: [{ path: installed.path, rule: ruleTextOf(manifest, specifier) }],
+					status: "outside",
+					isIncomplete:
+						Predicate.isNotNullish(manifest.exports) &&
+						selectedTargetsOf(manifest, specifier).length === 0,
+				} as const;
+			});
+
 		/** Finds the workspace files of a package, which can be a link. */
 		const resolvePackage = (from: string, specifier: string) =>
 			Effect.gen(function* () {
@@ -459,7 +488,7 @@ export const makeRuntimeFiles = (
 						status: (yield* workspacePackages) === undefined ? "absent" : "unknown",
 					} as const;
 
-				if (owners.length === 0) return { ...nothing, status: "outside" } as const;
+				if (owners.length === 0) return yield* readInstalled(from, specifier);
 
 				const files: Array<string> = [];
 				const inputs: Array<Input> = [];
@@ -544,7 +573,13 @@ export const makeRuntimeFiles = (
 
 								if (resolved === undefined) status = "absent";
 							} else if (!next.has(target)) {
-								const found = yield* resolveExact(from, target, undefined, next);
+								// Node looks for it from the manifest and not from the module.
+								const found = yield* resolveExact(
+									ReleaseSource.join(directory, "package.json"),
+									target,
+									undefined,
+									next,
+								);
 								inputs.push(...found.inputs);
 								isIncomplete ||=
 									found.isIncomplete === true ||
