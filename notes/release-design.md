@@ -534,7 +534,8 @@ find:
   linked module can load relative to its own path or to its real path. For a package in
   `node_modules`, its own path counts only when a project sets `preserveSymlinks`.
 - An import can add a query or a fragment to a path, such as `./a.ts?rev=1`. When no file has
-  the whole name, analysis looks for the file without them.
+  the whole name, analysis looks for the file without them. That also applies to a target in
+  `exports` or `imports`, and to an import that only a `declare module` describes.
 - A name with `#` follows the `imports` of the nearest manifest above the module.
 
 A `require` can name another package. Analysis looks for it in this order:
@@ -576,9 +577,13 @@ The search follows these rules:
 - It reads the code files of the workspace and each `package.json`, `tsconfig.json`, and
   `jsconfig.json`, also in `.deltafold` directories. It skips `node_modules`, other hidden
   directories, and linked directories. It runs only when there is a pending file or a draft.
-- It then follows the imports, and the fixed paths that a loader gets, to code in the skipped
-  directories. That code can require a pending file too. Code that nothing leads to stays
-  unread.
+- It then follows the imports, and the fixed paths that a loader could get, to code in the
+  skipped directories. That code can require a pending file too. Code that nothing leads to
+  stays unread.
+- A loader can start in another directory than the module that calls it. When code or a
+  manifest names a path with a hidden directory, such as `./.private/use.cjs`, analysis looks
+  for that path below every directory. If a loader starts in a hidden directory, analysis also
+  tries each relative path from there.
 - An import that resolves counts only for the file it loads. So does `require`, unless the
   module could give that name another meaning.
 - An import that does not resolve counts when it ends with the name of the file. In a loaded
@@ -593,12 +598,13 @@ The search follows these rules:
   `"./changes/*": "./.deltafold/changes/fix-*.cts"`, the string `acme/changes/http` counts as
   `fix-http.cts`. In a config, such a wildcard keeps each file that it matches. A plain
   wildcard such as `changes/*` keeps the name, so it does not count.
-- If a file cannot be read or a matched file is a link, the search is incomplete. The same is
+- A missing file is normal, because most strings are not paths. If a file or a directory
+  exists but cannot be read, or a matched file is a link, the search is incomplete. The same is
   true when more than 16 paths through links lead to one file, as a circular link does.
   Analysis reports `UnreadWorkspace` and keeps every pending file.
 
 An analysis reads each file once for the search, and so does `changedPaths`. In this
-repository, that is 541 files. Reading them and following their imports takes about two seconds.
+repository, that is 541 files. Reading them and following their imports takes about three seconds.
 
 It keeps some files without need. A string counts even if no loader gets it, such as a
 path in a test, in a comment, or in a link such as `"./next"`. A built file can repeat a
@@ -612,7 +618,8 @@ Discovery has limits:
   name inside a template, or a string with escapes. So does a path in a file that is not
   code or a manifest, such as a workflow or a shell script.
 - A loader from another module goes unnoticed when it gets only `./index`, or a path through
-  a link that hides the name.
+  a link that hides the name. The same is true when it reaches code in a hidden directory
+  through a link or by the name of a package.
 - The code of an installed package is not read.
 - Outside the loaded projects, an alias that hides the name of the file is found only where a
   manifest or a code file spells the path.
@@ -638,7 +645,7 @@ each pending file and draft, with the files that mention them.
 The evidence also records where each specifier in these modules leads. A new file, a
 moved link, or an edited manifest can redirect one without a change to the module. For a
 module that loads at run time, the evidence also has the manifest entries that apply to the
-specifier, with their conditions in order. An edit of such an entry makes the evidence stale
+specifier, with their names and with their conditions in order. An edit of such an entry makes the evidence stale
 even when the same files could load. An edit of any other field does not.
 
 `changedPaths` compares the evidence with the workspace and also finds new and removed

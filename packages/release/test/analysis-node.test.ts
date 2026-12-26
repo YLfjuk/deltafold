@@ -3,7 +3,6 @@ import { symlink } from "node:fs/promises";
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
 import { beforeAll, beforeEach, expect, layer } from "@effect/vitest";
 import { Effect, FileSystem } from "effect";
-import type * as Compiler from "typescript/async";
 // Vitest hoists mocks only for `vi` imported from its own module.
 import { vi } from "vite-plus/test";
 
@@ -11,7 +10,6 @@ import { TypeScript } from "@deltafold/typescript";
 import { TypeScriptNode } from "@deltafold/typescript/node";
 import { analyze, changedPaths, consumption } from "../src/features/analysis/index.ts";
 import { fixture, write } from "./__fixtures__/disk-workspace.ts";
-import { warmUpProcess } from "./__fixtures__/memory-workspace.ts";
 import type { Files } from "./__fixtures__/release-workspace.ts";
 import { packages, problems } from "./__fixtures__/release-workspace.ts";
 
@@ -88,10 +86,28 @@ const link = (root: string, [target, path]: readonly [target: string, path: stri
 	Effect.promise(() => symlink(`${root}/${target}`, `${root}/${path}`, "junction"));
 
 layer(NodeFileSystem.layer)("analyze on disk", (it) => {
-	beforeAll(async () => {
-		const { API } = await vi.importActual<typeof Compiler>("typescript/async");
-		await warmUpProcess(() => new API({ cwd: process.cwd() }));
-	});
+	// The first analysis on disk takes seconds on a busy machine, so it must not count against
+	// the first test.
+	beforeAll(() =>
+		Effect.gen(function* () {
+			const root = yield* fixture({
+				[pendingPath]: timeout,
+				[draftPath]: draft(`../../${pendingPath}`),
+			});
+			yield* Effect.gen(function* () {
+				const { evidence } = yield* analyze({ packages });
+				yield* changedPaths(yield* TypeScript.Workspace, evidence);
+			}).pipe(
+				// oxlint-disable-next-line effecttsgo/strict-effect-provide -- the workspace exists only for this run
+				Effect.provide(TypeScriptNode.layer({ root })),
+			);
+		}).pipe(
+			Effect.scoped,
+			// oxlint-disable-next-line effecttsgo/strict-effect-provide -- a hook does not get the layer of the tests
+			Effect.provide(NodeFileSystem.layer),
+			Effect.runPromise,
+		),
+	);
 
 	beforeEach(() => {
 		compiler.starts = 0;

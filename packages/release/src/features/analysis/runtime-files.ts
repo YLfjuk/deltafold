@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Array as Arr, Effect, Order, PlatformError, Predicate } from "effect";
 
 import type { TypeScript } from "@deltafold/typescript";
 import { ReleaseSource } from "../workspace/index.ts";
@@ -65,12 +65,31 @@ export const packageNameOf = (specifier: string) =>
 	/^(?:@[^/]+\/)?[^/]+/.exec(specifier)?.[0] ?? specifier;
 
 const inputsOf = ({ directory, manifest }: Package, specifier: string): ReadonlyArray<Input> => {
-	const rules = rulesOf(manifest, specifier).map(({ value }) => value);
+	// An exact key wins over a pattern, whatever their order.
+	const rules = Arr.sort(
+		rulesOf(manifest, specifier).map(({ key, value }) => JSON.stringify([key, value])),
+		Order.String,
+	);
 
 	return rules.length === 0
 		? []
 		: [{ path: ReleaseSource.join(directory, "package.json"), rule: JSON.stringify(rules) }];
 };
+
+/** The codes for a path that cannot lead to a file, because of its form or its directory. */
+const absentCodes: ReadonlySet<unknown> = new Set([
+	"EINVAL",
+	"EISDIR",
+	"ENAMETOOLONG",
+	"ENOENT",
+	"ENOTDIR",
+]);
+
+/** Whether a read failed because there is no such file, and not because of the file. */
+const isAbsent = ({ cause }: TypeScript.ReadFailed) =>
+	cause instanceof PlatformError.PlatformError &&
+	(cause.reason._tag === "NotFound" ||
+		(Predicate.hasProperty(cause.cause, "code") && absentCodes.has(cause.cause.code)));
 
 /** The sources that a compiled path can stand for. */
 const sourcesOf = (path: string) => {
@@ -108,6 +127,20 @@ export const makeRuntimeFiles = (
 		removable.map((path) => [workspace.canonical(workspace.absolute(path)), path]),
 	);
 	const located = new Map<string, Located>();
+	/** The first path that exists or could exist, and that analysis cannot read. */
+	let unreadable: string | undefined;
+
+	/** Most paths are guesses, so a missing file is normal. Any other failure hides code. */
+	const orUndefined = <A>(path: string, read: Effect.Effect<A, TypeScript.ReadFailed>) =>
+		read.pipe(
+			Effect.catchTag("@deltafold/typescript/ReadFailed", (failure) =>
+				Effect.sync((): A | undefined => {
+					if (!isAbsent(failure)) unreadable ??= path;
+
+					return undefined;
+				}),
+			),
+		);
 
 	const textOf = (path: string) =>
 		Effect.gen(function* () {
@@ -115,9 +148,7 @@ export const makeRuntimeFiles = (
 
 			const text = path.startsWith("../")
 				? undefined
-				: yield* workspace
-						.read(path)
-						.pipe(Effect.orElseSucceed((): string | undefined => undefined));
+				: yield* orUndefined(path, workspace.read(path));
 			texts.set(path, text);
 
 			return text;
@@ -131,9 +162,7 @@ export const makeRuntimeFiles = (
 		Effect.gen(function* () {
 			if (reals.has(path)) return reals.get(path);
 
-			const found = yield* workspace
-				.realPath(path)
-				.pipe(Effect.orElseSucceed((): string | undefined => undefined));
+			const found = yield* orUndefined(path, workspace.realPath(path));
 			const real =
 				found === undefined
 					? undefined
@@ -456,18 +485,29 @@ export const makeRuntimeFiles = (
 			Effect.gen(function* () {
 				const exact = yield* resolveExact(from, specifier, resolved);
 
-				if (exact.status === "found" || resolved !== undefined) return exact;
+				if (exact.status === "found" && resolved === undefined) return exact;
 
 				for (const spelling of spellingsOf(specifier).slice(1)) {
 					const found = yield* resolveExact(from, spelling, undefined);
 
-					if (found.status === "found" || found.status === "outside") return found;
+					// The compiler can find only a declaration such as `declare module "*?raw"`.
+					if (resolved !== undefined && found.status === "found")
+						return {
+							files: [...exact.files, ...found.files],
+							inputs: [...exact.inputs, ...found.inputs],
+							status: "found",
+						} satisfies Resolved;
+
+					if (resolved === undefined && ["found", "outside"].includes(found.status))
+						return found;
 				}
 
 				return exact;
 			});
 
 		return {
+			unreadable: () => unreadable,
+			exists: (path: string) => Effect.map(realPath(path), (real) => real !== undefined),
 			textOf,
 			identify,
 			resolve,

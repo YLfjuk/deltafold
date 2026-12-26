@@ -197,6 +197,16 @@ export const endsLike = (text: string, file: Named) => {
 	);
 };
 
+/**
+ * The parts of a manifest that can be paths: each word, also inside a command, and each whole
+ * string, because a path can have a space.
+ */
+export const tokensOf = (text: string) =>
+	[
+		...text.split(/[\s"'`,;=&|()<>]+/),
+		...Array.from(text.matchAll(/"([^"\n]+)"/g), ([, string = ""]) => string),
+	].flatMap((token) => (token === "" ? [] : spellingsOf(token)));
+
 /** What the wildcard `*` of an absolute path stands for in the path of a file, if it fits. */
 export const captureOf = (target: string, file: Named) => {
 	const { extension, stem } = split(target);
@@ -231,8 +241,8 @@ export const manifestNames = (
 ) => {
 	const directory = ReleaseSource.dirname(path);
 
-	return text.split(/[\s"'`,;=&|()<>]+/).some((token) => {
-		if (token === "" || isExternal(token)) return false;
+	return tokensOf(text).some((token) => {
+		if (isExternal(token)) return false;
 
 		// In a config, a wildcard with more text beside it can give a file another name. For
 		// a package, analysis knows the names.

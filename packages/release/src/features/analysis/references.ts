@@ -98,18 +98,18 @@ export const makeReferences = (
 
 							if (captured === undefined) continue;
 
-							const name = workspace
-								.canonical(specifier)
-								.replace("*", () => captured);
-							const subpath = name.slice(packageNameOf(name).length);
+							// Without an extension in the target, the specifier has it.
+							for (const part of extensionPattern.test(target)
+								? [captured]
+								: [captured, `${captured}.${file.extension}`]) {
+								const name = workspace
+									.canonical(specifier)
+									.replace("*", () => part);
+								const subpath = name.slice(packageNameOf(name).length);
+								addAlias(name, file.path);
 
-							// An install can give the package another name.
-							for (const alias of subpath === "" ? [name] : [name, subpath]) {
-								addAlias(alias, file.path);
-
-								// Without an extension in the target, the specifier has it.
-								if (specifier.includes("*") && !isCode(target))
-									addAlias(`${alias}.${file.extension}`, file.path);
+								// An install can give the package another name.
+								if (subpath !== "") addAlias(subpath, file.path);
 							}
 						}
 					}

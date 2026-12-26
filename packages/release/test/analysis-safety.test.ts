@@ -1,5 +1,5 @@
 import { describe, expect, layer } from "@effect/vitest";
-import { Effect } from "effect";
+import { Effect, PlatformError } from "effect";
 
 import { TypeScript } from "@deltafold/typescript";
 import { analyze, changedPaths, consumption } from "../src/features/analysis/index.ts";
@@ -49,18 +49,15 @@ const guidePackage = (target: string, types = "./docs/guide.d.ts") =>
 const siblingPackage = (target: string, name = "@acme/react") =>
 	JSON.stringify({ name, exports: { "./guide": target } });
 
-const wildcard = (target: string) => ({
-	"package.json": JSON.stringify({ name: "acme", exports: { "./changes/*": target } }),
+const wildcard = (target: string, key = "./changes/*") => ({
+	"package.json": JSON.stringify({ name: "acme", exports: { [key]: target } }),
 });
 
-const dualPackage = (required: string, other: string, release = "1") =>
-	JSON.stringify({
-		name: "dual",
-		version: release,
-		exports: {
-			"./guide": { require: `./${required}.cjs`, default: `./${other}.cjs` },
-		},
-	});
+const dualPackage = (exports: object, release = "1") =>
+	JSON.stringify({ name: "dual", version: release, exports });
+const conditions = (required: string, other: string) => ({
+	"./guide": { require: `./${required}.cjs`, default: `./${other}.cjs` },
+});
 
 layer(CompilerProcess.layer)("consumption safety", (it) => {
 	describe("values", () => {
@@ -1417,6 +1414,30 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 				"src/use.cts",
 				'export const use = require("../scripts/durable");',
 			],
+			...(
+				[
+					["the pending file", "imported", "../.deltafold/changes/a.cts?raw"],
+					["the draft", "draft-in-use", "../.deltafold/drafts/next.ts?raw"],
+					["an alias of the pending file", "mentioned", "@changes/a"],
+					["another file", "consume", "./other.cts?raw"],
+				] as const
+			).map(
+				([target, expected, specifier]) =>
+					[
+						`a declared module for ${target}`,
+						expected,
+						"src/consumer.ts",
+						`import text from "${specifier}";\nexport { text };`,
+						{
+							"src/raw.d.ts": ["*?raw", "@changes/*"]
+								.map(
+									(name) =>
+										`declare module "${name}" {\n\tconst source: string;\n\texport default source;\n}\n`,
+								)
+								.join(""),
+						},
+					] as const,
+			),
 			[
 				"another module",
 				"consume",
@@ -1670,6 +1691,130 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 					] as const,
 			),
 			[
+				"a hidden file with the name of another file",
+				{
+					"src/use.ts": 'import "../.private/use.cjs";\n',
+					".private/use.cjs": 'const load = require;\nload("./more.cjs");\n',
+					".private/more.cjs": requiresA,
+					"src/more.cjs": "exports.more = 1;\n",
+				},
+				"imported",
+				[".private/more.cjs"],
+			],
+			...(
+				[
+					["another directory", "tools/load.ts", 'load("./.private/use.cjs");\n'],
+					[
+						"another directory, without an extension",
+						"tools/load.ts",
+						'load("./.private/use");\n',
+					],
+					[
+						"another directory, with a computed start",
+						"tools/load.ts",
+						"load(`${root}/.private/use.cjs`);\n",
+					],
+					["a hidden directory", "tools/.private/load.ts", 'load("./use.cjs");\n'],
+				] as const
+			).map(
+				([from, supplier, call]) =>
+					[
+						`a hidden file and a loader from ${from}`,
+						{
+							[supplier]:
+								'import { createRequire } from "node:module";\nexport const load = createRequire(import.meta.url);\n',
+							"src/use.ts": `import { load } from "../${supplier}";\n${call}`,
+							"tools/.private/use.cjs": 'require("../../.deltafold/changes/a.ts");\n',
+						},
+						"imported",
+						["tools/.private/use.cjs"],
+					] as const,
+			),
+			[
+				"a hidden file and a loader that starts in its directory",
+				{
+					"tools/load.ts":
+						'import { createRequire } from "node:module";\nexport const load = createRequire(new URL("./.private/", import.meta.url));\n',
+					"src/use.ts": 'import { load } from "../tools/load.ts";\nload("./use.cjs");\n',
+					"tools/.private/use.cjs": 'require("../../.deltafold/changes/a.ts");\n',
+				},
+				"imported",
+				["tools/.private/use.cjs"],
+			],
+			...[
+				".-private/use.cjs",
+				".my files/use it.cjs",
+				".día/文件.cjs",
+				".private/[id]/{a,b}.cjs",
+				".private/(group)/!use.cjs",
+				"..private/use.cjs",
+			].map(
+				(path) =>
+					[
+						`a loader from another directory that gets ./${path}`,
+						{
+							"src/use.ts": `load("./${path}");\n`,
+							[`tools/${path}`]: `require("${"../".repeat(path.split("/").length)}.deltafold/changes/a.ts");\n`,
+						},
+						"imported",
+						[`tools/${path}`],
+					] as const,
+			),
+			[
+				"a manifest that names a hidden file with a space",
+				{
+					"packages/app/package.json": '{ "main": "./.my files/use it.cjs" }',
+					"packages/app/.my files/use it.cjs":
+						'require("../../../.deltafold/changes/a.ts");\n',
+				},
+				"imported",
+				["packages/app/.my files/use it.cjs"],
+			],
+			[
+				"a hidden directory with an entry and a loader from another directory",
+				{
+					"src/use.ts": 'load("./.private/helper");\n',
+					"tools/.private/helper/package.json": '{ "main": "./run.cjs" }',
+					"tools/.private/helper/run.cjs":
+						'require("../../../.deltafold/changes/a.ts");\n',
+				},
+				"imported",
+				["tools/.private/helper/run.cjs"],
+			],
+			[
+				"a script that runs a hidden file",
+				{
+					"package.json": '{ "scripts": { "try": "node .private/use.cjs" } }',
+					".private/use.cjs": requiresA,
+				},
+				"imported",
+				[".private/use.cjs"],
+			],
+			[
+				"a hidden file with another name than the one a loader gets",
+				{
+					"src/use.ts": 'load("./.private/other.cjs");\n',
+					"tools/.private/use.cjs": 'require("../../.deltafold/changes/a.ts");\n',
+				},
+				undefined,
+			],
+			...["#preview", "?rev=1"].map(
+				(suffix) =>
+					[
+						`an export of the pending file with ${suffix}`,
+						{
+							"package.json": JSON.stringify({
+								name: "acme",
+								type: "module",
+								exports: { "./current": `./${a}${suffix}` },
+							}),
+							"src/use.ts": 'import "acme/current";\n',
+						},
+						"imported",
+						["src/use.ts"],
+					] as const,
+			),
+			[
 				"a durable hidden file that an import reaches",
 				{
 					"src/use.ts": 'import "../.private/use.cjs";\n',
@@ -1784,6 +1929,23 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 				"src/use.ts",
 			],
 			[
+				"a wildcard inside a specifier",
+				{
+					...wildcard("./.deltafold/changes/fix-*", "./changes/*/source"),
+					"src/use.ts":
+						'import { load } from "../tools/load.ts";\nload("acme/changes/http.cts/source");\n',
+				},
+				"src/use.ts",
+			],
+			[
+				"a target with a fragment",
+				{
+					...wildcard("./.deltafold/changes/fix-*.cts#preview"),
+					"src/use.ts": 'load("acme/changes/http");\n',
+				},
+				"src/use.ts",
+			],
+			[
 				"a config with a wildcard",
 				{
 					"packages/app/tsconfig.json":
@@ -1888,6 +2050,67 @@ router.push("next");
 					]);
 				}),
 			);
+		}
+
+		const starts = {
+			"tsconfig.json": config,
+			[a]: pending("a"),
+			[next]: select(importItem),
+			"tools/load.ts":
+				'import { createRequire } from "node:module";\nexport const load = createRequire(new URL("./.private/", import.meta.url));\n',
+			"src/use.ts": 'import "../.config/use.cjs";\n',
+		};
+
+		for (const [name, denied, expected] of [
+			["a missing hidden directory and file", undefined, { action: "consume" }],
+			["a hidden directory that cannot be read", "tools/.private", "tools/.private"],
+			["a hidden file that cannot be read", ".config/use.cjs", ".config/use.cjs"],
+		] as const) {
+			it.effect(`tells a missing path from an unreadable one: ${name}`, () => {
+				const memory = memoryWorkspace(starts);
+
+				return Effect.gen(function* () {
+					const workspace = yield* TypeScript.Workspace;
+					const deny =
+						<A>(read: (path: string) => Effect.Effect<A, TypeScript.ReadFailed>) =>
+						(path: string) =>
+							path === denied
+								? Effect.fail(
+										new TypeScript.ReadFailed({
+											root,
+											path,
+											reason: "unreadable",
+											cause: PlatformError.systemError({
+												_tag: "PermissionDenied",
+												module: "FileSystem",
+												method: "read",
+											}),
+										}),
+									)
+								: read(path);
+					const denying = {
+						...workspace,
+						read: deny(workspace.read),
+						realPath: deny(workspace.realPath),
+					};
+					const analysis = yield* analyze({ packages }).pipe(
+						Effect.provideService(TypeScript.Workspace, denying),
+					);
+
+					expect(consumption(analysis, next)).toMatchObject([
+						typeof expected === "string"
+							? { reason: "uncertain", subjects: [expected] }
+							: expected,
+					]);
+					expect(yield* changedPaths(denying, analysis.evidence)).toEqual([]);
+					expect(yield* changedPaths(workspace, analysis.evidence)).toEqual(
+						denied === undefined ? [] : [denied],
+					);
+				}).pipe(
+					// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
+					Effect.provide(memory.layer),
+				);
+			});
 		}
 
 		it.effect("keeps every file when the workspace cannot be searched", () => {
@@ -2460,7 +2683,7 @@ export const ProjectChange = Base;
 				'import { createRequire } from "node:module";\nexport const load = createRequire(import.meta.url);\n',
 			"tools/alias.ts": 'import { load } from "./load.ts";\nexport const read = load;\n',
 			"docs/helper.ts":
-				'import { more } from "./more";\nimport { word } from "./words.ts";\nrequire("./child");\nrequire("./entry");\nrequire("@acme/react/guide");\nrequire("./dual");\nrequire("dual/guide");\nimport "acme/text";\nexport const title = () => word + more;\n',
+				'import { more } from "./more";\nimport { word } from "./words.ts";\nrequire("./child");\nrequire("./entry");\nrequire("@acme/react/guide");\nrequire("./dual");\nrequire("dual/guide");\nrequire("ranked/guide");\nimport "acme/text";\nexport const title = () => word + more;\n',
 			"docs/more/index.ts": 'export const more = "more";\n',
 			"docs/child/index.cjs": "exports.child = 1;\n",
 			"docs/entry/package.json": '{ "main": "./active.cjs" }',
@@ -2470,11 +2693,17 @@ export const ProjectChange = Base;
 			"docs/dual/package.json": '{ "main": "./index.js" }',
 			"docs/dual/index.js": "exports.dual = 1;\n",
 			"docs/dual/index.cjs": "exports.dual = 2;\n",
-			"packages/dual/package.json": dualPackage("one", "two"),
+			"packages/dual/package.json": dualPackage(conditions("one", "two")),
+			"packages/ranked/package.json":
+				'{ "name": "ranked", "exports": { "./guide": "./one.cjs", "./*": "./two.cjs" } }',
+			"packages/ranked/one.cjs": "exports.guide = 1;\n",
+			"packages/ranked/two.cjs": "exports.guide = 2;\n",
 			"packages/dual/one.cjs": "exports.guide = 1;\n",
 			"packages/dual/two.cjs": "exports.guide = 2;\n",
 			"src/visible.cjs": 'require("../.private/use.cjs");\n',
 			".private/use.cjs": "exports.use = 1;\n",
+			"scripts/hidden.mjs": 'load("./.private/use.cjs");\n',
+			"tools/.private/use.cjs": "exports.use = 1;\n",
 			"packages/react/package.json": siblingPackage("./safe.cjs"),
 			"packages/react/safe.cjs": "exports.guide = 1;\n",
 			"packages/react/unsafe.cjs": 'require("../../.deltafold/drafts/next.ts");\n',
@@ -2639,13 +2868,31 @@ export const item = ReleaseChange.make("a", { bump: "patch" })\`\${title()}\`;
 			[
 				"a manifest edit that swaps the targets of two conditions",
 				"packages/dual/package.json",
-				dualPackage("two", "one"),
+				dualPackage(conditions("two", "one")),
 				["packages/dual/package.json"],
+			],
+			[
+				"a manifest edit that swaps the targets of a name and a wildcard",
+				"packages/ranked/package.json",
+				'{ "name": "ranked", "exports": { "./*": "./one.cjs", "./guide": "./two.cjs" } }',
+				["packages/ranked/package.json"],
+			],
+			[
+				"an edit of a hidden file and a loader from another directory",
+				"tools/.private/use.cjs",
+				'require("../../.deltafold/changes/a.ts");\n',
+				["tools/.private/use.cjs"],
+			],
+			[
+				"a manifest edit that only reorders names",
+				"packages/ranked/package.json",
+				'{ "name": "ranked", "exports": { "./*": "./two.cjs", "./guide": "./one.cjs" } }',
+				[],
 			],
 			[
 				"a manifest edit that changes only the version",
 				"packages/dual/package.json",
-				dualPackage("one", "two", "2"),
+				dualPackage(conditions("one", "two"), "2"),
 				[],
 			],
 			[

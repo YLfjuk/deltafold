@@ -1,6 +1,8 @@
 import { Predicate } from "effect";
 import type { Project } from "typescript/async";
 
+import { spellingsOf } from "./mentions.ts";
+
 /** The fields of a `package.json` that map specifiers to files. */
 export type ModuleMap = {
 	readonly name: unknown;
@@ -32,11 +34,15 @@ const leavesOf = (value: unknown): ReadonlyArray<string> => {
 		: [];
 };
 
-type Rule = { readonly value: unknown; readonly captured: string | undefined };
+type Rule = {
+	readonly key: string;
+	readonly value: unknown;
+	readonly captured: string | undefined;
+};
 
 const lookup = (mapping: object, key: string): ReadonlyArray<Rule> =>
 	Object.entries(mapping).flatMap(([pattern, value]): ReadonlyArray<Rule> => {
-		if (pattern === key) return [{ value, captured: undefined }];
+		if (pattern === key) return [{ key, value, captured: undefined }];
 
 		const [start = "", end] = pattern.split("*");
 
@@ -48,7 +54,9 @@ const lookup = (mapping: object, key: string): ReadonlyArray<Rule> =>
 		)
 			return [];
 
-		return [{ value, captured: key.slice(start.length, key.length - end.length) }];
+		return [
+			{ key: pattern, value, captured: key.slice(start.length, key.length - end.length) },
+		];
 	});
 
 const hasPaths = (exports: unknown): exports is object =>
@@ -70,21 +78,22 @@ export const rulesOf = (
 	const key = `.${specifier.slice(name.length)}`;
 
 	if (exports === undefined || exports === null)
-		return [{ value: key === "." ? mainOf(main) : key, captured: undefined }];
+		return [{ key, value: key === "." ? mainOf(main) : key, captured: undefined }];
 
 	if (hasPaths(exports)) return lookup(exports, key);
 
-	return key === "." ? [{ value: exports, captured: undefined }] : [];
+	return key === "." ? [{ key, value: exports, captured: undefined }] : [];
 };
 
 /**
  * The files that a specifier can load through a package's `exports`, `main`, or `imports`,
  * relative to the package. It includes the targets of every condition and matching pattern.
+ * A target is a URL, so it can have a query or a fragment.
  */
 export const targetsOf = (manifest: ModuleMap, specifier: string): ReadonlyArray<string> =>
 	rulesOf(manifest, specifier).flatMap(({ captured, value }) =>
-		leavesOf(value).map((target) =>
-			captured === undefined ? target : target.replaceAll("*", () => captured),
+		leavesOf(value).flatMap((target) =>
+			spellingsOf(captured === undefined ? target : target.replaceAll("*", () => captured)),
 		),
 	);
 
@@ -106,7 +115,9 @@ export const mappingsOf = ({ exports, imports, main, name }: ModuleMap) => {
 	}
 
 	return entries.flatMap(([specifier, value]) =>
-		leavesOf(value).map((target) => ({ specifier, target })),
+		leavesOf(value)
+			.flatMap(spellingsOf)
+			.map((target) => ({ specifier, target })),
 	);
 };
 
