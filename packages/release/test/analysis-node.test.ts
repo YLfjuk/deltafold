@@ -754,6 +754,27 @@ layer(NodeFileSystem.layer)("analyze on disk", (it) => {
 		);
 	}
 
+	it.effect("reads a second draft with a capital letter in .D.ts", () =>
+		Effect.gen(function* () {
+			const root = yield* fixture({
+				[pendingPath]: timeout,
+				[draftPath]: draft(`../../${pendingPath}`),
+				".deltafold/drafts/other.D.ts": draft(`../../${pendingPath}`),
+			});
+			yield* Effect.gen(function* () {
+				const analysis = yield* analyze({ packages });
+
+				expect(analysis.issues).toMatchObject([{ reason: "DuplicateAssignment" }]);
+				expect(consumption(analysis, draftPath)).toMatchObject([
+					{ path: pendingPath, action: "retain" },
+				]);
+			}).pipe(
+				// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
+				Effect.provide(TypeScriptNode.layer({ root })),
+			);
+		}),
+	);
+
 	it.effect("identifies a file imported in another letter case when the disk ignores case", () =>
 		Effect.gen(function* () {
 			const root = yield* fixture({

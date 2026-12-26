@@ -532,8 +532,14 @@ find:
   follows the file that the path names from the module, and each workspace file whose path
   ends the same way. For a directory, that is the entry in its manifest, and the evidence has
   the `main` that selects it. An entry whose file does not exist counts as missing. The string
-  can also be a name that a manifest maps, such as `#tools/run` in a constant. It reports a
-  missing file only for what the module loads itself.
+  can also be a name that a manifest maps, such as `#tools/run` in a constant.
+- It reports a missing file only for what the module loads itself. That includes a string or a
+  constant that the module gives to another name for its `require`, to a `createRequire` that
+  starts at the module, to `import()`, or to a function that passes its first parameter to one
+  of these. Such a path must lead to a file from the module. A file elsewhere with the same
+  name does not count, unless the loader could start in another directory.
+- A path such as `./file.js` can name a compiled file whose source is `file.ts`, and also a
+  directory. When the exact file does not exist, analysis follows both.
 - A helper that names a draft or a pending file in such a string is reported too.
 - It compares real paths, so a link to a pending file or a draft counts as that file. A
   linked module can load relative to its own path or to its real path. For a package in
@@ -627,6 +633,8 @@ Discovery has limits:
 
 - The caller must pass every package that can hold drafts, including those of
   other release groups. Analysis does not find a draft anywhere else.
+- A missing file can go unreported when its path reaches a loader in another way, such as in a
+  constant from another module.
 - A path that a program computes goes unnoticed, such as a directory listing, a glob, a
   name inside a template, or a string with escapes. So does a path in a file that is not
   code or a manifest, such as a workflow or a shell script.

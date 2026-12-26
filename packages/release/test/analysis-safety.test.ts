@@ -1928,6 +1928,44 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 				"imported",
 				["tools/.private/file.js/index.js"],
 			],
+			...(
+				[
+					["the main of", "package.json", '{ "main": "./run.cjs" }', "run.cjs"],
+					["the index of", "note.txt", "", "index.js"],
+				] as const
+			).flatMap(([entry, other, content, run]) =>
+				["tools/.private", "tools/files"].map(
+					(directory) =>
+						[
+							`${entry} ${directory}/file.js beside file.ts`,
+							{
+								"tools/load.ts":
+									'import { createRequire } from "node:module";\nexport const load = createRequire(import.meta.url);\n',
+								"src/use.ts": `import { load } from "../tools/load.ts";\nconst target = "./${directory.slice(6)}/file.js";\nload(target);\n`,
+								[`${directory}/file.ts`]: "export const file = 1;\n",
+								[`${directory}/file.js/${other}`]: content,
+								[`${directory}/file.js/${run}`]:
+									'require("../../../.deltafold/changes/a.ts");\n',
+							},
+							"imported",
+							[`${directory}/file.js/${run}`],
+						] as const,
+				),
+			),
+			...(["use.D.cts", "use.D.ts", "use.d.TS"] as const).map(
+				(file) =>
+					[
+						`a source named ${file}`,
+						{ [`scripts/${file}`]: 'require("../.deltafold/changes/a.ts");\n' },
+						"imported",
+						[`scripts/${file}`],
+					] as const,
+			),
+			[
+				"a declaration file",
+				{ "scripts/use.d.cts": 'require("../.deltafold/changes/a.ts");\n' },
+				undefined,
+			],
 			[
 				"a file with an extension in capital letters",
 				{ "tools/upper.JS": 'require("../.deltafold/changes/a.ts");\n' },
@@ -2378,6 +2416,28 @@ router.push("next");
 				"scripts/.private/run.cjs",
 			],
 			[
+				"a source with a capital letter in .D.cts",
+				{},
+				"scripts/use.D.cts",
+				'require("../.deltafold/changes/a.ts");\n',
+				"scripts/use.D.cts",
+			],
+			[
+				"an entry of a directory beside a source of the same name",
+				{
+					"tools/load.ts":
+						'import { createRequire } from "node:module";\nexport const load = createRequire(import.meta.url);\n',
+					"src/use.ts":
+						'import { load } from "../tools/load.ts";\nconst target = "./.private/file.js";\nload(target);\n',
+					"tools/.private/file.ts": "export const file = 1;\n",
+					"tools/.private/file.js/package.json": '{ "main": "./run.cjs" }',
+					"tools/.private/file.js/run.cjs": "exports.run = 1;\n",
+				},
+				"tools/.private/file.js/run.cjs",
+				'exports.run = 1;\nrequire("../../../.deltafold/changes/a.ts");\n',
+				"tools/.private/file.js/run.cjs",
+			],
+			[
 				"a loader that starts in an escaped hidden directory",
 				{
 					"tools/load.ts":
@@ -2407,6 +2467,33 @@ router.push("next");
 					Effect.provide(memory.layer),
 				);
 			});
+		}
+
+		for (const [file, isDraft] of [
+			["other.D.ts", true],
+			["other.E.ts", true],
+			["other.d.ts", false],
+		] as const) {
+			it.effect(`${isDraft ? "reads" : "skips"} a second draft named ${file}`, () =>
+				Effect.gen(function* () {
+					const analysis = yield* analyzeFiles({
+						"tsconfig.json": config,
+						[a]: pending("a"),
+						[next]: select(importItem),
+						[`.deltafold/drafts/${file}`]: select(importItem).replace(
+							/export const \w+/,
+							"export const other",
+						),
+					});
+
+					expect(analysis.issues.map(({ reason }) => reason)).toEqual(
+						isDraft ? ["DuplicateAssignment"] : [],
+					);
+					expect(consumption(analysis, next)).toMatchObject([
+						{ path: a, action: "retain", ...(isDraft ? {} : { reason: "imported" }) },
+					]);
+				}),
+			);
 		}
 
 		it.effect("keeps every file when the workspace cannot be searched", () => {
@@ -2554,6 +2641,100 @@ router.push("next");
 						reasons,
 					] as const,
 			),
+			...(
+				[
+					["an alias of require", 'const load = require;\nload("./child");'],
+					["a constant", 'const target = "./child";\nrequire(target);'],
+					["import() of a constant", 'const target = "./child";\nvoid import(target);'],
+					[
+						"a loader that starts at the module",
+						'import { createRequire } from "node:module";\nconst load = createRequire(import.meta.url);\nload("./child");',
+					],
+					[
+						"a function that calls require",
+						'const load = (path: string) => require(path);\nload("./child");',
+					],
+				] as const
+			).flatMap(([by, call]) =>
+				(
+					[
+						["and no other file has its name", {}, ["UnresolvedBinding"]],
+						[
+							"and another directory has its name",
+							{
+								"tools/child/package.json": '{ "main": "./entry.js" }',
+								"tools/child/entry.js": durable,
+							},
+							["UnresolvedBinding"],
+						],
+						[
+							"and files elsewhere have its name",
+							{ "tools/child.js": durable, "tools/.private/child.js": durable },
+							["UnresolvedBinding"],
+						],
+						["that exists", { "docs/child/dist/index.js": durable }, []],
+					] as const
+				).map(
+					([state, files, reasons]) =>
+						[
+							`loads a build through ${by} ${state}`,
+							helper,
+							{
+								"docs/helper.cts": `${call}\n${text}`,
+								"docs/child/package.json": '{ "main": "./dist/index.js" }',
+								...files,
+							},
+							reasons,
+						] as const,
+				),
+			),
+			...(
+				[
+					["a package that is not installed", "@acme/missing", ["UnresolvedBinding"]],
+					["a module of Node", "node:fs", []],
+				] as const
+			).map(
+				([kind, specifier, reasons]) =>
+					[
+						`loads ${kind} through an alias of require`,
+						helper,
+						{
+							"docs/helper.cts": `const load = require;\nload("${specifier}");\n${text}`,
+						},
+						reasons,
+					] as const,
+			),
+			[
+				"requires a module outside every project that misses a file",
+				helper,
+				{
+					"docs/helper.cts": requiresPlain,
+					"docs/plain.cjs": 'const load = require;\nload("./child");\n',
+					"tools/child.js": durable,
+				},
+				["UnresolvedBinding"],
+			],
+			[
+				"loads a file beside the loader of another module",
+				helper,
+				{
+					"docs/helper.cts": `import { load } from "../tools/load.ts";\nload("./child");\n${text}`,
+					"tools/load.ts":
+						'import { createRequire } from "node:module";\nexport const load = createRequire(import.meta.url);\n',
+					"tools/child.js": durable,
+				},
+				[],
+			],
+			[
+				"requires a directory that requires a draft beside a source of the same name",
+				helper,
+				{
+					"docs/helper.cts": `require("./file.js");\n${text}`,
+					"docs/file.ts": text,
+					"docs/file.js/index.cjs": siblingDraft,
+				},
+				["ConsumedImport"],
+			],
 			[
 				"loads a directory with the name of a file that requires a draft",
 				helper,

@@ -18,6 +18,7 @@ import {
 	spellingsOf,
 } from "./mentions.ts";
 import { hasAliasPrefix, isAliasLike, matchesPaths } from "./module-map.ts";
+import { ownLoadsOf } from "./own-loads.ts";
 import type { Reader } from "./reader.ts";
 import { ask } from "./reader.ts";
 import { isCode, makeReferences } from "./references.ts";
@@ -288,7 +289,30 @@ export const makeGraph = (
 				const text = isCode(real) ? ((yield* runtime.textOf(real)) ?? "") : "";
 				const holdsLoader = passesLoader(text);
 				const mayLoad = loadsValues(text);
+				const own = ownLoadsOf(text);
 				const loads: Array<Load> = [];
+
+				/** Whether a name that the module loads itself could lead to a missing file. */
+				const isUnfound = (
+					name: string,
+					paths: Specifier["paths"],
+					status: Resolved["status"],
+				) => {
+					const isAlias =
+						paths === undefined &&
+						(module === undefined
+							? // An escape hides the name, and only a project can resolve an alias.
+								name.includes("\\") || hasAliasPrefix(name)
+							: !isBuiltin(name) && isAliasLike(module.project, name));
+
+					return (
+						status === "absent" ||
+						// A file outside every project often has optional packages.
+						(status === "unknown" && (module !== undefined || isAlias)) ||
+						// An alias can have the name of an installed package.
+						(status === "outside" && module !== undefined && isAlias)
+					);
+				};
 
 				for (const specifier of module?.specifiers ?? specifiersIn(text)) {
 					if (specifier.isErased) continue;
@@ -299,22 +323,11 @@ export const makeGraph = (
 						name,
 						pathsIn(reader, paths),
 					);
-					const isAlias =
-						paths === undefined &&
-						(module === undefined
-							? // An escape hides the name, and only a project can resolve an alias.
-								name.includes("\\") || hasAliasPrefix(name)
-							: !isBuiltin(name) && isAliasLike(module.project, name));
 					loads.push({
 						specifier: name,
 						files,
 						inputs,
-						isMissing:
-							status === "absent" ||
-							// A file outside every project often has optional packages.
-							(status === "unknown" && (module !== undefined || isAlias)) ||
-							// An alias can have the name of an installed package.
-							(status === "outside" && module !== undefined && isAlias),
+						isMissing: isUnfound(name, paths, status),
 						isCertain: true,
 					});
 				}
@@ -324,6 +337,7 @@ export const makeGraph = (
 
 					if (position === "static" || !namesFile(name)) continue;
 
+					const isOwn = own.has(name);
 					const isPath =
 						isRelative(name) ||
 						(name.includes("/") &&
@@ -342,6 +356,7 @@ export const makeGraph = (
 
 					// A manifest can map a name to a file, also when the name is in a constant.
 					if (
+						!isOwn &&
 						position !== "call" &&
 						!name.includes("/") &&
 						!hasAliasPrefix(name) &&
@@ -350,7 +365,7 @@ export const makeGraph = (
 						continue;
 
 					const { files, inputs, status } = yield* runtime.resolve(path, name, undefined);
-					const isLoaded = holdsLoader && position === "call";
+					const isLoaded = isOwn || (holdsLoader && position === "call");
 					// Another module's loader can start where a manifest gives the directory an entry.
 					const entries = yield* Effect.forEach(
 						isRelative(name) || (position === "call" && name.includes("/"))
@@ -359,16 +374,24 @@ export const makeGraph = (
 						(manifest) => runtime.resolve(manifest, ".", undefined),
 					);
 
-					if (files.length > 0 || (isLoaded && status === "absent"))
+					// Only a loader that starts elsewhere can get a file that this path does not name.
+					const isMissing = isOwn
+						? isUnfound(name, undefined, status)
+						: files.length === 0 &&
+							concealed.files.length === 0 &&
+							entries.every((entry) => entry.files.length === 0) &&
+							references.candidates(name).length === 0;
+
+					if (
+						files.length > 0 ||
+						(isLoaded && status === "absent") ||
+						(isOwn && isMissing)
+					)
 						loads.push({
 							specifier: name,
 							files,
 							inputs,
-							isMissing:
-								files.length === 0 &&
-								concealed.files.length === 0 &&
-								entries.every((entry) => entry.files.length === 0) &&
-								references.candidates(name).length === 0,
+							isMissing,
 							isCertain: isLoaded,
 						});
 

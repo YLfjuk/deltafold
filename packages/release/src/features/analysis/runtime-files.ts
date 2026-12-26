@@ -107,7 +107,7 @@ const sourcesOf = (path: string) => {
 
 /** The compiled files that a declaration file describes. */
 const compiledOf = (path: string) => {
-	const [, stem, format] = /^(.*)\.d\.([cm]?)ts$/i.exec(path) ?? [];
+	const [, stem, format] = /^(.*)\.d\.([cm]?)ts$/.exec(path) ?? [];
 
 	if (stem === undefined) return [];
 
@@ -240,7 +240,8 @@ export const makeRuntimeFiles = (
 			let files = yield* locateExact(path);
 			let inputs: Located["inputs"] = [];
 
-			if (files.length === 0) {
+			// A source can have the name of a directory such as `file.js`, which Node loads.
+			if (!files.includes(path)) {
 				const [directory] = yield* packageAt(path);
 				const main = directory?.manifest.main;
 				const entry =
@@ -248,6 +249,7 @@ export const makeRuntimeFiles = (
 						? yield* locate(ReleaseSource.join(path, main), new Set(visited).add(path))
 						: undefined;
 				files = [
+					...files,
 					...(entry?.files ?? []),
 					...(yield* existing(
 						extensions.flatMap((extension) => [
