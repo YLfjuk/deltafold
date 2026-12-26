@@ -167,6 +167,24 @@ export const arrays = ReleaseGroup.make("arrays", {
 	],
 });
 
+// A step can add a frozen array, so nobody gets to change it, not even through a mutable field.
+export const frozen = ReleaseStep.each(
+	Annotate.metadata({ highlights: Object.freeze(["a"]) }),
+	File.create({
+		path: "./a.md",
+		definitions: mutable,
+		content: ({ metadata }) => {
+			check<Equals<typeof metadata.highlights, ReadonlyArray<string> | undefined>>();
+
+			// @ts-expect-error the array is read-only.
+			return String(metadata.highlights?.push("b"));
+		},
+	}),
+);
+export const readStaged = (release: ReleaseFiles.Staged<{ highlights: Array<string> }>) =>
+	// @ts-expect-error the array is read-only.
+	release.metadata.get("@acme/widgets")?.highlights?.push("b");
+
 // The generated records keep their type when a definition gives the field another one.
 const reserved = Definitions.make({ change, release: Release.define<{ dependencies: string }>() });
 export const generated = File.create({

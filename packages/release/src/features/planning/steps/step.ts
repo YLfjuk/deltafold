@@ -9,10 +9,15 @@ import type { Operation } from "./operation.ts";
 
 type AnyPackage = Package.Package<any>;
 
+// A step may add a `readonly` array, which TypeScript infers for literals, and later steps read
+// that same array.
+type Frozen<T> = T extends ReadonlyArray<unknown> ? Readonly<T> : T;
+
 /**
  * Every field is optional: a definition's type cannot prove which fields the steps set. Without
  * a release definition, fields can have any name and read as `unknown`. Planning generates
- * `dependencies`, so its type does not come from the definition.
+ * `dependencies`, so its type does not come from the definition. Arrays are read-only, because
+ * every reader gets the same one.
  *
  * @since @next
  */
@@ -20,7 +25,7 @@ export type Metadata<R> = DependencyMetadata &
 	(unknown extends R
 		? { readonly [field: string]: unknown }
 		: R extends object
-			? { readonly [K in keyof R as Exclude<K, "dependencies">]?: R[K] }
+			? { readonly [K in keyof R as Exclude<K, "dependencies">]?: Frozen<R[K]> }
 			: never);
 
 /**
@@ -144,9 +149,6 @@ export type Step<
 
 /** @since @next */
 export type Any = Step<never, never, unknown, PropertyKey>;
-
-// A step may add `readonly` arrays, which TypeScript infers for literals.
-type Frozen<T> = T extends ReadonlyArray<unknown> ? Readonly<T> : T;
 
 /**
  * Metadata that a step can add in a group whose releases have the metadata `R`. Planning

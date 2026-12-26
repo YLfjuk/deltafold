@@ -1,5 +1,5 @@
-import { Array as Arr, Effect, Order, Result } from "effect";
-import type { FileSystem, PlatformError } from "effect";
+import { Array as Arr, Effect, FileSystem, Order, Result } from "effect";
+import type { PlatformError } from "effect";
 
 import { StepFailed } from "../../foundation/error.ts";
 import type { Reason, StepTrace } from "../../foundation/error.ts";
@@ -7,7 +7,7 @@ import type { ReleaseStep } from "../planning/index.ts";
 import type { Bindings } from "./bindings.ts";
 import { fileKeys } from "./file-keys.ts";
 import type { FileKeys } from "./file-keys.ts";
-import { alwaysSkipped, escapeGlob, globAll, literalBase, matchesGlob } from "./glob.ts";
+import { alwaysSkipped, escapeGlob, globAll, matchesGlob } from "./glob.ts";
 import { dirname, join, paths } from "./paths.ts";
 import type { Paths } from "./paths.ts";
 import type { Snapshot } from "./resolve.ts";
@@ -26,7 +26,28 @@ const strictDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
 const same = (left: string, right: string) => left.toLowerCase() === right.toLowerCase();
 const inside = (directory: string, path: string) =>
 	path.toLowerCase().startsWith(`${directory.toLowerCase()}/`);
+/** Whether one of the paths is the other or holds it. */
+const overlaps = (left: string, right: string) =>
+	same(left, right) || inside(left, right) || inside(right, left);
 const basename = (path: string) => path.split("/").at(-1) ?? "";
+
+/**
+ * Why two files cannot both exist, if they cannot. The last `missing` parts of the path are not
+ * on disk. Names above them already exist beside any that differ only in letter case.
+ */
+const clashOf = (path: string, other: string, missing: number): "nested" | "case" | undefined => {
+	const parts = path.split("/");
+	const others = other.split("/");
+	const index = parts.findIndex((part, at) => part !== others[at]);
+
+	if (index === -1) return others.length > parts.length ? "nested" : undefined;
+
+	if (index === others.length) return "nested";
+
+	return index >= parts.length - missing && same(parts[index] ?? "", others[index] ?? "")
+		? "case"
+		: undefined;
+};
 
 /** Outermost first. */
 const ancestors = (path: string): ReadonlyArray<string> => {
@@ -50,15 +71,28 @@ export const refuse = (
 
 type Kind = FileSystem.File.Type | "DeadLink" | "Missing";
 
+type Located = {
+	readonly kind: Kind;
+	readonly keys: FileKeys;
+	/** The real path. For a missing file, that is where writing to it would end up. */
+	readonly real: string;
+};
+
+const diskPath = (location: Paths, path: string) => {
+	const fsPath = location.toFs(path);
+
+	return fsPath === "" ? "." : fsPath;
+};
+
 /** What a path reaches. `"DeadLink"` is a link whose target is missing. */
 const kindOf = (
 	fs: FileSystem.FileSystem,
 	location: Paths,
 	path: string,
 ): Effect.Effect<Kind, PlatformError.PlatformError> => {
-	const fsPath = location.toFs(path);
+	const fsPath = diskPath(location, path);
 
-	return fs.stat(fsPath === "" ? "." : fsPath).pipe(
+	return fs.stat(fsPath).pipe(
 		Effect.map(({ type }): Kind => type),
 		Effect.catchReasons("PlatformError", {
 			NotFound: () =>
@@ -109,41 +143,30 @@ export const makeOverlay = (
 		const files = new Map<string, FileKeys>();
 		/** The edited path that reaches each file or new destination. */
 		const pathByKey = new Map<string, string>();
-		const located = new Map<string, { readonly kind: Kind; readonly keys: FileKeys }>();
+		const located = new Map<string, Located>();
 
-		/**
-		 * Finds what a path reaches. The first key is the real path. For a missing file, that is
-		 * where writing to it would end up.
-		 */
-		const locate = (
-			path: string,
-		): Effect.Effect<
-			{ readonly kind: Kind; readonly keys: FileKeys },
-			PlatformError.PlatformError
-		> =>
+		/** Finds what a path reaches. A missing file has one key, its real path. */
+		const locate = (path: string): Effect.Effect<Located, PlatformError.PlatformError> =>
 			Effect.gen(function* () {
 				const known = located.get(path);
 
 				if (known !== undefined) return known;
 
 				const kind = yield* kindOf(fs, location, path);
-				const fsPath = location.toFs(path);
+				const fsPath = diskPath(location, path);
 				let keys: FileKeys;
 
-				if (!isAbsent(kind))
-					keys =
-						kind === "Directory"
-							? [join(yield* fs.realPath(fsPath === "" ? "." : fsPath))]
-							: yield* fileKeys(fs, location, path);
+				if (kind === "Directory") keys = [join(yield* fs.realPath(fsPath))];
+				else if (!isAbsent(kind)) keys = yield* fileKeys(fs, location, path);
 				else if (path === "") keys = [fsPath];
-				else keys = [join((yield* locate(dirname(path))).keys[0] ?? "", basename(path))];
+				else keys = [join((yield* locate(dirname(path))).real, basename(path))];
 
-				const found = { kind, keys };
+				const found = { kind, keys, real: join(keys[0] ?? "") };
 				located.set(path, found);
 
 				return found;
 			});
-		const realRoot = (yield* locate("")).keys[0] ?? "";
+		const realRoot = (yield* locate("")).real;
 		const root = paths({ root: realRoot });
 		const bound = [...bindings.packages.values()];
 		const manifests = new Set([
@@ -166,19 +189,29 @@ export const makeOverlay = (
 				protectedKeys.set(key, manifest);
 		}
 
+		/** The versions directory for each real directory that holds its files. */
+		const protectedDirectories = new Map<string, string>();
+
 		for (const directory of versionDirectories) {
-			const versions = yield* globAll(fs, location, [`${escapeGlob(directory)}/**`], []);
+			const pattern = `${escapeGlob(directory)}/**`;
+			const versions = yield* globAll(fs, location, [pattern], [], { dot: true });
 
 			for (const path of [directory, ...versions]) {
-				for (const key of (yield* locate(path)).keys) protectedKeys.set(key, directory);
+				const { kind, keys, real } = yield* locate(path);
+
+				for (const key of keys) protectedKeys.set(key, directory);
+
+				if (kind === "Directory" || path === directory)
+					protectedDirectories.set(real, directory);
 			}
 		}
 
+		const isInside = (real: string) => typeof root.fromRoot(real) === "string";
 		const locateInside = (step: StepTrace, path: string) =>
 			Effect.gen(function* () {
 				const found = yield* locate(path);
 
-				if (typeof root.fromRoot(found.keys[0] ?? "") === "string") return found;
+				if (isInside(found.real)) return found;
 
 				return yield* refuse(
 					step,
@@ -189,11 +222,7 @@ export const makeOverlay = (
 			});
 
 		/** Refuses a path when an earlier step edited the same file by another one. */
-		const refuseAlias = (
-			step: StepTrace,
-			path: string,
-			{ kind, keys }: { readonly kind: Kind; readonly keys: FileKeys },
-		) => {
+		const refuseAlias = (step: StepTrace, path: string, { kind, keys }: Located) => {
 			const alias = [...pathByKey].find(
 				([key, other]) =>
 					other !== path &&
@@ -251,29 +280,56 @@ export const makeOverlay = (
 			});
 
 		/**
-		 * The other paths by which a pattern reaches edited files. Reading one is refused, so a
-		 * step cannot miss an edit made by another path.
+		 * Finds the paths on disk that patterns match, and the real path of each directory on the
+		 * way. It does not list a directory that a link outside the workspace leads to.
 		 */
-		const aliasesIn = (directories: ReadonlySet<string>) =>
+		const walk = (
+			step: StepTrace,
+			patterns: ReadonlyArray<string>,
+			exclude: ReadonlyArray<string>,
+		) =>
 			Effect.gen(function* () {
-				const aliases: Array<string> = [];
+				const directories = new Map<string, string>();
+				const enter = (directory: string) =>
+					Effect.map(locate(directory), ({ real }) => {
+						directories.set(directory, real);
 
-				for (const directory of directories) {
-					const { kind, keys } = yield* locate(directory);
-					const [real = ""] = keys;
+						return isInside(real);
+					});
+				// The walk gets paths relative to the workspace root, which is ".".
+				const walked = FileSystem.make({
+					...fs,
+					readDirectoryEntries: (given) => {
+						const directory = given === "." ? "" : given;
 
-					if (kind !== "Directory") continue;
+						return Effect.flatMap(enter(directory), (allowed) =>
+							allowed
+								? fs.readDirectoryEntries(diskPath(location, directory))
+								: Effect.succeed([]),
+						);
+					},
+					stat: (path) =>
+						Effect.andThen(enter(dirname(path)), fs.stat(diskPath(location, path))),
+					readLink: (path) => fs.readLink(diskPath(location, path)),
+				});
+				const found = yield* globAll(walked, paths(), patterns, exclude);
+				const [outside] = Arr.sort(
+					[...directories].flatMap(([path, real]) => (isInside(real) ? [] : path)),
+					Order.String,
+				);
 
-					for (const path of entries.keys()) {
-						const [target = ""] = files.get(path) ?? [];
-
-						if (inside(real, target))
-							aliases.push(join(directory, target.slice(real.length + 1)));
-					}
+				if (outside !== undefined) {
+					return yield* refuse(
+						step,
+						"OutsideWorkspace",
+						`${outside} leads outside the workspace. Exclude it to skip it.`,
+						[outside],
+					);
 				}
 
-				return aliases;
+				return { found, directories };
 			});
+		const realOf = (path: string) => join(files.get(path)?.[0] ?? "");
 
 		const select = (
 			step: StepTrace,
@@ -282,7 +338,8 @@ export const makeOverlay = (
 		) =>
 			Effect.gen(function* () {
 				const exclude = [...excluded, ...alwaysSkipped];
-				const found = yield* globAll(fs, location, patterns, exclude);
+				const { found, directories } = yield* walk(step, patterns, exclude);
+				const matches = (path: string) => matchesGlob(path, patterns, exclude);
 				const matched: Array<string> = [];
 				// `**` also matches directories, and a link can lead nowhere.
 				const except: Array<string> = [];
@@ -299,16 +356,29 @@ export const makeOverlay = (
 					matched.push(path);
 				}
 
-				const aliases = yield* aliasesIn(
-					new Set([...patterns.map(literalBase), ...found.map(dirname)]),
-				);
-				const staged = [...entries.keys(), ...aliases].filter((path) =>
-					matchesGlob(path, patterns, exclude),
-				);
+				// Where the walk would find staged files if they were on disk. Only a link gives a
+				// file another path than the one from the root.
+				const targets = [...entries.keys()].map(realOf);
+				const staged = [...directories]
+					.filter(([path, real]) => path === "" || real !== join(realRoot, path))
+					.flatMap(([path, real]) =>
+						targets.flatMap((target) =>
+							inside(real, target) ? join(path, target.slice(real.length + 1)) : [],
+						),
+					);
+
+				for (const path of [...matched, ...staged.filter(matches)]) {
+					if (!entries.has(path) && !vacated.has(path))
+						yield* refuseAlias(step, path, yield* locate(path));
+				}
+
 				const selected = Arr.sort(
-					[...new Set([...matched, ...staged])].filter(
-						(path) => entries.has(path) || !vacated.has(path),
-					),
+					[
+						...new Set([
+							...matched.filter((path) => !vacated.has(path)),
+							...[...entries.keys()].filter(matches),
+						]),
+					],
 					Order.String,
 				);
 				globs.push({ pattern: patterns, exclude, except, matched, selected });
@@ -322,8 +392,7 @@ export const makeOverlay = (
 				if (files.has(path)) return undefined;
 
 				const found = yield* locateInside(step, path);
-				const { keys } = found;
-				const [real = ""] = keys;
+				const { keys, real } = found;
 				const manifest =
 					[...manifests].find((candidate) => same(candidate, path)) ??
 					keys
@@ -339,21 +408,13 @@ export const makeOverlay = (
 					);
 				}
 
-				let versions = keys
-					.map((key) => protectedKeys.get(key))
-					.find((owner) => owner !== undefined);
-
-				for (const directory of versionDirectories) {
-					const [realDirectory = ""] = (yield* locate(directory)).keys;
-
-					// A file in place of a parent would also leave no room for the directory.
-					for (const [outer, inner] of [
-						[directory, path],
-						[realDirectory, real],
-					] as const)
-						if (same(outer, inner) || inside(outer, inner) || inside(inner, outer))
-							versions ??= directory;
-				}
+				// A file in place of a parent would also leave no room for the directory.
+				const versions =
+					keys
+						.map((key) => protectedKeys.get(key))
+						.find((owner) => owner !== undefined) ??
+					versionDirectories.find((directory) => overlaps(directory, path)) ??
+					[...protectedDirectories].find(([directory]) => overlaps(directory, real))?.[1];
 
 				if (versions !== undefined) {
 					return yield* refuse(
@@ -388,25 +449,17 @@ export const makeOverlay = (
 						path,
 					]);
 
-				const edited = new Set([...entries.keys(), ...(from === undefined ? [] : [from])]);
-
-				for (const other of [...edited, ...vacated]) {
-					if (other !== path && same(other, path))
-						return yield* conflict(`differs from ${other} only in letter case.`, other);
-				}
-
-				for (const other of edited) {
-					if (inside(other, path) || inside(path, other))
-						return yield* conflict(`cannot exist beside the file ${other}.`, other);
-				}
-
 				if (entries.has(path)) return yield* conflict("already exists.");
 
-				for (const part of [...ancestors(path), path]) {
+				const { real } = yield* locateInside(step, path);
+				const parts = [...ancestors(path), path];
+				let missing = 0;
+
+				for (const [index, part] of parts.entries()) {
 					const parent = dirname(part);
 					const name = basename(part);
-					const fsParent = location.toFs(parent);
-					const names = yield* fs.readDirectory(fsParent === "" ? "." : fsParent);
+					yield* locateInside(step, parent);
+					const names = yield* fs.readDirectory(diskPath(location, parent));
 					const variant = names.find((other) => other !== name && same(other, name));
 
 					if (variant !== undefined && (part === path || !names.includes(name))) {
@@ -417,7 +470,10 @@ export const makeOverlay = (
 
 					const { kind } = yield* locate(part);
 
-					if (kind === "Missing") break;
+					if (kind === "Missing") {
+						missing = parts.length - index;
+						break;
+					}
 
 					if (kind === "DeadLink")
 						return yield* conflict(
@@ -432,6 +488,24 @@ export const makeOverlay = (
 					} else if (kind !== "Directory") {
 						return yield* conflict(`cannot be inside the file ${part}.`, part);
 					}
+				}
+
+				const edited = new Set([...entries.keys(), ...(from === undefined ? [] : [from])]);
+
+				for (const other of new Set([...edited, ...vacated])) {
+					// Links can give the same place two names.
+					const clash =
+						clashOf(path, other, missing) ?? clashOf(real, realOf(other), missing);
+
+					if (clash === "case")
+						return yield* conflict(
+							`and ${other} have names that differ only in letter case.`,
+							other,
+						);
+
+					// A moved file is gone, and the disk checks above cover its place.
+					if (clash === "nested" && edited.has(other))
+						return yield* conflict(`cannot exist beside the file ${other}.`, other);
 				}
 
 				yield* claim(step, path);

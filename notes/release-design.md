@@ -541,8 +541,11 @@ around one step. Scopes do not nest. A step never adds a package to the release.
 
 Steps cannot write to manifests, versions directories, or links to either, and cannot read
 outside the workspace. Manifests include those that only the plan names. Once a step edits a
-file, later steps must use the same path for it, so a link never shows them old text. New
-paths cannot differ only in letter case from another step's path or from a file on disk.
+file, later steps must use the same path for it, so a link never shows them old text. That
+holds for globs too, which refuse a match that is another path to an edited file. A glob does
+not list a directory outside the workspace, and fails unless the step excludes it. New paths,
+and the directories in them, cannot differ only in letter case from other new paths or from
+names on disk.
 Text is decoded strictly and keeps its byte order mark. Bytes that are not UTF-8 can be read
 but not edited.
 
@@ -554,10 +557,13 @@ checks the last two against its `definitions`, including the names of added fiel
 config keeps the type of each step, so a copied config is checked again. TypeScript cannot
 infer the group's types inside nested step callbacks, so a step takes its own `definitions`
 to type what it reads. A step declared on its own is typed as scoped unless it is annotated.
+Metadata arrays are read-only for every reader, because steps can add frozen ones.
 
 `Replace.since` reads text and is not a TypeScript parser. It follows strings, templates,
 comments, and regular expressions, and stops at the first character that it could read in two
-ways. In `.tsx` files it also skips a comment that could be JSX text. Every tag it leaves is
+ways. In `.tsx` files it also skips a comment that could be JSX text: an element counts as
+closed only when the tag that closes it is certainly code. A code block in a comment ends only
+at a marker that certainly closes it. Every tag it leaves is
 reported as `SkippedTags`.
 
 When apply supports steps, it must also refuse a step that edits a pending change module,

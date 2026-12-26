@@ -9,17 +9,9 @@ export const alwaysSkipped = ["**/node_modules", "**/.git"];
 /** Makes glob syntax in a path match as text. */
 export const escapeGlob = (path: string) => path.replace(/[\\*?[\]{}]/g, "\\$&");
 
-/** The directory in which every match of a pattern lies. */
-export const literalBase = (pattern: string) => {
-	const parts = pattern.split("/");
-	const wildcard = parts.findIndex((part) => /[\\*?[\]{}]/.test(part));
-
-	return parts.slice(0, wildcard === -1 ? -1 : wildcard).join("/");
-};
-
-const filterOf = (pattern: string, exclude: ReadonlyArray<string>) =>
+const filterOf = (pattern: string, exclude: ReadonlyArray<string>, dot = false) =>
 	PathFilter.select([
-		PathFilter.include(pattern, { dot: false }),
+		PathFilter.include(pattern, { dot }),
 		...exclude.map((excluded) => PathFilter.exclude(excluded)),
 	]);
 
@@ -33,17 +25,18 @@ export const matchesGlob = (
 /**
  * Returns sorted workspace-relative paths. The workspace root is the walk's `root`, so it
  * is never read as glob syntax. Wildcards skip names that start with `.` unless the
- * pattern writes the `.`, and a leading `!` is part of a name.
+ * pattern writes the `.` or `dot` is set, and a leading `!` is part of a name.
  */
 export const globAll = (
 	fs: FileSystem.FileSystem,
 	location: Paths,
 	patterns: ReadonlyArray<string>,
 	exclude: ReadonlyArray<string>,
+	{ dot = false }: { readonly dot?: boolean } = {},
 ) =>
 	Effect.map(
 		Effect.forEach(patterns, (pattern) =>
-			fs.glob(filterOf(pattern, exclude), { root: location.toFs("") }),
+			fs.glob(filterOf(pattern, exclude, dot), { root: location.toFs("") }),
 		),
 		(results) => Arr.sort([...new Set(results.flat())], Order.String),
 	);

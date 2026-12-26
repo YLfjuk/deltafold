@@ -28,6 +28,14 @@ const change = ReleaseChange.define();
 
 type Steps = ReleaseGroup.Steps<ReleaseChange.Metadata, unknown>["steps"];
 
+/** Lists what a step finds. */
+const list = (files: string, exclude: ReadonlyArray<string> = []): ReleaseStep.Step =>
+	File.create({
+		path: "list.md",
+		content: (context) =>
+			Effect.map(context.files.glob(files, { exclude }), (paths) => paths.join("\n")),
+	});
+
 /** Copies what a step reads at `path`. */
 const copyOf = (path: string): ReleaseStep.Step =>
 	File.create({
@@ -68,6 +76,11 @@ const inWorkspace = <A, E>(
 		symlinkSync(`${root}/widgets/src`, `${root}/alias`, "junction");
 		yield* fs.writeFileString(`${root}/widgets/.deltafold/versions/0.9.0.ts`, "");
 		linkSync(`${root}/widgets/.deltafold/versions/0.9.0.ts`, `${root}/old.ts`);
+		yield* fs.writeFileString(`${root}/widgets/.deltafold/versions/.private.ts`, "");
+		linkSync(`${root}/widgets/.deltafold/versions/.private.ts`, `${root}/private.ts`);
+		yield* fs.makeDirectory(`${root}/shared`);
+		yield* fs.writeFileString(`${root}/shared/a.ts`, "");
+		symlinkSync(`${root}/shared`, `${root}/widgets/.deltafold/versions/shared`, "junction");
 		linkSync(`${root}/note.md`, `${root}/note-again.md`);
 		linkSync(`${root}/widgets/package.json`, `${root}/manifest.json`);
 
@@ -159,6 +172,9 @@ describe("staging on disk", () => {
 					["PathConflict", at("widgets/.DELTAFOLD/Versions/2.0.0.ts")],
 					["ProtectedPath", edit("manifest.json")],
 					["ProtectedPath", edit("old.ts")],
+					["ProtectedPath", edit("private.ts")],
+					["ProtectedPath", edit("shared/a.ts")],
+					["OutsideWorkspace", at("escape/a.md")],
 					[
 						"OutsideWorkspace",
 						File.transform({ files: "escape/*", transform: () => undefined }),
@@ -188,6 +204,40 @@ describe("staging on disk", () => {
 		),
 	);
 
+	it.effect("does not list directories outside the workspace", () =>
+		inWorkspace((_, stage) =>
+			Effect.gen(function* () {
+				for (const files of ["escape/*.none", "escape/missing.md", "*/*.none", "escape/**"])
+					expect(yield* stage([list(files)])).toMatchObject({
+						failure: { reason: "OutsideWorkspace", subjects: ["escape"] },
+					});
+
+				for (const [files, exclude] of [
+					["**/*.none", []],
+					["*/*.none", ["escape/**"]],
+				] as const)
+					expect(yield* stage([list(files, exclude)])).toMatchObject({
+						success: { changes: [{ after: { content: "" } }] },
+					});
+			}),
+		),
+	);
+
+	it.effect("refuses a file and a directory that links give the same place", () =>
+		inWorkspace((_, stage) =>
+			Effect.gen(function* () {
+				for (const [first, second] of [
+					["widgets/src/new", "alias/new/a.md"],
+					["alias/new/a.md", "widgets/src/new"],
+					["widgets/src/new/a.md", "alias/New/b.md"],
+				] as const)
+					expect(yield* stage([at(first), at(second)])).toMatchObject({
+						failure: { reason: "PathConflict", subjects: [second, first] },
+					});
+			}),
+		),
+	);
+
 	it.effect("refuses another path to a file that a step edited, moved, or created", () =>
 		inWorkspace((_, stage) =>
 			Effect.gen(function* () {
@@ -202,6 +252,12 @@ describe("staging on disk", () => {
 					["alias/new.ts", [at("widgets/src/new.ts"), at("alias/new.ts")]],
 					["alias/new.ts", [at("widgets/src/new.ts"), copyOf("alias/new.ts")]],
 					["alias/new.ts", [at("widgets/src/new.ts"), edit("alias/n*.ts")]],
+					["alias/new/a.md", [at("widgets/src/new/a.md"), edit("alias/new/*.md")]],
+					["alias/new/a.md", [at("widgets/src/new/a.md"), edit("a*/new/*.md")]],
+					[
+						"alias/index.ts",
+						[File.rename({ files: file, to: "moved.ts" }), list("alias/*.ts")],
+					],
 					["note-again.md", [edit("note.md"), copyOf("note-again.md")]],
 				];
 

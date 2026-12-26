@@ -625,6 +625,17 @@ describe("file steps", () => {
 		}),
 	);
 
+	it.effect("compares new directories with each other without letter case", () =>
+		Effect.gen(function* () {
+			expect(
+				yield* failure([
+					File.create({ path: "docs/a.md", content: "" }),
+					File.create({ path: "Docs/b.md", content: "" }),
+				]),
+			).toMatchObject({ reason: "PathConflict", subjects: ["Docs/b.md", "docs/a.md"] });
+		}),
+	);
+
 	it.effect("keeps the place of a missing versions directory free", () =>
 		Effect.gen(function* () {
 			for (const path of ["versions", "", "versions/9.0.0.ts"])
@@ -756,6 +767,11 @@ describe("Replace.since", () => {
 		["a regex after >", "const a = /\\>[/** @since @next */]/;", [1]],
 		["a regex that starts with >", "const a = />[/** @since @next */]/;", [1]],
 		["a string after a regex", 'const a = />"/; const b = "/** @since @next */";', [1]],
+		["a regex after default", 'export default /"/.test("/** @since @next */");', [1]],
+		["a regex exported by default", "export default /[/** @since @next */]/;", [1]],
+		["a regex after debugger", 'debugger\n/"/.test("/** @since @next */");', [2]],
+		["a regex after a line end", 'let a: B\n/"/.test("/** @since @next */");', [2]],
+		["a string after a comment", 'const a = b // (\n/ 2 / "/** @since @next */".length;', [2]],
 		["a string after ++", 'const a = b++ / 2, c = "/** @since @next */ / ";', [1]],
 		["a string after a property", 'const a = b.in / 2, c = "/** @since @next */ / ";', [1]],
 		["a string continued after CRLF", 'const a = "b\\\r\n/** @since @next */";', [2]],
@@ -769,6 +785,19 @@ describe("Replace.since", () => {
 			"/**\n * ````md\n * ```\n * @since @next\n * ```\n * ````\n */",
 			[4],
 		],
+		[
+			"a code block that shows a quoted marker",
+			"/**\n * ```md\n * > ```\n * @since @next\n * ```\n */",
+			[4],
+		],
+		[
+			"a code block that shows a list",
+			"/**\n * ```md\n * * ```\n * @since @next\n * ```\n */",
+			[4],
+		],
+		["a code block after a list", "/**\n * - ```\n * ```\n * @since @next\n * ```\n */", [4]],
+		["a code block after a tag", "/**\n * @example ```ts\n * @since @next\n * ```\n */", [3]],
+		["a code block in a quote", "/**\n * > ```\n * @since @next\n * > ```\n */", [3]],
 		["a code block in a list", "/**\n * - ```ts\n *   @since @next\n *   ```\n */", [3]],
 		["a line comment", "// @since @next", [1]],
 		["a line comment that looks like a doc comment", "// /** @since @next */", [1]],
@@ -820,6 +849,27 @@ export const After = () => <><p>/** @since @next */</p></>;
 		["a tag in an attribute", 'const a = <p title="</p>">/** @since @next */</p>;'],
 		// The first backtick is text, so the second one opens a template.
 		["a backtick in text", "const a = <p>`</p>;\nconst b = `/** @since @next */`;"],
+		["an attribute with line breaks", 'const a = <input title="\n/** @since @next */\n" />;'],
+		[
+			"an attribute with line breaks inside an element",
+			'const a = <p><input title="\n/** @since @next */\n" /></p>;',
+		],
+		["a backslash in an attribute", 'const a = <p title="\\" id="/** @since @next */" />;'],
+		["a tag in a template", "const a = `</p>`;\nconst b = <p>/** @since @next */</p>;"],
+		["a tag in a string", 'const a = "</p>";\nconst b = <p>/** @since @next */</p>;'],
+		["a tag in a comment", "const a = <p>{/* </p> */}/** @since @next */</p>;"],
+		["a tag end in a comment", "const a = <p // />\n>/** @since @next */</p>;"],
+		["a comment before a tag's end", "const a = <p b={1} /* c */>/** @since @next */</p>;"],
+		[
+			"a brace that quotes in text hide",
+			'const a = <p>{f(<b>"</b>)} " /** @since @next */</p>;',
+		],
+		["a regex like a tag's end", 'type A = "b"\n/>"/.test("/** @since @next */");'],
+		[
+			"a continued string after // in text",
+			'const a = [<>http://b</>, "\\\n/** @since @next */"];\nconst c = <></>;',
+		],
+		["a quote in text", 'const a = <b>"</b>, c = ["</p>", <p>/** @since @next */</p>];'],
 		["a comment mark in text", "const a = <p>// `</p>;\nconst b = `\n/** @since @next */`;"],
 	] as const)("leaves JSX text alone: %s", ([, source]) =>
 		Effect.gen(function* () {
@@ -830,11 +880,33 @@ export const After = () => <><p>/** @since @next */</p></>;
 		}),
 	);
 
-	it.effect("stamps tags after templates and comments in JSX expressions", () =>
+	it.effect.each([
+		["templates and comments", "const a = <p className={`b ${c}`}>{/* `d` */}</p>;"],
+		["an attribute with line breaks", 'const a = <p className="\n\tb\n">c</p>;'],
+		["quoted text", 'const a = <p title="b">Don\'t "c"</p>;'],
+		["a template in an expression", "const a = <p>{b ? `c` : d}</p>;"],
+		["tags on one line", 'const a = <p><b c={1} /> <i d="e">f</i></p>;'],
+		["an escaped quote", 'const a = "b\\"c";\nconst d = <p>e</p>;'],
+	] as const)("stamps tags after JSX with %s", ([, jsx]) =>
 		Effect.gen(function* () {
-			const source =
-				"const a = <p className={`b ${c}`}>{/* `d` */}</p>;\n/** @since @next */\n";
-			expect((yield* stamp(source, "index.tsx")).text).toContain("@since 1.6.0");
+			const { text } = yield* stamp(
+				`${jsx}\n/** @since @next */\nconst z = <p>z</p>;\n`,
+				"index.tsx",
+			);
+			expect(text).toContain("@since 1.6.0");
+		}),
+	);
+
+	it.effect.each([
+		["a code block", "```ts\n * a\n * ```"],
+		["an indented code block", "  ```ts\n * a\n * ```"],
+		["a code block in a list", "- ```ts\n *   a\n *   ```"],
+		["a code block in a quote", "> ```ts\n * > a\n * > ```"],
+		["a code block after a tag", "@example ```ts\n * a\n * ```"],
+	] as const)("stamps tags after %s", ([, block]) =>
+		Effect.gen(function* () {
+			const { text } = yield* stamp(`/**\n * ${block}\n * @since @next\n */`);
+			expect(text).toContain("@since 1.6.0");
 		}),
 	);
 

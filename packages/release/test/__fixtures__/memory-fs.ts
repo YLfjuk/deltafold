@@ -96,20 +96,22 @@ export const memoryFs = (
 			? Effect.succeed(info("Directory"))
 			: Effect.fail(notFound("stat", path));
 	};
+	const readDirectoryEntries = (path: string) => {
+		const entries = children(path);
+
+		return entries.size === 0
+			? Effect.fail(notFound("readDirectoryEntries", path))
+			: Effect.succeed([...entries].map(([name, type]) => ({ name, type })));
+	};
 	// Effect's default glob walks these directory listings.
 	const { glob } = FileSystem.make({
 		...FileSystem.makeNoop({}),
 		stat,
-		readDirectoryEntries: (path) => {
-			const entries = children(path);
-
-			return entries.size === 0
-				? Effect.fail(notFound("readDirectoryEntries", path))
-				: Effect.succeed([...entries].map(([name, type]) => ({ name, type })));
-		},
+		readDirectoryEntries,
 	});
 	const fs = FileSystem.makeNoop({
 		glob,
+		readDirectoryEntries,
 		stat,
 		exists: (path) =>
 			isBelowFile(path)
