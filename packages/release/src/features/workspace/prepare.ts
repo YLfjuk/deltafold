@@ -31,19 +31,31 @@ const occurrences = (text: string, token: string): ReadonlyArray<number> => {
 // A file name with no directory part, drive, or stream suffix.
 const plainFileName = /^(?!\.{1,2}$)[^/\\:\0]+$/;
 
-const factsOf = (
-	manifest: Manifest | undefined,
-	options: {
-		readonly version: string | undefined;
-		readonly rangeOf: (requirement: Manifest["requirements"][number]) => string | undefined;
-	},
-) => [
-	`version ${options.version ?? "(none)"}`,
-	...(manifest?.requirements ?? []).map(
-		(entry) =>
-			`${entry.kind} dependency "${entry.dependency}" at "${options.rangeOf(entry) ?? ""}"`,
+// JSON quoting keeps an empty value distinct from a missing one.
+const factsOf = ({ name, version, private: isPrivate, requirements }: Manifest) => [
+	`name ${JSON.stringify(name ?? null)}`,
+	`version ${JSON.stringify(version ?? null)}`,
+	`private ${isPrivate}`,
+	...requirements.map(
+		({ kind, dependency, range }) =>
+			`${JSON.stringify(kind)} dependency ${JSON.stringify(dependency)} at ${JSON.stringify(range ?? null)}`,
 	),
 ];
+
+/** Counts repeated facts and ignores their order. */
+const compareManifests = (expected: Manifest, found: Manifest) => {
+	const unexpected = factsOf(found);
+	const missing = factsOf(expected).filter((fact) => {
+		const index = unexpected.indexOf(fact);
+
+		if (index === -1) return true;
+
+		unexpected.splice(index, 1);
+		return false;
+	});
+
+	return { missing, unexpected };
+};
 
 /**
  * Reads pending modules, manifests, and replacement targets, and prepares every file
@@ -635,19 +647,29 @@ export const prepare = (
 		for (const path of editedManifests) {
 			const before = manifestOf(path, yield* read(path));
 			const after = manifestOf(path, yield* current(path));
-			const expected = factsOf(before, {
-				version: versionTargets.get(path) ?? before?.version,
-				rangeOf: ({ kind, dependency, range }) => {
-					const edit = appliedSlots.get(JSON.stringify([path, kind, dependency]));
-					return edit !== undefined && edit.from === range ? edit.to : range;
+
+			if (before === undefined || after === undefined) {
+				issues.push(
+					issue("ManifestMismatch", `${path} cannot be read after the edits.`, [path]),
+				);
+				continue;
+			}
+
+			const { missing, unexpected } = compareManifests(
+				{
+					...before,
+					version: versionTargets.get(path) ?? before.version,
+					requirements: before.requirements.map((entry) => {
+						const slot = JSON.stringify([path, entry.kind, entry.dependency]);
+						const edit = appliedSlots.get(slot);
+
+						return edit !== undefined && edit.from === entry.range
+							? { ...entry, range: edit.to }
+							: entry;
+					}),
 				},
-			});
-			const found = factsOf(after, {
-				version: after?.version,
-				rangeOf: ({ range }) => range,
-			});
-			const missing = Arr.difference(expected, found);
-			const unexpected = Arr.difference(found, expected);
+				after,
+			);
 
 			if (missing.length > 0 || unexpected.length > 0) {
 				issues.push(
@@ -657,6 +679,29 @@ export const prepare = (
 						[path],
 					),
 				);
+			}
+		}
+
+		if (bindings !== undefined) {
+			// A requirement or policy can name a registered manifest by another path.
+			const pathByFile = new Map<string, string>();
+
+			for (const path of new Set([...handlers.keys(), ...editedManifests])) {
+				if ((yield* read(path)) === null) continue;
+
+				const file = yield* fs.realPath(location.toFs(path));
+				const original = pathByFile.get(file);
+
+				if (original === undefined) pathByFile.set(file, path);
+				else {
+					issues.push(
+						issue(
+							"ManifestMismatch",
+							`${original} and ${path} are the same file. Name each manifest by one path.`,
+							[original, path],
+						),
+					);
+				}
 			}
 		}
 

@@ -1,4 +1,4 @@
-import { Predicate, Result, Struct } from "effect";
+import { Array as Arr, Predicate, Result, Struct } from "effect";
 
 import { Package, Version } from "deltafold";
 import type { Adapter, ManifestHandler } from "../../foundation/adapter.ts";
@@ -68,19 +68,20 @@ const isManifestHandler = (value: unknown) =>
 	Predicate.isString(value.name) &&
 	Predicate.isString(value.path) &&
 	Array.isArray(value.kinds) &&
+	value.kinds.every(Predicate.isString) &&
 	Predicate.isFunction(value.read) &&
 	Predicate.isFunction(value.setRange) &&
-	isOptional(value.setVersion, Predicate.isFunction);
+	isOptional(value.setVersion, Predicate.isFunction) &&
+	isOptional(value.followUp, Predicate.isString);
 
 const isRangeHandler = (value: unknown) =>
 	Predicate.isObject(value) &&
 	Predicate.isFunction(value.check) &&
 	Predicate.isFunction(value.rewrite);
 
-const isAdapter = (value: unknown) =>
+const isAdapter = (value: unknown): value is Adapter =>
 	Predicate.isObject(value) &&
 	Predicate.isFunction(value.manifest) &&
-	isManifestHandler(Reflect.apply(value.manifest, value, [])) &&
 	isRangeHandler(value.ranges);
 
 const isRequirement = (value: unknown) =>
@@ -108,7 +109,21 @@ const isRegistration = (
 ): value is PackageOptions & { readonly package: Package.Package<any> } =>
 	invalidFields(value).length === 0;
 
-/** Checks a module's default export. A failure completes a sentence about the module. */
+// The factory comes from a loaded module, so it can throw or return anything.
+const createManifestHandler = (adapter: unknown): unknown => {
+	if (!isAdapter(adapter)) return null;
+
+	try {
+		return adapter.manifest();
+	} catch {
+		return null;
+	}
+};
+
+/**
+ * Checks a module's default export. A failure completes a sentence about the module. The
+ * result keeps the handler its adapter created, so binding does not create another one.
+ */
 export const parseRegistration = (exported: unknown) => {
 	const registration = Package.isPackage(exported)
 		? { package: exported }
@@ -119,9 +134,20 @@ export const parseRegistration = (exported: unknown) => {
 	if (registration === undefined)
 		return Result.fail("must export a package or definePackage(...) as its default");
 
-	return isRegistration(registration)
-		? Result.succeed(registration)
-		: Result.fail(
-				`registers a package with an invalid value for ${invalidFields(registration).join(", ")}`,
-			);
+	const adapter: unknown = Reflect.get(registration, "adapter");
+	const usesAdapter =
+		adapter !== undefined && Reflect.get(registration, "manifest") === undefined;
+	const candidate = usesAdapter
+		? { ...registration, manifest: createManifestHandler(adapter) }
+		: registration;
+
+	if (isRegistration(candidate)) return Result.succeed(candidate);
+
+	const fields = invalidFields(candidate).map((field) =>
+		field === "manifest" && usesAdapter ? "adapter" : field,
+	);
+
+	return Result.fail(
+		`registers a package with an invalid value for ${Arr.dedupe(fields).join(", ")}`,
+	);
 };

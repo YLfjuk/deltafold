@@ -461,8 +461,8 @@ export const Jsr: Adapter = {
 };
 ```
 
-`prepare` reads every edited manifest back and refuses the release if a version or
-range differs from the plan. Two packages cannot be registered with the same manifest.
+`prepare` reads every edited manifest back and refuses the release if anything in it
+differs from the plan. Two packages cannot be registered with the same manifest file.
 
 Leave out `setVersion` if the manifest does not manage the version. The release
 then starts from the selection's `previous` or the only head of the history, and

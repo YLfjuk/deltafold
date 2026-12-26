@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, FileSystem, Predicate, Result } from "effect";
+import type { Scope } from "effect";
 
 import {
 	DependentsPolicy,
@@ -19,7 +20,8 @@ import {
 } from "@deltafold/release";
 import { Npm } from "@deltafold/release/npm";
 import { Workspace } from "@deltafold/release/workspace";
-import { Package } from "deltafold";
+import type { ManifestHandler } from "@deltafold/release/workspace";
+import { History, Package, Version } from "deltafold";
 
 const packages = fileURLToPath(new URL("../..", import.meta.url));
 
@@ -165,5 +167,142 @@ describe("a workspace on disk", () => {
 				Effect.provide(NodeFileSystem.layer),
 			),
 		30_000,
+	);
+});
+
+const packageNamed = (name: string) =>
+	Package.make(name, {
+		history: History.make({
+			versions: [Version.make("1.0.0", { changes: [] })],
+			migrations: [],
+		}),
+	});
+
+// One JSON file with a shared version, which a handler reads for whichever package it names.
+const sharedManifest = (path: string, name?: string): ManifestHandler => ({
+	...Npm.manifest({ path }),
+	read: (text) => Result.map(Npm.manifest().read(text), (found) => ({ ...found, name })),
+});
+
+const inWorkspace = <A, E>(
+	use: (root: string) => Effect.Effect<A, E, FileSystem.FileSystem | Scope.Scope>,
+) =>
+	Effect.gen(function* () {
+		const fs = yield* FileSystem.FileSystem;
+		const root = (yield* fs.makeTempDirectoryScoped({
+			prefix: "deltafold-release-",
+		})).replaceAll("\\", "/");
+		yield* fs.makeDirectory(`${root}/core`);
+		yield* fs.writeFileString(`${root}/core/shared.json`, manifest("core", { core: "1.0.0" }));
+		symlinkSync(`${root}/core`, `${root}/link`, "junction");
+
+		return yield* use(root);
+	}).pipe(
+		// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test runs one program on the real filesystem
+		Effect.provide(NodeFileSystem.layer),
+	);
+
+describe("a manifest with two paths", () => {
+	const core = packageNamed("core");
+	const docs = packageNamed("docs");
+	const change = ReleaseChange.define();
+	const group = ReleaseGroup.make("core", {
+		packages: [core],
+		definitions: { change },
+		versioning: { strategy: SemVerStrategy.make({ bump: ({ metadata }) => metadata.bump }) },
+		dependents: DependentsPolicy.auto({ external: "edit" }),
+	});
+	const selection = {
+		packages: [{ package: core, changes: [change.make("break", { bump: "major" })`Break.`] }],
+	} as const;
+	const resolveWith = (root: string, docsPath: string) =>
+		Workspace.resolve(
+			Workspace.make({
+				root,
+				adapter: Npm,
+				packages: [
+					{ dir: "core", package: core, manifest: sharedManifest("shared.json", "core") },
+					{ dir: "", package: docs, manifest: sharedManifest(docsPath, "docs") },
+				],
+			}),
+			group,
+			selection,
+		);
+
+	it.effect("cannot be registered through a link", () =>
+		inWorkspace((root) =>
+			Effect.gen(function* () {
+				expect(yield* Effect.flip(resolveWith(root, "link/shared.json"))).toMatchObject({
+					issues: [
+						{
+							reason: "InvalidRegistration",
+							subjects: ["core/shared.json", "link/shared.json"],
+						},
+					],
+				});
+			}),
+		),
+	);
+
+	it.effect("cannot be registered in another case where the file system ignores case", () =>
+		inWorkspace((root) =>
+			Effect.gen(function* () {
+				const fs = yield* FileSystem.FileSystem;
+				const ignoresCase = yield* fs.exists(`${root}/core/SHARED.json`);
+
+				if (!ignoresCase)
+					yield* fs.writeFileString(`${root}/core/SHARED.json`, manifest("docs"));
+
+				const resolved = yield* Effect.result(resolveWith(root, "core/SHARED.json"));
+
+				expect(Result.isFailure(resolved)).toBe(ignoresCase);
+			}),
+		),
+	);
+
+	it.effect("cannot be edited through a link", () =>
+		inWorkspace((root) =>
+			Effect.gen(function* () {
+				const { input, snapshot } = yield* Workspace.resolve(
+					Workspace.make({
+						root,
+						adapter: { ...Npm, manifest: () => sharedManifest("shared.json") },
+						packages: [
+							{
+								dir: "core",
+								package: core,
+								manifest: sharedManifest("shared.json", "core"),
+							},
+						],
+					}),
+					group,
+					{
+						...selection,
+						requirements: [
+							{
+								dependency: core,
+								dependent: "outsider",
+								range: "1.0.0",
+								manifest: "link/shared.json",
+							},
+						],
+					},
+				);
+				const plan = Result.getOrThrow(
+					ReleasePlan.calculate(ReleaseDraft.make(group, input)),
+				);
+
+				expect(
+					yield* Effect.flip(ReleaseFiles.prepare(plan, { pending: [], snapshot })),
+				).toMatchObject({
+					issues: expect.arrayContaining([
+						expect.objectContaining({
+							reason: "ManifestMismatch",
+							subjects: ["core/shared.json", "link/shared.json"],
+						}),
+					]),
+				});
+			}),
+		),
 	);
 });

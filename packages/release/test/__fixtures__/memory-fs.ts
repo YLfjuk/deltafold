@@ -93,6 +93,7 @@ export const memoryFs = (
 	const fs = FileSystem.makeNoop({
 		glob,
 		exists: (path) => Effect.succeed(files.has(path)),
+		realPath: (path) => Effect.succeed(path),
 		readFileString: (path) => {
 			const text = files.get(path);
 

@@ -411,10 +411,11 @@ stale like any other source.
 
 `Workspace.resolve` refuses members that are unregistered or that also set `files`. It
 also refuses a group or selected model whose version ids or predecessors differ from
-the registered model. Each package needs its own manifest, and a requirement of a
-registered package cannot name another one. A format can store several facts in one
-value, so preparation reads each edited manifest back and refuses when any version or
-range differs from the plan. Follow-ups such as lockfile updates are reported, never
+the registered model. The order of the list does not matter. Each package needs its
+own manifest file, compared by real path, and a requirement of a registered package
+cannot name another one. A format can store several facts in one value, so preparation
+reads each edited manifest back. It refuses when the name, privacy, version, or
+dependencies differ from the plan. Follow-ups such as lockfile updates are reported, never
 run.
 
 ## Files, pending inputs, and replacements

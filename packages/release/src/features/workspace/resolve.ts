@@ -1,4 +1,4 @@
-import { Effect, FileSystem, Result, Struct } from "effect";
+import { Array as Arr, Effect, FileSystem, Order, Result, Struct } from "effect";
 import type { PlatformError } from "effect";
 
 import type { Package, Version } from "deltafold";
@@ -378,7 +378,10 @@ export type WorkspaceResolved<M extends object, V, I, D, Ps extends ReadonlyArra
 };
 
 const historyKey = (pkg: Package.Package<any>) =>
-	JSON.stringify(pkg.history.versions.map(({ id, previous }) => [id, previous?.id]));
+	Arr.sort(
+		pkg.history.versions.map(({ id, previous }) => JSON.stringify([id, previous?.id])),
+		Order.String,
+	).join();
 
 /**
  * Reads the manifest of every registered package. Members of `group` get their previous
@@ -500,8 +503,31 @@ export const resolveWorkspace = <
 				requirements: options.requirements ?? [],
 			});
 
-		// Requirements of a registered package come only from its registered manifest.
+		const fs = yield* FileSystem.FileSystem;
+		const registeredPaths = new Set(
+			[...bindings.packages.values()].map(({ files }) => files.manifest),
+		);
+		const registeredFiles = new Map<string, string>();
+
+		// Registered manifests come first in the list, so every alias finds the one it repeats.
 		for (const { path, manifest } of manifests) {
+			const file = yield* fs.realPath(location.toFs(path));
+			const original = registeredFiles.get(file);
+
+			if (original !== undefined) {
+				issues.push(
+					issue(
+						"InvalidRegistration",
+						`${original} and ${path} are the same file. Give each package its own manifest.`,
+						[original, path],
+					),
+				);
+				continue;
+			}
+
+			if (registeredPaths.has(path)) registeredFiles.set(file, path);
+
+			// Requirements of a registered package come only from its registered manifest.
 			const owner = bindings.packages.get(manifest.name ?? "")?.files.manifest;
 
 			if (owner !== undefined && owner !== path) {

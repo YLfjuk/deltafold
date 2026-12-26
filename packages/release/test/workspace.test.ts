@@ -1,5 +1,5 @@
 import { describe, expect, expectTypeOf, it } from "@effect/vitest";
-import { Effect, Result } from "effect";
+import { Array as Arr, Effect, Result, Struct } from "effect";
 
 import {
 	DependentsPolicy,
@@ -150,7 +150,7 @@ describe("Workspace.discover", () => {
 
 			expect(found.packages).toEqual([
 				{ dir: "", package: app },
-				{ dir: "crates/parser", package: parser, adapter: Cargo },
+				expect.objectContaining({ dir: "crates/parser", package: parser, adapter: Cargo }),
 				{ dir: "packages/widgets", package: widgets },
 			]);
 			expect(loaded).toEqual([
@@ -203,10 +203,30 @@ describe("Workspace.discover", () => {
 						"b/.deltafold/package.ts": { default: { _tag: "Package", name: "b" } },
 						"c/.deltafold/package.ts": invalid({
 							package: widgets,
-							adapter: { manifest: () => ({}), ranges: Npm.ranges },
+							adapter: { ranges: Npm.ranges },
 							manifest: Npm.manifest,
 							ranges: {},
 							requirements: [{ kind: "build" }],
+						}),
+						"d/.deltafold/package.ts": invalid({
+							package: widgets,
+							adapter: {
+								...Npm,
+								manifest: ({ path }: { readonly path: string }) =>
+									Npm.manifest({ path }),
+							},
+						}),
+						"g/.deltafold/package.ts": invalid({
+							package: widgets,
+							adapter: { ...Npm, manifest: () => ({}) },
+						}),
+						"e/.deltafold/package.ts": invalid({
+							package: widgets,
+							manifest: { ...Npm.manifest(), kinds: [false] },
+						}),
+						"f/.deltafold/package.ts": invalid({
+							package: widgets,
+							manifest: { ...Npm.manifest(), followUp: 42 },
 						}),
 					}),
 				),
@@ -220,6 +240,10 @@ describe("Workspace.discover", () => {
 					"InvalidRegistration",
 					expect.stringContaining("adapter, manifest, ranges, requirements"),
 				],
+				["InvalidRegistration", expect.stringMatching(/^d\/.* value for adapter\.$/)],
+				["InvalidRegistration", expect.stringMatching(/^e\/.* value for manifest\.$/)],
+				["InvalidRegistration", expect.stringMatching(/^f\/.* value for manifest\.$/)],
+				["InvalidRegistration", expect.stringMatching(/^g\/.* value for adapter\.$/)],
 			]);
 		}),
 	);
@@ -295,6 +319,9 @@ const planWith = (from: Workspace.Workspace) =>
 	Effect.map(Workspace.resolve(from, group, releaseWidgets), ({ input }) =>
 		ReleasePlan.calculate(ReleaseDraft.make(group, input)),
 	);
+
+const widgetsWith = (versions: ReadonlyArray<Version.Version>) =>
+	Package.make("@acme/widgets", { history: History.make({ versions, migrations: [] }) });
 
 describe("Workspace.resolve", () => {
 	it.effect("reads members through their own adapters and keeps other packages external", () => {
@@ -403,6 +430,23 @@ describe("Workspace.resolve", () => {
 					}),
 				),
 			).toEqual(refused);
+		}).pipe(provide);
+	});
+
+	it.effect("accepts a selected model that lists the same versions in another order", () => {
+		const { provide } = memoryFs(files);
+		const first = Version.make("1.0.0", { changes: [] });
+		const second = Version.make("1.5.2", { previous: first, changes: [] });
+		const model = widgetsWith([first, second]);
+
+		return Effect.gen(function* () {
+			const { input } = yield* Workspace.resolve(
+				workspaceOf([{ dir: "packages/widgets", package: model }]),
+				groupOf([model]),
+				{ packages: [{ package: widgetsWith([second, first]), changes: [retries] }] },
+			);
+
+			expect(input.packages[0].previous).toBe("1.5.2");
 		}).pipe(provide);
 	});
 
@@ -738,6 +782,11 @@ describe("mixed ecosystems", () => {
 	});
 });
 
+const setVersionTo =
+	(change: (manifest: object) => object): NonNullable<ManifestHandler["setVersion"]> =>
+	(text, { to }) =>
+		Result.succeed(JSON.stringify(change({ ...JSON.parse(text), version: to })));
+
 describe("ReleaseFiles.prepare after Workspace.resolve", () => {
 	const pending = ["changes/*.ts"];
 	const core = packageWith("acme-core", ["1.5.2"]);
@@ -1031,6 +1080,70 @@ describe("ReleaseFiles.prepare after Workspace.resolve", () => {
 	});
 
 	const registration = `${root}/crates/core/.deltafold/package.ts`;
+
+	it.each([
+		["accepts reordered dependencies", (manifest: object) => manifest, []],
+		["refuses a new name", (manifest: object) => ({ ...manifest, name: "other" }), ["name"]],
+		[
+			"refuses new privacy",
+			(manifest: object) => ({ ...manifest, private: false }),
+			["private"],
+		],
+		[
+			"refuses a kept dependency that loses its empty range",
+			(manifest: object) => ({ ...manifest, dependencies: { a: "(none)", b: "1" } }),
+			["dependency"],
+		],
+	] as const)("%s when an edit is read back", (_, change, expected) => {
+		const { provide } = memoryFs({
+			...mixedFiles,
+			[widgetsManifest]: npmFile("@acme/widgets", "1.5.2", {
+				private: true,
+				dependencies: { a: "", b: "1" },
+			}),
+		});
+		const npm = Npm.manifest();
+		const manifest: ManifestHandler = {
+			...npm,
+			read: (text) =>
+				Result.map(npm.read(text), (found) => ({
+					...found,
+					// Reverses the order after the edit, which removes the trailing line break.
+					requirements: text.endsWith("\n")
+						? found.requirements
+						: Arr.reverse(found.requirements).map((entry) =>
+								entry.range === "(none)" ? Struct.omit(entry, ["range"]) : entry,
+							),
+				})),
+			setVersion: setVersionTo(change),
+		};
+		const own = groupOf([widgets]);
+
+		return Effect.runPromise(
+			Effect.gen(function* () {
+				const { input, snapshot } = yield* Workspace.resolve(
+					workspaceOf([{ dir: "packages/widgets", package: widgets, manifest }]),
+					own,
+					{ packages: [{ package: widgets, changes: [timeout] }] },
+				);
+				const plan = Result.getOrThrow(
+					ReleasePlan.calculate(ReleaseDraft.make(own, input)),
+				);
+				const prepared = yield* Effect.result(
+					ReleaseFiles.prepare(plan, { pending, snapshot }),
+				);
+
+				expect(
+					Result.isFailure(prepared) ? prepared.failure : { issues: [] },
+				).toMatchObject({
+					issues: expected.map((fact) => ({
+						reason: "ManifestMismatch",
+						message: expect.stringContaining(fact),
+					})),
+				});
+			}).pipe(provide),
+		);
+	});
 
 	it.effect("notices a registration changed between discovery and resolution", () => {
 		const { files: written, provide } = memoryFs({ ...mixedFiles, [registration]: "" });
