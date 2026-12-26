@@ -77,6 +77,18 @@ export const prepare = (
 	options: PrepareOptions,
 ): Effect.Effect<Prepared, PrepareError | PlatformError.PlatformError, FileSystem.FileSystem> =>
 	Effect.gen(function* () {
+		if (plan.steps.length > 0) {
+			return yield* new PrepareError({
+				issues: [
+					issue(
+						"UnsupportedSteps",
+						`ReleaseFiles.prepare does not run steps, and group "${plan.group.id}" has some. Preview them with ReleaseFiles.stage.`,
+						[plan.group.id],
+					),
+				],
+			});
+		}
+
 		const fs = yield* FileSystem.FileSystem;
 		const bindings = options.snapshot?.bindings;
 

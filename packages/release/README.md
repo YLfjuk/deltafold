@@ -13,6 +13,7 @@ pushes, or publishes packages.
 - [Configure a release group](#configure-a-release-group)
 - [Resolve, plan, and apply](#resolve-plan-and-apply)
 - [Register a workspace](#register-a-workspace)
+- [Preview release steps](#preview-release-steps)
 - [Render changelogs](#render-changelogs)
 - [Update existing projects](#update-existing-projects)
 - [License](#license)
@@ -27,7 +28,7 @@ pnpm add -D @deltafold/release deltafold effect
 Its workspace file helpers use Effect's `FileSystem` service.
 
 - `@deltafold/release`: release groups, drafts and plans, SemVer strategies,
-  dependent policies, `ReleaseFiles` workspace helpers, and the
+  dependent policies, release steps, `ReleaseFiles` workspace helpers, and the
   `DependencyMetadata` type.
 - `@deltafold/release/changelog`: `bySignificance` sections and the
   `dependencies` plugin for `deltafold/changelog`.
@@ -301,7 +302,7 @@ removes consumed pending modules. If a write fails, it restores earlier writes
 where possible and fails with `ApplyFailed`, listing any paths it could not restore.
 
 Tagged errors use the `@deltafold/release/<ErrorName>` tag format (`PlanError`,
-`PrepareError`, `StalePlan`, `ApplyFailed`, and `ChangedDuringApply`):
+`PrepareError`, `StepFailed`, `StalePlan`, `ApplyFailed`, and `ChangedDuringApply`):
 
 ```ts
 import { Effect } from "effect";
@@ -478,6 +479,158 @@ If several settings apply, `Workspace.resolve` uses the first one in this order:
 `Workspace.resolve` passes the range handlers to planning as `input.defaultRanges`.
 A custom policy gets them as `context.defaultRanges`. If you build a draft without
 `Workspace.resolve`, the built-in policies use `Npm.ranges`.
+
+## Preview release steps
+
+A release often changes more than manifests. Steps describe those edits, and
+`ReleaseFiles.stage` runs them in memory and returns the result.
+
+`ReleaseFiles.apply` cannot write staged edits yet. `ReleaseFiles.prepare` refuses a
+plan with steps, and `stage` refuses a plan with `replacements`. To apply a release
+today, use a group without steps.
+
+```ts
+import {
+	Annotate,
+	File,
+	ReleaseGroup,
+	ReleaseStep,
+	Replace,
+	SemVerStrategy,
+} from "@deltafold/release";
+
+const group = ReleaseGroup.make("widgets", {
+	packages: [widgets, adapter],
+	definitions: { change: ProjectChange },
+	versioning: { strategy: SemVerStrategy.make({ bump: (change) => change.metadata.bump }) },
+	steps: [
+		ReleaseStep.each(
+			Replace.since(),
+			Annotate.metadata(({ changes }) => ({ highlights: changes.map(({ id }) => id) })),
+		),
+		ReleaseStep.for(
+			widgets,
+			// A private package that widgets bundles.
+			Replace.since({ files: "../internal/src/**/*" }),
+			File.rename({
+				files: "blog/widgets-next.md",
+				to: ({ version }) => `blog/widgets-${version}.md`,
+			}),
+			Replace.content({
+				files: "blog/widgets-*.md",
+				match: "@next",
+				with: ({ version }) => version,
+			}),
+		),
+	],
+});
+```
+
+Resolve the group with a [workspace](#register-a-workspace), then stage the plan:
+
+```ts
+const { input, snapshot } =
+	yield *
+	Workspace.resolve(workspace, group, {
+		packages: [{ package: widgets, changes: [retries] }],
+	});
+const plan = yield * Effect.fromResult(ReleasePlan.calculate(ReleaseDraft.make(group, input)));
+const staged = yield * ReleaseFiles.stage(plan, { snapshot });
+
+for (const { before, after } of staged.changes) {
+	yield * Effect.log(`${before?.path ?? "new file"} -> ${after.path}`);
+}
+```
+
+Steps run in the order you list them, and each one sees the files as earlier steps
+left them. Here `Replace.content` finds the announcement at its new path.
+
+| Step                | What it does                                                        |
+| ------------------- | ------------------------------------------------------------------- |
+| `File.create`       | Adds a file. The path must be free                                  |
+| `File.transform`    | Changes the content, the path, or both. Return `undefined` to skip  |
+| `File.rename`       | Moves files                                                         |
+| `Replace.content`   | Replaces every occurrence of a literal text                         |
+| `Replace.since`     | Replaces `@since @next` in TypeScript doc comments with the version |
+| `Annotate.metadata` | Adds fields to the release metadata in `staged.metadata`            |
+
+### Choose when a step runs
+
+A step on its own runs once per release and gets every releasing package as
+`releases`. Inside `ReleaseStep.each` it runs for each releasing package, and inside
+`ReleaseStep.for` only when that package releases. Both add `package`, `version`,
+`changes`, and `metadata` to what callbacks receive. For a single step, pass
+`package: widgets` in its options in place of `ReleaseStep.for`. A step never causes
+a package to release.
+
+Paths that start with `./` or `../` are relative to the package directory, or to the
+workspace root in a step on its own. Other relative paths start at the workspace
+root. A path that leads outside the workspace fails, even through a link.
+
+### Type what callbacks read
+
+The group's `definitions` check the metadata that steps add. To type the `changes`
+and `metadata` that a callback reads, pass the same definitions to the step:
+
+```ts
+Annotate.metadata(({ changes }) => ({ areas: changes.map(({ metadata }) => metadata.area) }), {
+	definitions: { change: ProjectChange },
+});
+```
+
+Without them, fields read as `unknown`. `dependencies` always has the type of the generated
+records. The types cannot tell whether your steps set every required field, so all fields in
+`staged.metadata` are optional.
+
+### What stage checks
+
+`stage` fails with `StepFailed` and returns no edits if a callback fails or if a step:
+
+- writes to a path that is taken, or that differs from another only in letter case
+- reads a file outside the workspace, or has a glob that a link leads outside it
+- edits text that is not UTF-8
+- uses another path, such as a link, to a file that an earlier step edited
+- changes a workspace manifest or a file in a package's versions directory
+- gives a metadata field a different value without `override: true`
+- sets `dependencies`, which planning generates
+
+It fails with `PrepareError` if a versions directory leads outside the workspace.
+
+`staged.notices` lists steps that matched no files or replaced nothing, and
+`@since @next` mentions that `Replace.since` left alone, such as those in strings and
+code examples. Notices are information and never fail a release. `Replace.since` expects
+source without syntax errors, and leaves a tag when it cannot tell what the text is.
+
+When the end of an example is unclear, `Replace.since` leaves every later tag in that
+comment rather than risk changing the example. It stamps tags before the first example,
+and tags after a code block that:
+
+- is not in a list or quote, and has no HTML before it
+- opens on its own line, or right after `/**` or `@example` if it has no blank lines and
+  is the comment's last block
+- closes with the marker that opened it, such as ` ``` `, and has no other
+  marker inside
+
+It also stamps tags after `<br>`, `<hr>`, `<li>`, and `<p>`, and after a simple HTML
+element such as `<code>...</code>`:
+
+- It has no attributes, and no blank lines, square brackets, backslashes, or other HTML
+  inside.
+- Its end tag is on the line of its start tag, or starts a later line.
+
+Tags stay after any other HTML, including a placeholder such as `<name>` outside
+backticks. They also stay near stray or escaped backticks, after a link with a title or
+unusual address, and in a comment where only some lines start with `*`.
+
+A tag behind a tab or more than three spaces stays too, unless it is behind a single tab
+and is the comment's only text. In a comment without stars, this does not count the
+indentation that all lines share, if the line of `/**` is empty.
+
+Check the notices and stamp the real tags that stay yourself. To avoid this, put `@since`
+before the examples.
+
+Callbacks are ordinary code, and `stage` cannot stop one from writing a file. Return
+new content from them and leave the writing to deltafold.
 
 ## Render changelogs
 

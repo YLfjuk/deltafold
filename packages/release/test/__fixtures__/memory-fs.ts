@@ -9,6 +9,15 @@ const notFound = (method: string, path: string) =>
 		pathOrDescriptor: path,
 	});
 
+const notDirectory = (method: string, path: string) =>
+	PlatformError.systemError({
+		_tag: "BadResource",
+		module: "FileSystem",
+		method,
+		description: "Not a directory",
+		pathOrDescriptor: path,
+	});
+
 const info = (type: FileSystem.File.Type): FileSystem.File.Info => ({
 	type,
 	mtime: Option.none(),
@@ -75,30 +84,55 @@ export const memoryFs = (
 
 		return entries;
 	};
+	// POSIX reports a path below a file as an error of its own, not as a missing file.
+	const isBelowFile = (path: string) =>
+		path.split("/").some((_, index, parts) => files.has(parts.slice(0, index).join("/")));
 	const stat = (path: string) => {
+		if (isBelowFile(path)) return Effect.fail(notDirectory("stat", path));
+
 		if (files.has(path)) return Effect.succeed(info("File"));
 
 		return children(path).size > 0
 			? Effect.succeed(info("Directory"))
 			: Effect.fail(notFound("stat", path));
 	};
+	const readDirectoryEntries = (path: string) => {
+		const entries = children(path);
+
+		return entries.size === 0
+			? Effect.fail(notFound("readDirectoryEntries", path))
+			: Effect.succeed([...entries].map(([name, type]) => ({ name, type })));
+	};
 	// Effect's default glob walks these directory listings.
 	const { glob } = FileSystem.make({
 		...FileSystem.makeNoop({}),
 		stat,
-		readDirectoryEntries: (path) => {
-			const entries = children(path);
-
-			return entries.size === 0
-				? Effect.fail(notFound("readDirectoryEntries", path))
-				: Effect.succeed([...entries].map(([name, type]) => ({ name, type })));
-		},
+		readDirectoryEntries,
 	});
 	const fs = FileSystem.makeNoop({
 		glob,
+		readDirectoryEntries,
 		stat,
-		exists: (path) => Effect.succeed(files.has(path)),
+		exists: (path) =>
+			isBelowFile(path)
+				? Effect.fail(notDirectory("access", path))
+				: Effect.succeed(files.has(path)),
 		realPath: (path) => Effect.succeed(options.links?.get(path) ?? path),
+		readDirectory: (path) => {
+			const entries = children(path);
+
+			return entries.size === 0
+				? Effect.fail(notFound("readDirectory", path))
+				: Effect.succeed([...entries.keys()]);
+		},
+		readFile: (path) => {
+			options.beforeRead?.(path);
+			const text = files.get(path);
+
+			return text === undefined
+				? Effect.fail(notFound("readFile", path))
+				: Effect.succeed(new TextEncoder().encode(text));
+		},
 		readFileString: (path) => {
 			options.beforeRead?.(path);
 			const text = files.get(path);

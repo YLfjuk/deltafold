@@ -2,6 +2,7 @@ import { issue, PlanError } from "../../foundation/error.ts";
 import * as VersionStrategy from "../../foundation/version-strategy.ts";
 import { registrationOf } from "./members.ts";
 import type { ReleaseGroup } from "./release-group.ts";
+import { validateSteps } from "./steps/validate.ts";
 
 /** Throws a `PlanError`. Planning calls this too, because a copied group skips `make`. */
 export const validateGroup = (id: string, config: ReleaseGroup["config"]): void => {
@@ -67,4 +68,6 @@ export const validateGroup = (id: string, config: ReleaseGroup["config"]): void 
 
 	if (duplicates.length > 0)
 		throw new PlanError(issue("DuplicatePackage", "Register each package once.", duplicates));
+
+	validateSteps(id, config.steps ?? [], names);
 };

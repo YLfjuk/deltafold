@@ -1,6 +1,7 @@
 import type { Change, Definitions, Package } from "deltafold";
 import type * as VersionStrategy from "../../foundation/version-strategy.ts";
 import type { Policy, Requirement } from "./dependents-policy.ts";
+import type { Any, Contribution, ContributionFields, Reads, Step } from "./steps/step.ts";
 import { validateGroup } from "./validate-group.ts";
 
 type AnyPackage = Package.Package<any>;
@@ -121,6 +122,25 @@ export type Config<
 };
 
 /** @since @next */
+export type Steps<M extends object, R> = {
+	/**
+	 * What to edit and annotate in each release, in order. Planning does not run them:
+	 * `ReleaseFiles.stage` does. `ReleaseFiles.prepare` refuses a plan that has steps.
+	 */
+	readonly steps?: ReadonlyArray<
+		Step<
+			"workspace",
+			NoInfer<Reads<M, R>>,
+			NoInfer<Contribution<R>>,
+			NoInfer<ContributionFields<R>>
+		>
+	>;
+};
+
+/** Steps whose types only the group they came from has checked. */
+type AnySteps = ReadonlyArray<Step<"workspace", never, unknown, PropertyKey>>;
+
+/** @since @next */
 export type ReleaseGroup<
 	M extends object = any,
 	V = any,
@@ -130,10 +150,14 @@ export type ReleaseGroup<
 	Limit extends string = any,
 	Coordination extends Mode = Mode,
 	R = any,
+	Ss extends ReadonlyArray<Any> = ReadonlyArray<Any>,
 > = {
 	readonly _tag: "ReleaseGroup";
 	readonly id: string;
-	readonly config: Config<M, V, I, D, Rs, Limit, Coordination, R>;
+	readonly config: Config<M, V, I, D, Rs, Limit, Coordination, R> & {
+		/** Keeps the type of each step, so a group that copies this config checks them again. */
+		readonly steps?: Ss;
+	};
 };
 
 /**
@@ -164,10 +188,11 @@ export const make = <
 	Limit extends string = never,
 	Coordination extends Mode = "shared",
 	R = unknown,
+	const Ss extends AnySteps = readonly [],
 >(
 	id: string,
-	config: Config<M, V, I, D, Rs, Limit, Coordination, R>,
-): ReleaseGroup<M, V, I, D, Rs, Limit, Coordination, R> => {
+	config: Config<M, V, I, D, Rs, Limit, Coordination, R> & Steps<M, R> & { readonly steps?: Ss },
+): ReleaseGroup<M, V, I, D, Rs, Limit, Coordination, R, Ss> => {
 	validateGroup(id, config);
 
 	return { _tag: "ReleaseGroup", id, config };

@@ -515,6 +515,95 @@ The group configuration example assumes its config file sits at the workspace
 root, so `configDirectory` there is the root. Reject conflicting replacements of the same occurrence. Broad regex or semantic
 symbol replacement is not required for the initial literal-token implementation.
 
+## Release steps
+
+`steps` on a group is a flat list of inert values. `ReleasePlan.calculate` copies it to
+`plan.steps` and runs none of it. `ReleaseFiles.stage(plan, { snapshot })` runs the steps
+in declaration order over an in-memory copy of the workspace files. It is a preview: it
+writes nothing, and a failed or interrupted run returns no edits.
+
+`ReleaseFiles.apply` does not write staged edits yet. Until it does,
+`ReleaseFiles.prepare` refuses a plan that has steps and `stage` refuses one that has
+`replacements`, both with `UnsupportedSteps`.
+
+A step runs once, or for each releasing package inside `ReleaseStep.each`, or for one
+package inside `ReleaseStep.for`. The `package` option is short for `ReleaseStep.for`
+around one step. Scopes do not nest. A step never adds a package to the release.
+
+`Staged` holds the results of every callback, so apply will not need to run them again:
+
+- `changes`: the file before and after all steps, and which steps changed it. A file
+  that ends as it began is left out.
+- `metadata`: the generated `dependencies` and the fields that steps set, by package.
+- `reads`, `globs`, and `files`: what the steps found on disk, for the freshness checks.
+  A glob keeps its matches on disk (`matched`) apart from what the step received
+  (`selected`), because earlier steps can add and move files.
+
+Steps cannot write to manifests, versions directories, or links to either, and cannot read
+outside the workspace. Manifests include those that only the plan names. Staging fails if a
+versions directory leads outside the workspace, because a hard link could reach its files
+and staging does not list directories there. Once a step edits a file, later steps must use
+the same path for it, so a link never shows them old text. That holds for globs too, which
+refuse a match that is another path to an edited file. A glob does not list a directory
+outside the workspace, and fails unless the step excludes it. New paths, and the
+directories in them, cannot differ only in letter case from other new paths or from names
+on disk. Text is decoded strictly and keeps its byte order mark. Bytes that are not UTF-8
+can be read but not edited.
+
+`files` records the real path of each edited file. For a new file, that is where it would be
+created, so apply can tell when a link leads to another directory by then.
+
+A step's type records its scope, what it reads, and the metadata it adds. The group
+checks the last two against its `definitions`, including the names of added fields. Its
+config keeps the type of each step, so a copied config is checked again. TypeScript cannot
+infer the group's types inside nested step callbacks, so a step takes its own `definitions`
+to type what it reads. A step declared on its own is typed as scoped unless it is annotated.
+Metadata arrays are read-only for every reader, because steps can add frozen ones.
+
+`Replace.since` is not a TypeScript parser, and it assumes source without syntax errors. A
+slash can divide or start a regular expression, and in `.tsx` files `<` can compare or open an
+element. It follows both readings of each and drops a reading that cannot reach the end of the
+file. It stamps a tag only in a doc comment that all remaining readings agree on. In a file
+with syntax errors, that can still be the wrong text.
+
+It leaves the whole file when no reading remains, when the file contains U+2028 or U+2029, when
+an element's name contains a Unicode escape, or when the file takes more than a fixed amount of
+work. In a comment it leaves tags that Markdown could show as code, such as those in fenced or
+indented blocks.
+
+Markdown readers disagree on where some examples end. After text with an unclear end,
+`Replace.since` leaves every later tag in the comment. Only two kinds of example have a clear
+end:
+
+- A fenced block outside lists and quotes, with two identical fences, no other fence between
+  them, and no HTML before it. It can open on the line of `/**` or `@example` when it has no
+  blank line and no fence follows it.
+- An HTML element without attributes, and without blank lines, square brackets, backslashes, or
+  other HTML inside. Its end tag is on the line of its start tag or starts a later line. Anywhere
+  else, Markdown can read the end tag as text. `<br>`, `<hr>`, `<li>`, and `<p>` need no end tag.
+  Any other HTML has an unclear end.
+
+Backticks have narrower rules. A tag stays when an unpaired or escaped backtick before it and
+another one after it, in the same paragraph, could make a code span. Such a backtick just before
+a block, or inside a `~~~` block, makes the block's end unclear. So does HTML that may be in a
+code span. A link's title or address can hold a backtick, so tags stay after a link with more
+than a plain address.
+
+A tab or more than three spaces can start or continue an indented code block, so a tag behind them
+stays. This counts from the `*`, or from the indentation that all lines share in a comment without
+stars. When such a comment has text on its first line, it counts from the start of each line. A tag
+behind a tab is still stamped when it is the comment's only text.
+
+Only spaces and tabs make a line blank or can follow a closing fence. Markdown reads other
+whitespace, such as U+00A0, as text. In a comment where only some lines start with `*`, a `*` can
+be a list item, so all its tags stay.
+
+An unchanged example matters more than a stamped tag, so some real tags stay. Every tag it
+leaves is reported as `SkippedTags`.
+
+When apply supports steps, it must also refuse a step that edits a pending change module,
+because apply removes those files. `stage` does not know the pending paths.
+
 ## Flow and failure behavior
 
 Resolve sources into explicit inputs, validate membership and previous versions,

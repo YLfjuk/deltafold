@@ -43,6 +43,13 @@ export const Reason = Schema.Literals([
 	"ManifestMismatch",
 	"OutsideWorkspace",
 	"ReplacementConflict",
+	"InvalidStep",
+	"UnsupportedSteps",
+	"StepCallback",
+	"MetadataConflict",
+	"PathConflict",
+	"ProtectedPath",
+	"UnreadableText",
 ]);
 
 /**
@@ -92,6 +99,39 @@ export class PrepareError extends Schema.TaggedError<
 >()("@deltafold/release/PrepareError", {
 	issues: Schema.Array(Issue),
 }) {}
+
+/**
+ * The step a failure, notice, or change belongs to.
+ *
+ * @since @next
+ */
+export const StepTrace = Schema.Struct({
+	/** The position in the group's `steps`, such as `steps[2]`, or `steps[2][0]` inside a scope. */
+	step: Schema.String,
+	/** Such as `File.rename`. */
+	kind: Schema.String,
+	/** The package that a scoped step ran for. */
+	package: Schema.optionalKey(Schema.String),
+});
+
+/** @since @next */
+export type StepTrace = typeof StepTrace.Type;
+
+/**
+ * A step could not finish. `ReleaseFiles.stage` wrote nothing and returned no edits, including
+ * those of earlier steps.
+ *
+ * @since @next
+ */
+export class StepFailed extends Schema.TaggedError<StepFailed, { readonly brand: unique symbol }>()(
+	"@deltafold/release/StepFailed",
+	{
+		...Issue.fields,
+		step: StepTrace,
+		/** What a callback threw or failed with. */
+		cause: Schema.optionalKey(Schema.Unknown),
+	},
+) {}
 
 /**
  * Files that the prepared release read have changed since preparation. Nothing was
