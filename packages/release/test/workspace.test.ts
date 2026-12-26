@@ -11,7 +11,7 @@ import {
 } from "@deltafold/release";
 import { Npm } from "@deltafold/release/npm";
 import { definePackage, Workspace } from "@deltafold/release/workspace";
-import type { Adapter } from "@deltafold/release/workspace";
+import type { Adapter, ManifestHandler } from "@deltafold/release/workspace";
 import { History, Package, Version } from "deltafold";
 import { Cargo, VersionlessCargo } from "./__fixtures__/cargo.ts";
 import { memoryFs } from "./__fixtures__/memory-fs.ts";
@@ -125,6 +125,10 @@ const discover = (
 	).pipe(provide);
 };
 
+const invalid = (registration: object) => ({
+	default: { _tag: "PackageRegistration", ...registration },
+});
+
 describe("Workspace.discover", () => {
 	const modules = {
 		".deltafold/package.ts": { app, default: app },
@@ -186,6 +190,36 @@ describe("Workspace.discover", () => {
 				["InvalidRegistration", expect.stringContaining("a/.deltafold/package.ts must")],
 				["InvalidRegistration", expect.stringContaining("b/.deltafold/package.ts must")],
 				["InvalidRegistration", expect.stringContaining("c/package.ts is not")],
+			]);
+		}),
+	);
+
+	it.effect("refuses registrations with malformed fields", () =>
+		Effect.gen(function* () {
+			expect(
+				yield* issuesOf(
+					discover({
+						"a/.deltafold/package.ts": invalid({}),
+						"b/.deltafold/package.ts": { default: { _tag: "Package", name: "b" } },
+						"c/.deltafold/package.ts": invalid({
+							package: widgets,
+							adapter: { manifest: () => ({}), ranges: Npm.ranges },
+							manifest: Npm.manifest,
+							ranges: {},
+							requirements: [{ kind: "build" }],
+						}),
+					}),
+				),
+			).toEqual([
+				[
+					"InvalidRegistration",
+					expect.stringContaining("a/.deltafold/package.ts registers"),
+				],
+				["InvalidRegistration", expect.stringContaining("invalid value for package")],
+				[
+					"InvalidRegistration",
+					expect.stringContaining("adapter, manifest, ranges, requirements"),
+				],
 			]);
 		}),
 	);
@@ -324,6 +358,75 @@ describe("Workspace.resolve", () => {
 				["InvalidRegistration", expect.stringContaining("different history")],
 				["MissingSource", expect.stringContaining("Register @acme/fresh")],
 				["InvalidRegistration", expect.stringContaining("Remove files from the group")],
+			]);
+		}).pipe(provide);
+	});
+
+	it.effect("refuses a selected model whose versions or predecessors differ", () => {
+		const first = Version.make("1.0.0", { changes: [] });
+		const second = Version.make("1.5.2", { previous: first, changes: [] });
+		const modelOf = (previous: Version.Version) =>
+			Package.make("acme-parser", {
+				history: History.make({
+					versions: [first, second, Version.make("2.0.0", { previous, changes: [] })],
+					migrations: [],
+				}),
+			});
+		const forked = modelOf(first);
+		const { provide } = memoryFs({
+			...files,
+			[`${root}/packages/fresh/package.json`]: npmFile("@acme/fresh", "1.0.0"),
+		});
+		const from = workspaceOf([
+			{ dir: "crates/parser", package: forked, adapter: VersionlessCargo },
+			{ dir: "packages/fresh", package: fresh },
+		]);
+
+		return Effect.gen(function* () {
+			const refused = [
+				["InvalidRegistration", expect.stringContaining("selected for this release")],
+			];
+
+			expect(
+				yield* issuesOf(
+					Workspace.resolve(from, groupOf([forked]), {
+						packages: [{ package: modelOf(second), changes: [retries] }],
+					}),
+				),
+			).toEqual(refused);
+			expect(
+				yield* issuesOf(
+					Workspace.resolve(from, groupOf([{ package: fresh, initial: "0.1.0" }]), {
+						packages: [
+							{ package: packageWith("@acme/fresh", ["1.0.0"]), changes: [retries] },
+						],
+					}),
+				),
+			).toEqual(refused);
+		}).pipe(provide);
+	});
+
+	it.effect("refuses two packages registered with one manifest", () => {
+		const { provide } = memoryFs(files);
+		const manifest = Npm.manifest({ path: "../shared.json" });
+
+		return Effect.gen(function* () {
+			expect(
+				yield* issuesOf(
+					Workspace.resolve(
+						workspaceOf([
+							{ dir: "widgets", package: widgets, manifest },
+							{ dir: "docs", package: docs, manifest },
+						]),
+						groupOf([widgets]),
+						releaseWidgets,
+					),
+				),
+			).toEqual([
+				[
+					"InvalidRegistration",
+					"@acme/widgets and @acme/docs are both registered with shared.json. Give each package its own manifest.",
+				],
 			]);
 		}).pipe(provide);
 	});
@@ -789,6 +892,126 @@ describe("ReleaseFiles.prepare after Workspace.resolve", () => {
 		}).pipe(provide);
 	});
 
+	it.effect("keeps the handler functions it resolved when the caller replaces them", () => {
+		const { provide } = memoryFs(mixedFiles);
+		const manifest: { -readonly [K in keyof ManifestHandler]: ManifestHandler[K] } = {
+			...Cargo.manifest(),
+		};
+		const ranges = { ...Cargo.ranges };
+		const own = groupOf([core, parser]);
+		const from = workspaceOf([
+			{ dir: "crates/core", package: core, adapter: Cargo, manifest },
+			{ dir: "crates/parser", package: parser, adapter: Cargo, ranges },
+		]);
+
+		return Effect.gen(function* () {
+			const { input, snapshot } = yield* Workspace.resolve(from, own, {
+				packages: [{ package: core, changes: [timeout] }],
+			});
+			delete manifest.setVersion;
+			ranges.check = () => "satisfied";
+
+			const plan = Result.getOrThrow(ReleasePlan.calculate(ReleaseDraft.make(own, input)));
+			const prepared = yield* ReleaseFiles.prepare(plan, { pending, snapshot });
+
+			expect(
+				prepared.edits.flatMap(({ path }) => (path.endsWith("Cargo.toml") ? path : [])),
+			).toEqual(["crates/core/Cargo.toml", "crates/parser/Cargo.toml"]);
+		}).pipe(provide);
+	});
+
+	it.effect("refuses to edit another manifest for a registered dependent", () => {
+		const { provide } = memoryFs({
+			...mixedFiles,
+			[docsManifest]: npmFile("@acme/docs", "0.1.0"),
+			[`${root}/copy.json`]: mixedFiles[docsManifest],
+		});
+		const own = groupOf([core, parser], DependentsPolicy.auto({ external: "edit" }));
+
+		return Effect.gen(function* () {
+			const { input, snapshot } = yield* Workspace.resolve(mixed, own, {
+				packages: [{ package: core, changes: [timeout] }],
+				requirements: [
+					{ dependency: core, dependent: docs, range: "^1.5.2", manifest: "copy.json" },
+				],
+			});
+			const plan = Result.getOrThrow(ReleasePlan.calculate(ReleaseDraft.make(own, input)));
+
+			expect(yield* issuesOf(ReleaseFiles.prepare(plan, { pending, snapshot }))).toEqual([
+				[
+					"ManifestMismatch",
+					"@acme/docs is registered with docs/package.json, but a requirement names copy.json.",
+				],
+			]);
+		}).pipe(provide);
+	});
+
+	describe("when one value holds two ranges", () => {
+		const shared: Adapter = {
+			ranges: Npm.ranges,
+			manifest: () => ({
+				name: "shared",
+				path: "shared.txt",
+				kinds: ["prod"],
+				read: (range) =>
+					Result.succeed({
+						name: "@acme/app",
+						private: false,
+						requirements: ["@acme/widgets", "acme-core"].map((dependency) => ({
+							dependency,
+							kind: "prod",
+							range,
+						})),
+					}),
+				setRange: (_, { to }) => Result.succeed(to),
+			}),
+		};
+		const prepareWith = (versionOfWidgets: string) => {
+			const { provide } = memoryFs({ ...mixedFiles, [`${root}/shared.txt`]: "1.5.2" });
+			const own = groupOf([core, widgets], DependentsPolicy.auto({ external: "edit" }));
+
+			return Effect.gen(function* () {
+				const { input, snapshot } = yield* Workspace.resolve(
+					workspaceOf([
+						{ dir: "", package: app, adapter: shared },
+						{ dir: "packages/widgets", package: widgets },
+						{ dir: "crates/core", package: core, adapter: Cargo },
+					]),
+					own,
+					{
+						packages: [
+							{ package: core, changes: [timeout], version: "2.0.0" },
+							{ package: widgets, changes: [timeout], version: versionOfWidgets },
+						],
+					},
+				);
+				const plan = Result.getOrThrow(
+					ReleasePlan.calculate(ReleaseDraft.make(own, input)),
+				);
+
+				return yield* ReleaseFiles.prepare(plan, { pending, snapshot });
+			}).pipe(provide);
+		};
+
+		it.effect("refuses edits that need different values", () =>
+			Effect.gen(function* () {
+				expect(yield* issuesOf(prepareWith("3.0.0"))).toEqual([
+					["ManifestMismatch", expect.stringContaining("shared.txt: the edits do not")],
+				]);
+			}),
+		);
+
+		it.effect("accepts edits that agree", () =>
+			Effect.gen(function* () {
+				const { edits } = yield* prepareWith("2.0.0");
+
+				expect(edits).toContainEqual(
+					expect.objectContaining({ path: "shared.txt", after: "2.0.0" }),
+				);
+			}),
+		);
+	});
+
 	it.effect("refuses another root", () => {
 		const { provide } = memoryFs(mixedFiles);
 
@@ -808,6 +1031,29 @@ describe("ReleaseFiles.prepare after Workspace.resolve", () => {
 	});
 
 	const registration = `${root}/crates/core/.deltafold/package.ts`;
+
+	it.effect("notices a registration changed between discovery and resolution", () => {
+		const { files: written, provide } = memoryFs({ ...mixedFiles, [registration]: "" });
+
+		return Effect.gen(function* () {
+			const discovered = yield* Workspace.discover({
+				root,
+				adapter: Npm,
+				load: () => Effect.succeed({ default: definePackage(core, { adapter: Cargo }) }),
+			});
+			written.set(registration, "changed");
+			const own = groupOf([core]);
+			const { input, snapshot } = yield* Workspace.resolve(discovered, own, {
+				packages: [{ package: core, changes: [timeout] }],
+				manifests: ["**/.deltafold/*"],
+			});
+			const plan = Result.getOrThrow(ReleasePlan.calculate(ReleaseDraft.make(own, input)));
+
+			expect(yield* reasonsOf(ReleaseFiles.prepare(plan, { pending, snapshot }))).toEqual([
+				"StaleSource",
+			]);
+		}).pipe(provide);
+	});
 
 	it.each([
 		["a changed registration module", registration, "changed", ["StaleSource"]],
@@ -899,5 +1145,18 @@ describe("Npm.manifest", () => {
 		expect(handler.setVersion?.(text, edit)).toEqual(
 			Result.fail(`version is "0.9.0", not "1.0.0"`),
 		);
+	});
+
+	it("refuses to edit a value whose key appears twice", () => {
+		expect(handler.setVersion?.(`{ "version": "1.0.0", "version": "1.0.0" }`, edit)).toEqual(
+			Result.fail("version appears more than once"),
+		);
+		expect(
+			handler.setRange(`{ "dependencies": { "a": "1.0.0", "a": "1.0.0" } }`, {
+				...edit,
+				dependency: "a",
+				kind: "prod",
+			}),
+		).toEqual(Result.fail("dependencies > a appears more than once"));
 	});
 });

@@ -1,14 +1,13 @@
-import { Effect, FileSystem, Predicate, Struct } from "effect";
+import { Effect, FileSystem, Predicate, Result } from "effect";
 import type { PlatformError } from "effect";
 
-import { Package } from "deltafold";
 import type { Adapter } from "../../foundation/adapter.ts";
 import { issue, PrepareError } from "../../foundation/error.ts";
 import type { Issue } from "../../foundation/error.ts";
 import { bind, rootOf } from "./bindings.ts";
 import { globAll } from "./glob.ts";
 import { paths } from "./paths.ts";
-import { isPackageRegistration } from "./registration.ts";
+import { parseRegistration } from "./registration.ts";
 import type { Workspace, WorkspacePackage } from "./workspace.ts";
 
 /** @since @next */
@@ -92,24 +91,16 @@ export const discover = <E, R>(
 			reads.set(path, yield* fs.readFileString(fsPath));
 			const loaded = yield* options.load(fsPath);
 			const exported = Predicate.isObject(loaded) ? loaded.default : undefined;
-			const registration = Package.isPackage(exported)
-				? { package: exported }
-				: isPackageRegistration(exported)
-					? Struct.omit(exported, ["_tag"])
-					: undefined;
+			const registration = parseRegistration(exported);
 
-			if (registration === undefined) {
+			if (Result.isFailure(registration)) {
 				issues.push(
-					issue(
-						"InvalidRegistration",
-						`${path} must export a package or definePackage(...) as its default.`,
-						[path],
-					),
+					issue("InvalidRegistration", `${path} ${registration.failure}.`, [path]),
 				);
 				continue;
 			}
 
-			packages.push({ ...registration, dir: match[1] ?? "" });
+			packages.push({ ...registration.success, dir: match[1] ?? "" });
 		}
 
 		const workspace: Workspace = {

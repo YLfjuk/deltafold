@@ -121,22 +121,32 @@ const locate = (text: string, path: ReadonlyArray<string>) => {
 	return undefined;
 };
 
-// JSON.parse keeps the last of several equal keys and `locate` finds the first, so an edit
-// applies only where both agree.
-const replace = (text: string, path: ReadonlyArray<string>, { from, to }: VersionEdit) => {
+const replace = (
+	text: string,
+	path: ReadonlyArray<string>,
+	{ from, to }: VersionEdit,
+	valueIn: (manifest: Manifest) => string | undefined,
+): Result.Result<string, string> => {
 	const found = locate(text, path);
 
-	return found?.value === from
-		? Result.succeed(
-				`${text.slice(0, found.start)}${JSON.stringify(to).slice(1, -1)}${text.slice(found.end)}`,
-			)
-		: Result.fail(
-				`${path.join(" > ")} is ${found === undefined ? "missing" : `"${found.value}"`}, not "${from}"`,
-			);
+	if (found?.value !== from) {
+		return Result.fail(
+			`${path.join(" > ")} is ${found === undefined ? "missing" : `"${found.value}"`}, not "${from}"`,
+		);
+	}
+
+	const edited = `${text.slice(0, found.start)}${JSON.stringify(to).slice(1, -1)}${text.slice(found.end)}`;
+
+	// JSON.parse keeps the last of several equal keys, and `locate` finds the first.
+	return Result.flatMap(readManifest(edited), (manifest) =>
+		valueIn(manifest) === to
+			? Result.succeed(edited)
+			: Result.fail(`${path.join(" > ")} appears more than once`),
+	);
 };
 
 export const setVersion = (text: string, edit: VersionEdit): Result.Result<string, string> =>
-	replace(text, ["version"], edit);
+	replace(text, ["version"], edit, ({ version }) => version);
 
 export const setRange = (
 	text: string,
@@ -146,5 +156,13 @@ export const setRange = (
 
 	return field === undefined
 		? Result.fail(`package.json has no field for "${kind}" dependencies`)
-		: replace(text, [field, dependency], edit);
+		: replace(
+				text,
+				[field, dependency],
+				edit,
+				({ requirements }) =>
+					requirements.find(
+						(entry) => entry.kind === kind && entry.dependency === dependency,
+					)?.range,
+			);
 };

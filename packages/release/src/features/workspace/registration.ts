@@ -1,6 +1,6 @@
-import { Predicate } from "effect";
+import { Predicate, Result, Struct } from "effect";
 
-import type { Package } from "deltafold";
+import { Package, Version } from "deltafold";
 import type { Adapter, ManifestHandler } from "../../foundation/adapter.ts";
 import type { RangeHandler } from "../../foundation/dependency.ts";
 import type { DependentsPolicy } from "../planning/index.ts";
@@ -53,5 +53,75 @@ export const definePackage = <const P extends Package.Package<any>>(
 	options: PackageOptions = {},
 ): PackageRegistration<P> => ({ ...options, _tag: "PackageRegistration", package: pkg });
 
-export const isPackageRegistration = (value: unknown): value is PackageRegistration =>
-	Predicate.isTagged(value, "PackageRegistration");
+const isOptional = (value: unknown, is: (value: unknown) => boolean) =>
+	value === undefined || is(value);
+
+const isModel = (value: unknown) =>
+	Package.isPackage(value) &&
+	Predicate.isString(value.name) &&
+	Predicate.isObject(value.history) &&
+	Array.isArray(value.history.versions) &&
+	value.history.versions.every(Version.isVersion);
+
+const isManifestHandler = (value: unknown) =>
+	Predicate.isObject(value) &&
+	Predicate.isString(value.name) &&
+	Predicate.isString(value.path) &&
+	Array.isArray(value.kinds) &&
+	Predicate.isFunction(value.read) &&
+	Predicate.isFunction(value.setRange) &&
+	isOptional(value.setVersion, Predicate.isFunction);
+
+const isRangeHandler = (value: unknown) =>
+	Predicate.isObject(value) &&
+	Predicate.isFunction(value.check) &&
+	Predicate.isFunction(value.rewrite);
+
+const isAdapter = (value: unknown) =>
+	Predicate.isObject(value) &&
+	Predicate.isFunction(value.manifest) &&
+	isManifestHandler(Reflect.apply(value.manifest, value, [])) &&
+	isRangeHandler(value.ranges);
+
+const isRequirement = (value: unknown) =>
+	Predicate.isObject(value) &&
+	(Predicate.isString(value.dependency) || isModel(value.dependency)) &&
+	isOptional(value.kind, Predicate.isString) &&
+	isOptional(value.range, Predicate.isString);
+
+const isValidByField = {
+	package: isModel,
+	adapter: (value) => isOptional(value, isAdapter),
+	manifest: (value) => isOptional(value, isManifestHandler),
+	ranges: (value) => isOptional(value, isRangeHandler),
+	requirements: (value) =>
+		isOptional(value, (list) => Array.isArray(list) && list.every(isRequirement)),
+} satisfies Record<string, (value: unknown) => boolean>;
+
+const invalidFields = (value: object) =>
+	Object.entries(isValidByField).flatMap(([field, isValid]) =>
+		isValid(Reflect.get(value, field)) ? [] : field,
+	);
+
+const isRegistration = (
+	value: object,
+): value is PackageOptions & { readonly package: Package.Package<any> } =>
+	invalidFields(value).length === 0;
+
+/** Checks a module's default export. A failure completes a sentence about the module. */
+export const parseRegistration = (exported: unknown) => {
+	const registration = Package.isPackage(exported)
+		? { package: exported }
+		: Predicate.isTagged(exported, "PackageRegistration")
+			? Struct.omit(exported, ["_tag"])
+			: undefined;
+
+	if (registration === undefined)
+		return Result.fail("must export a package or definePackage(...) as its default");
+
+	return isRegistration(registration)
+		? Result.succeed(registration)
+		: Result.fail(
+				`registers a package with an invalid value for ${invalidFields(registration).join(", ")}`,
+			);
+};

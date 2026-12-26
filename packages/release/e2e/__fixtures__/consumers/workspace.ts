@@ -1,4 +1,4 @@
-import { Effect, Result } from "effect";
+import { Effect, Order, Result, Schema } from "effect";
 
 import {
 	DependentsPolicy,
@@ -7,6 +7,8 @@ import {
 	ReleaseGroup,
 	ReleasePlan,
 	SemVerStrategy,
+	VersionScheme,
+	VersionStrategy,
 } from "@deltafold/release";
 import type { PrepareError, ReleaseFiles } from "@deltafold/release";
 import { Npm } from "@deltafold/release/npm";
@@ -104,6 +106,36 @@ export const prepareOptions = ({ snapshot }: Resolved): ReleaseFiles.PrepareOpti
 	snapshot,
 });
 export const refusal = (error: PrepareError) => error.issues.map(({ reason }) => reason);
+
+const site = Package.make("@acme/site", {
+	history: History.make({ versions: [Version.make("7", { changes: [] })], migrations: [] }),
+});
+const build = VersionStrategy.make({
+	name: "build",
+	definitions: { change: ProjectChange },
+	scheme: VersionScheme.make<number>({
+		name: "build",
+		decode: (id) => (/^\d+$/.test(id) ? Result.succeed(Number(id)) : Result.fail(id)),
+		encode: String,
+		order: Order.Number,
+	}),
+	input: Schema.toStandardSchemaV1(Schema.Struct({ step: Schema.Finite })),
+	calculate: ({ input }) => ({ version: input.step }),
+});
+const mixed = ReleaseGroup.make("mixed", {
+	packages: [widgets, { package: site, versioning: build }],
+	definitions: { change: ProjectChange },
+	versioning: { strategy: SemVerStrategy.make({ bump: (change) => change.metadata.bump }) },
+});
+type SiteEntry = { readonly package: typeof site; readonly input: { readonly step: number } };
+const entries: Array<typeof widgets | SiteEntry> = [widgets, { package: site, input: { step: 2 } }];
+
+// Each entry of an array keeps the input that its own strategy requires.
+export const calculatesMixed = Effect.gen(function* () {
+	const { input } = yield* Workspace.resolve(workspace, mixed, { packages: entries });
+
+	return Result.isSuccess(ReleasePlan.calculate(ReleaseDraft.make(mixed, input)));
+});
 
 // @ts-expect-error first versions belong to the release group.
 definePackage(widgets, { initial: "1.0.0" });

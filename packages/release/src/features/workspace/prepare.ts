@@ -1,6 +1,7 @@
 import { Array as Arr, Effect, FileSystem, Order, Result } from "effect";
 import type { PlatformError } from "effect";
 
+import type { Manifest } from "../../foundation/adapter.ts";
 import { issue, PrepareError } from "../../foundation/error.ts";
 import type { Issue } from "../../foundation/error.ts";
 import { manifest as npmManifest } from "../npm.ts";
@@ -29,6 +30,20 @@ const occurrences = (text: string, token: string): ReadonlyArray<number> => {
 
 // A file name with no directory part, drive, or stream suffix.
 const plainFileName = /^(?!\.{1,2}$)[^/\\:\0]+$/;
+
+const factsOf = (
+	manifest: Manifest | undefined,
+	options: {
+		readonly version: string | undefined;
+		readonly rangeOf: (requirement: Manifest["requirements"][number]) => string | undefined;
+	},
+) => [
+	`version ${options.version ?? "(none)"}`,
+	...(manifest?.requirements ?? []).map(
+		(entry) =>
+			`${entry.kind} dependency "${entry.dependency}" at "${options.rangeOf(entry) ?? ""}"`,
+	),
+];
 
 /**
  * Reads pending modules, manifests, and replacement targets, and prepares every file
@@ -371,6 +386,7 @@ export const prepare = (
 		}
 
 		const editedManifests = new Set<string>();
+		const versionTargets = new Map<string, string>();
 
 		for (const entry of plan.versions) {
 			const configured = registration(entry)?.files.manifest;
@@ -412,6 +428,7 @@ export const prepare = (
 
 			stage(path, edited.success);
 			editedManifests.add(path);
+			versionTargets.set(path, entry.version.id);
 		}
 
 		const staleReported = new Set<string>();
@@ -438,6 +455,22 @@ export const prepare = (
 					const manifest = manifestOf(path, text);
 					const declaredName = manifest?.name;
 					const ownerKey = JSON.stringify([path, decision.dependent]);
+					const registered = bindings?.packages.get(decision.dependent)?.files.manifest;
+
+					if (
+						registered !== undefined &&
+						registered !== path &&
+						!mismatchedOwners.has(ownerKey)
+					) {
+						mismatchedOwners.add(ownerKey);
+						issues.push(
+							issue(
+								"ManifestMismatch",
+								`${decision.dependent} is registered with ${registered}, but a requirement names ${path}.`,
+								[path, decision.dependent, registered],
+							),
+						);
+					}
 
 					if (
 						declaredName !== undefined &&
@@ -566,15 +599,21 @@ export const prepare = (
 				continue;
 			}
 
-			const text = yield* current(path);
-			const found = manifestOf(path, text)?.requirements.find(
-				({ kind, dependency }) => kind === update.kind && dependency === update.dependency,
-			)?.range;
+			const { dependency, kind, from, to } = update;
+			const rangeIn = (content: string | null) =>
+				manifestOf(path, content)?.requirements.find(
+					(entry) => entry.kind === kind && entry.dependency === dependency,
+				)?.range;
 
 			// Reported above as a stale requirement.
-			if (text === null || found !== update.from) continue;
+			if (rangeIn(yield* read(path)) !== from) continue;
 
-			const { dependency, kind, from, to } = update;
+			appliedSlots.set(slot, { from, to });
+			const text = yield* current(path);
+
+			// Another edit changed this value. The check below decides whether the result is right.
+			if (text === null || rangeIn(text) !== from) continue;
+
 			const edited = handlerOf(path).setRange(text, { dependency, kind, from, to });
 
 			if (Result.isFailure(edited)) {
@@ -588,9 +627,37 @@ export const prepare = (
 				continue;
 			}
 
-			appliedSlots.set(slot, { from, to });
 			stage(path, edited.success);
 			editedManifests.add(path);
+		}
+
+		// A format can store several facts in one value, so an edit may change more than it names.
+		for (const path of editedManifests) {
+			const before = manifestOf(path, yield* read(path));
+			const after = manifestOf(path, yield* current(path));
+			const expected = factsOf(before, {
+				version: versionTargets.get(path) ?? before?.version,
+				rangeOf: ({ kind, dependency, range }) => {
+					const edit = appliedSlots.get(JSON.stringify([path, kind, dependency]));
+					return edit !== undefined && edit.from === range ? edit.to : range;
+				},
+			});
+			const found = factsOf(after, {
+				version: after?.version,
+				rangeOf: ({ range }) => range,
+			});
+			const missing = Arr.difference(expected, found);
+			const unexpected = Arr.difference(found, expected);
+
+			if (missing.length > 0 || unexpected.length > 0) {
+				issues.push(
+					issue(
+						"ManifestMismatch",
+						`${path}: the edits do not give the planned result. Expected ${missing.join(", ") || "nothing else"}; found ${unexpected.join(", ") || "nothing"}.`,
+						[path],
+					),
+				);
+			}
 		}
 
 		const reports: Array<ReplacementReport> = [];

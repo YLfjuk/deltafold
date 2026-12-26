@@ -403,12 +403,19 @@ applies this order as `input.defaultRanges`. Planning passes it to the policy as
 `context.defaultRanges` on every pass. The planner takes no workspace, adapter, or
 file system.
 
-The snapshot holds the locations and handlers that resolution chose. Preparation
-uses those, so changing the workspace object afterwards does not change which files
-an approved plan edits. Preparation refuses a different root, and changed registration modules or
-globs make the snapshot stale like any other source. `Workspace.resolve` refuses
-members that are unregistered, that also set `files`, or whose history differs from
-the registered model. Follow-ups such as lockfile updates are reported, never run.
+The snapshot holds the locations and copies of the handler functions that resolution
+chose. Preparation uses those, so changing the workspace or an adapter afterwards
+does not change which files an approved plan edits. Preparation refuses a different
+root. A registration module or glob that changed since discovery makes the snapshot
+stale like any other source.
+
+`Workspace.resolve` refuses members that are unregistered or that also set `files`. It
+also refuses a group or selected model whose version ids or predecessors differ from
+the registered model. Each package needs its own manifest, and a requirement of a
+registered package cannot name another one. A format can store several facts in one
+value, so preparation reads each edited manifest back and refuses when any version or
+range differs from the plan. Follow-ups such as lockfile updates are reported, never
+run.
 
 ## Files, pending inputs, and replacements
 

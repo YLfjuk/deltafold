@@ -355,15 +355,19 @@ export const resolve = <
 		return { input, snapshot };
 	}).pipe(Effect.withSpan("ReleaseFiles.resolve"));
 
+type OptionalPrevious<E> = E extends unknown
+	? Omit<E, "previous"> & {
+			/** Missing for a first release, or when neither the manifest nor the selection states it. */
+			readonly previous?: string;
+		}
+	: never;
+
 /** @since @next */
 export type WorkspaceResolved<M extends object, V, I, D, Ps extends ReadonlyArray<unknown>> = {
 	/** Selections keep their fields. Omitted members use the versions in `previous`. */
 	readonly input: ReleaseDraft.Options<M, V, I, D> & {
 		readonly packages: {
-			readonly [K in keyof Ps]: Omit<WithPrevious<Ps[K]>, "previous"> & {
-				/** Missing for a first release, or when neither the manifest nor the selection states it. */
-				readonly previous?: string;
-			};
+			readonly [K in keyof Ps]: OptionalPrevious<WithPrevious<Ps[K]>>;
 		};
 		readonly previous: ReadonlyMap<string, string>;
 		readonly requirements: ReadonlyArray<DependentsPolicy.Requirement>;
@@ -373,8 +377,8 @@ export type WorkspaceResolved<M extends object, V, I, D, Ps extends ReadonlyArra
 	readonly snapshot: Snapshot;
 };
 
-const versionIds = (pkg: Package.Package<any>) =>
-	JSON.stringify(pkg.history.versions.map((version) => version.id));
+const historyKey = (pkg: Package.Package<any>) =>
+	JSON.stringify(pkg.history.versions.map(({ id, previous }) => [id, previous?.id]));
 
 /**
  * Reads the manifest of every registered package. Members of `group` get their previous
@@ -424,6 +428,8 @@ export const resolveWorkspace = <
 		if (invalid.length > 0) return yield* new PrepareError({ issues: invalid });
 
 		const registrations = group.config.packages.map(registrationOf);
+		const selections: ReadonlyArray<Package.Package<any> | Selection> = options.packages;
+		const selected = selections.map((entry) => ("package" in entry ? entry.package : entry));
 		const memberNames = new Set(registrations.map(({ package: pkg }) => pkg.name));
 		const members = registrations.map(({ package: pkg, files, initial }): Source => {
 			const binding = bindings.packages.get(pkg.name);
@@ -453,14 +459,22 @@ export const resolveWorkspace = <
 					),
 				};
 
+			const registered = historyKey(binding.package);
+			const differs = (model: Package.Package<any>) => historyKey(model) !== registered;
+			const place = differs(pkg)
+				? `in group "${group.id}"`
+				: selected.some((model) => model.name === pkg.name && differs(model))
+					? "selected for this release"
+					: undefined;
+
 			return {
 				...source,
 				manifest:
-					versionIds(binding.package) === versionIds(pkg)
+					place === undefined
 						? binding.files.manifest
 						: issue(
 								"InvalidRegistration",
-								`The ${pkg.name} model in group "${group.id}" has a different history from the one registered in "${binding.dir}". Use the registered model.`,
+								`The ${pkg.name} model ${place} has a different history from the one registered in "${binding.dir}". Use the registered model.`,
 								[pkg.name, binding.dir],
 							),
 			};
@@ -480,7 +494,7 @@ export const resolveWorkspace = <
 				location,
 				members,
 				outsiders,
-				selections: options.packages,
+				selections,
 				manifests: options.manifests?.map(location.fromRoot),
 				handler: bindings.manifest,
 				requirements: options.requirements ?? [],
@@ -532,7 +546,8 @@ export const resolveWorkspace = <
 		return {
 			input,
 			snapshot: {
-				reads: new Map([...(discovered?.reads ?? []), ...snapshot.reads]),
+				// Discovery loaded the registrations, so its text wins if a file changed since.
+				reads: new Map([...snapshot.reads, ...(discovered?.reads ?? [])]),
 				globs: [...(discovered?.globs ?? []), ...snapshot.globs],
 				bindings,
 			},
