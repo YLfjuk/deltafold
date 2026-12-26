@@ -3,13 +3,14 @@ import { Order, Result, Schema } from "effect";
 import {
 	ReleaseChange,
 	ReleaseDraft,
+	ReleaseFiles,
 	ReleaseGroup,
 	ReleasePlan,
 	SemVerStrategy,
 	VersionScheme,
 	VersionStrategy,
 } from "@deltafold/release";
-import type { DependencyMetadata, PlanError, ReleaseFiles } from "@deltafold/release";
+import type { DependencyMetadata, PlanError } from "@deltafold/release";
 import { Definitions, History, Package, Release, Version } from "deltafold";
 
 type Equals<X, Y> = [X] extends [Y] ? ([Y] extends [X] ? true : false) : false;
@@ -146,6 +147,45 @@ export const inline = ReleasePlan.calculate(
 		],
 	}),
 );
+
+export const resolvedInline = ReleaseFiles.resolve(other, {
+	root: ".",
+	packages: [
+		{
+			package: adapter,
+			changes: [retries],
+			version: SemVerStrategy.make({
+				bump: (change) => (change.metadata.area === "api" ? change.metadata.bump : "patch"),
+			}),
+		},
+	],
+});
+export const resolvedTypo = ReleaseFiles.resolve(other, {
+	root: ".",
+	packages: [
+		{
+			package: adapter,
+			// @ts-expect-error the metadata has no such field.
+			version: SemVerStrategy.make({ bump: (change) => change.metadata.bmp }),
+		},
+	],
+});
+
+const builds = ReleaseGroup.make("builds", {
+	packages: [site],
+	definitions,
+	versioning: { strategy: build },
+});
+ReleaseDraft.make(builds, {
+	packages: [site],
+	input: { step: 9 },
+	// @ts-expect-error a strategy without an input schema cannot read input.
+	version: VersionStrategy.make({
+		name: "blind",
+		scheme: build.scheme,
+		calculate: (context) => ({ version: context.input.step }),
+	}),
+});
 
 for (const either of [group, other]) {
 	const common = ReleaseDraft.make(either, { packages: [{ package: adapter }] });

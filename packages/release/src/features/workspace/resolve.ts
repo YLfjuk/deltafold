@@ -104,7 +104,9 @@ export const resolve = <
 	I,
 	D,
 	Rs extends ReadonlyArray<ReleaseGroup.Member<M>>,
-	const Ps extends ReadonlyArray<ReleaseDraft.Entry<Rs>>,
+	const Ps extends ReadonlyArray<
+		ReleaseDraft.EntryOf<ReleaseGroup.ReleaseGroup<M, V, I, D, Rs, Limit, Coordination>>
+	>,
 	Limit extends string,
 	Coordination extends ReleaseGroup.Mode,
 >(

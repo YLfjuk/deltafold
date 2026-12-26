@@ -263,6 +263,93 @@ describe("editing a draft", () => {
 		expect(ids(copied)).toEqual(["widgets@2.0.0", "react@2.0.0"]);
 	});
 
+	it("requires a schema before an inline strategy can read input", () => {
+		const name = "step";
+		const { scheme } = build;
+		const input = Schema.toStandardSchemaV1(Schema.Struct({ step: Schema.Finite }));
+		const step = VersionStrategy.make({
+			name,
+			definitions: { change: ProjectChange },
+			scheme,
+			input,
+			calculate: (context) => ({ version: context.input.step }),
+		});
+		const builds = ReleaseGroup.make("site", {
+			packages: [site],
+			definitions: { change: ProjectChange },
+			versioning: { strategy: step },
+		});
+		const own = ReleaseGroup.make("site", {
+			packages: [{ package: site, versioning: step }],
+			definitions: { change: ProjectChange },
+			versioning: { strategy: semver },
+		});
+		const packages = [{ package: site, changes: [headers] }];
+		const base = ReleaseDraft.make(builds, { packages, input: { step: 9 } });
+
+		ReleaseDraft.make(own, {
+			packages: [
+				{
+					package: site,
+					input: { step: 2 },
+					// @ts-expect-error Input needs a schema.
+					version: VersionStrategy.make({
+						name,
+						scheme,
+						calculate: (context) => ({ version: context.input.step }),
+					}),
+				},
+			],
+		});
+		ReleaseDraft.make(builds, {
+			packages,
+			input: { step: 9 },
+			// @ts-expect-error Input needs a schema.
+			version: VersionStrategy.make({
+				name,
+				scheme,
+				calculate: (context) => ({ version: context.input.step }),
+			}),
+		});
+		ReleasePlan.calculate({
+			...base,
+			// @ts-expect-error Input needs a schema.
+			version: VersionStrategy.make({
+				name,
+				scheme,
+				calculate: (context) => ({ version: context.input.step }),
+			}),
+		});
+
+		const member = ReleaseDraft.make(own, {
+			packages: [
+				{
+					package: site,
+					changes: [headers],
+					input: { step: 2 },
+					version: VersionStrategy.make({
+						name,
+						scheme,
+						input,
+						calculate: (context) => ({ version: context.input.step * 10 }),
+					}),
+				},
+			],
+		});
+		const copied = ReleasePlan.calculate({
+			...base,
+			version: VersionStrategy.make({
+				name,
+				scheme,
+				input,
+				calculate: (context) => ({ version: context.input.step * 10 }),
+			}),
+		});
+
+		expect(ids(ReleasePlan.calculate(member))).toEqual(["site@20"]);
+		expect(ids(copied)).toEqual(["site@90"]);
+	});
+
 	it("checks a copied group again", () => {
 		const { config } = group;
 		const calculate = (copy: typeof group) =>

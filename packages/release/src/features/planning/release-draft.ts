@@ -190,13 +190,26 @@ type PackagesOf<G, Ps extends ReadonlyArray<unknown>> =
 		: never;
 
 type StrategyFor<G> =
-	G extends ReleaseGroup<infer M, any, any, any, any, any, any>
-		? VersionStrategy.VersionStrategy<M, any, any, any>
+	G extends ReleaseGroup<infer M, infer V, infer I, infer D, any, any, any>
+		? VersionStrategy.VersionStrategy<M, V, I, D>
 		: never;
 
-// TypeScript can read this shape before it infers `G`, so inline strategies get their change
-// type.
-type OverrideFor<G> = { readonly version?: string | StrategyFor<G> };
+type OverrideOf<M extends object, Strategy> = Strategy extends unknown
+	? VersionStrategy.VersionStrategy<
+			M,
+			VersionStrategy.VersionOf<Strategy>,
+			VersionStrategy.InputOf<Strategy>,
+			VersionStrategy.DetailsOf<Strategy>
+		>
+	: never;
+
+type MemberStrategyFor<G> =
+	G extends ReleaseGroup<infer M, any, any, any, infer Rs, any, any>
+		? OverrideOf<M, StrategyOf<Setting<Rs[number], "versioning">, StrategyFor<G>>>
+		: never;
+
+// TypeScript can read these shapes before it infers `G`, so inline strategies get their types.
+type OverrideFor<Strategy> = { readonly version?: string | Strategy };
 
 /** @since @next */
 export type EntryOf<G extends ReleaseGroup> =
@@ -206,7 +219,7 @@ export type EntryOf<G extends ReleaseGroup> =
 			readonly previous?: Version.Version | string;
 			readonly changes?: ReadonlyArray<Change.Any>;
 			readonly input?: unknown;
-	  } & OverrideFor<G>);
+	  } & OverrideFor<MemberStrategyFor<G>>);
 
 /**
  * Options replace the configured value at the same level; arrays such as `replacements`
@@ -222,7 +235,7 @@ export type Input<
 	G extends ReleaseGroup,
 	Ps extends ReadonlyArray<unknown>,
 > = Types.UnionToIntersection<SettingsOf<G>> &
-	OverrideFor<G> & {
+	OverrideFor<StrategyFor<G>> & {
 		readonly packages: Ps;
 	} & Types.UnionToIntersection<PackagesOf<G, Ps>>;
 
