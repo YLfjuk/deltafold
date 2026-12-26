@@ -23,7 +23,7 @@ const isBlank = (line: string) => /^[ \t]*[\r\n]*$/.test(line);
 /** The indentation that every line without a `*` shares. */
 const sharedIndent = (lines: ReadonlyArray<string>) => {
 	const indents = lines
-		.filter((line) => !isBlank(line) && !/^\s*\*/.test(line))
+		.filter((line) => !isBlank(line) && !/^[ \t]*\*/.test(line))
 		.map((line) => /^[ \t]*/.exec(line)?.[0] ?? "");
 	const shared = indents.reduce(
 		(shortest, indent) => (indent.length < shortest.length ? indent : shortest),
@@ -50,7 +50,7 @@ const complexLink = /\](?=[([])(?!\([^\s()<>`\\]*\)|\[[^\]`\\]*\])|<[=`][^\s<>]*
 /** Whether some of the lines start with `*` and others do not. */
 const mixesStars = (lines: ReadonlyArray<string>) => {
 	const starred = lines
-		.filter((line) => !isBlank(line) && !/^\s*\**\/$/.test(line.trimEnd()))
+		.filter((line) => !isBlank(line) && !/^[ \t]*\*+\/$/.test(line))
 		.map((line) => /^[ \t]*\*(?!\/)/.test(line));
 
 	return starred.includes(true) && starred.includes(false);

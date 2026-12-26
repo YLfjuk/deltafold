@@ -1007,6 +1007,21 @@ describe("Replace.since", () => {
 		],
 		...(
 			[
+				["U+00A0 and a star", "\u00A0**Example**"],
+				["U+2003 and a star", "\u2003*Example*"],
+				["U+00A0", "\u00A0Example"],
+			] as const
+		).map(
+			([name, text]) =>
+				[
+					`a code block after a line that starts with ${name}`,
+					`/**\n${text}\n\n    const x = 1;\n    @since @next\n*/`,
+					[5],
+				] as const,
+		),
+		["a tag after a line with only a slash", "/**\n * Text.\n/\n * @since @next\n */", [4]],
+		...(
+			[
 				["a link's title after an escape", '[a](b\\)c "d ` e") Show `'],
 				["a link's name after an escape", "[a][b\\] ` c] Show `"],
 				["an email address", "<`@b.c> Show `"],
