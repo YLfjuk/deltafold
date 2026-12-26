@@ -4,7 +4,7 @@ import type { TypeScript } from "@deltafold/typescript";
 import { ReleaseSource } from "../workspace/index.ts";
 import { spellingsOf } from "./mentions.ts";
 import type { ModuleMap } from "./module-map.ts";
-import { readModuleMap, rulesOf, targetsOf } from "./module-map.ts";
+import { isBlocked, readModuleMap, rulesOf, selectedTargetsOf, targetsOf } from "./module-map.ts";
 import { isDeclarationFile, isRelative, withoutByteOrderMark } from "./syntax.ts";
 import { anyCase, canonicalPath, patternOf } from "./workspace-scan.ts";
 
@@ -27,7 +27,10 @@ export type Resolved = {
 	 * analysis cannot find, such as one that a build creates. `unknown` could be anything.
 	 */
 	readonly status: "found" | "outside" | "absent" | "unknown";
-	/** Whether a target that a manifest gives the name is missing and no file stands for it. */
+	/**
+	 * Whether a manifest blocks the name, or gives it a target that is missing and has no
+	 * source either.
+	 */
 	readonly isIncomplete?: boolean;
 };
 
@@ -59,6 +62,8 @@ const builtins: ReadonlySet<string> = new Set(
 
 export const isBuiltin = (specifier: string) =>
 	specifier.startsWith("node:") || builtins.has(specifier);
+
+const nothing = { files: [], inputs: [], isIncomplete: false } as const;
 
 /** Whether a real path is in the workspace, and not in an installed package. */
 const isWorkspacePath = (path: string) =>
@@ -115,6 +120,20 @@ const compiledOf = (path: string) => {
 
 	return format === "" ? [`${stem}.js`, `${stem}.jsx`] : [`${stem}.${format}js`];
 };
+
+/** The names that a file can have in a build: its own, and that of its directory for an index. */
+const buildNamesOf = (path: string) => {
+	const names = path.replace(/\.[cm]?[jt]sx?$/i, "").split("/");
+	const [directory, stem = ""] = names.length > 1 ? names.slice(-2) : [undefined, ...names];
+
+	return stem === "index" && directory !== undefined ? [stem, directory] : [stem];
+};
+
+/** Whether a file is the likely source of a compiled one, such as `src/a.ts` of `dist/a.js`. */
+const isSourceOf = (source: string, compiled: string) =>
+	/\.[cm]?tsx?$/i.test(source) &&
+	/\.[cm]?jsx?$/i.test(compiled) &&
+	buildNamesOf(source).some((name) => buildNamesOf(compiled).includes(name));
 
 /**
  * Finds the files that load at run time. The compiler can stop at declarations, and it does
@@ -392,30 +411,68 @@ export const makeRuntimeFiles = (
 				return named.length === 0 ? undefined : named;
 			});
 
+		/**
+		 * Whether the conditions of a name include a file that is missing. Node selects one
+		 * target without a look at the others, so only a source can stand for it.
+		 */
+		const missesFile = ({ directory, manifest }: Package, specifier: string) =>
+			Effect.gen(function* () {
+				if (isBlocked(manifest, specifier)) return true;
+
+				const missing: Array<string> = [];
+				const existingFiles: Array<string> = [];
+
+				for (const forms of selectedTargetsOf(manifest, specifier)) {
+					const [first] = forms;
+
+					// Only `imports` can lead to another package.
+					if (
+						first === undefined ||
+						(specifier.startsWith("#") && !isRelative(first.path)) ||
+						(yield* isDeclaration(ReleaseSource.join(directory, first.path)))
+					)
+						continue;
+
+					const files = (yield* Effect.forEach(forms, ({ isLoose, path }) => {
+						const target = ReleaseSource.join(directory, path);
+
+						return isLoose
+							? Effect.map(locate(target), (found) => found.files)
+							: locateExact(target);
+					})).flat();
+					existingFiles.push(...files);
+
+					if (files.length === 0) missing.push(first.path);
+				}
+
+				return missing.some(
+					(path) => !existingFiles.some((source) => isSourceOf(source, path)),
+				);
+			});
+
 		/** Finds the workspace files of a package, which can be a link. */
 		const resolvePackage = (from: string, specifier: string) =>
 			Effect.gen(function* () {
-				if (isBuiltin(specifier))
-					return { files: [], inputs: [], status: "outside" } as const;
+				if (isBuiltin(specifier)) return { ...nothing, status: "outside" } as const;
 
 				const name = packageNameOf(specifier);
 				const owners = yield* ownersOf(from, name);
 
 				if (owners === undefined)
 					return {
-						files: [],
-						inputs: [],
+						...nothing,
 						status: (yield* workspacePackages) === undefined ? "absent" : "unknown",
 					} as const;
 
-				if (owners.length === 0)
-					return { files: [], inputs: [], status: "outside" } as const;
+				if (owners.length === 0) return { ...nothing, status: "outside" } as const;
 
 				const files: Array<string> = [];
 				const inputs: Array<Input> = [];
+				let isIncomplete = false;
 
 				for (const owner of owners) {
 					const manifest = { ...owner.manifest, name };
+					isIncomplete ||= yield* missesFile({ ...owner, manifest }, specifier);
 					inputs.push(...inputsOf({ ...owner, manifest }, specifier));
 
 					for (const { isLoose, path } of targetsOf(manifest, specifier)) {
@@ -428,7 +485,12 @@ export const makeRuntimeFiles = (
 					}
 				}
 
-				return { files, inputs, status: files.length > 0 ? "found" : "absent" } as const;
+				return {
+					files,
+					inputs,
+					status: files.length > 0 ? "found" : "absent",
+					isIncomplete,
+				} as const;
 			});
 
 		/** Finds the files that a specifier can load exactly as it is written. */
@@ -446,8 +508,7 @@ export const makeRuntimeFiles = (
 				// A linked module can load relative to its own path or to the real one.
 				const origins = [...new Set([from, yield* identify(from)])];
 				let status: Resolved["status"] = "absent";
-				let missesPackage = false;
-				let hasFileTarget = false;
+				let isIncomplete = false;
 
 				if (resolved?.length === 0) status = "outside";
 				else if (resolved === undefined && !isRelative(specifier)) status = "unknown";
@@ -475,11 +536,13 @@ export const makeRuntimeFiles = (
 						const { directory, manifest } = owner;
 						inputs.push(...inputsOf(owner, specifier));
 
+						if (specifier.startsWith("#"))
+							isIncomplete ||= yield* missesFile(owner, specifier);
+
 						for (const { isLoose, path: target } of targetsOf(manifest, specifier)) {
 							// Only `imports` can lead to another package.
 							if (!specifier.startsWith("#") || isRelative(target)) {
 								const path = ReleaseSource.join(directory, target);
-								hasFileTarget ||= specifier.startsWith("#");
 
 								if (isLoose) names.push(path);
 								else for (const file of yield* locateExact(path)) files.add(file);
@@ -488,7 +551,10 @@ export const makeRuntimeFiles = (
 							} else if (!next.has(target)) {
 								const found = yield* resolveExact(from, target, undefined, next);
 								inputs.push(...found.inputs);
-								missesPackage ||= ["absent", "unknown"].includes(found.status);
+								isIncomplete ||=
+									found.isIncomplete === true ||
+									found.status === "absent" ||
+									found.status === "unknown";
 
 								for (const { path } of found.files) files.add(path);
 
@@ -504,11 +570,16 @@ export const makeRuntimeFiles = (
 							known.length > 0 &&
 							(yield* installedManifest(origin, packageNameOf(specifier))) ===
 								undefined
-						)
+						) {
+							for (const owner of packages)
+								isIncomplete ||= yield* missesFile(owner, specifier);
+
 							continue;
+						}
 
 						const found = yield* resolvePackage(origin, specifier);
 						inputs.push(...found.inputs);
+						isIncomplete ||= found.isIncomplete;
 
 						// The compiler can give the path of a link instead of its target.
 						if (
@@ -547,13 +618,7 @@ export const makeRuntimeFiles = (
 				if (local.length > 0) status = "found";
 				else if (targets.length > 0) status = "outside";
 
-				return {
-					files: local,
-					inputs,
-					status,
-					// Node could select the missing target, whatever the other conditions give.
-					isIncomplete: missesPackage || (hasFileTarget && local.length === 0),
-				};
+				return { files: local, inputs, status, isIncomplete };
 			});
 
 		/**

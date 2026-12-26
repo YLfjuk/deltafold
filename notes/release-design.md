@@ -497,13 +497,14 @@ declaration that cannot move, such as one that uses a local constant or
 
 An id is the string passed to the factory. The identity of a change is `verified` only
 when compiler symbols lead from the factory to a public `make` or `define` of `Change`
-or `ReleaseChange`. The package's manifest must map the import to its public module. Only
-the rule that Node selects counts: an exact name, then the pattern with the longest start. The
-file must be the exact target, or the declarations beside a compiled target, because an
-alias can give another file the same name. A matching type is not proof, and neither is
-another function in the same package. Analysis finds a member in the namespace that its
-object evaluates to. Any other factory could change the id, so the consumer must
-evaluate the change and compare ids before it removes the file.
+or `ReleaseChange`. The package's manifest must map the import to its public module.
+Only the rule that Node selects counts: an exact name, then the pattern with the longest
+start and a wildcard that is not empty. The file must be the exact target, or the
+declarations beside a compiled target, because an alias can give another file the same
+name. A matching type is not proof, and neither is another function in the same package.
+Analysis finds a member in the namespace that its object evaluates to. Any other factory
+could change the id, so the consumer must evaluate the change and compare ids before it
+removes the file.
 
 A name must lead to one value. Analysis follows the exports that exist when the program
 runs, so it ignores `export type`. It reports a name that a module declares twice, a
@@ -562,15 +563,19 @@ find:
 - An import can add a query or a fragment to a path, such as `./a.ts?rev=1`. When no file has
   the whole name, analysis looks for the file without them. That also applies to a target in
   `exports` or `imports`, and to an import that only a `declare module` describes.
-- A name with `#` follows the `imports` of the nearest manifest above the module. Analysis
-  does not know which condition applies. So a copied declaration needs every package that
-  the name can lead to, and a file when a condition names one. One file can stand for
-  another, such as a source for its build.
-- A module can take a path from JSON that it imports, such as `pkg.config.run`. Analysis
-  follows each path there that leads to a file, from the module or from a place where a
-  loader can start. When the module gives its own loader a value that analysis cannot
-  read, each relative path among the JSON values must also lead to a file, except a
-  declaration file or a pattern. A key does not count.
+- A name with `#` follows the `imports` of the nearest manifest above the module.
+- Analysis does not know which condition of `exports` or `imports` applies, and Node does
+  not try another target when one is missing. So a copied declaration needs every file and
+  every package that the selected rule names. Only a source can stand for a missing file:
+  a TypeScript file with the same name, or the index of a directory with that name. A
+  `null` target blocks the name. Analysis does not report a rule that has no target for
+  the way the module loads it, such as `import` alone for a `require`.
+- A string in JSON that a module loads counts as a string of that module, because the
+  module can give it to a loader. That includes JSON that other JSON names. The values
+  that are patterns, declaration files, or the name of the package itself do not have to
+  lead to a file. A path in a key or in a longer string, such as a command, is followed
+  when it leads to a file. JSON that a program reads in another way counts only when a
+  relative path that ends in `.json` names it.
 
 A `require` can name another package. Analysis looks for it in this order:
 

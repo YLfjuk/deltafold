@@ -1,14 +1,16 @@
 import { symlink } from "node:fs/promises";
+import { createRequire } from "node:module";
 
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
 import { beforeAll, beforeEach, expect, layer } from "@effect/vitest";
-import { Effect, FileSystem } from "effect";
+import { Effect, FileSystem, Option } from "effect";
 // Vitest hoists mocks only for `vi` imported from its own module.
 import { vi } from "vite-plus/test";
 
 import { TypeScript } from "@deltafold/typescript";
 import { TypeScriptNode } from "@deltafold/typescript/node";
 import { analyze, changedPaths, consumption } from "../src/features/analysis/index.ts";
+import { makeRuntimeFiles } from "../src/features/analysis/runtime-files.ts";
 import { fixture, write } from "./__fixtures__/disk-workspace.ts";
 import type { Files } from "./__fixtures__/release-workspace.ts";
 import { packages, problems } from "./__fixtures__/release-workspace.ts";
@@ -629,6 +631,145 @@ layer(NodeFileSystem.layer)("analyze on disk", (it) => {
 					);
 				}),
 		);
+	}
+
+	it.effect("agrees with Node about each name that a manifest maps", () =>
+		Effect.gen(function* () {
+			const existing = ["a.cjs", "lib/a.cjs", "lib/x.cjs", "lib/b.cjs"];
+			const maps: ReadonlyArray<{ readonly [key: string]: unknown }> = [
+				{ a: "./a.cjs", "*": "./lib/*.cjs" },
+				{ "*": "./*.cjs", "a*": "./lib/a*.cjs" },
+				{ "*": "./*.cjs", "x*": "./lib/x*.cjs", "l*": "./*.cjs" },
+				{ "*": "./lib/*.cjs", "*b": "./*b.cjs" },
+				{ "*": "./*", "*.cjs": "./lib/*.cjs", "lib/*": "./lib/*.cjs" },
+				{ "*": "./lib/*.cjs", a: null, "x*": null },
+				{ "*": { require: "./*.cjs", default: "./lib/*.cjs" } },
+				{ "*": { import: "./*.cjs", default: "./lib/*.cjs" } },
+				{ "*": { node: { require: "./b.cjs" }, default: "./a.cjs" } },
+				{ a: ["./b.cjs", "./a.cjs"], "*": ["./lib/*.cjs"] },
+			];
+			const root = yield* fixture(
+				Object.fromEntries(
+					maps.flatMap((map, index) => [
+						[
+							`p${index}/package.json`,
+							JSON.stringify({
+								name: `p${index}`,
+								exports: Object.fromEntries(
+									Object.entries(map).map(([key, value]) => [`./${key}`, value]),
+								),
+								imports: Object.fromEntries(
+									Object.entries(map).map(([key, value]) => [`#${key}`, value]),
+								),
+							}),
+						],
+						...existing.map((path) => [`p${index}/${path}`, "exports.a = 1;\n"]),
+					]),
+				),
+			);
+			const outcomes = yield* Effect.gen(function* () {
+				const runtime = yield* makeRuntimeFiles(yield* TypeScript.Workspace, [], false);
+
+				return yield* Effect.forEach(
+					maps.flatMap((_, index) =>
+						["a", "b", "x", "xa", "ab", "a.cjs", "lib/a", "lib/x"].flatMap((name) => [
+							{ from: `p${index}/use.cjs`, specifier: `#${name}` },
+							{ from: `p${index}/use.cjs`, specifier: `p${index}/${name}` },
+						]),
+					),
+					({ from, specifier }) =>
+						Effect.gen(function* () {
+							const node = yield* Effect.sync(() => {
+								try {
+									return Option.some(
+										createRequire(`${root}/${from}`).resolve(specifier),
+									);
+								} catch {
+									return Option.none<string>();
+								}
+							});
+							const { files, isIncomplete, status } = yield* runtime.resolve(
+								from,
+								specifier,
+								undefined,
+							);
+
+							return {
+								specifier: `${from} ${specifier}`,
+								loads: Option.isSome(node),
+								isSafe: Option.match(node, {
+									onNone: () =>
+										isIncomplete === true ||
+										["absent", "unknown"].includes(status),
+									onSome: (path) =>
+										files.some(
+											(file) =>
+												file.real ===
+												path.replaceAll("\\", "/").slice(root.length + 1),
+										),
+								}),
+							};
+						}),
+				);
+			}).pipe(
+				// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
+				Effect.provide(TypeScriptNode.layer({ root })),
+			);
+
+			expect(outcomes.filter(({ isSafe }) => !isSafe)).toEqual([]);
+			expect(new Set(outcomes.map(({ loads }) => loads))).toEqual(new Set([true, false]));
+		}),
+	);
+
+	for (const [name, path, text] of [
+		["require", "tools/use.cjs", 'require(require("./settings.json").run);\n'],
+		[
+			"a loader that it makes",
+			"tools/use.mjs",
+			'import { createRequire } from "node:module";\nconst read = createRequire(import.meta.url);\nread(read("./settings.json").run);\n',
+		],
+		[
+			"an import",
+			"tools/use.mjs",
+			'import { createRequire } from "node:module";\nimport settings from "./settings.json" with { type: "json" };\ncreateRequire(import.meta.url)(settings.run);\n',
+		],
+		[
+			"a loader of another module",
+			"tools/use.cjs",
+			'require("./load.cjs").load(require("./settings.json").run);\n',
+		],
+	] as const) {
+		for (const run of ["./link/timeout.ts", "./link/timeout"]) {
+			it.effect(`keeps a file that JSON names as ${run} through a link, by ${name}`, () =>
+				Effect.gen(function* () {
+					const root = yield* fixture({
+						[pendingPath]: timeout,
+						[draftPath]: draft(`../../${pendingPath}`),
+						"tools/settings.json": '{ "run": "./other.cjs" }',
+						"tools/other.cjs": "exports.run = 1;\n",
+						"tools/load.cjs": "exports.load = (path) => require(path);\n",
+						[path]: text,
+					});
+					yield* link(root, ["packages/widgets/.deltafold/changes", "tools/link"]);
+					yield* Effect.gen(function* () {
+						const workspace = yield* TypeScript.Workspace;
+						const before = yield* analyze({ packages });
+						expect(consumption(before, draftPath)).toMatchObject([
+							{ action: "consume" },
+						]);
+
+						yield* write(root, { "tools/settings.json": JSON.stringify({ run }) });
+						expect(yield* changedPaths(workspace, before.evidence)).not.toEqual([]);
+						expect(consumption(yield* analyze({ packages }), draftPath)).toMatchObject([
+							{ action: "retain" },
+						]);
+					}).pipe(
+						// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
+						Effect.provide(TypeScriptNode.layer({ root })),
+					);
+				}),
+			);
+		}
 	}
 
 	for (const [count, reason, issues] of [

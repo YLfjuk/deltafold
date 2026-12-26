@@ -34,15 +34,6 @@ const leavesOf = (value: unknown): ReadonlyArray<string> => {
 		: [];
 };
 
-/** Every string value in JSON. */
-export const stringsIn = (text: string) => {
-	try {
-		return leavesOf(JSON.parse(text));
-	} catch {
-		return [];
-	}
-};
-
 type Rule = {
 	readonly key: string;
 	readonly value: unknown;
@@ -119,20 +110,21 @@ export const targetsOf = (manifest: ModuleMap, specifier: string) =>
 	rulesOf(manifest, specifier).flatMap(pathsOf);
 
 /**
- * The targets of the one rule that decides where a specifier leads, for every condition. Node
- * takes an exact key first, and then the pattern with the longest start.
+ * The one rule that decides where a specifier leads. Node takes an exact key first, and then
+ * the pattern with the longest start. A wildcard cannot be empty.
  */
-export const publicTargetsOf = (manifest: ModuleMap, specifier: string) => {
+const selectedRuleOf = (manifest: ModuleMap, specifier: string) => {
 	let selected: Rule | undefined;
 
 	for (const rule of rulesOf(manifest, specifier)) {
+		if (rule.captured === "") continue;
+
 		const [start = ""] = rule.key.split("*");
 		const [best = ""] = selected?.key.split("*") ?? [];
-		const isExact = rule.captured === undefined;
 
 		if (
 			selected === undefined ||
-			isExact ||
+			rule.captured === undefined ||
 			(selected.captured !== undefined &&
 				(start.length > best.length ||
 					(start.length === best.length && rule.key.length > selected.key.length)))
@@ -140,8 +132,29 @@ export const publicTargetsOf = (manifest: ModuleMap, specifier: string) => {
 			selected = rule;
 	}
 
-	return selected === undefined ? [] : pathsOf(selected);
+	return selected;
 };
+
+/**
+ * The targets of the rule that decides where a specifier leads, for every condition. Each
+ * target has the ways to read it.
+ */
+export const selectedTargetsOf = (manifest: ModuleMap, specifier: string) => {
+	const selected = selectedRuleOf(manifest, specifier);
+
+	return selected === undefined
+		? []
+		: leavesOf(selected.value).map((value) => pathsOf({ ...selected, value }));
+};
+
+const hasNull = (value: unknown): boolean =>
+	value === null ||
+	((Array.isArray(value) || Predicate.isObject(value)) && Object.values(value).some(hasNull));
+
+/** Whether a manifest keeps a specifier from loading, at least for one condition. */
+export const isBlocked = (manifest: ModuleMap, specifier: string) =>
+	rulesOf(manifest, specifier).length > 0 &&
+	hasNull(selectedRuleOf(manifest, specifier)?.value ?? null);
 
 /** Every specifier that a manifest maps, with a target. Both can hold the wildcard `*`. */
 export const mappingsOf = ({ exports, imports, main, name }: ModuleMap) => {

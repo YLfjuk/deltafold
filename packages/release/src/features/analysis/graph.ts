@@ -10,8 +10,10 @@ import type { References } from "./contract.ts";
 import type { Target } from "./evidence.ts";
 import { HiddenSearchLimit, makeHiddenFiles } from "./hidden-files.ts";
 import { loadsOf } from "./loads.ts";
+import type { Literal } from "./mentions.ts";
 import {
 	couldLoad,
+	literalsInJson,
 	literalsOf,
 	loadsValues,
 	namesFile,
@@ -19,7 +21,7 @@ import {
 	spellingsOf,
 	tokensOf,
 } from "./mentions.ts";
-import { hasAliasPrefix, isAliasLike, matchesPaths, stringsIn } from "./module-map.ts";
+import { hasAliasPrefix, isAliasLike, matchesPaths } from "./module-map.ts";
 import type { OwnLoads } from "./own-loads.ts";
 import { ownLoadsOf } from "./own-loads.ts";
 import type { Reader } from "./reader.ts";
@@ -268,11 +270,15 @@ export const makeGraph = (
 		 * The strings that a module gives to its own loader. When analysis cannot read what the
 		 * loader gets, that is every string of the module that is a path or that a package maps.
 		 */
-		const ownNamesOf = (path: string, { isPartial, names }: OwnLoads, text: string) =>
+		const ownNamesOf = (
+			path: string,
+			{ isPartial, names }: OwnLoads,
+			literals: ReadonlyArray<Literal>,
+		) =>
 			Effect.gen(function* () {
 				if (!isPartial) return names;
 
-				const possible = yield* Effect.filter(literalsOf(text), (literal) =>
+				const possible = yield* Effect.filter(literals, (literal) =>
 					Effect.gen(function* () {
 						if (literal.isPart || !couldLoad(literal)) return false;
 
@@ -290,6 +296,83 @@ export const makeGraph = (
 
 				return new Set([...names, ...possible.map((literal) => literal.text)]);
 			});
+
+		const data = new Map<Scanned | string, ReadonlyArray<string>>();
+
+		/**
+		 * The JSON files that a module can load, also through a path in another of them. A name
+		 * in a string counts when it ends in `.json`, or when analysis cannot read what the
+		 * module's loader gets.
+		 */
+		const jsonOf = (path: string, module: Scanned | undefined, text: string) =>
+			Effect.gen(function* () {
+				const key = module?.from === path ? module : path;
+				const known = data.get(key);
+
+				if (known !== undefined) return known;
+
+				const own = module?.own ?? ownLoadsOf(text);
+				const found = new Set<string>();
+				const add = (files: Resolved["files"]) => {
+					for (const { real } of files) if (isJson(real)) found.add(real);
+				};
+				const addNamed = (literals: ReadonlyArray<Literal>) =>
+					Effect.gen(function* () {
+						for (const literal of literals)
+							if (
+								isRelative(literal.text) &&
+								couldLoad(literal) &&
+								(own.isPartial || spellingsOf(literal.text).some(isJson))
+							)
+								add((yield* runtime.resolve(path, literal.text, undefined)).files);
+					});
+
+				for (const specifier of module?.specifiers ?? specifiersIn(text)) {
+					const paths = pathsIn(reader, specifier.paths);
+
+					// Most imports lead to code, and then there is nothing to resolve.
+					if (
+						!specifier.isErased &&
+						!hasCodeExtension(specifier.text) &&
+						(paths === undefined || paths.length === 0 || paths.some(isJson))
+					)
+						add((yield* runtime.resolve(path, specifier.text, paths)).files);
+				}
+
+				for (const name of own.names)
+					add((yield* runtime.resolve(path, name, undefined)).files);
+
+				yield* addNamed(literalsOf(text));
+
+				for (const json of found)
+					yield* addNamed(literalsInJson(json, (yield* runtime.textOf(json)) ?? ""));
+
+				const paths = [...found];
+				data.set(key, paths);
+
+				return paths;
+			});
+
+		/** The JSON files that a file can load. `path` can go through a link to `real`. */
+		const jsonAt = (project: Project | undefined, { path, real }: Loadable) =>
+			Effect.gen(function* () {
+				return isCode(real)
+					? yield* jsonOf(
+							path,
+							moduleAt(project, real),
+							(yield* runtime.textOf(real)) ?? "",
+						)
+					: [];
+			});
+
+		/** The strings of the JSON that a module can load. */
+		const literalsFrom = (json: ReadonlyArray<string>) =>
+			Effect.map(
+				Effect.forEach(json, (path) =>
+					Effect.map(runtime.textOf(path), (text = "") => literalsInJson(path, text)),
+				),
+				(literals) => literals.flat(),
+			);
 
 		const limit = yield* HiddenSearchLimit;
 		const hidden = makeHiddenFiles(workspace, runtime, limit);
@@ -309,7 +392,9 @@ export const makeGraph = (
 				const holdsLoader = passesLoader(text);
 				const mayLoad = loadsValues(text);
 				const own = module?.own ?? ownLoadsOf(text);
-				const names = yield* ownNamesOf(path, own, text);
+				const json = yield* jsonAt(project, { path, real });
+				const literals = [...literalsOf(text), ...(yield* literalsFrom(json))];
+				const names = yield* ownNamesOf(path, own, literals);
 				const loads: Array<Load> = [];
 
 				/** Whether a name that the module loads itself could lead to a missing file. */
@@ -328,7 +413,9 @@ export const makeGraph = (
 
 					return (
 						status === "absent" ||
-						resolved.isIncomplete === true ||
+						// A project can map the name itself, and then the manifest does not decide.
+						(resolved.isIncomplete === true &&
+							(module === undefined || !matchesPaths(module.project, name))) ||
 						// A file outside every project often has optional packages.
 						(status === "unknown" && (module !== undefined || isAlias)) ||
 						// An alias can have the name of an installed package.
@@ -353,40 +440,24 @@ export const makeGraph = (
 					});
 				}
 
-				// The paths that the module takes from the JSON that it imports.
-				for (const json of new Set(
-					loads.flatMap(({ files }) =>
-						files.flatMap((file) => (isJson(file.real) ? file.real : [])),
-					),
-				)) {
-					const source = (yield* runtime.textOf(json)) ?? "";
-					const values = new Set(own.isPartial ? stringsIn(source) : []);
-
-					for (const name of new Set(tokensOf(source))) {
+				// A longer string in the JSON can hold a path, and so can a key.
+				for (const source of json)
+					for (const name of new Set(tokensOf((yield* runtime.textOf(source)) ?? ""))) {
 						const resolved =
 							mayLoad && isRelative(name)
 								? yield* runtime.resolve(path, name, undefined)
 								: { files: [], inputs: [] };
 						const concealed = hidden.named(name);
-						const files = [...resolved.files, ...concealed.files];
-						// Only a value that its own loader could get has to lead to a file.
-						const isMissing =
-							files.length === 0 &&
-							values.has(name) &&
-							isRelative(name) &&
-							!name.includes("*") &&
-							!isDeclarationFile(name);
 
-						if (files.length > 0 || isMissing)
+						if (resolved.files.length + concealed.files.length > 0)
 							loads.push({
 								specifier: name,
-								files,
+								files: [...resolved.files, ...concealed.files],
 								inputs: [...resolved.inputs, ...concealed.inputs],
-								isMissing,
-								isCertain: values.has(name),
+								isMissing: false,
+								isCertain: false,
 							});
 					}
-				}
 
 				for (const name of names) {
 					const resolved = yield* runtime.resolve(path, name, undefined);
@@ -399,7 +470,7 @@ export const makeGraph = (
 					});
 				}
 
-				for (const literal of literalsOf(text)) {
+				for (const literal of literals) {
 					const { position, text: name } = literal;
 
 					const isDirectory = !namesFile(name);
@@ -507,13 +578,13 @@ export const makeGraph = (
 			});
 
 		/** The removable files that strings in a file could lead to, except the file itself. */
-		const mentionedIn = (path: string) =>
+		const mentionedIn = (path: string, json: ReadonlyArray<string>) =>
 			Effect.gen(function* () {
 				const text = yield* runtime.textOf(path);
 
 				if (text === undefined) return [];
 
-				const found = yield* references.mentionedIn(path, text);
+				const found = yield* references.mentionedIn(path, text, yield* literalsFrom(json));
 
 				return [...found].filter((other) => other !== path);
 			});
@@ -572,10 +643,15 @@ export const makeGraph = (
 					text: string,
 				) =>
 					Effect.gen(function* () {
+						const literals = [
+							...literalsOf(text),
+							...(yield* literalsFrom(yield* jsonOf(path, module, text))),
+						];
+
 						for (const name of yield* ownNamesOf(
 							path,
 							module?.own ?? ownLoadsOf(text),
-							text,
+							literals,
 						)) {
 							const { files } = yield* runtime.resolve(path, name, undefined);
 							note(
@@ -619,8 +695,11 @@ export const makeGraph = (
 
 						const text = (yield* runtime.textOf(real)) ?? "";
 
+						const json = yield* jsonAt(undefined, { path, real });
+						follow(json.map((found) => ({ path: found, real: found })));
+
 						if (path === real || !pending.has(real))
-							note(mentions, real, yield* mentionedIn(real));
+							note(mentions, real, yield* mentionedIn(real, json));
 
 						const named = yield* hidden.visit({ path, real }, text);
 						note(
@@ -789,7 +868,10 @@ export const makeGraph = (
 							}
 
 							yield* record(project, real);
-							const [mentioned] = yield* mentionedIn(real);
+							const [mentioned] = yield* mentionedIn(
+								real,
+								yield* jsonAt(project, { path, real }),
+							);
 
 							if (mentioned !== undefined)
 								return {

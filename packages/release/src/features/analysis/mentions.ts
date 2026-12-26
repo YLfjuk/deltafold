@@ -1,5 +1,7 @@
+import { Predicate } from "effect";
+
 import { ReleaseSource } from "../workspace/index.ts";
-import { isRelative } from "./syntax.ts";
+import { isDeclarationFile, isRelative, withoutByteOrderMark } from "./syntax.ts";
 
 /** A string in the text of a module. */
 export type Literal = {
@@ -244,6 +246,36 @@ export const tokensOf = (text: string) =>
 		...text.split(/[\s"'`,;=&|()<>]+/),
 		...Array.from(text.matchAll(/"([^"\n]+)"/g), ([, string = ""]) => string),
 	].flatMap((token) => (token === "" ? [] : spellingsOf(token)));
+
+const valuesOf = (value: unknown): ReadonlyArray<string> => {
+	if (typeof value === "string") return [value];
+
+	return Array.isArray(value) || Predicate.isObject(value)
+		? Object.values(value).flatMap(valuesOf)
+		: [];
+};
+
+/** The string values of a JSON file. They count as strings of the module that loads the file. */
+export const literalsInJson = (path: string, text: string): ReadonlyArray<Literal> => {
+	let parsed: unknown;
+
+	try {
+		parsed = JSON.parse(withoutByteOrderMark(text));
+	} catch {
+		return [];
+	}
+
+	const own =
+		isPackageManifest(path) && Predicate.hasProperty(parsed, "name") ? parsed.name : undefined;
+
+	return Array.from(new Set(valuesOf(parsed)), (value) => ({
+		text: value,
+		position: "other",
+		isErased: false,
+		// These do not load: a pattern, a declaration file, and the name of the package itself.
+		isPart: value.includes("*") || isDeclarationFile(value) || value === own,
+	}));
+};
 
 /** What the wildcard `*` of an absolute path stands for in the path of a file, if it fits. */
 export const captureOf = (target: string, file: Named) => {

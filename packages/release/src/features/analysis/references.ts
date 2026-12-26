@@ -153,8 +153,11 @@ export const makeReferences = (
 			unread,
 			scan,
 
-			/** The removable files that a code file or a manifest names outside its imports. */
-			mentionedIn: (path: string, text: string) =>
+			/**
+			 * The removable files that a code file or a manifest names outside its imports. `data`
+			 * holds the strings of the JSON that the file loads.
+			 */
+			mentionedIn: (path: string, text: string, data: ReadonlyArray<Literal>) =>
 				Effect.gen(function* () {
 					const found = new Set<string>();
 					const folded = workspace.canonical(text);
@@ -178,9 +181,9 @@ export const makeReferences = (
 						return found;
 					}
 
-					if (!mayLoad && !isRelevant(folded)) return found;
+					const own = mayLoad || isRelevant(folded) ? literalsOf(text) : [];
 
-					for (const literal of literalsOf(text)) {
+					for (const literal of [...own, ...data]) {
 						if (literal.position === "static") continue;
 
 						for (const file of namedBy(literal, mayLoad)) found.add(file.path);
@@ -193,7 +196,7 @@ export const makeReferences = (
 								for (const file of aliases.get(name) ?? []) found.add(file);
 
 						// A link or a manifest can lead to a file under a name that differs.
-						if (mayLoad && couldLoad(literal)) {
+						if ((mayLoad || isRelative(literal.text)) && couldLoad(literal)) {
 							const { files: loaded } = yield* runtime.resolve(
 								path,
 								literal.text,

@@ -754,6 +754,26 @@ export const item = api.ReleaseChange.make("a", { bump: "patch" })\`Text.\`;
 				{ "./*": "./private/*.ts", "./rel*": "./rel*.ts", "./release": undefined },
 				"unverified",
 			],
+			[
+				"that a pattern maps with an empty wildcard",
+				"private/release",
+				{
+					"./*": "./*.ts",
+					"./release*": "./private/release*.ts",
+					"./release": undefined,
+				},
+				"unverified",
+			],
+			[
+				"that a pattern maps with an empty wildcard before more text",
+				"private/release",
+				{
+					"./*": "./*.ts",
+					"./rel*ease": "./private/rel*ease.ts",
+					"./release": undefined,
+				},
+				"unverified",
+			],
 		] as const) {
 			it.effect(`gives ${expected} for a wrapper behind an alias ${name}`, () =>
 				Effect.gen(function* () {
@@ -3630,6 +3650,39 @@ router.push("next");
 				[],
 			],
 			[
+				"uses a private name with a source, a declaration, and no build",
+				helper,
+				{
+					"docs/package.json": JSON.stringify({
+						imports: {
+							"#one": {
+								types: "./dist/one.d.ts",
+								source: "./src/one.ts",
+								default: "./dist/one.js",
+							},
+							"#two": { source: "./src/two/index.ts", default: "./dist/two.mjs" },
+							"#three": "./src/one.ts",
+							"#t*": "./missing/*.js",
+						},
+					}),
+					"docs/src/one.ts": text,
+					"docs/src/two/index.ts": text,
+					"docs/helper.cts": `for (const path of ["#one", "#two", "#three"]) require(path);\n${text}`,
+				},
+				[],
+			],
+			[
+				"gives its loader a value from a manifest of a package without an entry",
+				helper,
+				{
+					"docs/package.json":
+						'{ "name": "docs", "license": "MIT", "config": { "run": "./run.cjs" } }',
+					"docs/run.cjs": durable,
+					"docs/helper.cts": `const pkg = require("./package.json");\nrequire(pkg.config.run);\n${text}`,
+				},
+				[],
+			],
+			[
 				"is a package export with source and no build",
 				'import { guide } from "acme/guide";',
 				{
@@ -4662,6 +4715,151 @@ export const later = ReleaseDraft.make(group, { packages: [] });
 						},
 						[path, text],
 						{ issues, result: broken },
+					] as const,
+			),
+			// Each way to load JSON, with each kind of value that can lose its file.
+			...(
+				[
+					[
+						"an import in a project",
+						"docs/helper.cts",
+						"docs/helper.cts",
+						'import cfg = require("./settings.json");\n',
+						"require(cfg.run);",
+					],
+					[
+						"its own loader in a project",
+						"docs/helper.cts",
+						"docs/helper.cts",
+						`${makes}const read = createRequire(import.meta.url);\nconst cfg = read("./settings.json");\n`,
+						"read(cfg.run);",
+					],
+					[
+						"require",
+						"docs/plain.cjs",
+						"docs/plain.cjs",
+						"",
+						'require(require("./settings.json").run);',
+					],
+					[
+						"require without an extension",
+						"docs/plain.cjs",
+						"docs/plain.cjs",
+						'const cfg = require("./settings");\n',
+						"require(cfg.run);",
+					],
+				] as const
+			).flatMap(([by, loader, , load, call]) =>
+				(
+					[
+						["a file", '{ "run": "./child.cjs" }', {}],
+						["a file after a byte order mark", '\uFEFF{ "run": "./child.cjs" }', {}],
+						["a file in a list", '{ "run": ["./child.cjs"] }', {}],
+						["a name that a manifest maps", '{ "run": "#child" }', {}],
+						[
+							"a file that a hidden directory has too",
+							'{ "run": "./child.cjs" }',
+							{
+								"docs/.private/child.cjs": durable,
+								"docs/.private/foo.cjs": durable,
+								"tools/other.cjs":
+									'const { createRequire } = require("node:module");\ncreateRequire(require.resolve("../docs/.private/foo.cjs"))("./child.cjs");\n',
+							},
+						],
+						[
+							"a file through other JSON",
+							'{ "next": "./more.json" }',
+							{ "docs/more.json": '{ "run": "./child.cjs" }' },
+						],
+					] as const
+				).map(
+					([gives, settings, extra]) =>
+						[
+							`a helper with JSON by ${by} that gives ${gives}`,
+							{
+								"docs/package.json": '{ "imports": { "#child": "./child.cjs" } }',
+								"docs/settings.json": settings,
+								"docs/child.cjs": durable,
+								...extra,
+								"docs/helper.cts":
+									loader === "docs/helper.cts"
+										? `${load}${call}\nexport const guide = "text";\n`
+										: plain,
+								...(loader === "docs/plain.cjs"
+									? { "docs/plain.cjs": `${load}${call}\n` }
+									: {}),
+							},
+							["docs/child.cjs", undefined],
+							{ issues: ["UnresolvedBinding", "UnsupportedDraft"], result: broken },
+						] as const,
+				),
+			),
+			...["docs/helper.cts", "docs/plain.cjs"].map(
+				(path) =>
+					[
+						`${path} whose private name the manifest blocks`,
+						{
+							"docs/package.json": '{ "imports": { "#*": "./*.cjs" } }',
+							"docs/child.cjs": durable,
+							"docs/helper.cts": plain,
+							"docs/plain.cjs": durable,
+							[path]: `require("#child");\n${path === "docs/plain.cjs" ? "" : plain}`,
+						},
+						["docs/package.json", '{ "imports": { "#*": "./*.cjs", "#child": null } }'],
+						{ issues: ["UnresolvedBinding", "UnsupportedDraft"], result: broken },
+					] as const,
+			),
+			// A target of the manifest that is gone, with each kind of target that remains.
+			...(
+				[
+					["a workspace package", "demo-lib", {}],
+					["another file", "./other.cjs", { "docs/other.cjs": durable }],
+					["a source of another file", "./other.cts", { "docs/other.cts": plain }],
+				] as const
+			).flatMap(([remains, fallback, extra]) =>
+				["docs/helper.cts", "docs/plain.cjs"].map(
+					(path) =>
+						[
+							`${path} whose private name keeps only ${remains}`,
+							{
+								"packages/lib/package.json":
+									'{ "name": "demo-lib", "main": "./index.js" }',
+								"packages/lib/index.js": durable,
+								...extra,
+								"docs/package.json": JSON.stringify({
+									imports: {
+										"#child": { require: "./child.cjs", default: fallback },
+									},
+								}),
+								"docs/child.cjs": durable,
+								"docs/helper.cts": plain,
+								"docs/plain.cjs": durable,
+								[path]: `require("#child");\n${path === "docs/plain.cjs" ? "" : plain}`,
+							},
+							["docs/child.cjs", undefined],
+							{ issues: ["UnresolvedBinding", "UnsupportedDraft"], result: broken },
+						] as const,
+				),
+			),
+			...["docs/helper.cts", "docs/plain.cjs"].map(
+				(path) =>
+					[
+						`${path} that needs one of two files of a workspace package`,
+						{
+							"packages/react/package.json": JSON.stringify({
+								name: "@acme/react",
+								exports: {
+									"./guide": { require: "./guide.cjs", default: "./other.mjs" },
+								},
+							}),
+							"packages/react/guide.cjs": durable,
+							"packages/react/other.mjs": "export {};\n",
+							"docs/helper.cts": plain,
+							"docs/plain.cjs": durable,
+							[path]: `require("@acme/react/guide");\n${path === "docs/plain.cjs" ? "" : plain}`,
+						},
+						["packages/react/guide.cjs", undefined],
+						{ issues: ["UnresolvedBinding", "UnsupportedDraft"], result: broken },
 					] as const,
 			),
 		];
