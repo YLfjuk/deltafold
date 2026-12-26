@@ -475,6 +475,19 @@ describe("changelog definitions", () => {
 		Changelog.make({ definitions: { release: ProjectRelease }, sections: [optional] });
 		Changelog.make({ definitions, sections: [optional] });
 		Changelog.make({
+			definitions: { change: Change.define<Readonly<Record<string, number>>>() },
+			// @ts-expect-error the changelog's fields are numbers.
+			sections: [optional],
+		});
+		const literal = {
+			_tag: "ChangelogSection",
+			id: "literal",
+			title: "Literal",
+			select: ({ metadata }) => metadata.area?.trim() === "cli",
+		} satisfies Changelog.SectionDefinition<{ readonly area?: string }>;
+		// @ts-expect-error a section written as an object is checked like any other.
+		Changelog.make({ sections: [literal] });
+		Changelog.make({
 			definitions: { release: Release.define<{ readonly releasedAt: string }>() },
 			// @ts-expect-error the plugin also reads `commit`.
 			plugins: [commitPlugin],
@@ -516,6 +529,65 @@ describe("changelog definitions", () => {
 		expect(Markdown.render(Changelog.make().change([area, plain]))).toBe(
 			"# Unreleased\n\n## Changes\n\n- Area.\n- No metadata.\n",
 		);
+	});
+
+	it("checks named fields of metadata that also has an index signature", () => {
+		interface Indexed extends Change.Metadata {
+			readonly area: string;
+			readonly team?: string;
+		}
+		const indexed = { change: Change.define<Indexed>() };
+		const area = Changelog.section("area", {
+			definitions: { change: Change.define<{ readonly area: string }>() },
+			title: "Command line",
+			select: (change) => change.metadata.area === "cli",
+		});
+		const team = Changelog.section("team", {
+			definitions: indexed,
+			title: "Tools",
+			select: (change) => change.metadata.team?.trim() === "tools",
+		});
+		const typed = Changelog.make({ definitions: indexed, sections: [team, area] });
+
+		// @ts-expect-error the definition requires an area.
+		typed.change(Change.make("plain")`No metadata.`);
+		const numeric = Change.make("numeric", { area: "cli", team: 2 })`Numeric.`;
+		// @ts-expect-error `team` is a string.
+		expect(() => typed.change([numeric])).toThrow(TypeError);
+		// @ts-expect-error the changelog declares no `area` or `team`.
+		Changelog.make({ sections: [team] });
+
+		expect(
+			Markdown.render(
+				typed.change([indexed.change.make("area", { area: "cli", extra: 1 })`Area.`]),
+			),
+		).toBe("# Unreleased\n\n## Command line\n\n- Area.\n");
+	});
+
+	it("accepts a section that also covers historical variants", () => {
+		type Current = { readonly kind: "current"; readonly area: string };
+		type Legacy = { readonly kind: "legacy"; readonly severity: number };
+		const current = { change: Change.define<Current>() };
+		const historical = { change: Change.define<Current | Legacy>() };
+		const cli = Changelog.section("cli", {
+			definitions: historical,
+			title: "Command line",
+			select: ({ metadata }) =>
+				metadata.kind === "current" ? metadata.area === "cli" : metadata.severity > 1,
+		});
+		const onlyCurrent = Changelog.section("current", {
+			definitions: current,
+			title: "Current",
+			select: (change) => change.metadata.area === "cli",
+		});
+		const flag = current.change.make("flag", { kind: "current", area: "cli" })`Add a flag.`;
+
+		// @ts-expect-error the section does not cover the legacy variant.
+		Changelog.make({ definitions: historical, sections: [onlyCurrent] });
+
+		expect(
+			Markdown.render(Changelog.make({ definitions: current, sections: [cli] }).change(flag)),
+		).toBe("# Unreleased\n\n## Command line\n\n- Add a flag.\n");
 	});
 
 	it("covers metadata that changed over time with a wider definition", () => {

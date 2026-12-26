@@ -153,3 +153,67 @@ export const inline = Command.make(widgets, {
 	}),
 	releases: [],
 });
+
+interface Indexed extends Change.Metadata {
+	readonly area: string;
+	readonly team?: string;
+}
+
+const indexed = { change: Change.define<Indexed>() };
+const team = Changelog.section("team", {
+	definitions: indexed,
+	title: "Team",
+	select: ({ metadata }) => metadata.area.trim() === "api" && metadata.team?.trim() === "core",
+});
+const area = Changelog.section("area", {
+	definitions: { change: Change.define<{ readonly area: string }>() },
+	title: "Area",
+	select: ({ metadata }) => metadata.area.trim() === "api",
+});
+const literal = {
+	_tag: "ChangelogSection",
+	id: "literal",
+	title: "Literal",
+	select: ({ metadata }) => metadata.area?.trim() === "api",
+} satisfies Changelog.SectionDefinition<Optional>;
+const indexedLog = Changelog.make({
+	definitions: indexed,
+	sections: [team, area, optional, literal, ...ReleaseChangelog.bySignificance],
+});
+
+export const indexedDraft = indexedLog.change(
+	indexed.change.make("indexed", { area: "api", extra: 1 })`Add a field.`,
+);
+
+// @ts-expect-error the definition requires an area.
+indexedLog.change(untagged);
+// @ts-expect-error the definition requires an area.
+indexedLog.change([untagged]);
+// @ts-expect-error `team` is a string.
+indexedLog.change(Change.make("numeric", { area: "api", team: 2 })`Numeric.`);
+// @ts-expect-error the changelog declares no named fields.
+Changelog.make({ sections: [team] });
+// @ts-expect-error a release definition says nothing about changes.
+Changelog.make({ definitions: { release: ProjectRelease }, sections: [team] });
+// @ts-expect-error a section written as an object is checked like any other.
+Changelog.make({ sections: [literal] });
+Changelog.make({
+	definitions: { change: Change.define<Record<string, number>>() },
+	// @ts-expect-error the changelog's fields are numbers.
+	sections: [optional],
+});
+
+type Current = { readonly kind: "current"; readonly area: string };
+type Legacy = { readonly kind: "legacy"; readonly severity: number };
+
+export const variants = Changelog.make({
+	definitions: { change: Change.define<Current>() },
+	sections: [
+		Changelog.section("variants", {
+			definitions: { change: Change.define<Current | Legacy>() },
+			title: "Variants",
+			select: ({ metadata }) =>
+				metadata.kind === "current" ? metadata.area === "api" : metadata.severity > 1,
+		}),
+	],
+});

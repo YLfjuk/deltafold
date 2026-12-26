@@ -13,13 +13,20 @@ import type { Release } from "../release.ts";
 import * as Document from "./document.ts";
 import { asRelease, blocksOf, insertAll } from "./sections.ts";
 
-type ReadsUnknown<C> = string extends keyof C ? (unknown extends C[keyof C] ? true : false) : false;
+// Skips index signatures, which name no field.
+type KnownKeys<C> = C extends unknown
+	? keyof { [K in keyof C as {} extends Record<K, true> ? never : K]: true }
+	: never;
 
-// `Change.Metadata` reads every field as `unknown`, which is safe for any object.
-type Accepted<C extends object> = ReadsUnknown<C> extends true ? object : C;
+/** The named fields of each union member with the type read from them, none optional. */
+type FieldsOf<C> = C extends unknown ? { readonly [K in KnownKeys<C> & keyof C]: C[K] } : never;
 
-// Collects the fields of every union member, which `keyof` alone does not.
-type FieldsOf<C> = C extends unknown ? (ReadsUnknown<C> extends true ? never : keyof C) : never;
+// Metadata without a declared field type, such as `Change.Metadata`, fits any object.
+type Accepted<C extends object> = Change.Metadata extends C
+	? [KnownKeys<C>] extends [never]
+		? object
+		: C
+	: C;
 
 declare const Fields: unique symbol;
 
@@ -32,17 +39,16 @@ export type SectionDefinition<
 	C extends object = Change.Metadata,
 	// Keep `F` a parameter. With `FieldsOf<C>` in the body, TypeScript misjudges the variance
 	// of `C`, accepts sections it should reject, and rejects valid ones.
-	F extends PropertyKey = FieldsOf<C>,
+	F extends object = FieldsOf<C>,
 > = {
 	readonly _tag: "ChangelogSection";
 	readonly id: string;
 	readonly title: string;
-	readonly select: (change: Change.Change<C>) => boolean;
 	/**
-	 * Never set. It keeps the declared fields in the type, because TypeScript assigns
-	 * metadata without a field to a selector for which that field is optional.
+	 * The `Fields` property is never set. It makes TypeScript check optional fields, which it
+	 * otherwise lets a selector read from metadata that does not declare them.
 	 */
-	readonly [Fields]?: F;
+	readonly select: (change: Change.Change<C> & { readonly [Fields]?: F }) => boolean;
 };
 
 /**
@@ -100,14 +106,14 @@ export type GuideOptions = {
 };
 
 /** @since 0.0.1 */
-export type Changelog<
-	M,
-	C extends object = Change.Metadata,
-	F extends PropertyKey = FieldsOf<C>,
-> = {
+export type Changelog<M, C extends object = Change.Metadata, F extends object = FieldsOf<C>> = {
 	readonly sections: ReadonlyArray<SectionDefinition<C, F>>;
 	readonly plugins: ReadonlyArray<Document.Plugin<M>>;
-	/** A document for changes that are not assigned to a release yet. */
+	/**
+	 * A document for changes that are not assigned to a release yet. A change typed as
+	 * `Change.Any` or `Change.Change` has lost its metadata type, so TypeScript cannot
+	 * check its optional fields.
+	 */
 	readonly change: (
 		change: Change.Change<Accepted<C>> | ReadonlyArray<Change.Change<Accepted<C>>>,
 		options?: { readonly title?: string },
