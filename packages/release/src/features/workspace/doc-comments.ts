@@ -33,22 +33,32 @@ const plain = {
 const space = /\s+/y;
 const namePart = /[\p{ID_Continue}$\p{Join_Control}\\-]+/uy;
 
-/** The end of a string or regular expression that starts at `start`, or `undefined`. */
-const closeOnLine = (text: string, start: number, close: string): number | undefined => {
+/**
+ * Reads the string or regular expression that starts at `start`. `end` is where reading stopped,
+ * also when nothing closed it.
+ */
+const readLiteral = (text: string, start: number) => {
+	const close = text[start];
 	let inClass = false;
 
 	for (let index = start + 1; index < text.length; index++) {
 		const char = text[index];
 
-		// A backslash continues a string on the next line, and that line break can be CRLF.
-		if (char === "\\") index += text.startsWith("\r\n", index + 1) ? 2 : 1;
-		else if (char === "\n") return undefined;
-		else if (close === "/" && char === "[") inClass = true;
+		if (char === "\n") return { end: index, isClosed: false };
+
+		if (char === "\\") {
+			const isLineEnd = /^\r?\n/.test(text.slice(index + 1, index + 3));
+
+			// A backslash continues a string on the next line, but not a regular expression.
+			if (isLineEnd && close === "/") return { end: index, isClosed: false };
+
+			index += text.startsWith("\r\n", index + 1) ? 2 : 1;
+		} else if (close === "/" && char === "[") inClass = true;
 		else if (close === "/" && char === "]") inClass = false;
-		else if (char === close && !inClass) return index + 1;
+		else if (char === close && !inClass) return { end: index + 1, isClosed: true };
 	}
 
-	return undefined;
+	return { end: text.length, isClosed: false };
 };
 
 const push = (parent: Frame, kind: Frame["kind"], name = ""): Frame => {
@@ -153,9 +163,10 @@ export const docComments = (source: string, jsx: boolean, budget: Budget): Reado
 		return spend(at, index === -1 ? text.length : index);
 	};
 	const closeAt = (at: number) => {
-		const end = closeOnLine(text, at, text.charAt(at));
+		const { end, isClosed } = readLiteral(text, at);
+		spend(at, end);
 
-		return end === undefined ? void lineEnd(at) : spend(at, end);
+		return isClosed ? end : undefined;
 	};
 	/** The end of the comment at `at`, or `undefined` when there is none or it stays open. */
 	const commentEnd = (at: number) => {
@@ -249,8 +260,11 @@ export const docComments = (source: string, jsx: boolean, budget: Budget): Reado
 		else if (char === "{") move(at + 1, push(from, "braces"));
 		else if (kind === "tag") {
 			if (char === '"' || char === "'") move(after(char, at + 1), from);
-			else if (char === "/" && next === ">") move(at + 2, parent);
-			else if (char === ">" && parent !== undefined && closed.has(from.name))
+			else if (char === "/") {
+				const close = triviaEnd(at + 1);
+
+				if (text[close] === ">") move(close + 1, parent);
+			} else if (char === ">" && parent !== undefined && closed.has(from.name))
 				move(at + 1, push(parent, "text", from.name));
 			else if (char === "<") {
 				move(at + 1, push(from, "types"));

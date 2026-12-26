@@ -823,6 +823,22 @@ describe("Replace.since", () => {
 		["a code block after a tag", "/**\n * @example ```ts\n * @since @next\n * ```\n */", [3]],
 		["a code block in a quote", "/**\n * > ```\n * > @since @next\n * > ```\n */", [3]],
 		["a code block in a list", "/**\n * - ```ts\n *   @since @next\n *   ```\n */", [3]],
+		[
+			"a code block after a marker in prose",
+			"/**\n * @remarks Use ~~~ for blocks.\n *\n * ~~~\n * @since @next\n * ~~~\n */",
+			[5],
+		],
+		[
+			"a code block after a tag that starts with a marker",
+			"/**\n * @remarks ~~~ opens a block.\n *\n * ~~~\n * @since @next\n * ~~~\n */",
+			[5],
+		],
+		[
+			"a code block after another marker in prose",
+			"/**\n * @see Use ~~~ too.\n * ```\n * ~~~\n * @since @next\n * ```\n */",
+			[5],
+		],
+		["an unclosed code block after a tag", "/**\n * @example ~~~\n * @since @next\n */", [3]],
 		["a line comment", "// @since @next", [1]],
 		["a line comment that looks like a doc comment", "// /** @since @next */", [1]],
 		["a plain block comment", "/* @since @next */", [1]],
@@ -914,6 +930,8 @@ export const After = () => <><p>/** @since @next */</p></>;
 		["a tag in a template", "const a = `</p>`;\nconst b = <p>/** @since @next */</p>;"],
 		["a tag in a string", 'const a = "</p>";\nconst b = <p>/** @since @next */</p>;'],
 		["a tag in a comment", "const a = <p>{/* </p> */}/** @since @next */</p>;"],
+		["a space before a tag's end", "const a = <p>/** @since @next */<br / ></p>;"],
+		["a comment in a tag's end", "const a = <p>/** @since @next */<br / /* b */ ></p>;"],
 		["a tag end in a comment", "const a = <p // />\n>/** @since @next */</p>;"],
 		["a comment before a tag's end", "const a = <p b={1} /* c */>/** @since @next */</p>;"],
 		[
@@ -962,6 +980,10 @@ export const After = () => <><p>/** @since @next */</p></>;
 		["a list that ends its code block", "- ```ts\n *   a"],
 		["an indented code block", "    a `b`\n *"],
 		["a code block after a tag", "@example ```ts\n * a\n * ```"],
+		[
+			"two code blocks after tags",
+			"@example ```ts\n * a\n * ```\n * @example ~~~\n * b\n * ~~~",
+		],
 	] as const)("stamps tags after %s", ([, block]) =>
 		Effect.gen(function* () {
 			const { text } = yield* stamp(`/**\n * ${block}\n * @since @next\n */`);

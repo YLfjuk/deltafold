@@ -53,14 +53,37 @@ const elements = [
 	`a = <p title="C:\\" id="${tag}" />;`,
 	`a = <p id="\n${tag}">it's</p>;`,
 	`a = <p>{/* </p> */ b}"${tag}"</p>;`,
+	`a = <p /* > */ b // />\r\n>${tag}</p>;`,
 	`a = <Box<string>>{\`\`}${tag}</Box>;`,
 ];
+
+/** Elements by token. Space and comments can stand between any two of them. */
+const tokens = [
+	["a = ", "<", "p", ">", tag, "<", "br", "/", ">", "</", "p", ">", ";"],
+	["a = ", "<", ">", tag, "</", ">", ";"],
+	["a = ", "<", "UI", ".Code", "b", "=", '"/"', ">", tag, "</", "UI", ".Code", ">", ";"],
+	["a = ", "<", "Box", "<", "string", ">", ">", "{", "b", "}", tag, "</", "Box", ">", ";"],
+	["a = ", "<", "p", "b", "=", "{", "c", "/", "2", "}", ">", tag, "</", "p", ">", ";"],
+	["a = ", "<", "x", ":", "y", "{", "...", "b", "}", ">", tag, "</", "x", ":", "y", ">", ";"],
+];
+const gaps = [" ", "\n", " /* c */ ", " // c\n", " // c\r\n"];
+/** A name and an attribute need a space between them anyway. */
+const join = (part: string, next = "") => (/\w$/.test(part) && /^\w/.test(next) ? " " : "");
+const spacedElements = tokens.flatMap((parts) =>
+	parts.flatMap((_, index) =>
+		gaps.map((gap) => {
+			return parts
+				.map((part, at) => part + (at === index ? gap : join(part, parts[at + 1])))
+				.join("");
+		}),
+	),
+);
 
 const programs = [
 	["ts", literals],
 	["tsx", [...literals, ...elements]],
 ] as const;
-const sources = programs.flatMap(([extension, texts]) =>
+const combined = programs.flatMap(([extension, texts]) =>
 	statements.flatMap((first) =>
 		statements.flatMap((second) =>
 			texts.map((text) => ({
@@ -70,6 +93,16 @@ const sources = programs.flatMap(([extension, texts]) =>
 		),
 	),
 );
+
+const sources = [
+	...combined,
+	...["", 'type A = string\n/"/.test(b);\n', "a = b / 2;\n"].flatMap((first) =>
+		spacedElements.map((element) => ({
+			extension: "tsx",
+			source: `${first}${element}\n${tag}\nexport const z = 1;\n`,
+		})),
+	),
+];
 
 /** Where the parser finds text that only looks like a tag. */
 const literalRanges = (file: SourceFile) => {
