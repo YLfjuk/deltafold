@@ -1,35 +1,46 @@
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
 import * as NodePath from "@effect/platform-node-shared/NodePath";
-import type { Scope } from "effect";
-import { Effect, FileSystem, Layer, Path } from "effect";
-import { API } from "typescript/async";
+import { Effect, FileSystem, Layer, Path, Scope } from "effect";
+import type { Snapshot } from "typescript/async";
 
+import { Compiler, CompilerUnavailable } from "../compiler.ts";
 import * as Workspace from "../workspace.ts";
+import { request } from "./request.ts";
+import { start as startTransport } from "./transport.ts";
+import { unretainedConfigs } from "./unretained-configs.ts";
 
 const jsoncSuffix = ".deltafold.json";
 
+const openSnapshot = (create: () => Promise<Snapshot>) =>
+	Effect.acquireRelease(request(create), (snapshot) =>
+		Effect.ignore(request(() => snapshot.dispose())),
+	);
+
 /**
- * The compiler process starts on the first snapshot and stops when the layer's scope
- * closes. Nothing restarts it.
- *
  * TypeScript 7.1 finds no project for a `.jsonc` file. Each snapshot therefore
  * opens such a file under a hidden `.json` name beside it and serves its text from
  * memory, so nothing is written under that name. Each snapshot picks a name that is free
  * on disk and differs, ignoring case, from every opened file.
  */
-const compiler = (
-	cwd: string,
-): Effect.Effect<Workspace.Compiler, never, Scope.Scope | FileSystem.FileSystem> =>
+const compiler = (cwd: string) =>
 	Effect.gen(function* () {
 		const fs = yield* FileSystem.FileSystem;
-		let api: API | undefined;
-		yield* Effect.addFinalizer(() => {
-			const started = api;
+		const scope = yield* Effect.scope;
+		// The first snapshot loads the API and starts the process, which the layer's scope
+		// stops. A failed start stays cached, so nothing starts the compiler again.
+		const cachedStart = yield* Effect.cached(
+			Effect.acquireRelease(
+				request(async () => {
+					const { API } = await import("typescript/async");
 
-			return started === undefined
-				? Effect.void
-				: Effect.ignore(Effect.promise(() => started.close()));
-		});
+					return new API({ transport: await startTransport(cwd) });
+				}),
+				(api) => Effect.ignore(request(() => api.close())),
+			).pipe(Scope.provide(scope)),
+		);
+		// The cache forgets a start whose last caller is interrupted, but the process still
+		// starts. Callers therefore wait for it, so the next one reuses it.
+		const start = Effect.uninterruptible(cachedStart);
 
 		const allocate = (path: string, taken: Set<string>) =>
 			Effect.gen(function* () {
@@ -50,12 +61,12 @@ const compiler = (
 					return candidate;
 				}
 
-				return yield* new Workspace.CompilerUnavailable({
+				return yield* new CompilerUnavailable({
 					cause: new Error(`Could not choose a compiler name for ${path}`),
 				});
 			});
 
-		return {
+		return Compiler.of({
 			open: (files) =>
 				Effect.gen(function* () {
 					const taken = new Set(files.map((file) => file.path.toLowerCase()));
@@ -75,49 +86,64 @@ const compiler = (
 						}),
 					);
 
-					const snapshot = yield* Effect.acquireRelease(
-						Effect.tryPromise({
-							try: () => {
-								api ??= new API({ cwd });
+					const api = yield* start;
+					const openFiles = files.map((file) => compilerPath(file.path));
+					const openProjects = yield* unretainedConfigs(api, openFiles).pipe(
+						Effect.provideService(FileSystem.FileSystem, fs),
+					);
+					const fileSystem =
+						aliases.size === 0
+							? {}
+							: { fileSystem: { kind: "layer", files: layered } as const };
 
-								return api.createSnapshot({
-									openFiles: files.map((file) => compilerPath(file.path)),
-									...(aliases.size === 0
-										? {}
-										: { fileSystem: { kind: "layer", files: layered } }),
-								});
-							},
-							catch: (cause) => new Workspace.CompilerUnavailable({ cause }),
-						}),
-						(opened) => Effect.ignore(Effect.promise(() => opened.dispose())),
+					if (openProjects.length === 0) {
+						const snapshot = yield* openSnapshot(() =>
+							api.createSnapshot({ openFiles, ...fileSystem }),
+						);
+
+						return { snapshot, compilerPath };
+					}
+
+					const openScope = yield* Effect.scope;
+					const snapshot = yield* openSnapshot(() =>
+						api.createSnapshot({ openProjects, ...fileSystem }),
+					).pipe(
+						Effect.flatMap((first) =>
+							openSnapshot(() => first.update({ openFiles })).pipe(
+								Scope.provide(openScope),
+							),
+						),
+						Effect.scoped,
 					);
 
 					return { snapshot, compilerPath };
 				}),
-		};
+		});
 	});
 
 /**
- * Provides `TypeScript.Workspace` with Node's file system and the TypeScript compiler. A
- * relative `root` resolves against the current working directory.
+ * Provides `TypeScript.Workspace` with Node's file system and the TypeScript compiler.
+ * The compiler process starts when the first snapshot opens and stops when the layer's
+ * scope closes. A relative `root` resolves against the current working directory.
  *
  * @example
  * ```ts
- * await Executor.runPromise(plan, {
- * 	handlers: [renameClient],
- * 	services: TypeScriptNode.layer({ root: process.cwd() }),
- * });
+ * const files = Effect.gen(function* () {
+ * 	const workspace = yield* TypeScript.Workspace;
+ *
+ * 	return yield* workspace.match(["src/*.ts"]);
+ * }).pipe(Effect.provide(TypeScriptNode.layer({ root: process.cwd() })));
  * ```
  *
  * @since @next
  */
 export const layer = (options: { readonly root: string }): Layer.Layer<Workspace.Workspace> =>
-	Layer.effect(
-		Workspace.Workspace,
-		Effect.gen(function* () {
-			const path = yield* Path.Path;
-			const root = path.resolve(options.root);
-
-			return yield* Workspace.make({ root, compiler: yield* compiler(root) });
-		}),
-	).pipe(Layer.provide(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer)));
+	Workspace.layer(options).pipe(
+		Layer.provide(
+			Layer.effect(
+				Compiler,
+				Effect.flatMap(Path.Path, (path) => compiler(path.resolve(options.root))),
+			),
+		),
+		Layer.provide(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer)),
+	);

@@ -2,4 +2,4 @@
 "@deltafold/typescript": patch
 ---
 
-Add deltafold handlers that edit TypeScript, JavaScript, and JSON files with the TypeScript 7.1 compiler API.
+Add Effect services for the TypeScript 7.1 compiler API and workspace files.

@@ -1,24 +1,5 @@
-/** @since @next */
-export * as File from "./file.ts";
-/** @since @next */
-export * as Project from "./project.ts";
-export type { Edits, FileEdit, NameForm, TextEdit } from "./edits.ts";
-export type {
-	AdapterCause,
-	CompilerStage,
-	Errors,
-	Failure,
-	GuardedError,
-	ReadReason,
-	WriteStatus,
-} from "./errors.ts";
-export {
-	causes,
-	CompilerFailed,
-	EditRejected,
-	ReadFailed,
-	SyntaxErrors,
-	TransformFailed,
-	WriteFailed,
-} from "./errors.ts";
-export { Workspace } from "./workspace.ts";
+export type { OpenFile, Opened } from "./compiler.ts";
+export { Compiler, CompilerUnavailable } from "./compiler.ts";
+export { ReadFailed, ReadReason, WriteFailed, WriteStatus } from "./errors.ts";
+export type { Write } from "./workspace.ts";
+export { layer, Workspace } from "./workspace.ts";

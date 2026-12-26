@@ -3,6 +3,7 @@ import { Effect, Result } from "effect";
 import type { SourceFile } from "typescript/ast";
 import type { Checker, Program } from "typescript/async";
 
+import type { TypeScript } from "@deltafold/typescript";
 import type { Action } from "deltafold";
 import { Handler } from "deltafold";
 import type { Edits, FileEdit, TextEdit } from "./edits.ts";
@@ -12,7 +13,6 @@ import { apply, classify, prepare, resolveServices, runEffect, runPromise } from
 import type { AdapterCause, Errors, Failure, GuardedError } from "./errors.ts";
 import { EditRejected } from "./errors.ts";
 import type { Info, Options, PromiseOptions } from "./project.ts";
-import type { Workspace } from "./workspace.ts";
 
 /** @since @next */
 export type Context<Payload> = {
@@ -127,7 +127,7 @@ const contextOf = <Payload>(
  *
  * @example
  * ```ts
- * TypeScript.File.promise(
+ * TSMod.File.promise(
  * 	renameCreateClient,
  * 	async ({ sourceFile, edit }) => findImports(sourceFile).map((specifier) =>
  * 		edit.replace(specifier, "makeClient as createClient"),
@@ -148,7 +148,7 @@ export const promise = <
 		context: PromiseContext<A["payload"], S>,
 	) => PromiseLike<ReadonlyArray<TextEdit>> | ReadonlyArray<TextEdit>,
 	options: PromiseOptions<A["payload"], S, G>,
-): Handler.Handler<A, Errors<GuardedError<G[number]>>, Workspace | ServiceIds<S>> =>
+): Handler.Handler<A, Errors<GuardedError<G[number]>>, TypeScript.Workspace | ServiceIds<S>> =>
 	file<A, GuardedError<G[number]>, ServiceIds<S>>(action, options, (unit, path, sourceFile) =>
 		Effect.flatMap(resolveServices(options.services), (services) =>
 			runPromise(
@@ -173,7 +173,7 @@ export const effect = <A extends Action.Any, E = never, R = never>(
 	action: A,
 	transform: (context: Context<A["payload"]>) => Effect.Effect<ReadonlyArray<TextEdit>, E, R>,
 	options: Options<A["payload"]>,
-): Handler.Handler<A, Errors<E>, Workspace | Exclude<R, Scope.Scope>> =>
+): Handler.Handler<A, Errors<E>, TypeScript.Workspace | Exclude<R, Scope.Scope>> =>
 	file<A, E, R>(action, options, (unit, path, sourceFile) =>
 		runEffect(
 			action,

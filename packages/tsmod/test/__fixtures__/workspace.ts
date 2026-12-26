@@ -1,9 +1,10 @@
 // Real-file fixtures. The TypeScript compiler reads files from disk, so these tests
 // write each fixture project into a temporary directory that the test's scope removes.
-import type { Scope } from "effect";
+import type { Layer, Scope } from "effect";
 import { Effect, FileSystem, Result } from "effect";
 
-import { TypeScript } from "@deltafold/typescript";
+import { TSMod } from "@deltafold/tsmod";
+import type { TypeScript } from "@deltafold/typescript";
 import { TypeScriptNode } from "@deltafold/typescript/node";
 import type { Action, Handler } from "deltafold";
 import { Executor, History, Migration, Plan, Version } from "deltafold";
@@ -17,7 +18,7 @@ export const fixture = (
 	Effect.gen(function* () {
 		const fs = yield* FileSystem.FileSystem;
 		const root = (yield* fs.makeTempDirectoryScoped({
-			prefix: "deltafold-typescript-",
+			prefix: "deltafold-tsmod-",
 		})).replaceAll("\\", "/");
 		yield* writeFiles(root, files);
 
@@ -81,7 +82,10 @@ export const planOf = <A extends Action.Any>(action: A) => {
 export const outcomeOf = <A extends Action.Any, E>(
 	root: string,
 	handler: Handler.Handler<A, E, TypeScript.Workspace>,
-	options: { readonly dryRun?: boolean } = {},
+	options: {
+		readonly dryRun?: boolean;
+		readonly layer?: Layer.Layer<TypeScript.Workspace>;
+	} = {},
 ) =>
 	Effect.gen(function* () {
 		// The helper is generic, so it checks coverage at run time.
@@ -90,7 +94,7 @@ export const outcomeOf = <A extends Action.Any, E>(
 			dryRun: options.dryRun ?? false,
 		}).pipe(
 			// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds a workspace for its own temporary root
-			Effect.provide(TypeScriptNode.layer({ root })),
+			Effect.provide(options.layer ?? TypeScriptNode.layer({ root })),
 			Effect.result,
 		);
 		const report = Result.isSuccess(result)
@@ -109,10 +113,10 @@ export const outcomeOf = <A extends Action.Any, E>(
 	});
 
 /** The `TransformFailed` error of a failed outcome. */
-export const transformFailed = <E>(outcome: Executor.Outcome<TypeScript.Errors<E>>) => {
+export const transformFailed = <E>(outcome: Executor.Outcome<TSMod.Errors<E>>) => {
 	const error = outcome._tag === "Failed" ? outcome.error : undefined;
 
-	if (!(error instanceof TypeScript.TransformFailed)) {
+	if (!(error instanceof TSMod.TransformFailed)) {
 		throw new Error(`Expected a TransformFailed failure, got ${JSON.stringify(outcome)}`);
 	}
 

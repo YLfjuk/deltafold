@@ -3,15 +3,15 @@ title: Edit files
 description: Write a transform for each matched file or for a whole project.
 ---
 
-`TypeScript.File.promise` runs a transform once per file that matches the
-action's globs. `TypeScript.Project.promise` runs once per compiler project and
+`TSMod.File.promise` runs a transform once per file that matches the
+action's globs. `TSMod.Project.promise` runs once per compiler project and
 can follow a symbol to its references across files.
 
 ```ts
-import { TypeScript } from "@deltafold/typescript";
+import { TSMod } from "@deltafold/tsmod";
 
 // renameCreateClient is an action whose payload has `from`, `to`, and `include` globs.
-const renameImports = TypeScript.File.promise(
+const renameImports = TSMod.File.promise(
 	renameCreateClient,
 	async ({ sourceFile, edit, payload }) =>
 		findNamedImports(sourceFile, payload.from) // your lookup of import specifiers

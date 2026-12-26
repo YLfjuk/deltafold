@@ -68,9 +68,23 @@ stop-on-failure.
 
 - **Codemod packages.** Each codemod engine ships as its own package that returns
   ordinary handlers, so the core stays free of codemod engines and file formats.
-  The first is `@deltafold/typescript`. A shared engine-agnostic package can follow
+  The first is `@deltafold/tsmod`. A shared engine-agnostic package can follow
   once several packages repeat the same globs, file locks, temporary-file writes,
   and text edits.
+- **Compiler services.** `@deltafold/typescript` holds the compiler and workspace
+  services and does not depend on `deltafold`, so tools other than migration
+  handlers can use them. Its neutral entry point imports the compiler for types
+  only. `@deltafold/typescript/node` loads the compiler API and starts its process
+  when the first snapshot opens. Handler errors add the action's id to the service
+  errors.
+- **Compiler process.** `@deltafold/typescript/node` runs the compiler through
+  TypeScript's `AsyncTransport` option, because TypeScript's own client leaves
+  requests pending when the process exits. It also opens some configs as projects
+  in an earlier snapshot, to avoid a
+  [TypeScript crash](https://github.com/microsoft/TypeScript/issues/65054) on files
+  that no config includes. Remove `unretained-configs.ts` and the earlier snapshot
+  once the supported TypeScript version fixes the crash; the tests in
+  `projects.test.ts` then still have to pass.
 - **Targets.** Payloads name files with globs relative to the run's root, never
   tsconfig files, because a package author cannot know a consumer's layout.
   Matching never enters `node_modules`, because migrations change the developer's
@@ -216,7 +230,7 @@ These work today but need confirmation before 1.0:
 - Branch labels in histories and an optional metadata schema.
 - Retrying a TypeScript action after a write conflict with a new snapshot.
   Transforms only return edits, so rerunning them is safe.
-- A shared `@deltafold/typescript` helper that finds a symbol, such as member `a1`
+- A shared `@deltafold/tsmod` helper that finds a symbol, such as member `a1`
   of export `A`, once real migrations settle how it treats aliases, re-exports,
   and missing modules.
 

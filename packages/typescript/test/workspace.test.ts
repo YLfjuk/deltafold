@@ -18,8 +18,7 @@ import {
 
 import { TypeScript } from "@deltafold/typescript";
 import { TypeScriptNode } from "@deltafold/typescript/node";
-import { internals, make } from "../src/workspace.ts";
-import { fixture, listFiles, readFiles } from "./__fixtures__/workspace.ts";
+import { fixture, listFiles, readFiles } from "./__fixtures__/files.ts";
 
 const withWorkspace = <A, E>(
 	root: string,
@@ -44,20 +43,26 @@ const withFileSystem = <A, E>(
 	use: (workspace: TypeScript.Workspace) => Effect.Effect<A, E, Scope.Scope>,
 ) =>
 	Effect.scoped(
-		Effect.flatMap(
-			make({ root, compiler: { open: () => Effect.die("The test opens no snapshot") } }),
-			use,
-		),
+		Effect.gen(function* () {
+			return yield* use(yield* TypeScript.Workspace);
+		}),
 	).pipe(
 		// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds a workspace for its own temporary root
 		Effect.provide(
-			Layer.mergeAll(
-				Layer.effect(
-					FileSystem.FileSystem,
-					Effect.map(FileSystem.FileSystem, (fs) => ({ ...fs, ...replace(fs) })),
+			TypeScript.layer({ root }).pipe(
+				Layer.provide(
+					Layer.mergeAll(
+						Layer.effect(
+							FileSystem.FileSystem,
+							Effect.map(FileSystem.FileSystem, (fs) => ({ ...fs, ...replace(fs) })),
+						),
+						NodePath.layer,
+						Layer.succeed(TypeScript.Compiler, {
+							open: () => Effect.die("The test opens no snapshot"),
+						}),
+					).pipe(Layer.provide(NodeFileSystem.layer)),
 				),
-				NodePath.layer,
-			).pipe(Layer.provide(NodeFileSystem.layer)),
+			),
 		),
 	);
 
@@ -149,9 +154,7 @@ layer(NodeFileSystem.layer)("TypeScript.Workspace", (it) => {
 				"node_modules/pkg/index.ts": "",
 				"src/node_modules/pkg/index.ts": "",
 			});
-			const matched = yield* withWorkspace(root, (workspace) =>
-				internals(workspace).match("test", ["**/*.ts"]),
-			);
+			const matched = yield* withWorkspace(root, (workspace) => workspace.match(["**/*.ts"]));
 
 			expect(matched).toEqual(["src/a.ts", "src/b.ts", "src/nested/c.ts"]);
 		}),
@@ -165,7 +168,7 @@ layer(NodeFileSystem.layer)("TypeScript.Workspace", (it) => {
 				".eslintrc.json": "{}",
 			});
 			const matched = yield* withWorkspace(root, (workspace) =>
-				internals(workspace).match("test", [".*", "**/.*", "**/*"]),
+				workspace.match([".*", "**/.*", "**/*"]),
 			);
 
 			expect(matched).toEqual([".eslintrc.json"]);
@@ -176,7 +179,7 @@ layer(NodeFileSystem.layer)("TypeScript.Workspace", (it) => {
 		Effect.gen(function* () {
 			const root = yield* fixture({ "src/a.ts": "", "b.ts": "" });
 			const matched = yield* withWorkspace(root, (workspace) =>
-				internals(workspace).match("test", ["./src/*.ts", "src/./*.ts"]),
+				workspace.match(["./src/*.ts", "src/./*.ts"]),
 			);
 
 			expect(matched).toEqual(["src/a.ts"]);
@@ -196,12 +199,7 @@ layer(NodeFileSystem.layer)("TypeScript.Workspace", (it) => {
 				"!literal.ts": "",
 			});
 			const matched = yield* withWorkspace(root, (workspace) =>
-				internals(workspace).match("test", [
-					"src/**/*.ts",
-					"**/b.ts",
-					".config/**/*.ts",
-					"!literal.ts",
-				]),
+				workspace.match(["src/**/*.ts", "**/b.ts", ".config/**/*.ts", "!literal.ts"]),
 			);
 
 			expect(matched).toEqual([
@@ -245,7 +243,7 @@ layer(NodeFileSystem.layer)("TypeScript.Workspace", (it) => {
 				"src/{a,../..}/*.ts",
 			]) {
 				const exit = yield* withWorkspace(root, (workspace) =>
-					internals(workspace).match("test", [pattern]),
+					workspace.match([pattern]),
 				).pipe(Effect.exit);
 				expect(exit).toMatchObject(
 					Exit.fail({
@@ -262,7 +260,7 @@ layer(NodeFileSystem.layer)("TypeScript.Workspace", (it) => {
 		Effect.gen(function* () {
 			const root = yield* fixture({ "src/a/x.ts": "", "src/b/y.ts": "", "src/c/z.ts": "" });
 			const matched = yield* withWorkspace(root, (workspace) =>
-				internals(workspace).match("test", ["src/{a,b}/*.ts"]),
+				workspace.match(["src/{a,b}/*.ts"]),
 			);
 
 			expect(matched).toEqual(["src/a/x.ts", "src/b/y.ts"]);
@@ -273,7 +271,7 @@ layer(NodeFileSystem.layer)("TypeScript.Workspace", (it) => {
 		Effect.gen(function* () {
 			const root = yield* fixture({ "src/{..}/x.ts": "", "src/{a,..}/y.ts": "" });
 			const matched = yield* withWorkspace(root, (workspace) =>
-				internals(workspace).match("test", ["src/**/*.ts"]),
+				workspace.match(["src/**/*.ts"]),
 			);
 
 			expect(matched).toEqual(["src/{..}/x.ts", "src/{a,..}/y.ts"]);
@@ -288,7 +286,7 @@ layer(NodeFileSystem.layer)("TypeScript.Workspace", (it) => {
 				const exit = yield* withFileSystem(
 					root,
 					() => ({ glob: () => Effect.succeed([result]) }),
-					(workspace) => internals(workspace).match("test", ["src/*.ts"]),
+					(workspace) => workspace.match(["src/*.ts"]),
 				).pipe(Effect.exit);
 				expect(exit).toMatchObject(
 					Exit.fail({
@@ -308,7 +306,7 @@ layer(NodeFileSystem.layer)("TypeScript.Workspace", (it) => {
 			yield* fs.symlink(`${root}/src/a.ts`, `${root}/src/link.ts`).pipe(Effect.orDie);
 
 			const exit = yield* withWorkspace(root, (workspace) =>
-				internals(workspace).match("test", ["src/*.ts"]),
+				workspace.match(["src/*.ts"]),
 			).pipe(Effect.exit);
 			// oxlint-disable-next-line vitest/no-standalone-expect -- it.effect.skipIf registers this test.
 			expect(exit).toMatchObject(
@@ -330,7 +328,7 @@ layer(NodeFileSystem.layer)("TypeScript.Workspace", (it) => {
 			);
 
 			const exit = yield* withWorkspace(root, (workspace) =>
-				internals(workspace).match("test", ["src/linked/*.ts"]),
+				workspace.match(["src/linked/*.ts"]),
 			).pipe(Effect.exit);
 			expect(exit).toMatchObject(
 				Exit.fail({
@@ -347,10 +345,9 @@ layer(NodeFileSystem.layer)("TypeScript.Workspace", (it) => {
 			const root = yield* fixture({ "a.ts": "\uFEFFa\r\n", "b.ts": "b\n" });
 			yield* withWorkspace(root, (workspace) =>
 				Effect.gen(function* () {
-					const ws = internals(workspace);
-					const a = yield* ws.read("test", "a.ts");
+					const a = yield* workspace.read("a.ts");
 					expect(a).toBe("\uFEFFa\r\n");
-					yield* ws.write("test", [
+					yield* workspace.write([
 						{ path: "a.ts", expected: a, text: "\uFEFFA\r\n" },
 						{ path: "b.ts", expected: "b\n", text: "B\n" },
 					]);
@@ -369,7 +366,7 @@ layer(NodeFileSystem.layer)("TypeScript.Workspace", (it) => {
 		Effect.gen(function* () {
 			const root = yield* fixture({ "a.ts": "a\n", "b.ts": "changed\n", "c.ts": "c\n" });
 			const exit = yield* withWorkspace(root, (workspace) =>
-				internals(workspace).write("rename", [
+				workspace.write([
 					{ path: "a.ts", expected: "a\n", text: "A\n" },
 					{ path: "b.ts", expected: "b\n", text: "B\n" },
 					{ path: "c.ts", expected: "c\n", text: "C\n" },
@@ -379,7 +376,6 @@ layer(NodeFileSystem.layer)("TypeScript.Workspace", (it) => {
 			expect(exit).toMatchObject(
 				Exit.fail({
 					_tag: "@deltafold/typescript/WriteFailed",
-					actionId: "rename",
 					writtenPaths: [],
 					failed: {
 						path: "b.ts",
@@ -406,7 +402,7 @@ layer(NodeFileSystem.layer)("TypeScript.Workspace", (it) => {
 		Effect.gen(function* () {
 			const root = yield* fixture({ "a.ts": "a\n", "b.ts": "b\n", "c.ts": "c\n" });
 			const exit = yield* withFileSystem(root, failRename, (workspace) =>
-				internals(workspace).write("rename", [
+				workspace.write([
 					{ path: "a.ts", expected: "a\n", text: "A\n" },
 					{ path: "b.ts", expected: "b\n", text: "B\n" },
 					{ path: "c.ts", expected: "c\n", text: "C\n" },
@@ -416,7 +412,6 @@ layer(NodeFileSystem.layer)("TypeScript.Workspace", (it) => {
 			expect(exit).toMatchObject(
 				Exit.fail({
 					_tag: "@deltafold/typescript/WriteFailed",
-					actionId: "rename",
 					writtenPaths: ["a.ts"],
 					failed: { path: "b.ts", status: "unknown" },
 					pendingPaths: ["c.ts"],

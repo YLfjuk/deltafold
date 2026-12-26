@@ -4,7 +4,7 @@ import { Effect } from "effect";
 import { isImportDeclaration, isStringLiteral } from "typescript/ast/is";
 import type { Checker, Program, Symbol } from "typescript/async";
 
-import { TypeScript } from "@deltafold/typescript";
+import { TSMod } from "@deltafold/tsmod";
 import { Action } from "deltafold";
 import { fixture, outcomeOf, readFiles, transformFailed } from "./__fixtures__/workspace.ts";
 
@@ -97,7 +97,7 @@ const files = {
 		'import { defaults } from "../../app/src/index.js";\n\nexport const timeout = defaults.a1 * 1000;\n',
 };
 
-const handler = TypeScript.Project.promise(
+const handler = TSMod.Project.promise(
 	renameA1,
 	async ({ payload, program, checker, references, edit }) => {
 		const member = await findMember(program, checker, payload);
@@ -111,7 +111,7 @@ const handler = TypeScript.Project.promise(
 	{ include: ({ include }) => include },
 );
 
-layer(NodeFileSystem.layer)("TypeScript.Project", (it) => {
+layer(NodeFileSystem.layer)("TSMod.Project", (it) => {
 	it.effect("renames a field wherever a value of the type flows, across files and packages", () =>
 		Effect.gen(function* () {
 			const root = yield* fixture(files);
@@ -138,8 +138,8 @@ layer(NodeFileSystem.layer)("TypeScript.Project", (it) => {
 
 	it.effect("runs once per project with that project's matched files", () =>
 		Effect.gen(function* () {
-			const seen: Array<readonly [TypeScript.Project.Info, ReadonlyArray<string>]> = [];
-			const recording = TypeScript.Project.effect(
+			const seen: Array<readonly [TSMod.Project.Info, ReadonlyArray<string>]> = [];
+			const recording = TSMod.Project.effect(
 				renameA1,
 				(context) => Effect.sync(() => (seen.push([context.project, context.files]), [])),
 				{ include: ({ include }) => [...include, "scripts/*.ts"] },
@@ -176,7 +176,7 @@ layer(NodeFileSystem.layer)("TypeScript.Project", (it) => {
 
 	it.effect("fails when a transform edits a file outside its project's matched files", () =>
 		Effect.gen(function* () {
-			const escaping = TypeScript.Project.promise(
+			const escaping = TSMod.Project.promise(
 				renameA1,
 				async (context) =>
 					context.files.includes("packages/cli/src/main.ts")
@@ -198,7 +198,7 @@ layer(NodeFileSystem.layer)("TypeScript.Project", (it) => {
 			expect(error.failures).toMatchObject([
 				{
 					project: { kind: "configured", config: "packages/cli/tsconfig.json" },
-					cause: { _tag: "@deltafold/typescript/EditRejected" },
+					cause: { _tag: "@deltafold/tsmod/EditRejected" },
 				},
 			]);
 			expect(yield* readFiles(root, Object.keys(files))).toEqual(files);
@@ -207,7 +207,7 @@ layer(NodeFileSystem.layer)("TypeScript.Project", (it) => {
 
 	it.effect("names non-finite offsets of an outside edit in the reason, without a range", () =>
 		Effect.gen(function* () {
-			const escaping = TypeScript.Project.promise(
+			const escaping = TSMod.Project.promise(
 				renameA1,
 				async (context) =>
 					context.files.includes("packages/cli/src/main.ts")
@@ -228,7 +228,7 @@ layer(NodeFileSystem.layer)("TypeScript.Project", (it) => {
 			expect(transformFailed(outcome).failures).toMatchObject([
 				{
 					cause: {
-						_tag: "@deltafold/typescript/EditRejected",
+						_tag: "@deltafold/tsmod/EditRejected",
 						reason: "The edit from NaN to Infinity names a file outside this project's matched files",
 						ranges: [],
 					},
@@ -239,7 +239,7 @@ layer(NodeFileSystem.layer)("TypeScript.Project", (it) => {
 
 	it.effect("reports a thrown error with its project", () =>
 		Effect.gen(function* () {
-			const throwing = TypeScript.Project.promise(
+			const throwing = TSMod.Project.promise(
 				renameA1,
 				async ({ payload, program, checker }) => {
 					await findMember(program, checker, { ...payload, from: "missing" });
@@ -275,7 +275,7 @@ layer(NodeFileSystem.layer)("TypeScript.Project", (it) => {
 	it.effect("skips a project whose matched files have syntax errors and writes nothing", () =>
 		Effect.gen(function* () {
 			const seen: Array<string> = [];
-			const recording = TypeScript.Project.promise(
+			const recording = TSMod.Project.promise(
 				renameA1,
 				async (context) => {
 					seen.push(
@@ -313,7 +313,7 @@ layer(NodeFileSystem.layer)("TypeScript.Project", (it) => {
 				[
 					{ kind: "configured", config: "packages/cli/tsconfig.json" },
 					"packages/cli/src/broken.ts",
-					"@deltafold/typescript/SyntaxErrors",
+					"@deltafold/tsmod/SyntaxErrors",
 				],
 			]);
 			expect(yield* readFiles(root, Object.keys(broken))).toEqual(broken);

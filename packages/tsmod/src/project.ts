@@ -4,6 +4,7 @@ import type { Node, SourceFile } from "typescript/ast";
 import { skipTrivia } from "typescript/ast/scanner";
 import type { Checker, Program, Symbol } from "typescript/async";
 
+import type { TypeScript } from "@deltafold/typescript";
 import type { Action } from "deltafold";
 import { Handler } from "deltafold";
 import type { Edits, FileEdit, NameForm } from "./edits.ts";
@@ -20,7 +21,6 @@ import {
 } from "./engine.ts";
 import type { AdapterCause, Errors, Failure, GuardedError } from "./errors.ts";
 import { EditRejected } from "./errors.ts";
-import type { Workspace } from "./workspace.ts";
 
 /**
  * `config` is relative to the root when the tsconfig file is under it. An inferred
@@ -236,7 +236,7 @@ const project = <A extends Action.Any, C, R>(
  *
  * @example
  * ```ts
- * TypeScript.Project.promise(
+ * TSMod.Project.promise(
  * 	renameA1,
  * 	async ({ payload, program, checker, references, edit }) => {
  * 		const member = await findMember(program, checker, payload);
@@ -259,7 +259,7 @@ export const promise = <
 		context: PromiseContext<A["payload"], S>,
 	) => PromiseLike<ReadonlyArray<FileEdit>> | ReadonlyArray<FileEdit>,
 	options: PromiseOptions<A["payload"], S, G>,
-): Handler.Handler<A, Errors<GuardedError<G[number]>>, Workspace | ServiceIds<S>> =>
+): Handler.Handler<A, Errors<GuardedError<G[number]>>, TypeScript.Workspace | ServiceIds<S>> =>
 	project<A, GuardedError<G[number]>, ServiceIds<S>>(action, options, (unit) =>
 		Effect.flatMap(resolveServices(options.services), (services) => {
 			const { sourceFile, references } = operations(unit);
@@ -295,7 +295,7 @@ export const effect = <A extends Action.Any, E = never, R = never>(
 		context: EffectContext<A["payload"]>,
 	) => Effect.Effect<ReadonlyArray<FileEdit>, E, R>,
 	options: Options<A["payload"]>,
-): Handler.Handler<A, Errors<E>, Workspace | Exclude<R, Scope.Scope>> =>
+): Handler.Handler<A, Errors<E>, TypeScript.Workspace | Exclude<R, Scope.Scope>> =>
 	project<A, E, R>(action, options, (unit) => {
 		const { sourceFile, references } = operations(unit);
 		return runEffect(

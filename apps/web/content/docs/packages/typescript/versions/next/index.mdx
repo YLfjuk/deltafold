@@ -1,17 +1,36 @@
 ---
 title: Overview
-description: Handlers that edit TypeScript, JavaScript, and JSON files during migrations.
+description: Effect services for the TypeScript compiler API and workspace files.
 ---
 
 ```npm
-npm install @deltafold/typescript deltafold effect
+npm install @deltafold/typescript effect
 ```
 
-A transform receives a parsed file, or a whole compiler project, and returns text
-edits. The handler computes the edits in its prepare phase and writes them in its
-apply phase, so a dry run shows which actions would change files without writing
-any.
+`TypeScript.Workspace` matches, locks, reads, and writes the files under one root,
+and opens them in TypeScript compiler snapshots. `@deltafold/typescript/node`
+provides it on Node.js 22.19 or later:
 
-`@deltafold/typescript` exports the handler constructors, edit types, errors, and
-the `TypeScript.Workspace` service. `@deltafold/typescript/node` provides that
-workspace with Node.js 22.19 or later.
+```ts
+import { Effect } from "effect";
+
+import { TypeScript } from "@deltafold/typescript";
+import { TypeScriptNode } from "@deltafold/typescript/node";
+
+const program = Effect.gen(function* () {
+	const workspace = yield* TypeScript.Workspace;
+
+	return yield* workspace.match(["src/**/*.ts"]);
+}).pipe(Effect.provide(TypeScriptNode.layer({ root: process.cwd() })));
+```
+
+The compiler process starts when the first snapshot opens and stops when the
+layer's scope closes. `TypeScript.layer` provides the workspace on another file
+system or `TypeScript.Compiler`, such as in-memory ones in tests.
+
+Files that no `tsconfig.json` includes, such as those under `.deltafold/`, open in
+TypeScript's inferred project. Imports of installed packages resolve there, but the
+options of nearby configs, such as `paths` and `strict`, do not apply.
+
+To edit files during a migration, use
+[`@deltafold/tsmod`](/docs/packages/tsmod/versions/next).

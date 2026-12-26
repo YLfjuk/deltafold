@@ -4,93 +4,66 @@ import {
 	Context,
 	Effect,
 	FileSystem,
+	Layer,
 	Order,
 	Path,
 	PathFilter,
 	RcMap,
-	Schema,
 	Semaphore,
 } from "effect";
-import type { Snapshot } from "typescript/async";
 
-import * as PackageConfig from "./configs/package.ts";
-import { CompilerFailed, ReadFailed, WriteFailed } from "./errors.ts";
+import type { CompilerUnavailable, OpenFile, Opened } from "./compiler.ts";
+import { Compiler } from "./compiler.ts";
+import { ReadFailed, WriteFailed } from "./errors.ts";
 
-/** The path is absolute and `/`-separated, and the text has no byte order mark. */
-export type OpenFile = {
+/** @since @next */
+export type Write = {
 	readonly path: string;
+	/** The content the file must still have, with any byte order mark. */
+	readonly expected: string;
 	readonly text: string;
 };
 
-/** The compiler can know a file under another name, such as a `.json` name for a `.jsonc` file. */
-export type Opened = {
-	readonly snapshot: Snapshot;
-	readonly compilerPath: (path: string) => string;
-};
-
-export type Compiler = {
+/**
+ * Files under one root. Paths are root-relative and `/`-separated unless noted.
+ *
+ * @since @next
+ */
+export type Workspace = {
+	/** Absolute and `/`-separated. Only a file system root, such as `/`, ends in `/`. */
+	readonly root: string;
+	/** Resolves `.` and `..` segments. The result can be outside the root. */
+	readonly absolute: (path: string) => string;
+	/** A key for comparing absolute paths, case-folded on case-insensitive file systems. */
+	readonly canonical: (absolutePath: string) => string;
+	/**
+	 * Holds the locks until the current scope closes. `./a.ts` and `a.ts` share a lock. It
+	 * takes locks in sorted order, so callers need not sort `paths`. Locks are not
+	 * reentrant, so locking a path the fiber already holds waits until it is interrupted.
+	 */
+	readonly lock: (paths: ReadonlyArray<string>) => Effect.Effect<void, never, Scope.Scope>;
+	/**
+	 * Returns the matched files, sorted. It never enters `node_modules`, and fails for a
+	 * link or a pattern that can leave the root.
+	 */
+	readonly match: (
+		include: ReadonlyArray<string>,
+	) => Effect.Effect<ReadonlyArray<string>, ReadFailed>;
+	/** Keeps a leading byte order mark. */
+	readonly read: (path: string) => Effect.Effect<string, ReadFailed>;
+	/**
+	 * Replaces every file through a temporary file beside it, after checking that no file
+	 * differs from its `expected` text. It takes no locks.
+	 */
+	readonly write: (writes: ReadonlyArray<Write>) => Effect.Effect<void, WriteFailed>;
+	/** The snapshot stays open until the current scope closes. */
 	readonly open: (
 		files: ReadonlyArray<OpenFile>,
 	) => Effect.Effect<Opened, CompilerUnavailable, Scope.Scope>;
 };
 
-export class CompilerUnavailable extends Schema.TaggedError<
-	CompilerUnavailable,
-	{ readonly brand: unique symbol }
->()("@deltafold/typescript/CompilerUnavailable", { cause: Schema.Unknown }) {}
-
-/** `expected` is the content the file must still have. */
-export type Write = {
-	readonly path: string;
-	readonly expected: string;
-	readonly text: string;
-};
-
-const InternalId = `~${PackageConfig.name}/Workspace` as const;
-
-/** Workspace operations that only the handlers of this package use. */
-export type Internals = {
-	readonly caseSensitive: boolean;
-	readonly absolute: (path: string) => string;
-	/** Case-folded on case-insensitive file systems. */
-	readonly canonical: (absolutePath: string) => string;
-	readonly match: (
-		actionId: string,
-		include: ReadonlyArray<string>,
-	) => Effect.Effect<ReadonlyArray<string>, ReadFailed>;
-	readonly read: (actionId: string, path: string) => Effect.Effect<string, ReadFailed>;
-	readonly write: (
-		actionId: string,
-		writes: ReadonlyArray<Write>,
-	) => Effect.Effect<void, WriteFailed>;
-	readonly open: (
-		actionId: string,
-		files: ReadonlyArray<OpenFile>,
-	) => Effect.Effect<Opened, CompilerFailed, Scope.Scope>;
-};
-
-/**
- * `TypeScriptNode.layer` provides it.
- *
- * @since @next
- */
-export type Workspace = {
-	/** Absolute and `/`-separated. Payload globs are relative to it. */
-	readonly root: string;
-	/**
-	 * Holds the locks until the current scope closes. This package's handlers lock every
-	 * file they may write. `./a.ts` and `a.ts` share a lock. It takes locks in sorted
-	 * order, so callers need not sort `paths`. Locks are not reentrant, so
-	 * locking a path the fiber already holds waits until it is interrupted.
-	 */
-	readonly lock: (paths: ReadonlyArray<string>) => Effect.Effect<void, never, Scope.Scope>;
-	readonly [InternalId]: Internals;
-};
-
 /** @since @next */
 export const Workspace = Context.Service<Workspace>("@deltafold/typescript/Workspace");
-
-export const internals = (workspace: Workspace): Internals => workspace[InternalId];
 
 /** Matching never selects files with this suffix. */
 const temporarySuffix = ".deltafold-tmp";
@@ -145,17 +118,15 @@ const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
 const errorMessage = (cause: unknown) =>
 	cause instanceof Error ? cause.message : typeof cause === "string" ? cause : String(cause);
 
-export const make = (options: {
-	readonly root: string;
-	readonly compiler: Compiler;
-}): Effect.Effect<Workspace, never, FileSystem.FileSystem | Path.Path | Scope.Scope> =>
+const make = (options: { readonly root: string }) =>
 	Effect.gen(function* () {
+		const compiler = yield* Compiler;
 		const fs = yield* FileSystem.FileSystem;
 		const path = yield* Path.Path;
 
 		const resolved = path.resolve(options.root);
 		const realRoot = yield* fs.realPath(resolved).pipe(Effect.orElseSucceed(() => resolved));
-		const root = toPosix(realRoot).replace(/\/$/, "");
+		const root = toPosix(realRoot);
 
 		// The root with its last segment in another case resolves to the root only when the
 		// root's own directory ignores case.
@@ -198,15 +169,13 @@ export const make = (options: {
 				}
 			});
 
-		const readFailed =
-			(actionId: string, target: string, reason: ReadFailed["reason"]) => (cause?: unknown) =>
-				new ReadFailed({ actionId, root, path: target, reason, cause });
+		const readFailed = (target: string, reason: ReadFailed["reason"]) => (cause?: unknown) =>
+			new ReadFailed({ root, path: target, reason, cause });
 
-		const match = (actionId: string, include: ReadonlyArray<string>) =>
+		const match = (include: ReadonlyArray<string>) =>
 			Effect.gen(function* () {
 				for (const pattern of include) {
-					if (escapesRoot(pattern))
-						return yield* readFailed(actionId, pattern, "pattern")();
+					if (escapesRoot(pattern)) return yield* readFailed(pattern, "pattern")();
 				}
 
 				const found = new Set<string>();
@@ -218,7 +187,7 @@ export const make = (options: {
 					]);
 					const matches = yield* fs
 						.glob(filter, { root: realRoot })
-						.pipe(Effect.mapError(readFailed(actionId, pattern, "unreadable")));
+						.pipe(Effect.mapError(readFailed(pattern, "unreadable")));
 
 					for (const matched of matches) {
 						if (!matched.endsWith(temporarySuffix)) found.add(toPosix(matched));
@@ -233,29 +202,29 @@ export const make = (options: {
 					// Check every match too, so no pattern can reach a file outside the root.
 					if (
 						escapesPath(relative) ||
-						!canonical(target).startsWith(`${canonical(root)}/`)
+						!canonical(target).startsWith(canonical(root).replace(/\/?$/, "/"))
 					) {
-						return yield* readFailed(actionId, relative, "pattern")();
+						return yield* readFailed(relative, "pattern")();
 					}
 
 					const info = yield* fs
 						.stat(target)
-						.pipe(Effect.mapError(readFailed(actionId, relative, "unreadable")));
+						.pipe(Effect.mapError(readFailed(relative, "unreadable")));
 					const link = yield* fs.readLink(target).pipe(
 						Effect.as(true),
 						Effect.orElseSucceed(() => false),
 					);
 
-					if (link) return yield* readFailed(actionId, relative, "link")();
+					if (link) return yield* readFailed(relative, "link")();
 
 					if (info.type === "Directory") continue;
 
 					const real = yield* fs
 						.realPath(target)
-						.pipe(Effect.mapError(readFailed(actionId, relative, "unreadable")));
+						.pipe(Effect.mapError(readFailed(relative, "unreadable")));
 
 					if (canonical(real) !== canonical(target)) {
-						return yield* readFailed(actionId, relative, "link")();
+						return yield* readFailed(relative, "link")();
 					}
 
 					files.push(relative);
@@ -267,12 +236,10 @@ export const make = (options: {
 		const readText = (target: string) =>
 			Effect.map(fs.readFile(target), (bytes) => decoder.decode(bytes));
 
-		const read = (actionId: string, relative: string) =>
-			readText(absolute(relative)).pipe(
-				Effect.mapError(readFailed(actionId, relative, "unreadable")),
-			);
+		const read = (relative: string) =>
+			readText(absolute(relative)).pipe(Effect.mapError(readFailed(relative, "unreadable")));
 
-		const write = (actionId: string, writes: ReadonlyArray<Write>) => {
+		const write = (writes: ReadonlyArray<Write>) => {
 			const staged = writes.map((entry, index) => {
 				const target = absolute(entry.path);
 				const slash = target.lastIndexOf("/");
@@ -292,7 +259,6 @@ export const make = (options: {
 				cause?: unknown,
 			) =>
 				new WriteFailed({
-					actionId,
 					root,
 					writtenPaths: written,
 					failed: {
@@ -386,24 +352,27 @@ export const make = (options: {
 			}).pipe(Effect.asVoid, Effect.ensuring(cleanup), Effect.uninterruptible);
 		};
 
-		const open = (actionId: string, files: ReadonlyArray<OpenFile>) =>
-			options.compiler
-				.open(files.map((file) => ({ path: absolute(file.path), text: file.text })))
-				.pipe(
-					Effect.mapError(
-						(error) =>
-							new CompilerFailed({
-								actionId,
-								root,
-								stage: "snapshot",
-								cause: error.cause,
-							}),
-					),
-				);
+		const open = (files: ReadonlyArray<OpenFile>) =>
+			Effect.map(
+				compiler.open(
+					files.map((file) => ({ path: absolute(file.path), text: file.text })),
+				),
+				({ snapshot, compilerPath }): Opened => ({
+					snapshot,
+					compilerPath: (relative) => compilerPath(absolute(relative)),
+				}),
+			);
 
-		return {
-			root,
-			lock,
-			[InternalId]: { caseSensitive, absolute, canonical, match, read, write, open },
-		} satisfies Workspace;
+		return { root, absolute, canonical, lock, match, read, write, open } satisfies Workspace;
 	});
+
+/**
+ * Provides `Workspace` on any file system and compiler. A relative `root` resolves
+ * through the `Path` service.
+ *
+ * @since @next
+ */
+export const layer = (options: {
+	readonly root: string;
+}): Layer.Layer<Workspace, never, Compiler | FileSystem.FileSystem | Path.Path> =>
+	Layer.effect(Workspace, make(options));
