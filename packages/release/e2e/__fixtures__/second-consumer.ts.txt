@@ -1,4 +1,4 @@
-import type { ReleaseChangelog } from "@deltafold/release/changelog";
+import type { DependencyMetadata } from "@deltafold/release";
 import { History, Package, Version } from "deltafold";
 import { Release } from "deltafold/release";
 import { version as widgetsVersion, headers } from "./packages/widgets/.deltafold/versions/2.0.1.ts";
@@ -15,7 +15,7 @@ export const adapter = Package.make(adapterManifest.name, {
 	history: History.make({ versions: [release.version, adapterVersion], migrations: [] }),
 });
 
-export const releases: ReadonlyArray<Release.Release<ReleaseChangelog.DependencyMetadata>> = [
+export const releases: ReadonlyArray<Release.Release<DependencyMetadata>> = [
 	release,
 	Release.make(adapterVersion, {}),
 ];

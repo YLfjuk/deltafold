@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 
+import type { DependencyMetadata } from "@deltafold/release";
 import { ReleaseChangelog } from "@deltafold/release/changelog";
 import { History, Package, Release, Version } from "deltafold";
 import { Changelog } from "deltafold/changelog";
@@ -14,7 +15,7 @@ describe("ReleaseChangelog.dependencies", () => {
 	});
 	const render = (options?: ReleaseChangelog.DependenciesOptions) =>
 		Markdown.render(
-			Changelog.make<ReleaseChangelog.DependencyMetadata>({
+			Changelog.make<DependencyMetadata>({
 				plugins: [ReleaseChangelog.dependencies(options)],
 			}).history(react, {
 				releases: [
@@ -48,7 +49,7 @@ describe("ReleaseChangelog.dependencies", () => {
 		);
 
 		const rangeless = Markdown.render(
-			Changelog.make<ReleaseChangelog.DependencyMetadata>({
+			Changelog.make<DependencyMetadata>({
 				plugins: [ReleaseChangelog.dependencies({ verbose: true })],
 			}).history(react, {
 				releases: [
@@ -80,7 +81,7 @@ describe("ReleaseChangelog.bySignificance", () => {
 		const widgets = Package.make("@acme/widgets", {
 			history: History.make({ versions: [v100, v200], migrations: [] }),
 		});
-		const changelog = Changelog.make<ReleaseChangelog.DependencyMetadata>({
+		const changelog = Changelog.make<DependencyMetadata>({
 			sections: ReleaseChangelog.bySignificance,
 			plugins: [ReleaseChangelog.dependencies()],
 		});

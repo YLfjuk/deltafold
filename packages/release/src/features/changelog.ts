@@ -2,30 +2,10 @@ import { Predicate } from "effect";
 
 import { Changelog, Document } from "deltafold/changelog";
 import * as PackageConfig from "../configs/package.ts";
-import type { DependencyKind } from "../foundation/dependency.ts";
+import type { DependencyMetadata, DependencyRecord } from "../foundation/dependency.ts";
 import { Bump } from "./semver-strategy.ts";
 
-/**
- * One recorded dependency update, as generated version modules write it.
- * `from` and `to` are omitted when no manifest range changed.
- *
- * @since 0.0.1
- */
-export type DependencyRecord = {
-	readonly dependency: string;
-	/** @since @next */
-	readonly kind: DependencyKind;
-	readonly from?: string;
-	readonly to?: string;
-	readonly version: string;
-};
-
-/**
- * Release metadata that generated version modules attach for dependency updates.
- *
- * @since 0.0.1
- */
-export type DependencyMetadata = { readonly dependencies?: ReadonlyArray<DependencyRecord> };
+export type { DependencyMetadata, DependencyRecord } from "../foundation/dependency.ts";
 
 /** @since 0.0.1 */
 export type DependenciesOptions = {
@@ -45,10 +25,11 @@ const verboseDetail = (record: DependencyRecord): string =>
  *
  * @example
  * ```ts
+ * import type { DependencyMetadata } from "@deltafold/release";
  * import { ReleaseChangelog } from "@deltafold/release/changelog";
  * import { Changelog } from "deltafold/changelog";
  *
- * const changelog = Changelog.make<ReleaseChangelog.DependencyMetadata>({
+ * const changelog = Changelog.make<DependencyMetadata>({
  * 	plugins: [ReleaseChangelog.dependencies()],
  * });
  * ```
@@ -101,10 +82,11 @@ const bumpSection = (bump: Bump, title: string) =>
  *
  * @example
  * ```ts
+ * import type { DependencyMetadata } from "@deltafold/release";
  * import { ReleaseChangelog } from "@deltafold/release/changelog";
  * import { Changelog } from "deltafold/changelog";
  *
- * const changelog = Changelog.make<ReleaseChangelog.DependencyMetadata>({
+ * const changelog = Changelog.make<DependencyMetadata>({
  * 	sections: ReleaseChangelog.bySignificance,
  * 	plugins: [ReleaseChangelog.dependencies()],
  * });

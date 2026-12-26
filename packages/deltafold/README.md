@@ -359,6 +359,22 @@ const sectioned = Changelog.make<{ date: string }>({
 });
 ```
 
+`Release.define` returns a factory that requires the same metadata for every
+release, as `Change.define` does for changes. `Definitions.make` groups the
+factories your packages share. You can leave either one out, or write a plain
+object instead.
+
+```ts
+import { Change, Definitions, Release } from "deltafold";
+
+export const definitions = Definitions.make({
+	change: Change.define<{ readonly breaking: boolean }>(),
+	release: Release.define<{ readonly date: string }>(),
+});
+
+const release = definitions.release.make(v2, { date: "2026-11-06" });
+```
+
 ## Ship a migrator command
 
 Export your package's `Package` from a `delta` subpath, such as

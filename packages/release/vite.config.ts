@@ -1,4 +1,9 @@
-import { defaultClientConditions, defaultServerConditions, defineConfig } from "vite-plus";
+import {
+	configDefaults,
+	defaultClientConditions,
+	defaultServerConditions,
+	defineConfig,
+} from "vite-plus";
 
 import baseTsConfig from "../../tsconfig.base.json" with { type: "json" };
 
@@ -42,5 +47,8 @@ export default defineConfig({
 	},
 	test: {
 		include: ["test/**/*.test.ts", "e2e/*.test.ts"],
+		// Attest writes these beside a test while it counts instantiations.
+		exclude: [...configDefaults.exclude, "**/.attest-*"],
+		globalSetup: ["test/setup.ts"],
 	},
 });

@@ -60,6 +60,7 @@
 	},
 	"devDependencies": {
 		"@arethetypeswrong/core": "catalog:",
+		"@ark/attest": "catalog:",
 		"@effect/vitest": "catalog:",
 		"@tanstack/oracles": "0.0.7",
 		"@types/node": "catalog:",

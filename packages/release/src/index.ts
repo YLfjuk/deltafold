@@ -8,4 +8,5 @@ export * as SemVerStrategy from "./features/semver-strategy.ts";
 export * as VersionScheme from "./foundation/version-scheme.ts";
 /** @since 0.0.1 */
 export * as VersionStrategy from "./foundation/version-strategy.ts";
+export type { DependencyMetadata, DependencyRecord } from "./foundation/dependency.ts";
 export * from "./foundation/error.ts";

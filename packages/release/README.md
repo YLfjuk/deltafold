@@ -26,7 +26,7 @@ pnpm add -D @deltafold/release deltafold effect
 Its workspace file helpers use Effect's `FileSystem` service.
 
 - `@deltafold/release`: release groups, SemVer strategies, dependent policies,
-  and `ReleaseFiles` workspace helpers.
+  `ReleaseFiles` workspace helpers, and the `DependencyMetadata` type.
 - `@deltafold/release/changelog`: `bySignificance` sections and the
   `dependencies` plugin for `deltafold/changelog`.
 - `@deltafold/release/npm`: `Npm.ranges` for injectable npm SemVer range handling.
@@ -288,6 +288,7 @@ under Major Changes, Minor Changes, and Patch Changes headings and append
 Updated Dependencies sections from recorded dependency updates.
 
 ```ts
+import type { DependencyMetadata } from "@deltafold/release";
 import { ReleaseChangelog } from "@deltafold/release/changelog";
 import { Changelog } from "deltafold/changelog";
 import * as Markdown from "deltafold/markdown";
@@ -296,7 +297,7 @@ import { adapter } from "./packages/adapter/.deltafold/package.ts";
 import { version as initial } from "./packages/adapter/.deltafold/versions/1.2.0.ts";
 import { release } from "./packages/adapter/.deltafold/versions/2.0.0.ts";
 
-const changelog = Changelog.make<ReleaseChangelog.DependencyMetadata>({
+const changelog = Changelog.make<DependencyMetadata>({
 	sections: ReleaseChangelog.bySignificance,
 	plugins: [ReleaseChangelog.dependencies()],
 });
@@ -313,6 +314,17 @@ updates. For versions without that export, supply an annotation yourself.
 The example assumes the adapter history contains both versions. To include
 only the second version, pass `versions: [release.version]` and
 `releases: [release]`.
+
+To write annotations by hand, define a release factory. TypeScript then checks
+each dependency record, and `{}` stays valid for a version without any:
+
+```ts
+const ProjectRelease = Release.define<DependencyMetadata>();
+
+const annotated = ProjectRelease.make(release.version, {
+	dependencies: [{ dependency: "@acme/widgets", kind: "prod", version: "2.0.0" }],
+});
+```
 
 ## Update existing projects
 

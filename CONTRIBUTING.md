@@ -69,6 +69,13 @@ change to a file listed in `globalDependencies` in [turbo.json](turbo.json), or
 to `turbo.json` itself, selects every package. CI always runs the full check,
 so run `pnpm run check` before you push.
 
+[Some `@deltafold/release` tests](packages/release/test/instantiations.test.ts)
+compare type instantiation counts with a baseline, and fail when a count grows by
+more than 20%. The counts depend on the TypeScript version and the types, not on
+timing. After an intended change, run
+`pnpm --filter @deltafold/release run test test/instantiations.test.ts -u` to
+record new ones.
+
 `pnpm run knip` lists unused files, exports, and dependencies. Neither `check`
 nor CI runs it, so its findings are leads to review, not failures.
 [knip.jsonc](knip.jsonc) explains each exception. Tag an export `@knipignore`

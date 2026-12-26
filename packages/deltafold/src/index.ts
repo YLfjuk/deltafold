@@ -2,6 +2,8 @@
 export * as Action from "./foundation/action.ts";
 /** @since 0.0.1 */
 export * as Change from "./foundation/change.ts";
+/** @since @next */
+export * as Definitions from "./features/definitions.ts";
 export { Executor, Handler, Interaction, Observer } from "./features/execution/index.ts";
 export { History } from "./features/planning/index.ts";
 /** @since 0.0.1 */
