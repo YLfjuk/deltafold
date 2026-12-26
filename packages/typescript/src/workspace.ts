@@ -49,6 +49,11 @@ export type Workspace = {
 	readonly match: (
 		include: ReadonlyArray<string>,
 	) => Effect.Effect<ReadonlyArray<string>, ReadFailed>;
+	/**
+	 * The root-relative path of a file or directory after following every link, or an absolute
+	 * path when that is outside the root. The root itself is `.`.
+	 */
+	readonly realPath: (path: string) => Effect.Effect<string, ReadFailed>;
 	/** Keeps a leading byte order mark. */
 	readonly read: (path: string) => Effect.Effect<string, ReadFailed>;
 	/**
@@ -147,6 +152,10 @@ const make = (options: { readonly root: string }) =>
 			return caseSensitive ? posix : posix.toLowerCase();
 		};
 
+		const inside = root.replace(/\/?$/, "/");
+		const isInside = (absolutePath: string) =>
+			canonical(absolutePath).startsWith(canonical(inside));
+
 		const semaphores = yield* RcMap.make({ lookup: (_key: string) => Semaphore.make(1) });
 
 		const lock = (paths: ReadonlyArray<string>) =>
@@ -200,10 +209,7 @@ const make = (options: { readonly root: string }) =>
 					const target = absolute(relative);
 
 					// Check every match too, so no pattern can reach a file outside the root.
-					if (
-						escapesPath(relative) ||
-						!canonical(target).startsWith(canonical(root).replace(/\/?$/, "/"))
-					) {
+					if (escapesPath(relative) || !isInside(target)) {
 						return yield* readFailed(relative, "pattern")();
 					}
 
@@ -232,6 +238,18 @@ const make = (options: { readonly root: string }) =>
 
 				return files;
 			});
+
+		const realPath = (relative: string) =>
+			fs.realPath(absolute(relative)).pipe(
+				Effect.mapError(readFailed(relative, "unreadable")),
+				Effect.map((real) => {
+					const target = toPosix(real);
+
+					if (canonical(target) === canonical(root)) return ".";
+
+					return isInside(target) ? target.slice(inside.length) : target;
+				}),
+			);
 
 		const readText = (target: string) =>
 			Effect.map(fs.readFile(target), (bytes) => decoder.decode(bytes));
@@ -363,7 +381,17 @@ const make = (options: { readonly root: string }) =>
 				}),
 			);
 
-		return { root, absolute, canonical, lock, match, read, write, open } satisfies Workspace;
+		return {
+			root,
+			absolute,
+			canonical,
+			lock,
+			match,
+			realPath,
+			read,
+			write,
+			open,
+		} satisfies Workspace;
 	});
 
 /**

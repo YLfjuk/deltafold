@@ -525,18 +525,23 @@ find:
   package's manifest gives the specifier.
 - It finds the file that a `require` in a TypeScript module names. For a directory, that
   is the `main` of its manifest and also its index.
-- It follows the literal arguments of a loader, such as one from `createRequire`.
+- It follows the literal arguments of a loader, such as one from `createRequire`, from
+  the module that calls it and from each place where the loader can start.
 - It reads a file that no loaded project includes as text, and treats each quoted path
   in it as a load, even in a comment.
+- It compares real paths, so a link to a pending file or a draft counts as that file. A
+  linked module can load relative to its own path or to its real path.
 - A name with `#` follows the `imports` of the nearest manifest above the module.
 
 A `require` can name another package. Analysis looks for it in this order:
 
 1. A module of Node, with or without `node:`, loads nothing from the workspace.
-2. The nearest `node_modules` directory above the module can hold the package. If its
-   manifest has the same text as one in the workspace, it is a link, and analysis
-   follows the workspace package. Otherwise it is an installed package, which analysis
-   does not read.
+2. The nearest `node_modules` directory above the module can hold the package. Analysis
+   follows links to its real path. A package in the workspace is followed, also in a
+   hidden directory or under another name. Any other package is installed, and analysis
+   does not read it, unless its manifest has the same text as one in the workspace. Then
+   it is a copy, and analysis follows the workspace package. A link that cannot be
+   followed is reported.
 3. Without an installed package, analysis follows each workspace package that has the
    name, whether or not the caller passed it.
 
@@ -559,15 +564,22 @@ Discovery has limits:
   other release groups. Analysis does not find a draft anywhere else.
 - Importers are found only in the projects that the compiler loads for the release
   files, and in the files that their modules load. A module in another project can import
-  a pending file unnoticed.
-- The search for workspace packages skips hidden directories. If `node_modules` links to a
-  package in one, analysis takes it for an installed package.
+  a pending file unnoticed. The importer is the file that contains the load, even if only
+  the released draft leads to it.
+- The search by name skips hidden directories. A package that is not installed and is in
+  one counts as missing.
+- A link that leaves the workspace leads to an installed package.
 - An importer must name the file in an `import`, `export`, `import()`, `require`, or
   `require.resolve`. A path computed at run time goes unnoticed.
 - When it is unclear what a specifier names, analysis keeps the files it could name:
     - An alias that the compiler does not resolve could name every pending file.
-    - A loader from `createRequire` can start at any directory. In a file that creates or
-      passes on a loader, or loads a module that does, paths match by their last segment.
+    - A loader starts at the module that passes on its `require`, or at the argument of
+      `createRequire`: `__filename`, `import.meta.url`, or a `new URL` of a literal and
+      `import.meta.url`. Any other argument could be any directory. A module that gives
+      such a loader a relative path then counts as an importer of every pending file, and
+      a helper that does so is reported.
+    - In a file that creates or passes on a loader, or loads a module that does, paths
+      also match by their last segment.
     - An importer or an installed package can also pass a loader to a file. In a file
       connected to either, a call whose argument names the pending file counts as an import.
     - A package name follows the `exports` of a manifest above the pending file, under

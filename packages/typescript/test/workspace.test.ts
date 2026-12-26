@@ -340,6 +340,52 @@ layer(NodeFileSystem.layer)("TypeScript.Workspace", (it) => {
 		}),
 	);
 
+	it.effect("follows links to the real path of a file or directory", () =>
+		Effect.gen(function* () {
+			const outside = yield* fixture({ "a.ts": "" });
+			const root = yield* fixture({
+				"packages/a/index.ts": "",
+				"node_modules/b/index.ts": "",
+			});
+			const fs = yield* FileSystem.FileSystem;
+			const external = (yield* fs.realPath(outside).pipe(Effect.orDie)).replaceAll("\\", "/");
+			yield* Effect.promise(async () => {
+				await symlink(`${root}/packages/a`, `${root}/node_modules/a`, "junction");
+				await symlink(outside, `${root}/node_modules/c`, "junction");
+				await symlink(root, `${root}/packages/root`, "junction");
+			});
+
+			yield* withWorkspace(root, (workspace) =>
+				Effect.gen(function* () {
+					const paths = [
+						"node_modules/a/index.ts",
+						"node_modules/a",
+						"node_modules/b/index.ts",
+						"./packages/../packages/a/index.ts",
+						"packages/root",
+						"node_modules/c/a.ts",
+					];
+					expect(yield* Effect.forEach(paths, workspace.realPath)).toEqual([
+						"packages/a/index.ts",
+						"packages/a",
+						"node_modules/b/index.ts",
+						"packages/a/index.ts",
+						".",
+						`${external}/a.ts`,
+					]);
+
+					expect(yield* Effect.exit(workspace.realPath("missing.ts"))).toMatchObject(
+						Exit.fail({
+							_tag: "@deltafold/typescript/ReadFailed",
+							reason: "unreadable",
+							path: "missing.ts",
+						}),
+					);
+				}),
+			);
+		}),
+	);
+
 	it.effect("writes every file, keeping a byte order mark", () =>
 		Effect.gen(function* () {
 			const root = yield* fixture({ "a.ts": "\uFEFFa\r\n", "b.ts": "b\n" });

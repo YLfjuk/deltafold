@@ -1309,6 +1309,36 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 				'export const use = require("@acme/react/guide");',
 			],
 			[
+				"a loader from the root and a file that requires it",
+				"imported",
+				"src/use.ts",
+				'import { load } from "../tools/load.ts";\nexport const use = load("./scripts/plain.cjs");',
+			],
+			[
+				"a loader that a caller passes and a file that requires it",
+				"imported",
+				"src/use.ts",
+				'import { run } from "../tools/alias.ts";\nexport const use = run((load) => load("./scripts/plain.cjs"));',
+			],
+			[
+				"a loader from the root and a durable file",
+				"consume",
+				"src/use.ts",
+				'import { load } from "../tools/load.ts";\nexport const use = load("./src/other.cts");',
+			],
+			[
+				"a loader from an unknown directory and any file",
+				"imported",
+				"src/use.ts",
+				'import { load } from "../tools/unknown.ts";\nexport const use = load("./src/other.cts");',
+			],
+			[
+				"a loader from an unknown directory and a package",
+				"consume",
+				"src/use.cts",
+				'import { load } from "../tools/unknown.ts";\nexport const use = load("node:fs");',
+			],
+			[
 				"a directory whose manifest names another file",
 				"consume",
 				"src/use.cts",
@@ -1346,6 +1376,8 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 							"../../.deltafold/changes/a.cts",
 						),
 						"tools/index.ts": 'export * from "./load.ts";\n',
+						"tools/unknown.ts":
+							'import { createRequire } from "node:module";\nexport const load = createRequire(process.cwd());\n',
 						"tools/alias.ts":
 							'import { load } from "./load.ts";\nexport const read = load;\nexport const tools = { read };\nexport const run = <A>(use: (load: (path: string) => unknown) => A) => use(load);\n',
 						"tools/plain.ts":
@@ -1546,6 +1578,48 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 					],
 				] as const;
 			}),
+			...(
+				[
+					[
+						"a draft",
+						'new URL("../package.json", import.meta.url)',
+						requiresDraft,
+						["ConsumedImport"],
+					],
+					["a durable file", 'new URL("../package.json", import.meta.url)', durable, []],
+					[
+						"a file from an unknown directory",
+						"process.cwd()",
+						durable,
+						["UnresolvedBinding"],
+					],
+				] as const
+			).map(
+				([name, base, plain, reasons]) =>
+					[
+						`uses another module's loader for ${name}`,
+						'import { guide } from "../../docs/helper.ts";',
+						{
+							"docs/helper.ts":
+								'import { load } from "../tools/load.ts";\nload("./docs/plain.cjs");\nexport const guide = "some text";\n',
+							"docs/plain.cjs": plain,
+							"tools/load.ts": `import { createRequire } from "node:module";\nexport const load = createRequire(${base});\n`,
+						},
+						reasons,
+					] as const,
+			),
+			[
+				"requires a file outside every project that uses a private name of its package",
+				helper,
+				{
+					...declared,
+					"package.json": guidePackage(`./${later}`),
+					"docs/package.json": '{ "imports": { "#guide": "./links.ts" } }',
+					"docs/helper.cts": requiresPlain,
+					"docs/plain.cjs": 'require("#guide");\n',
+				},
+				[],
+			],
 			[
 				"requires another package that requires a draft",
 				helper,
@@ -1741,6 +1815,53 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 			);
 		}
 	});
+
+	for (const [name, plain, expected] of [
+		[
+			"keeps a file that only the draft leads to, when another file requires it",
+			'require("../.deltafold/changes/a.ts");\n',
+			{ action: "retain", reason: "imported", subjects: ["scripts/plain.cjs"] },
+		],
+		[
+			"consumes a file when the draft loads a durable file",
+			"exports.plain = 1;\n",
+			{ action: "consume" },
+		],
+	] as const) {
+		it.effect(name, () => {
+			const memory = memoryWorkspace({
+				// Without `allowJs`, the project does not include the file.
+				"tsconfig.json": JSON.stringify({
+					compilerOptions: {
+						module: "preserve",
+						allowJs: false,
+						allowImportingTsExtensions: true,
+						noEmit: true,
+					},
+					include: [".deltafold/**/*", "packages/*/.deltafold/**/*"],
+				}),
+				[a]: pending("a"),
+				[next]: select(`import "../../scripts/plain.cjs";\n${importItem}`),
+				"scripts/plain.cjs": "exports.plain = 1;\n",
+			});
+
+			return Effect.gen(function* () {
+				const workspace = yield* TypeScript.Workspace;
+				const { evidence } = yield* analyze({ packages });
+				memory.files.set(`${root}/scripts/plain.cjs`, plain);
+
+				expect(yield* changedPaths(workspace, evidence)).toEqual(
+					expected.action === "consume" ? [] : ["scripts/plain.cjs"],
+				);
+				expect(consumption(yield* analyze({ packages }), next)).toMatchObject([
+					{ path: a, ...expected },
+				]);
+			}).pipe(
+				// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
+				Effect.provide(memory.layer),
+			);
+		});
+	}
 
 	it.effect("consumes a file that only its own id seems to name", () =>
 		Effect.gen(function* () {

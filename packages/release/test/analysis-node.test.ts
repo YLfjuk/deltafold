@@ -1,3 +1,5 @@
+import { symlink } from "node:fs/promises";
+
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
 import { beforeEach, expect, layer } from "@effect/vitest";
 import { Effect, FileSystem } from "effect";
@@ -63,6 +65,47 @@ const fixture = (files: Files) =>
 
 		return root;
 	});
+
+const helped = {
+	[pendingPath]: `import { ProjectChange } from "../../../../.deltafold/change.ts";
+import { guide } from "../../../../docs/helper.cts";
+
+export const timeout = ProjectChange.make("rename-timeout", { bump: "major", area: "api" })\`\${guide}\`;
+`,
+	[draftPath]: draft(`../../${pendingPath}`),
+};
+
+const unsafe = (path: string) => ({
+	[`${path}/package.json`]: '{ "name": "tools", "main": "./index.cjs" }',
+	[`${path}/index.cjs`]: `require("${"../".repeat(path.split("/").length)}.deltafold/drafts/next.ts");\n`,
+});
+
+const helper = (specifier: string) => ({
+	"docs/helper.cts": `require("${specifier}");\nexport const guide = "some text";\n`,
+});
+
+const linkedTypes = (code: string) => ({
+	"tsconfig.json": JSON.stringify({
+		compilerOptions: {
+			module: "preserve",
+			allowImportingTsExtensions: true,
+			noEmit: true,
+			preserveSymlinks: true,
+		},
+		include: [".deltafold/**/*", "packages/*/.deltafold/**/*"],
+	}),
+	"docs/helper.cts": 'import "linked/guide";\nexport const guide = "some text";\n',
+	"packages/linked/package.json": JSON.stringify({
+		name: "linked",
+		exports: { "./guide": { types: "./index.d.ts", default: "./index.cjs" } },
+	}),
+	"packages/linked/index.d.ts": "export {};\n",
+	"packages/linked/index.cjs": code,
+});
+
+const link = (root: string, [target, path]: readonly [target: string, path: string]) =>
+	// A junction on Windows, which needs no extra privileges; a directory link elsewhere.
+	Effect.promise(() => symlink(`${root}/${target}`, `${root}/${path}`, "junction"));
 
 layer(NodeFileSystem.layer)("analyze on disk", (it) => {
 	beforeEach(() => {
@@ -319,6 +362,164 @@ layer(NodeFileSystem.layer)("analyze on disk", (it) => {
 			}),
 		);
 	}
+
+	const links: ReadonlyArray<
+		readonly [
+			name: string,
+			files: Files,
+			link: readonly [target: string, path: string],
+			reasons: ReadonlyArray<string>,
+		]
+	> = [
+		[
+			"reports a helper that loads a draft through a link to a hidden package",
+			{ ...helper("tools"), ...unsafe(".config/tools") },
+			[".config/tools", "node_modules/tools"],
+			["ConsumedImport"],
+		],
+		[
+			"reports a helper that loads a draft through a link with another name",
+			{ ...helper("renamed"), ...unsafe("packages/tools") },
+			["packages/tools", "node_modules/renamed"],
+			["ConsumedImport"],
+		],
+		[
+			"reports a helper that loads a draft through a linked directory",
+			{ ...helper("./linked/next.ts") },
+			[".deltafold/drafts", "docs/linked"],
+			["ConsumedImport"],
+		],
+		[
+			"reports a helper whose linked module loads a draft relative to its real path",
+			{ ...helper("./linked/index.cjs"), ...unsafe("packages/tools") },
+			["packages/tools", "docs/linked"],
+			["ConsumedImport"],
+		],
+		[
+			"reports a link to a package without its build",
+			{
+				...helper("tools"),
+				".config/tools/package.json": '{ "name": "tools", "main": "./dist/index.cjs" }',
+			},
+			[".config/tools", "node_modules/tools"],
+			["UnresolvedBinding"],
+		],
+		[
+			"reports a package that loads a draft when the compiler keeps link paths",
+			linkedTypes('require("../../.deltafold/drafts/next.ts");\n'),
+			["packages/linked", "node_modules/linked"],
+			["ConsumedImport"],
+		],
+		[
+			"accepts a durable package when the compiler keeps link paths",
+			linkedTypes("exports.guide = 1;\n"),
+			["packages/linked", "node_modules/linked"],
+			[],
+		],
+		[
+			"accepts a link to a durable package",
+			{
+				...helper("tools"),
+				".config/tools/package.json": '{ "name": "tools", "main": "./index.cjs" }',
+				".config/tools/index.cjs": "exports.tools = 1;\n",
+			},
+			[".config/tools", "node_modules/tools"],
+			[],
+		],
+		[
+			"accepts a link to an installed package that shares a workspace package's name",
+			{
+				...helper("tools"),
+				...unsafe("packages/tools"),
+				"node_modules/.store/tools/package.json": '{ "name": "tools", "version": "1.0.0" }',
+			},
+			["node_modules/.store/tools", "node_modules/tools"],
+			[],
+		],
+	];
+
+	for (const [name, files, target, reasons] of links) {
+		it.effect(name, () =>
+			Effect.gen(function* () {
+				const root = yield* fixture({ ...helped, ...files });
+				yield* link(root, target);
+				const { issues } = yield* analyze({ packages }).pipe(
+					// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
+					Effect.provide(TypeScriptNode.layer({ root })),
+				);
+
+				expect(issues.map(({ reason }) => reason)).toEqual(
+					reasons.length === 0 ? [] : [...reasons, "UnsupportedDraft"],
+				);
+			}),
+		);
+	}
+
+	it.effect("keeps a file that a module imports through a linked directory", () =>
+		Effect.gen(function* () {
+			const root = yield* fixture({
+				[pendingPath]: timeout,
+				[draftPath]: draft(`../../${pendingPath}`),
+				"src/use.ts": 'export * from "./linked/timeout.ts";\n',
+			});
+			yield* link(root, ["packages/widgets/.deltafold/changes", "src/linked"]);
+			const analysis = yield* analyze({ packages }).pipe(
+				// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
+				Effect.provide(TypeScriptNode.layer({ root })),
+			);
+
+			expect(consumption(analysis, draftPath)).toMatchObject([
+				{ path: pendingPath, action: "retain", reason: "imported" },
+			]);
+		}),
+	);
+
+	it.effect("finds a link that moves to a package that loads a draft", () =>
+		Effect.gen(function* () {
+			const fs = yield* FileSystem.FileSystem;
+			const root = yield* fixture({
+				...helped,
+				...helper("tools"),
+				...unsafe(".config/unsafe"),
+				"packages/safe/package.json": '{ "name": "tools", "main": "./index.cjs" }',
+				"packages/safe/index.cjs": "exports.tools = 1;\n",
+			});
+			yield* link(root, ["packages/safe", "node_modules/tools"]);
+			yield* Effect.gen(function* () {
+				const workspace = yield* TypeScript.Workspace;
+				const { evidence, issues } = yield* analyze({ packages });
+				expect(issues).toEqual([]);
+				expect(yield* changedPaths(workspace, evidence)).toEqual([]);
+
+				yield* fs.remove(`${root}/node_modules/tools`).pipe(Effect.orDie);
+				yield* link(root, [".config/unsafe", "node_modules/tools"]);
+				expect(yield* changedPaths(workspace, evidence)).toEqual([
+					".config/unsafe/index.cjs",
+				]);
+			}).pipe(
+				// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
+				Effect.provide(TypeScriptNode.layer({ root })),
+			);
+		}),
+	);
+
+	it.effect("identifies a draft that a helper requires in another letter case", () =>
+		Effect.gen(function* () {
+			const root = yield* fixture({ ...helped, ...helper("../.deltafold/Drafts/Next.ts") });
+			yield* Effect.gen(function* () {
+				const workspace = yield* TypeScript.Workspace;
+				const { issues } = yield* analyze({ packages });
+
+				expect(issues.map(({ reason }) => reason)).toEqual([
+					workspace.canonical("/A") === "/a" ? "ConsumedImport" : "UnresolvedBinding",
+					"UnsupportedDraft",
+				]);
+			}).pipe(
+				// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
+				Effect.provide(TypeScriptNode.layer({ root })),
+			);
+		}),
+	);
 
 	it.effect("identifies a file imported in another letter case when the disk ignores case", () =>
 		Effect.gen(function* () {

@@ -40,6 +40,10 @@ const builtins: ReadonlySet<string> = new Set(
 export const isBuiltin = (specifier: string) =>
 	specifier.startsWith("node:") || builtins.has(specifier);
 
+/** Whether a real path is in the workspace, and not in an installed package. */
+const isWorkspacePath = (path: string) =>
+	!/^(?:\/|[A-Za-z]:)/.test(path) && !path.split("/").includes("node_modules");
+
 const packageNameOf = (specifier: string) =>
 	/^(?:@[^/]+\/)?[^/]+/.exec(specifier)?.[0] ?? specifier;
 
@@ -78,6 +82,10 @@ export const makeRuntimeFiles = (
 	removable: ReadonlyArray<string>,
 ) => {
 	const texts = new Map<string, string | undefined>();
+	const reals = new Map<string, string | undefined>();
+	const spellings = new Map(
+		removable.map((path) => [workspace.canonical(workspace.absolute(path)), path]),
+	);
 	const located = new Map<string, ReadonlyArray<string>>();
 
 	const textOf = (path: string) =>
@@ -93,6 +101,32 @@ export const makeRuntimeFiles = (
 
 			return text;
 		});
+
+	/**
+	 * Follows links. A listed removable file keeps its spelling when the disk ignores case. It
+	 * gives `undefined` when the target is uncertain.
+	 */
+	const realPath = (path: string) =>
+		Effect.gen(function* () {
+			if (reals.has(path)) return reals.get(path);
+
+			const found = yield* workspace
+				.realPath(path)
+				.pipe(Effect.orElseSucceed((): string | undefined => undefined));
+			const real =
+				found === undefined
+					? undefined
+					: (spellings.get(workspace.canonical(workspace.absolute(found))) ?? found);
+			reals.set(path, real);
+
+			return real;
+		});
+
+	/** The file that a path leads to. A link out of the workspace is read where it is. */
+	const identify = (path: string) =>
+		Effect.map(realPath(path), (real) =>
+			real === undefined || /^(?:\/|[A-Za-z]:)/.test(real) ? path : real,
+		);
 
 	const packageAt = (directory: string) =>
 		Effect.gen(function* () {
@@ -185,45 +219,71 @@ export const makeRuntimeFiles = (
 			}),
 		);
 
-		/** The manifest text of the package that Node finds in `node_modules`. */
+		/** The manifest of the package that Node finds in `node_modules`. */
 		const installedManifest = (from: string, name: string) =>
 			Effect.gen(function* () {
 				let directory = from;
 
 				do {
 					directory = ReleaseSource.dirname(directory);
-					const text = yield* textOf(
-						ReleaseSource.join(directory, "node_modules", name, "package.json"),
+					const path = ReleaseSource.join(
+						directory,
+						"node_modules",
+						name,
+						"package.json",
 					);
+					const text = yield* textOf(path);
 
-					if (text !== undefined) return text;
+					if (text !== undefined) return { path: yield* realPath(path), text };
 				} while (ReleaseSource.dirname(directory) !== directory);
 
 				return undefined;
 			});
 
-		/** Finds a package that the compiler did not resolve. */
+		/** The workspace packages that a name stands for, or `undefined` if that is uncertain. */
+		const ownersOf = (from: string, name: string) =>
+			Effect.gen(function* () {
+				const installed = yield* installedManifest(from, name);
+
+				if (installed !== undefined) {
+					// Cleanup must not depend on a link that cannot be followed.
+					if (installed.path === undefined) return undefined;
+
+					if (isWorkspacePath(installed.path))
+						return yield* packageAt(ReleaseSource.dirname(installed.path));
+				}
+
+				const all = (yield* workspacePackages) ?? [];
+
+				// An installed copy of a workspace package loads the same modules.
+				if (installed !== undefined)
+					return all.filter(({ text }) => text === installed.text);
+
+				const named = all.filter(({ manifest }) => manifest.name === name);
+
+				return named.length === 0 ? undefined : named;
+			});
+
+		/** Finds the workspace files of a package, which can be a link. */
 		const resolvePackage = (from: string, specifier: string) =>
 			Effect.gen(function* () {
 				if (isBuiltin(specifier))
 					return { files: [], status: "outside" } satisfies Resolved;
 
-				const all = yield* workspacePackages;
-
-				if (all === undefined) return { files: [], status: "absent" } satisfies Resolved;
-
 				const name = packageNameOf(specifier);
-				const installed = yield* installedManifest(from, name);
-				// A link to a workspace package has the same manifest, also under another name.
-				const owners = all.filter(({ manifest, text }) =>
-					installed === undefined ? manifest.name === name : text === installed,
-				);
+				const owners = yield* ownersOf(from, name);
 
-				if (owners.length === 0)
+				if (owners === undefined)
 					return {
 						files: [],
-						status: installed === undefined ? "unknown" : "outside",
+						status:
+							(yield* workspacePackages) === undefined ||
+							(yield* installedManifest(from, name)) !== undefined
+								? "absent"
+								: "unknown",
 					} satisfies Resolved;
+
+				if (owners.length === 0) return { files: [], status: "outside" } satisfies Resolved;
 
 				const paths = mapped(
 					owners.map((owner) => ({ ...owner, manifest: { ...owner.manifest, name } })),
@@ -256,7 +316,9 @@ export const makeRuntimeFiles = (
 
 				if (isRelative(specifier)) {
 					// The compiler can prefer a source or an index to the file that Node loads.
-					names.push(ReleaseSource.join(ReleaseSource.dirname(from), specifier));
+					// A linked module can load relative to its own path or to the real one.
+					for (const origin of new Set([from, yield* identify(from)]))
+						names.push(ReleaseSource.join(ReleaseSource.dirname(origin), specifier));
 				} else {
 					// A name with `#` is private to the package around the module.
 					const packages = specifier.startsWith("#")
@@ -285,9 +347,12 @@ export const makeRuntimeFiles = (
 						}
 					}
 
-					if (resolved === undefined && !specifier.startsWith("#")) {
+					// The compiler can give the path of a link instead of its target.
+					if (known.length === 0 && !specifier.startsWith("#")) {
 						const found = yield* resolvePackage(from, specifier);
-						({ status } = found);
+
+						if (resolved === undefined || found.status !== "unknown")
+							({ status } = found);
 
 						for (const file of found.files) files.add(file);
 					}
@@ -295,7 +360,13 @@ export const makeRuntimeFiles = (
 
 				for (const name of names) for (const file of yield* locate(name)) files.add(file);
 
-				return { files: [...files], status: files.size > 0 ? "found" : status };
+				const targets = yield* Effect.forEach(files, identify);
+				const real = new Set(targets.filter(isWorkspacePath));
+
+				if (real.size > 0) status = "found";
+				else if (targets.length > 0) status = "outside";
+
+				return { files: [...real], status };
 			});
 
 		/** Finds the files that a string names, when it is not certain to be a specifier. */
@@ -313,6 +384,7 @@ export const makeRuntimeFiles = (
 
 		return {
 			textOf,
+			identify,
 			resolve,
 			resolveMention,
 			packagesAround,
