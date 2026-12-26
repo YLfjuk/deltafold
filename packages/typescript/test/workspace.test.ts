@@ -106,6 +106,9 @@ const failRename = (fs: FileSystem.FileSystem) => ({
 			: fs.rename(from, to),
 });
 
+/** The last three characters of a path, enough to tell the directories of a test apart. */
+const nameOf = (path: string) => path.slice(-3);
+
 /** Lets forked fibers run until they block. */
 const settle = Effect.gen(function* () {
 	for (let turn = 0; turn < 20; turn++) yield* Effect.yieldNow;
@@ -275,6 +278,86 @@ layer(NodeFileSystem.layer)("TypeScript.Workspace", (it) => {
 			);
 
 			expect(matched).toEqual(["src/{..}/x.ts", "src/{a,..}/y.ts"]);
+		}),
+	);
+
+	for (const [name, pattern, denied, expected] of [
+		["a directory below a wildcard", "**/*.ts", ["src"], "src"],
+		["several directories below a wildcard", "**/*.ts", ["src", "lib"], "lib"],
+		["a directory that the pattern names", "src/*.ts", ["src"], "src"],
+		["several directories that the pattern names", "{src,lib}/*.ts", ["src", "lib"], "lib"],
+		["the root", "**/*.ts", ["."], "."],
+	] as const) {
+		// The slow directory fails last, so the order of the failures differs.
+		for (const slow of denied) {
+			it.effect(`names ${name} that it cannot list, with ${slow} last`, () =>
+				Effect.gen(function* () {
+					const root = yield* fixture({ "src/a.ts": "", "lib/a.ts": "", "b.ts": "" });
+					const exit = yield* withFileSystem(
+						root,
+						(fs) => ({
+							readDirectoryEntries: (path) => {
+								const directory = denied.find((entry) =>
+									entry === "."
+										? !["src", "lib"].includes(nameOf(path))
+										: entry === nameOf(path),
+								);
+
+								if (directory === undefined) return fs.readDirectoryEntries(path);
+
+								return Effect.andThen(
+									directory === slow ? settle : Effect.void,
+									Effect.fail(
+										PlatformError.systemError({
+											_tag: "PermissionDenied",
+											module: "FileSystem",
+											method: "readDirectoryEntries",
+											pathOrDescriptor: path,
+										}),
+									),
+								);
+							},
+						}),
+						(workspace) => workspace.match([pattern], { complete: true }),
+					).pipe(Effect.exit);
+
+					expect(exit).toMatchObject(
+						Exit.fail({
+							_tag: "@deltafold/typescript/ReadFailed",
+							reason: "unreadable",
+							path: expected,
+							cause: { reason: { _tag: "PermissionDenied" } },
+						}),
+					);
+				}),
+			);
+		}
+	}
+
+	it.effect("skips a directory that it cannot list by default", () =>
+		Effect.gen(function* () {
+			const root = yield* fixture({ "src/a.ts": "", "b.ts": "" });
+			const matched = yield* withFileSystem(
+				root,
+				(fs) => ({
+					glob: FileSystem.make({
+						...fs,
+						readDirectoryEntries: (path) =>
+							path.endsWith("src")
+								? Effect.fail(
+										PlatformError.systemError({
+											_tag: "PermissionDenied",
+											module: "FileSystem",
+											method: "readDirectoryEntries",
+										}),
+									)
+								: fs.readDirectoryEntries(path),
+					}).glob,
+				}),
+				(workspace) => workspace.match(["**/*.ts"]),
+			);
+
+			expect(matched).toEqual(["b.ts"]);
 		}),
 	);
 

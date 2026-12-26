@@ -24,8 +24,10 @@ export class CompilerProcess extends Context.Service<CompilerProcess, API>()(
 }
 
 /** The base workspace in memory, on the compiler process of the test file. */
-export const memoryWorkspace = (files: Files): MemoryWorkspace<CompilerProcess> =>
-	workspaceOn(CompilerProcess, files);
+export const memoryWorkspace = (
+	files: Files,
+	unlisted?: ReadonlySet<string>,
+): MemoryWorkspace<CompilerProcess> => workspaceOn(CompilerProcess, files, unlisted);
 
 type Analyzed = ReturnType<typeof analyze>;
 

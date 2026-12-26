@@ -31,9 +31,12 @@ export type WorkspaceScan = {
 	readonly endingWith: (path: string) => ReadonlyArray<string>;
 };
 
-/** It fails for a link that a pattern matches, because the scan is then incomplete. */
+/**
+ * It fails for a link that a pattern matches and for a directory that cannot be listed,
+ * because the scan is then incomplete.
+ */
 export const scanWorkspace = (workspace: TypeScript.Workspace) =>
-	Effect.map(workspace.match(patterns), (matched): WorkspaceScan => {
+	Effect.map(workspace.match(patterns, { complete: true }), (matched): WorkspaceScan => {
 		const paths = matched.filter((path) => !isDeclarationFile(path));
 		const byName = new Map<string, Array<Named>>();
 

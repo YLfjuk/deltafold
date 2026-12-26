@@ -2,11 +2,20 @@ import { Effect } from "effect";
 
 import type { TypeScript } from "@deltafold/typescript";
 import { ReleaseSource } from "../workspace/index.ts";
-import type { Literal } from "./mentions.ts";
-import { literalsOf, namesFile, passesLoader, spellingsOf, tailOf, tokensOf } from "./mentions.ts";
+import {
+	couldLoad,
+	literalsOf,
+	nameOf,
+	namesFile,
+	passesLoader,
+	spellingsOf,
+	tailOf,
+	tokensOf,
+} from "./mentions.ts";
 import { isCode } from "./references.ts";
 import type { Loadable, RuntimeFiles } from "./runtime-files.ts";
 import { isRelative } from "./syntax.ts";
+import { canonicalPath } from "./workspace-scan.ts";
 
 const endings =
 	"{.{ts,tsx,mts,cts,js,jsx,mjs,cjs},/index.{ts,tsx,mts,cts,js,jsx,mjs,cjs},/package.json}";
@@ -14,6 +23,9 @@ const endings =
 const isHidden = (segment: string) => /^\.(?!\.?$)/.test(segment) && segment !== ".deltafold";
 /** Where a name with a dot can start in a string. A URL can escape the dot. */
 const hiddenPattern = /[/\\"'`}]\.(?!\.?[/\\"'`])|%2e/i;
+/** Limits for one pattern. The walker takes a pattern with too many alternatives literally. */
+const maximumNames = 50;
+const maximumLength = 2000;
 /** The characters that have a meaning in a pattern. */
 const patternCharacters = /[*?{}()[\]!|,\\]/g;
 
@@ -33,14 +45,25 @@ const hiddenTailOf = (text: string) => {
 		: undefined;
 };
 
-/** The strings outside the imports of a module that a loader could get as a path. */
-const pathsIn = (literals: ReadonlyArray<Literal>) =>
-	literals.filter(
-		({ position, text: name }) =>
-			position !== "static" &&
-			namesFile(name) &&
-			(position === "call" || spellingsOf(name).some(isCode)),
-	);
+/** Splits names into groups that each fit in one pattern. */
+const batchesOf = (names: ReadonlyArray<string>) => {
+	const batches: Array<Array<string>> = [];
+	let length = 0;
+
+	for (const name of names) {
+		const last = batches.at(-1);
+		length += name.length + 1;
+
+		if (last !== undefined && last.length < maximumNames && length <= maximumLength)
+			last.push(name);
+		else {
+			batches.push([name]);
+			length = name.length + 1;
+		}
+	}
+
+	return batches;
+};
 
 /**
  * Finds the code in hidden directories that a fixed path leads to. The search of the
@@ -58,6 +81,15 @@ export const makeHiddenFiles = (workspace: TypeScript.Workspace, runtime: Runtim
 	const bases = new Set<string>();
 	const searched = new Set<string>();
 	const tried = new Set<string>();
+	/** What the search found, by the end of a path or by a relative path. */
+	const found = new Map<string, Map<string, Loadable>>();
+	const add = (name: string, files: ReadonlyArray<Loadable>) => {
+		const known = found.get(name) ?? new Map<string, Loadable>();
+
+		for (const file of files) known.set(file.path, file);
+
+		if (known.size > 0) found.set(name, known);
+	};
 
 	return {
 		/** Finds the files that the strings of a module name from the module and from the root. */
@@ -81,7 +113,7 @@ export const makeHiddenFiles = (workspace: TypeScript.Workspace, runtime: Runtim
 				if (!holdsLoader && !hiddenPattern.test(text)) return [];
 
 				const literals = literalsOf(text);
-				const found: Array<Loadable> = [];
+				const files: Array<Loadable> = [];
 				const origins = new Set([path, "package.json"]);
 
 				if (holdsLoader)
@@ -104,57 +136,74 @@ export const makeHiddenFiles = (workspace: TypeScript.Workspace, runtime: Runtim
 							}
 					}
 
-				for (const { position, text: name } of pathsIn(literals)) {
+				for (const literal of literals) {
+					const { position, text: name } = literal;
+
+					if (position === "static" || !namesFile(name)) continue;
+
 					for (const spelling of spellingsOf(name)) {
 						const tail = hiddenTailOf(spelling);
 
 						if (tail !== undefined) tails.add(tail);
 					}
 
-					if (!isRelative(name) && !(holdsLoader && position === "call")) continue;
+					if (!isRelative(name) && !(holdsLoader && couldLoad(literal))) continue;
 
 					for (const origin of origins)
-						found.push(...(yield* runtime.resolve(origin, name, undefined)).files);
+						files.push(...(yield* runtime.resolve(origin, name, undefined)).files);
 				}
 
-				return found;
+				return files;
 			}),
 
 		/**
 		 * Finds the files that the visited strings name from any other directory. Call it again
-		 * after visiting what it finds. It fails for a link, because the result is then
-		 * incomplete.
+		 * after visiting what it finds. It fails for a link and for a directory that cannot be
+		 * listed, because the result is then incomplete.
 		 */
 		search: Effect.gen(function* () {
-			const found: Array<Loadable> = [];
+			const files: Array<Loadable> = [];
 			const next = [...tails].filter((tail) => !searched.has(tail));
 
 			for (const tail of next) searched.add(tail);
 
-			if (next.length > 0) {
-				// Such a character stands for any character, so the search can only find more.
-				const names = next.map((tail) => tail.replace(patternCharacters, "?"));
+			for (const batch of batchesOf(next)) {
+				// Such a character stands for any character, so check the paths afterwards.
+				const names = batch.map((tail) => tail.replace(patternCharacters, "?"));
 				const name = names.length === 1 ? names.join("") : `{${names.join(",")}}`;
+				const forms = batch.map((tail) => ({
+					tail,
+					end: `/${workspace.canonical(tail)}`,
+				}));
 
-				for (const path of yield* workspace.match([
-					`**/${name}${endings}`,
-					`**/.deltafold/**/${name}${endings}`,
-				])) {
-					if (isCode(path)) found.push({ path, real: path });
-					else if (path.endsWith("/package.json"))
-						found.push(...(yield* runtime.resolve(path, ".", undefined)).files);
+				for (const path of yield* workspace.match(
+					[`**/{,.deltafold/**/}${name}${endings}`],
+					{ complete: true },
+				)) {
+					const isManifest = path.endsWith("/package.json");
+					const loaded = isManifest
+						? (yield* runtime.resolve(path, ".", undefined)).files
+						: [{ path, real: path }];
+					const absolute = canonicalPath(workspace, path);
+					const stems = isManifest
+						? [ReleaseSource.dirname(absolute)]
+						: nameOf(path, absolute).forms;
+
+					for (const { end, tail } of forms)
+						if (stems.some((stem) => stem.endsWith(end))) {
+							add(tail, loaded);
+							files.push(...loaded);
+						}
 				}
 			}
 
-			if (bases.size === 0) return found;
+			if (bases.size === 0) return files;
 
 			const names = new Set<string>();
 
 			for (const path of visited)
-				for (const { text: name } of pathsIn(
-					literalsOf((yield* runtime.textOf(path)) ?? ""),
-				))
-					if (isRelative(name)) names.add(name);
+				for (const literal of literalsOf((yield* runtime.textOf(path)) ?? ""))
+					if (isRelative(literal.text) && couldLoad(literal)) names.add(literal.text);
 
 			for (const base of bases)
 				for (const name of names) {
@@ -163,10 +212,23 @@ export const makeHiddenFiles = (workspace: TypeScript.Workspace, runtime: Runtim
 					if (tried.has(key)) continue;
 
 					tried.add(key);
-					found.push(...(yield* runtime.resolve(base, name, undefined)).files);
+					const { files: loaded } = yield* runtime.resolve(base, name, undefined);
+					add(name, loaded);
+					files.push(...loaded);
 				}
 
-			return found;
+			return files;
 		}),
+
+		/** The files that the search found for a string. */
+		named: (name: string) => {
+			const files = new Map(found.get(name));
+
+			for (const spelling of spellingsOf(name))
+				for (const [path, file] of found.get(hiddenTailOf(spelling) ?? "") ?? [])
+					files.set(path, file);
+
+			return [...files.values()];
+		},
 	};
 };

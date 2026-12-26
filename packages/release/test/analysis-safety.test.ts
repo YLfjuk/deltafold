@@ -1760,6 +1760,47 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 						[`tools/${path}`],
 					] as const,
 			),
+			...(
+				[
+					["a loader from another directory", "tools/load.ts", "./.private/use"],
+					["a loader in the module", "src/other.ts", "../tools/.private/use"],
+				] as const
+			).map(
+				([by, supplier, target]) =>
+					[
+						`a constant without an extension and ${by}`,
+						{
+							[supplier]:
+								'import { createRequire } from "node:module";\nexport const load = createRequire(import.meta.url);\n',
+							"src/use.ts": `import { load } from "../${supplier}";\nconst target = "${target}";\nload(target);\n`,
+							"tools/.private/use.js": 'require("../../.deltafold/changes/a.ts");\n',
+						},
+						"imported",
+						["tools/.private/use.js"],
+					] as const,
+			),
+			[
+				"a constant without an extension that a manifest maps to the pending file",
+				{
+					"src/use.cjs":
+						'const load = require;\nconst target = "../linked/current";\nload(target);\n',
+					"linked/current/package.json": '{ "main": "../../.deltafold/changes/a.ts" }',
+				},
+				"mentioned",
+				["linked/current/package.json", "src/use.cjs"],
+			],
+			[
+				"the last of many hidden paths",
+				{
+					"src/use.ts": Array.from(
+						{ length: 400 },
+						(_, index) => `load("./.private/use-${index}.cjs");\n`,
+					).join(""),
+					"tools/.private/use-399.cjs": 'require("../../.deltafold/changes/a.ts");\n',
+				},
+				"imported",
+				["tools/.private/use-399.cjs"],
+			],
 			[
 				"a manifest that names a hidden file with a space",
 				{
@@ -1795,6 +1836,39 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 				{
 					"src/use.ts": 'load("./.private/other.cjs");\n',
 					"tools/.private/use.cjs": 'require("../../.deltafold/changes/a.ts");\n',
+				},
+				undefined,
+			],
+			[
+				"a main without an extension",
+				{
+					"packages/entry/package.json": '{ "name": "entry", "main": "./run" }',
+					"packages/entry/run.cjs": 'require("../../.deltafold/changes/a.ts");\n',
+					"src/use.ts": 'import "entry";\n',
+				},
+				"imported",
+				["packages/entry/run.cjs"],
+			],
+			[
+				"a private name that a declared module hides",
+				{
+					"tsconfig.json": JSON.stringify({
+						compilerOptions: {
+							module: "preserve",
+							allowImportingTsExtensions: true,
+							noEmit: true,
+						},
+						include: ["src/**/*", ".deltafold/**/*", "packages/*/.deltafold/**/*"],
+					}),
+					"package.json": JSON.stringify({
+						name: "acme",
+						type: "module",
+						imports: { "#assets/*": "./assets/*" },
+					}),
+					"assets/logo.svg": "<svg/>\n",
+					"src/assets.d.ts":
+						'declare module "#assets/*" {\n\tconst path: string;\n\texport default path;\n}\n',
+					"src/use.ts": 'import logo from "#assets/logo.svg";\nexport { logo };\n',
 				},
 				undefined,
 			],
@@ -1907,7 +1981,7 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 
 		const http = ".deltafold/changes/fix-http.cts";
 		const mappings: ReadonlyArray<
-			readonly [name: string, files: Files, subject: string | undefined]
+			readonly [name: string, files: Files, subject: string | undefined, path?: string]
 		> = [
 			...["acme/changes/http", "acme/changes/http?raw", "renamed/changes/http"].map(
 				(specifier) =>
@@ -1937,6 +2011,23 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 				},
 				"src/use.ts",
 			],
+			...(
+				[
+					["*", "http%20client"],
+					["*/source", "http%20client.cts/source"],
+				] as const
+			).map(
+				([key, name]) =>
+					[
+						`an escaped character in ${name}`,
+						{
+							...wildcard("./.deltafold/changes/fix-*", `./changes/${key}`),
+							"src/use.ts": `import { load } from "../tools/load.ts";\nload("acme/changes/${name}");\n`,
+						},
+						"src/use.ts",
+						".deltafold/changes/fix-http client.cts",
+					] as const,
+			),
 			[
 				"a target with a fragment",
 				{
@@ -1964,24 +2055,26 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 			],
 		];
 
-		for (const [name, files, subject] of mappings) {
+		for (const [name, files, subject, path = http] of mappings) {
 			it.effect(`gives ${subject === undefined ? "consume" : "mentioned"} for ${name}`, () =>
 				Effect.gen(function* () {
 					const analysis = yield* analyzeFiles({
 						"tsconfig.json": config,
 						"tools/load.ts":
 							'import { createRequire } from "node:module";\nexport const load = createRequire(import.meta.url);\n',
-						[http]: pending("a"),
-						[next]: select('import { item } from "../changes/fix-http.cts";'),
+						[path]: pending("a"),
+						[next]: select(
+							`import { item } from "../changes/${path.slice(path.lastIndexOf("/") + 1)}";`,
+						),
 						...files,
 					});
 
 					expect(problems(analysis)).toEqual({ issues: [], uncertain: [] });
 					expect(consumption(analysis, next)).toEqual([
 						subject === undefined
-							? { path: http, action: "consume" }
+							? { path, action: "consume" }
 							: {
-									path: http,
+									path,
 									action: "retain",
 									reason: "mentioned",
 									subjects: [subject],
@@ -2058,6 +2151,7 @@ router.push("next");
 			[next]: select(importItem),
 			"tools/load.ts":
 				'import { createRequire } from "node:module";\nexport const load = createRequire(new URL("./.private/", import.meta.url));\n',
+			".config/other.json": "{}",
 			"src/use.ts": 'import "../.config/use.cjs";\n',
 		};
 
@@ -2113,6 +2207,53 @@ router.push("next");
 			});
 		}
 
+		for (const [denied, expected] of [
+			[["docs"], "docs"],
+			[["tools/.private"], "tools/.private"],
+			[[".deltafold/tools"], ".deltafold/tools"],
+			[["tools", "docs"], "docs"],
+		] as const) {
+			it.effect(`keeps every file when ${denied.join(" and ")} cannot be listed`, () => {
+				const unlisted = new Set<string>();
+				const memory = memoryWorkspace(
+					{
+						"tsconfig.json": config,
+						[a]: pending("a"),
+						[next]: select(importItem),
+						"src/use.ts": 'load("./.private/use.cjs");\n',
+						"tools/.private/use.cjs": "exports.use = 1;\n",
+						"docs/use.cjs": "exports.use = 1;\n",
+						".deltafold/tools/use.cjs": "exports.use = 1;\n",
+					},
+					unlisted,
+				);
+
+				return Effect.gen(function* () {
+					const workspace = yield* TypeScript.Workspace;
+					const before = yield* analyze({ packages });
+					expect(consumption(before, next)).toEqual([{ path: a, action: "consume" }]);
+
+					for (const path of denied) unlisted.add(`${root}/${path}`);
+
+					expect(yield* changedPaths(workspace, before.evidence)).toEqual([expected]);
+
+					const analysis = yield* analyze({ packages });
+					expect(analysis.issues).toMatchObject([
+						{ reason: "UnreadWorkspace", location: { path: expected } },
+					]);
+					expect(consumption(analysis, next)).toMatchObject([
+						{ path: a, action: "retain", reason: "uncertain", subjects: [expected] },
+					]);
+
+					unlisted.clear();
+					expect(yield* changedPaths(workspace, analysis.evidence)).toEqual([expected]);
+				}).pipe(
+					// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
+					Effect.provide(memory.layer),
+				);
+			});
+		}
+
 		it.effect("keeps every file when the workspace cannot be searched", () => {
 			const memory = memoryWorkspace({ [a]: pending("a"), [next]: select(importItem) });
 
@@ -2120,7 +2261,7 @@ router.push("next");
 				const workspace = yield* TypeScript.Workspace;
 				const linked = {
 					...workspace,
-					match: (include: ReadonlyArray<string>) =>
+					match: (...[include, options]: Parameters<typeof workspace.match>) =>
 						include.some((pattern) => pattern.startsWith("**/*."))
 							? Effect.fail(
 									new TypeScript.ReadFailed({
@@ -2129,7 +2270,7 @@ router.push("next");
 										reason: "link",
 									}),
 								)
-							: workspace.match(include),
+							: workspace.match(include, options),
 				};
 				const analysis = yield* analyze({ packages }).pipe(
 					Effect.provideService(TypeScript.Workspace, linked),
@@ -2200,6 +2341,47 @@ router.push("next");
 						'import { createRequire } from "node:module";\nexport const load = createRequire(new URL("../package.json", import.meta.url));\n',
 				},
 				["ConsumedImport"],
+			],
+			...(
+				[
+					["a loader from another module", 'load("./.private/use.cjs");'],
+					["a constant", 'const target = "./.private/use";\nload(target);'],
+				] as const
+			).map(
+				([by, call]) =>
+					[
+						`reaches a hidden file that requires a draft through ${by}`,
+						helper,
+						{
+							"docs/helper.cts": `import { load } from "../tools/load.ts";\n${call}\n${text}`,
+							"tools/load.ts":
+								'import { createRequire } from "node:module";\nexport const load = createRequire(import.meta.url);\n',
+							"tools/.private/use.cjs":
+								'require("../../.deltafold/drafts/later.cts");\n',
+						},
+						["ConsumedImport"],
+					] as const,
+			),
+			[
+				"requires a package whose main has no extension",
+				helper,
+				{
+					"docs/helper.cts": `require("entry");\n${text}`,
+					"packages/entry/package.json": '{ "name": "entry", "main": "./run" }',
+					"packages/entry/run.cjs": durable,
+				},
+				[],
+			],
+			[
+				"requires a package whose exports lack an extension",
+				helper,
+				{
+					"docs/helper.cts": `require("entry");\n${text}`,
+					"packages/entry/package.json":
+						'{ "name": "entry", "exports": { ".": "./run" } }',
+					"packages/entry/run.cjs": durable,
+				},
+				["UnresolvedBinding"],
 			],
 			[
 				"declares the require that loads a draft",
@@ -2683,7 +2865,10 @@ export const ProjectChange = Base;
 				'import { createRequire } from "node:module";\nexport const load = createRequire(import.meta.url);\n',
 			"tools/alias.ts": 'import { load } from "./load.ts";\nexport const read = load;\n',
 			"docs/helper.ts":
-				'import { more } from "./more";\nimport { word } from "./words.ts";\nrequire("./child");\nrequire("./entry");\nrequire("@acme/react/guide");\nrequire("./dual");\nrequire("dual/guide");\nrequire("ranked/guide");\nimport "acme/text";\nexport const title = () => word + more;\n',
+				'import { more } from "./more";\nimport { word } from "./words.ts";\nrequire("./child");\nrequire("./entry");\nrequire("@acme/react/guide");\nrequire("./dual");\nrequire("dual/guide");\nrequire("ranked/guide");\nrequire("entry");\nimport "acme/text";\nimport { load } from "../tools/load.ts";\nload("./.shared/use.cjs");\nexport const title = () => word + more;\n',
+			"tools/.shared/use.cjs": "exports.shared = 1;\n",
+			"packages/entry/package.json": '{ "name": "entry", "main": "./run.cjs" }',
+			"packages/entry/run.cjs": "exports.run = 1;\n",
 			"docs/more/index.ts": 'export const more = "more";\n',
 			"docs/child/index.cjs": "exports.child = 1;\n",
 			"docs/entry/package.json": '{ "main": "./active.cjs" }',
@@ -2882,6 +3067,18 @@ export const item = ReleaseChange.make("a", { bump: "patch" })\`\${title()}\`;
 				"tools/.private/use.cjs",
 				'require("../../.deltafold/changes/a.ts");\n',
 				["tools/.private/use.cjs"],
+			],
+			[
+				"a durable edit of a hidden file that a helper loads",
+				"tools/.shared/use.cjs",
+				"exports.shared = 2;\n",
+				["tools/.shared/use.cjs"],
+			],
+			[
+				"a manifest edit that moves the entry from main to exports",
+				"packages/entry/package.json",
+				'{ "name": "entry", "exports": { ".": "./run.cjs" } }',
+				["packages/entry/package.json"],
 			],
 			[
 				"a manifest edit that only reorders names",

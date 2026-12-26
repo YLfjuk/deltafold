@@ -278,7 +278,7 @@ export const makeReader = (workspace: TypeScript.Workspace, files: Map<string, s
 
 			const file = workspace.canonical(handle.path);
 			const isEntry = targetsOf(found.manifest, specifier)
-				.flatMap(withDeclarations)
+				.flatMap(({ path }) => withDeclarations(path))
 				.some(
 					(target) =>
 						workspace.canonical(`${found.directory}/${target.replace(/^\.\//, "")}`) ===

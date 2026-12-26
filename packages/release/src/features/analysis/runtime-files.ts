@@ -67,7 +67,9 @@ export const packageNameOf = (specifier: string) =>
 const inputsOf = ({ directory, manifest }: Package, specifier: string): ReadonlyArray<Input> => {
 	// An exact key wins over a pattern, whatever their order.
 	const rules = Arr.sort(
-		rulesOf(manifest, specifier).map(({ key, value }) => JSON.stringify([key, value])),
+		rulesOf(manifest, specifier).map(({ isLoose, key, value }) =>
+			JSON.stringify([isLoose ? "main" : "map", key, value]),
+		),
 		Order.String,
 	);
 
@@ -203,8 +205,20 @@ export const makeRuntimeFiles = (
 			return found;
 		});
 
+	const exists = (path: string) => Effect.map(realPath(path), (real) => real !== undefined);
+
 	const existing = (paths: ReadonlyArray<string>) =>
 		Effect.filter(paths, (path) => Effect.map(textOf(path), (text) => text !== undefined));
+
+	/** The file that has exactly this path, or its source. */
+	const locateExact = (path: string) =>
+		Effect.gen(function* () {
+			if (isDeclarationFile(path)) return [];
+
+			const files = yield* existing([path]);
+
+			return files.length > 0 ? files : yield* existing(sourcesOf(path));
+		});
 
 	/** The files that a path without a certain extension can name. */
 	const locate = (
@@ -219,10 +233,11 @@ export const makeRuntimeFiles = (
 
 			if (known !== undefined) return known;
 
-			let files = yield* existing([path]);
-			let inputs: Located["inputs"] = [];
+			// Many strings name a directory that does not exist, so ask only once for it.
+			if (!(yield* exists(ReleaseSource.dirname(path)))) return { files: [], inputs: [] };
 
-			if (files.length === 0) files = yield* existing(sourcesOf(path));
+			let files = yield* locateExact(path);
+			let inputs: Located["inputs"] = [];
 
 			if (files.length === 0) {
 				const [directory] = yield* packageAt(path);
@@ -362,8 +377,11 @@ export const makeRuntimeFiles = (
 					const manifest = { ...owner.manifest, name };
 					inputs.push(...inputsOf({ ...owner, manifest }, specifier));
 
-					for (const target of targetsOf(manifest, specifier)) {
-						const found = yield* locate(ReleaseSource.join(owner.directory, target));
+					for (const { isLoose, path } of targetsOf(manifest, specifier)) {
+						const target = ReleaseSource.join(owner.directory, path);
+						const found = isLoose
+							? yield* locate(target)
+							: { files: yield* locateExact(target), inputs: [] };
 						files.push(...found.files);
 						inputs.push(...found.inputs);
 					}
@@ -414,10 +432,13 @@ export const makeRuntimeFiles = (
 						const { directory, manifest } = owner;
 						inputs.push(...inputsOf(owner, specifier));
 
-						for (const target of targetsOf(manifest, specifier)) {
+						for (const { isLoose, path: target } of targetsOf(manifest, specifier)) {
 							// Only `imports` can lead to another package.
 							if (!specifier.startsWith("#") || isRelative(target)) {
-								names.push(ReleaseSource.join(directory, target));
+								const path = ReleaseSource.join(directory, target);
+
+								if (isLoose) names.push(path);
+								else for (const file of yield* locateExact(path)) files.add(file);
 
 								if (resolved === undefined) status = "absent";
 							} else if (!next.has(target)) {
@@ -507,7 +528,7 @@ export const makeRuntimeFiles = (
 
 		return {
 			unreadable: () => unreadable,
-			exists: (path: string) => Effect.map(realPath(path), (real) => real !== undefined),
+			exists,
 			textOf,
 			identify,
 			resolve,

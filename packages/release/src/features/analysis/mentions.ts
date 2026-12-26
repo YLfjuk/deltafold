@@ -141,6 +141,10 @@ export const tailOf = (text: string) => {
 /** Whether an argument is more than a prefix such as `./`, which code compares paths with. */
 export const namesFile = (text: string) => /[^./]/.test(text);
 
+/** Whether a string outside an import is a path that a loader in the same module could get. */
+export const couldLoad = ({ position, text }: Literal) =>
+	position !== "static" && namesFile(text) && (position === "call" || text.includes("/"));
+
 const isExternal = (text: string) => /^(?!file:)[a-z][a-z\d+.-]+:/i.test(text);
 
 /** Loaders for TypeScript can take the extension of the compiled file. */

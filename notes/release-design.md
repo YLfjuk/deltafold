@@ -523,6 +523,8 @@ find:
 
 - For declarations, it reads the compiled file beside them, and every target that the
   package's manifest gives the specifier.
+- A target in `exports` or `imports` needs its extension, as in Node. A compiled target can
+  stand for the source beside it. Only `main` can leave out the extension or name a directory.
 - It finds the file that a `require` in a TypeScript module names. For a directory, that
   is the `main` of its manifest and also its index.
 - It reads the imports of a file that no loaded project includes from its text.
@@ -583,11 +585,13 @@ The search follows these rules:
 - A loader can start in another directory than the module that calls it. When code or a
   manifest names a path with a hidden directory, such as `./.private/use.cjs`, analysis looks
   for that path below every directory. If a loader starts in a hidden directory, analysis also
-  tries each relative path from there.
+  tries each relative path from there. The path can be in a constant and can lack an extension.
+  A copied declaration also depends on the files that this search finds for its helpers.
 - An import that resolves counts only for the file it loads. So does `require`, unless the
   module could give that name another meaning.
 - An import that does not resolve counts when it ends with the name of the file. In a loaded
-  project, an unresolved alias counts for every pending file and draft.
+  project, an unresolved alias counts for every pending file and draft. A name with `#` is
+  resolved when the manifest leads it to a file and no `paths` pattern matches it.
 - A single name needs `./` or the exact extension. `"next"` and `"next.js"` do not name
   `next.ts`. The name `index` alone counts only in a module that has a loader.
 - A path that fits no workspace file could go through a link, so a relative path or an
@@ -599,9 +603,9 @@ The search follows these rules:
   `fix-http.cts`. In a config, such a wildcard keeps each file that it matches. A plain
   wildcard such as `changes/*` keeps the name, so it does not count.
 - A missing file is normal, because most strings are not paths. If a file or a directory
-  exists but cannot be read, or a matched file is a link, the search is incomplete. The same is
-  true when more than 16 paths through links lead to one file, as a circular link does.
-  Analysis reports `UnreadWorkspace` and keeps every pending file.
+  exists but cannot be read, a directory cannot be listed, or a matched file is a link, the
+  search is incomplete. The same is true when more than 16 paths through links lead to one
+  file, as a circular link does. Analysis reports `UnreadWorkspace` and keeps every pending file.
 
 An analysis reads each file once for the search, and so does `changedPaths`. In this
 repository, that is 541 files. Reading them and following their imports takes about three seconds.

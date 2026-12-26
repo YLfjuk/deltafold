@@ -52,6 +52,8 @@ export const memoryFs = (
 		readonly failWriteOnce?: string;
 		readonly partialWrite?: { readonly path: string; readonly contents: string };
 		readonly beforeWrite?: (path: string, files: Map<string, string>) => void;
+		/** Directories that refuse a listing, although their files can be read by name. */
+		readonly unlisted?: ReadonlySet<string>;
 	} = {},
 ) => {
 	const files = new Map(Object.entries(initial));
@@ -79,21 +81,33 @@ export const memoryFs = (
 			? Effect.succeed(info("Directory"))
 			: Effect.fail(notFound("stat", path));
 	};
+	const readDirectoryEntries: FileSystem.FileSystem["readDirectoryEntries"] = (path) => {
+		if (options.unlisted?.has(path) === true)
+			return Effect.fail(
+				PlatformError.systemError({
+					_tag: "PermissionDenied",
+					module: "FileSystem",
+					method: "readDirectoryEntries",
+					pathOrDescriptor: path,
+				}),
+			);
+
+		const entries = children(path);
+
+		return entries.size === 0
+			? Effect.fail(notFound("readDirectoryEntries", path))
+			: Effect.succeed([...entries].map(([name, type]) => ({ name, type })));
+	};
 	// Effect's default glob walks these directory listings.
 	const { glob } = FileSystem.make({
 		...FileSystem.makeNoop({}),
 		stat,
-		readDirectoryEntries: (path) => {
-			const entries = children(path);
-
-			return entries.size === 0
-				? Effect.fail(notFound("readDirectoryEntries", path))
-				: Effect.succeed([...entries].map(([name, type]) => ({ name, type })));
-		},
+		readDirectoryEntries,
 	});
 	const fs = FileSystem.makeNoop({
 		glob,
 		stat,
+		readDirectoryEntries,
 		realPath: (path) => Effect.as(stat(path), path),
 		readLink: (path) => Effect.fail(notFound("readLink", path)),
 		readFile: (path) => {

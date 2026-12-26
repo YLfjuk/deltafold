@@ -20,11 +20,13 @@ export type MemoryWorkspace<R> = {
 export const workspaceOn = <R>(
 	compilerProcess: Effect.Effect<API, never, R>,
 	files: Files,
+	unlisted?: ReadonlySet<string>,
 ): MemoryWorkspace<R> => {
 	const memory = memoryFs(
 		Object.fromEntries(
 			Object.entries(workspaceFiles(files)).map(([path, text]) => [`${root}/${path}`, text]),
 		),
+		unlisted === undefined ? {} : { unlisted },
 	);
 	let opened = 0;
 	const compiler = Layer.effect(

@@ -10,7 +10,7 @@ import type { Target } from "./evidence.ts";
 import { makeHiddenFiles } from "./hidden-files.ts";
 import { loadsOf } from "./loads.ts";
 import { literalsOf, namesFile, passesLoader, spellingsOf } from "./mentions.ts";
-import { hasAliasPrefix, isAliasLike } from "./module-map.ts";
+import { hasAliasPrefix, isAliasLike, matchesPaths } from "./module-map.ts";
 import type { Reader } from "./reader.ts";
 import { ask } from "./reader.ts";
 import { isCode, makeReferences } from "./references.ts";
@@ -244,6 +244,12 @@ export const makeGraph = (
 				if (
 					module !== undefined &&
 					!isRelative(text) &&
+					// A `declare module` can hide a name whose target the manifest gives.
+					!(
+						status === "found" &&
+						text.startsWith("#") &&
+						!matchesPaths(module.project, text)
+					) &&
 					(isAliasLike(module.project, text) ||
 						// Without a config, any name could be an alias.
 						(!isDeclared &&
@@ -259,6 +265,7 @@ export const makeGraph = (
 				};
 			});
 
+		const hidden = makeHiddenFiles(workspace, runtime);
 		const loaded = new Map<Scanned | string, ReadonlyArray<Load>>();
 
 		/** Finds what a module loads. `path` can go through a link. */
@@ -310,6 +317,18 @@ export const makeGraph = (
 					const isPath =
 						isRelative(name) || (name.includes("/") && spellingsOf(name).some(isCode));
 
+					// Only the search knows the files that a loader from another module could get.
+					const concealed = hidden.named(name);
+
+					if (concealed.length > 0)
+						loads.push({
+							specifier: name,
+							files: concealed,
+							inputs: [],
+							isMissing: false,
+							isCertain: false,
+						});
+
 					if (!isPath && position !== "call") continue;
 
 					const { files, inputs, status } = yield* runtime.resolve(path, name, undefined);
@@ -321,7 +340,9 @@ export const makeGraph = (
 							files,
 							inputs,
 							isMissing:
-								files.length === 0 && references.candidates(name).length === 0,
+								files.length === 0 &&
+								concealed.length === 0 &&
+								references.candidates(name).length === 0,
 							isCertain: isLoaded,
 						});
 
@@ -376,15 +397,12 @@ export const makeGraph = (
 				return [...found].filter((other) => other !== path);
 			});
 
-		return {
-			/**
-			 * The path that kept analysis from following everything. Call it after `references`
-			 * and `targetsOf`, which follow links.
-			 */
-			unread: () => references.unread ?? unfollowed ?? runtime.unreadable(),
-
-			/** What leads to each removable file, with an entry for every file. */
-			references: Effect.gen(function* () {
+		/**
+		 * What leads to each removable file, with an entry for every file. The search also finds
+		 * the hidden files that `loadsFrom` needs.
+		 */
+		const leading = yield* Effect.cached(
+			Effect.gen(function* () {
 				const importers = new Map(removable.map((path) => [path, new Set<string>()]));
 				const mentions = new Map(removable.map((path) => [path, new Set<string>()]));
 
@@ -400,7 +418,6 @@ export const makeGraph = (
 				const queue = [...new Set([...included, ...(references.scan?.paths ?? [])])].map(
 					(path): Loadable => ({ path, real: path }),
 				);
-				const hidden = makeHiddenFiles(workspace, runtime);
 
 				for (const { path, real } of queue) pending.set(path, real);
 
@@ -508,6 +525,17 @@ export const makeGraph = (
 					]),
 				);
 			}),
+		);
+
+		return {
+			/**
+			 * The path that kept analysis from following everything. Call it after `references`
+			 * and `targetsOf`, which follow links.
+			 */
+			unread: () => references.unread ?? unfollowed ?? runtime.unreadable(),
+
+			/** What leads to each removable file. */
+			references: leading,
 
 			/**
 			 * Follows everything that an import in `from` loads in the workspace and adds it to
@@ -521,6 +549,7 @@ export const makeGraph = (
 				isRemovable: (path: string) => boolean,
 			) =>
 				Effect.gen(function* () {
+					yield* leading;
 					const starts = (yield* loadsFrom(project, from)).filter(
 						(load) => load.specifier === specifier && load.isCertain,
 					);
@@ -602,6 +631,7 @@ export const makeGraph = (
 			 */
 			targetsOf: (paths: Iterable<string>) =>
 				Effect.gen(function* () {
+					yield* leading;
 					const targets = new Map<string, Map<string, Target>>();
 					const compiled = new Set<string>();
 

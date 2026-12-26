@@ -44,10 +44,12 @@ export type Workspace = {
 	readonly lock: (paths: ReadonlyArray<string>) => Effect.Effect<void, never, Scope.Scope>;
 	/**
 	 * Returns the matched files, sorted. It never enters `node_modules`, and fails for a
-	 * link or a pattern that can leave the root.
+	 * link or a pattern that can leave the root. It skips a directory that it is not allowed to
+	 * list. With `complete`, it fails there instead.
 	 */
 	readonly match: (
 		include: ReadonlyArray<string>,
+		options?: { readonly complete?: boolean },
 	) => Effect.Effect<ReadonlyArray<string>, ReadFailed>;
 	/**
 	 * The root-relative path of a file or directory after following every link, or an absolute
@@ -181,8 +183,29 @@ const make = (options: { readonly root: string }) =>
 		const readFailed = (target: string, reason: ReadFailed["reason"]) => (cause?: unknown) =>
 			new ReadFailed({ root, path: target, reason, cause });
 
-		const match = (include: ReadonlyArray<string>) =>
+		const match: Workspace["match"] = (include, { complete = false } = {}) =>
 			Effect.gen(function* () {
+				const unlisted = new Map<string, unknown>();
+				// The walker behind `glob` skips such a directory, or stops at the first one that a
+				// pattern names. Going on finds all of them.
+				const { glob } = complete
+					? FileSystem.make({
+							...fs,
+							readDirectoryEntries: (directory) =>
+								fs.readDirectoryEntries(directory).pipe(
+									Effect.catchIf(
+										({ reason }) => reason._tag === "PermissionDenied",
+										(cause) =>
+											Effect.sync(() => {
+												unlisted.set(toPosix(directory), cause);
+
+												return [];
+											}),
+									),
+								),
+						})
+					: fs;
+
 				for (const pattern of include) {
 					if (escapesRoot(pattern)) return yield* readFailed(pattern, "pattern")();
 				}
@@ -194,9 +217,18 @@ const make = (options: { readonly root: string }) =>
 						PathFilter.include(toPosix(pattern), { dot: false }),
 						PathFilter.exclude("**/node_modules"),
 					]);
-					const matches = yield* fs
-						.glob(filter, { root: realRoot })
-						.pipe(Effect.mapError(readFailed(pattern, "unreadable")));
+					const matches = yield* glob(filter, { root: realRoot }).pipe(
+						Effect.mapError(readFailed(pattern, "unreadable")),
+					);
+
+					// The walk is concurrent, so sort to report the same directory each time.
+					const [denied] = Arr.sort(unlisted.keys(), Order.String);
+
+					if (denied !== undefined)
+						return yield* readFailed(
+							isInside(denied) ? denied.slice(inside.length) : ".",
+							"unreadable",
+						)(unlisted.get(denied));
 
 					for (const matched of matches) {
 						if (!matched.endsWith(temporarySuffix)) found.add(toPosix(matched));

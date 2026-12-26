@@ -38,11 +38,13 @@ type Rule = {
 	readonly key: string;
 	readonly value: unknown;
 	readonly captured: string | undefined;
+	/** Whether Node adds a missing extension or an index. It does not for `exports` and `imports`. */
+	readonly isLoose: boolean;
 };
 
 const lookup = (mapping: object, key: string): ReadonlyArray<Rule> =>
 	Object.entries(mapping).flatMap(([pattern, value]): ReadonlyArray<Rule> => {
-		if (pattern === key) return [{ key, value, captured: undefined }];
+		if (pattern === key) return [{ key, value, captured: undefined, isLoose: false }];
 
 		const [start = "", end] = pattern.split("*");
 
@@ -55,7 +57,12 @@ const lookup = (mapping: object, key: string): ReadonlyArray<Rule> =>
 			return [];
 
 		return [
-			{ key: pattern, value, captured: key.slice(start.length, key.length - end.length) },
+			{
+				key: pattern,
+				value,
+				captured: key.slice(start.length, key.length - end.length),
+				isLoose: false,
+			},
 		];
 	});
 
@@ -78,11 +85,13 @@ export const rulesOf = (
 	const key = `.${specifier.slice(name.length)}`;
 
 	if (exports === undefined || exports === null)
-		return [{ key, value: key === "." ? mainOf(main) : key, captured: undefined }];
+		return [
+			{ key, value: key === "." ? mainOf(main) : key, captured: undefined, isLoose: true },
+		];
 
 	if (hasPaths(exports)) return lookup(exports, key);
 
-	return key === "." ? [{ key, value: exports, captured: undefined }] : [];
+	return key === "." ? [{ key, value: exports, captured: undefined, isLoose: false }] : [];
 };
 
 /**
@@ -90,10 +99,12 @@ export const rulesOf = (
  * relative to the package. It includes the targets of every condition and matching pattern.
  * A target is a URL, so it can have a query or a fragment.
  */
-export const targetsOf = (manifest: ModuleMap, specifier: string): ReadonlyArray<string> =>
-	rulesOf(manifest, specifier).flatMap(({ captured, value }) =>
+export const targetsOf = (manifest: ModuleMap, specifier: string) =>
+	rulesOf(manifest, specifier).flatMap(({ captured, isLoose, value }) =>
 		leavesOf(value).flatMap((target) =>
-			spellingsOf(captured === undefined ? target : target.replaceAll("*", () => captured)),
+			spellingsOf(
+				captured === undefined ? target : target.replaceAll("*", () => captured),
+			).map((path) => ({ path, isLoose })),
 		),
 	);
 
@@ -124,9 +135,8 @@ export const mappingsOf = ({ exports, imports, main, name }: ModuleMap) => {
 /** Whether a specifier starts like an alias, whatever the project. */
 export const hasAliasPrefix = (specifier: string) => /^(?:#|@\/|~)/.test(specifier);
 
-/** Whether a specifier looks like an alias from `paths` or a package's `imports`. */
-export const isAliasLike = ({ program }: Project, specifier: string) =>
-	hasAliasPrefix(specifier) ||
+/** Whether a pattern in the `paths` of a project matches a specifier. */
+export const matchesPaths = ({ program }: Project, specifier: string) =>
 	Object.keys(program.getCompilerOptions().paths ?? {}).some((pattern) => {
 		const [start = "", end] = pattern.split("*");
 
@@ -134,3 +144,7 @@ export const isAliasLike = ({ program }: Project, specifier: string) =>
 			? specifier === pattern
 			: specifier.startsWith(start) && specifier.endsWith(end);
 	});
+
+/** Whether a specifier looks like an alias from `paths` or a package's `imports`. */
+export const isAliasLike = (project: Project, specifier: string) =>
+	hasAliasPrefix(specifier) || matchesPaths(project, specifier);

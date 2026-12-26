@@ -5,6 +5,7 @@ import { ReleaseSource } from "../workspace/index.ts";
 import type { Literal } from "./mentions.ts";
 import {
 	captureOf,
+	couldLoad,
 	couldName,
 	endsLike,
 	literalsOf,
@@ -119,6 +120,8 @@ export const makeReferences = (
 
 		/** Most files mention no name of a removable file, so they need no closer look. */
 		const isRelevant = (text: string) =>
+			// A URL can escape any character of a name.
+			/%[\da-f]{2}/i.test(text) ||
 			names.some((name) => text.includes(name)) ||
 			[...aliases.keys()].some((name) => text.includes(name)) ||
 			(hasIndex && /["'`]\.{1,2}\/?["'`]/.test(text));
@@ -189,7 +192,7 @@ export const makeReferences = (
 								for (const file of aliases.get(name) ?? []) found.add(file);
 
 						// A link or a manifest can lead to a file under a name that differs.
-						if (holdsLoader && literal.position === "call" && namesFile(literal.text)) {
+						if (holdsLoader && couldLoad(literal)) {
 							const { files: loaded } = yield* runtime.resolve(
 								path,
 								literal.text,
