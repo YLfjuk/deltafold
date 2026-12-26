@@ -504,10 +504,12 @@ whatever its conditions. It can also name the declarations beside that file. The
 must read that file or the declarations beside it, because an alias can give another file
 the same name. Two names of another package, such as `names/entry.d.ts` and
 `names/entry.js`, are not adjacent files, because that package can map each one anywhere.
-With two files, such as a source and its build or two formats, a condition decides which
-one loads, and nothing shows that they do the same. The published packages name one file
-for each entry. In a workspace that has their source, each entry names two, so its changes
-are not verified.
+A rule that blocks the name for any condition proves nothing. A target blocks it when it
+is `null`, an empty list, or a path that Node rejects, such as one with `..` in it. With
+two files, such as a source and its build or two formats, a condition decides which one
+loads, and nothing shows that they do the same. The published packages name one file for
+each entry. In a workspace that has their source, each entry names two, so its changes are
+not verified.
 
 Each import between a change and its id, its factory, or the package that a draft gives it
 must also lead to one file:
@@ -517,7 +519,9 @@ must also lead to one file:
   file does not show this, because a link can rename a package and a package can export a
   file of another one. Analysis compares the real path of the file itself, because a link
   can lead to the manifest alone. A nearer directory with the name and no manifest also
-  stops the search of Node, so it proves nothing.
+  stops the search of Node, so it proves nothing. The same is true for a file such as
+  `node_modules/names.js`, in a nearer directory or beside a package without `exports`,
+  because `require` loads that file first.
 - For a name with `#` that leads to a package, that search starts at the manifest with the
   name, and not at the module.
 - For a name in the `paths` of a project, its pattern must have one target, which gives the
@@ -589,7 +593,8 @@ find:
 - A helper that names a draft or a pending file in such a string is reported too.
 - It compares real paths, so a link to a pending file or a draft counts as that file. A
   linked module can load relative to its own path or to its real path. For a package in
-  `node_modules`, its own path counts only when a project sets `preserveSymlinks`.
+  `node_modules`, its own path counts only when a project sets `preserveSymlinks`. The
+  evidence has the text of the workspace file, whichever path the compiler reads it by.
 - An import can add a query or a fragment to a path, such as `./a.ts?rev=1`. When no file has
   the whole name, analysis looks for the file without them. That also applies to a target in
   `exports` or `imports`, and to an import that only a `declare module` describes.
@@ -618,18 +623,22 @@ find:
 A `require` can name another package. Analysis looks for it in this order:
 
 1. A module of Node, with or without `node:`, loads nothing from the workspace.
-2. The nearest `node_modules` directory above the module can hold the package, also without
+2. The nearest manifest above the module can have that name and `exports`. Then it decides,
+   also when it blocks the name and a copy is installed.
+3. The nearest `node_modules` directory above the module can hold the package, also without
    a manifest. A link can put the package, its manifest, or one of its files elsewhere, so
    analysis follows each file to its real path. It reads the files that are in the
    workspace, also in a hidden directory or under another name. The other files are
    installed, and analysis does not read them, unless the manifest has the same text as one
    in the workspace. Then the package is a copy, and analysis follows the workspace package.
-   When `main` leads nowhere, the index of the package loads.
-3. Without an installed package, analysis follows each workspace package that has the
+   When `main` leads nowhere, the index of the package loads. Without `exports`, a file
+   beside the directory, such as `node_modules/jobs.js`, can load instead.
+4. Without an installed package, analysis follows each workspace package that has the
    name, whether or not the caller passed it.
 
 It reports a link that cannot be followed. It also reports a name for which the manifest has
-no entry, only types, or a `null` target, in the workspace and in an installed package.
+no entry, only types, or a target that blocks it, in the workspace and in an installed
+package.
 
 It reports `UnresolvedBinding` when it cannot find the file. Build a package before
 analysis if its source is not among its export targets. A package that is neither
@@ -669,10 +678,10 @@ The search follows these rules:
   directory, so analysis takes the path from the directory of every module that it reads. A
   linked module counts with its own path and its real path. A loader can start at any module
   in a hidden directory too. Analysis tries each relative path from these places, and a
-  directory such as `"."`. The path can be in a constant and can lack an extension. A copied
-  declaration also depends on the files that this search finds for its helpers. When the
-  `main` of a hidden directory is a pending file or a draft, its manifest counts as the file
-  that names it.
+  directory such as `"."`. The path can be in a constant and can lack an extension, also in
+  a command such as `node .private/use`. A copied declaration also depends on the files that
+  this search finds for its helpers. When the `main` of a hidden directory is a pending file
+  or a draft, its manifest counts as the file that names it.
 - On a disk that ignores letter case, `./.private/USE` leads to `.private/use.js` and to
   `.private/Use.JS`. Analysis decodes a URL escape before it compares the case, also in the
   directory where a loader starts.
@@ -690,11 +699,13 @@ The search follows these rules:
   argument then counts by its last name.
 - In a command, a quoted or escaped argument is one path, also with a space and inside
   another command. Variables and globs are not expanded. In a string of a code file, a
-  command counts only for a path that has a separator. Without an extension, the path must
-  also have a directory, because `./a` in a sentence is often no path.
+  command counts only for a path that has a separator or names a hidden directory. Without
+  an extension, any other path must also have a directory, because `./a` in a sentence is
+  often no path.
 - A string can have escapes, and a template can have several lines. Analysis decodes the
-  escapes and reads each line. It does not know which backtick opens a template, so it also
-  reads the code between two templates.
+  escapes and reads each line. A backslash at the end of a line continues the string, also
+  in the argument of a `require`. Analysis does not know which backtick opens a template,
+  so it also reads the code between two templates.
 - A path in a manifest starts at the directory of the manifest. A manifest that names a
   pending file keeps it, because the name can hide the path from its users.
 - A wildcard in the `exports` or `imports` of a package can give a file another name. For
@@ -729,7 +740,8 @@ Discovery has limits:
 - A path that a program computes goes unnoticed, such as a directory listing, a glob, or a
   name inside a template. So does a path in a file that is not code or a manifest, such as a
   workflow or a shell script.
-- A command goes unnoticed when it runs a file in a hidden directory without its extension.
+- A command can go unnoticed when it changes to a hidden directory first, such as
+  `cd .private && node ./use.js`.
 - A loader from another module goes unnoticed when it gets only `./index` or `.`, or a path
   through a link that hides the name. The same is true when it reaches code in a hidden
   directory through a link, by the name of a package, or by a name that only the `imports`

@@ -32,6 +32,13 @@ const importItem = 'import { item } from "../changes/a.ts";';
 const formatter = (map: object, release = "1.0.0") =>
 	JSON.stringify({ name: "formatter", version: release, exports: map });
 
+/** A package that `require` skips for the file beside it, unless its manifest has `exports`. */
+const beside = (manifest: object) => ({
+	"node_modules/jobs/package.json": JSON.stringify({ name: "jobs", ...manifest }),
+	"node_modules/jobs/index.js": "exports.run = 1;\n",
+	"node_modules/jobs.js": linkTo(".hidden/jobs/run.cjs"),
+});
+
 /** A change with the factory of a module. */
 const direct = (specifier: string) => (id: string) =>
 	`import { Change } from "${specifier}";\nexport const item = Change.make("${id}")\`Text.\`;\n`;
@@ -1214,6 +1221,41 @@ export const next = ReleaseDraft.make(group, { packages: [{ package: widgets, ch
 						{ "#name": { browser: "./tools/other.ts", default: "./tools/name.ts" } },
 						"name",
 						"unverified",
+					],
+					...(
+						[
+							["null", null],
+							["an empty list", []],
+							["a path above the package", "./../acme/tools/name.ts"],
+							["a path to an installed package", "./node_modules/name.ts"],
+							["a number", 1],
+						] as const
+					).map(
+						([target, value]) =>
+							[
+								`that ${target} blocks for one condition`,
+								{
+									"#name": {
+										types: "./tools/name.ts",
+										node: value,
+										default: "./tools/name.ts",
+									},
+								},
+								"name",
+								"unverified",
+							] as const,
+					),
+					[
+						"of one file for each condition",
+						{
+							"#name": {
+								types: "./tools/name.ts",
+								node: "./tools/name.ts",
+								default: "./tools/name.ts",
+							},
+						},
+						"name",
+						"consume",
 					],
 					[
 						"that only a type shows",
@@ -2899,6 +2941,45 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 				"imported",
 				[".private/use.cjs"],
 			],
+			...(
+				[
+					['exec("node .private/run");', "run.js"],
+					["exec(`set -e\nnode .private/run --all\n`);", "run.js"],
+					[String.raw`exec("node \"./.private/run\"");`, "run.js"],
+					['exec("node .private/jobs");', "jobs/index.js"],
+					['exec("node ./.private");', "index.js"],
+					['exec("node .private");', "index.js"],
+					['exec("cd tools && node .private/");', "index.js"],
+				] as const
+			).map(
+				([command, file]) =>
+					[
+						`a command without an extension for a hidden file, ${command}`,
+						{
+							"src/use.ts": `${command}\n`,
+							[`tools/.private/${file}`]: `require("${"../".repeat(file.split("/").length + 1)}.deltafold/changes/a.ts");\n`,
+						},
+						"imported",
+						[`tools/.private/${file}`],
+					] as const,
+			),
+			[
+				"a script without an extension for a hidden directory",
+				{
+					"package.json": '{ "scripts": { "try": "node .private" } }',
+					".private/index.js": 'require("../.deltafold/changes/a.ts");\n',
+				},
+				"imported",
+				[".private/index.js"],
+			],
+			[
+				"a command for another hidden file",
+				{
+					"src/use.ts": 'exec("node .private/other");\n',
+					"tools/.private/run.js": 'require("../../.deltafold/changes/a.ts");\n',
+				},
+				undefined,
+			],
 			[
 				"a hidden file with another name than the one a loader gets",
 				{
@@ -3980,6 +4061,15 @@ router.push("next");
 				["ConsumedImport"],
 			],
 			[
+				"runs a hidden file that requires a draft",
+				helper,
+				{
+					"docs/helper.cts": `import { exec } from "node:child_process";\nexec("node .private/run");\n${text}`,
+					"tools/.private/run.cjs": 'require("../../.deltafold/drafts/later.cts");\n',
+				},
+				["ConsumedImport"],
+			],
+			[
 				"requires a file outside every project that requires a draft",
 				helper,
 				{
@@ -4795,7 +4885,8 @@ export const item = ReleaseChange.make("a", { bump: "patch" })\`\${title()}\`;
 				"a second package with the name that a helper requires",
 				"packages/copy/package.json",
 				siblingPackage("../react/unsafe.cjs"),
-				["packages/copy/package.json", "packages/react/unsafe.cjs"],
+				// Node rejects a target above the package, so the helper no longer loads either.
+				["docs/helper.ts", "packages/copy/package.json", "packages/react/unsafe.cjs"],
 			],
 			[
 				"an installed package that takes over a helper's require",
@@ -5946,6 +6037,140 @@ export const widgets = Package.make(name, {});
 			);
 		});
 
+		const jobs = {
+			"node_modules/jobs/package.json": '{ "name": "jobs", "main": "./run.cjs" }',
+			"node_modules/jobs/run.cjs": linkTo(".hidden/jobs/run.cjs"),
+		};
+
+		for (const [name, code, more, expected] of [
+			["an escape in a require", String.raw`require("jo\x62s");`, jobs, "retain"],
+			["a long escape in a require", String.raw`require("jo\u0062s");`, jobs, "retain"],
+			["an escape in an import", String.raw`import("jo\x62s");`, jobs, "retain"],
+			["an escape in a re-export", String.raw`export * from "jo\x62s";`, jobs, "retain"],
+			[
+				"an escape for another name of require",
+				String.raw`const load = require; load("jo\x62s");`,
+				jobs,
+				"retain",
+			],
+			["an escape for another package", String.raw`require("jo\x63s");`, jobs, "consume"],
+			[
+				"a package with exports that Node ignores",
+				'require("jobs");',
+				{
+					...jobs,
+					"node_modules/jobs/package.json":
+						'{ "name": "jobs", "main": "./run.cjs", "exports": 1 }',
+				},
+				"retain",
+			],
+			[
+				"a file beside a package",
+				'require("jobs");',
+				beside({ main: "./index.js" }),
+				"retain",
+			],
+			[
+				"a file beside a package with exports",
+				'require("jobs");',
+				beside({ exports: "./index.js" }),
+				"consume",
+			],
+			[
+				"a file beside a package with another entry",
+				'require("jobs/index.js");',
+				beside({ main: "./index.js" }),
+				"consume",
+			],
+			["a command without an extension", 'exec("node .hidden/jobs/run");', {}, "retain"],
+			["a command for another file", 'exec("node .hidden/jobs/other");', {}, "consume"],
+		] as const) {
+			it.effect(`gives ${expected} for an edit of a hidden script behind ${name}`, () => {
+				const run = ".hidden/jobs/run.cjs";
+				const memory = memoryWorkspace({
+					[a]: pending("a"),
+					[next]: select(importItem),
+					"tools/use.cjs": `${code}\n`,
+					[run]: "exports.run = 1;\n",
+					...more,
+				});
+
+				return Effect.gen(function* () {
+					const workspace = yield* TypeScript.Workspace;
+					const before = yield* analyze({ packages });
+					expect(consumption(before, next)).toEqual([{ path: a, action: "consume" }]);
+
+					memory.files.set(
+						`${root}/${run}`,
+						'require("../../.deltafold/drafts/next.ts");\n',
+					);
+					expect(yield* changedPaths(workspace, before.evidence)).toEqual(
+						expected === "retain" ? [run] : [],
+					);
+					expect(consumption(yield* analyze({ packages }), next)).toMatchObject([
+						{ action: expected },
+					]);
+				}).pipe(
+					// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
+					Effect.provide(memory.layer),
+				);
+			});
+		}
+
+		const loadsFormatter = 'export const guide = require("formatter").guide;\n';
+
+		for (const [name, exports, issues] of [
+			["gives it a file", { ".": "./other.cjs" }, []],
+			[
+				"blocks it for one condition",
+				{ ".": { require: null, default: "./other.cjs" } },
+				["UnresolvedBinding"],
+			],
+			["lacks it", { "./other": "./other.cjs" }, ["UnresolvedBinding"]],
+			["gives it a missing file", { ".": "./missing.cjs" }, ["UnresolvedBinding"]],
+		] as const) {
+			for (const isInstalled of [true, false]) {
+				it.effect(
+					`finds that a package ${name} for its own name ${isInstalled ? "beside" : "without"} an installed copy`,
+					() => {
+						const manifest = "docs/package.json";
+						const memory = memoryWorkspace({
+							...(isInstalled && {
+								"node_modules/formatter/package.json": formatter({
+									".": "./one.cjs",
+								}),
+								"node_modules/formatter/one.cjs": 'exports.guide = "one";\n',
+							}),
+							[manifest]: formatter({ ".": "./other.cjs" }),
+							"docs/other.cjs": 'exports.guide = "other";\n',
+							"docs/helper.cts": loadsFormatter,
+							[a]: `import { guide } from "../../docs/helper.cts";\n${pending("a").replace("`Text.`", "`${guide}`")}`,
+							[next]: select(importItem),
+						});
+
+						return Effect.gen(function* () {
+							const workspace = yield* TypeScript.Workspace;
+							const first = yield* analyze({ packages });
+							expect(first.issues).toEqual([]);
+
+							memory.files.set(`${root}/${manifest}`, formatter(exports));
+							const changed = yield* changedPaths(workspace, first.evidence);
+							expect(changed.length === 0).toBe(issues.length === 0);
+							const { issues: found } = yield* analyze({ packages });
+							expect(
+								found.flatMap(({ reason }) =>
+									reason === "UnsupportedDraft" ? [] : reason,
+								),
+							).toEqual(issues);
+						}).pipe(
+							// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
+							Effect.provide(memory.layer),
+						);
+					},
+				);
+			}
+		}
+
 		const spaced = ".deltafold/changes/payment fix.ts";
 		const quoted = ".deltafold/changes/owner's fix.ts";
 
@@ -6127,14 +6352,23 @@ export const widgets = Package.make(name, {});
 			["exec(`set -e\nnode .deltafold/changes/other.ts\n`);", "consume"],
 			[String.raw`exec("node '.deltafold/changes/payment\u0020other.ts'");`, "consume"],
 			[String.raw`exec("node .deltafold/changes/owner\\'s\\ other.ts");`, "consume"],
+			['require("../.deltafold/changes/pay\\\nment fix.ts");', "retain"],
+			['require("../.deltafold/changes/pay\\\r\nment fix.ts");', "retain"],
+			['import("../.deltafold/changes/pay\\\nment fix.ts");', "retain"],
+			['import item from "../.deltafold/changes/pay\\\nment fix.ts";', "retain"],
+			['load("../.deltafold/changes/pay\\\nment fix.ts");', "retain"],
+			['const load = require;\nload("../.deltafold/changes/pay\\\nment fix.ts");', "retain"],
+			['require("../.deltafold/changes/pay\\\nment other.ts");', "consume"],
 			['exec("node .deltafold/changes/other.ts");', "consume"],
 			[`exec("node .deltafold/changes/payment' other'.ts");`, "consume"],
 			['print("Read the changes in ./a before a release");', "consume"],
 		] as const) {
 			it.effect(`gives ${expected} for a file and the command in ${code}`, () => {
 				// The name of another pending file could hide that a name is not found.
-				const named = code.includes("payment") ? spaced : a;
+				const named = code.includes("ment") ? spaced : a;
 				const file = code.includes("owner") ? quoted : named;
+				// No project includes a JavaScript file, so analysis reads it as text.
+				const user = code.includes("pay\\") ? "tools/run.cjs" : "tools/run.ts";
 				const memory = memoryWorkspace({
 					[file]: pending("a"),
 					[next]: select(`import { item } from "../../${file}";`),
@@ -6145,9 +6379,9 @@ export const widgets = Package.make(name, {});
 					const before = yield* analyze({ packages });
 					expect(consumption(before, next)).toEqual([{ path: file, action: "consume" }]);
 
-					memory.files.set(`${root}/tools/run.ts`, `${code}\n`);
+					memory.files.set(`${root}/${user}`, `${code}\n`);
 					expect(yield* changedPaths(workspace, before.evidence)).toEqual(
-						expected === "retain" ? ["tools/run.ts"] : [],
+						expected === "retain" ? [user] : [],
 					);
 					expect(consumption(yield* analyze({ packages }), next)).toMatchObject([
 						{ action: expected },

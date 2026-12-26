@@ -76,7 +76,7 @@ export const isBuiltin = (specifier: string) =>
 const nothing = { files: [], inputs: [], isIncomplete: false } as const;
 
 /** Whether a real path is in the workspace, and not in an installed package. */
-const isWorkspacePath = (path: string) =>
+export const isWorkspacePath = (path: string) =>
 	!/^(?:\/|[A-Za-z]:)/.test(path) && !path.split("/").includes("node_modules");
 
 const inputsOf = ({ directory, manifest }: Package, specifier: string): ReadonlyArray<Input> => {
@@ -541,7 +541,15 @@ export const makeRuntimeFiles = (
 						// A dependency can have another name than its package.
 						const manifest = { ...found, name };
 						inputs.push({ path, rule: ruleTextOf(manifest, specifier) });
-						loaded = yield* read({ directory, manifest, text });
+						loaded = [
+							// Without `exports`, `require` takes a file beside the directory first.
+							...(Predicate.isNullish(manifest.exports) && specifier === name
+								? yield* existing(
+										extensions.map((extension) => `${directory}.${extension}`),
+									)
+								: []),
+							...(yield* read({ directory, manifest, text })),
+						];
 
 						// An installed copy of a workspace package loads the same modules.
 						if (!isWorkspacePath(real))
@@ -588,7 +596,11 @@ export const makeRuntimeFiles = (
 				const files = new Set(known.filter((path) => !isDeclarationFile(path)));
 				const inputs: Array<Input> = [];
 				// A linked module can load relative to its own path or to the real one.
-				const origins = [...new Set([from, yield* identify(from)])];
+				const origins = yield* Effect.forEach(
+					new Set([from, yield* identify(from)]),
+					(origin) =>
+						Effect.map(packagesAround(origin), (around) => ({ around, origin })),
+				);
 				let status: Resolved["status"] = "absent";
 				let isIncomplete = false;
 
@@ -597,20 +609,16 @@ export const makeRuntimeFiles = (
 
 				if (isRelative(specifier)) {
 					// The compiler can prefer a source or an index to the file that Node loads.
-					for (const origin of origins)
+					for (const { origin } of origins)
 						names.push(ReleaseSource.join(ReleaseSource.dirname(origin), specifier));
 				} else {
 					// A name with `#` is private to the package around the module.
 					const packages = specifier.startsWith("#")
-						? (yield* Effect.forEach(origins, packagesAround)).flatMap((around) =>
-								around.slice(0, 1),
-							)
+						? origins.flatMap(({ around }) => around.slice(0, 1))
 						: [
 								...homes.values(),
-								...(yield* Effect.forEach(
-									[...origins, ...known],
-									packagesAround,
-								)).flat(),
+								...origins.flatMap(({ around }) => around),
+								...(yield* Effect.forEach(known, packagesAround)).flat(),
 							];
 					const next = new Set(visited).add(specifier);
 
@@ -652,7 +660,19 @@ export const makeRuntimeFiles = (
 						}
 					}
 
-					for (const origin of specifier.startsWith("#") ? [] : origins) {
+					for (const { around, origin } of specifier.startsWith("#") ? [] : origins) {
+						const [nearest] = around;
+
+						// A package with `exports` loads itself, also when a copy is installed.
+						if (
+							nearest?.manifest.name === packageNameOf(specifier) &&
+							Predicate.isNotNullish(nearest.manifest.exports)
+						) {
+							isIncomplete ||= yield* missesFile(nearest, specifier);
+
+							continue;
+						}
+
 						// An installed package can have an alias or other code than its types.
 						if (
 							known.length > 0 &&

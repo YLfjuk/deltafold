@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
 import { beforeAll, beforeEach, expect, layer } from "@effect/vitest";
-import { Effect, FileSystem, Option } from "effect";
+import { Effect, FileSystem, Layer, Option } from "effect";
 // Vitest hoists mocks only for `vi` imported from its own module.
 import { vi } from "vite-plus/test";
 
@@ -90,7 +90,15 @@ const link = (root: string, [target, path]: readonly [target: string, path: stri
 	// A junction on Windows, which needs no extra privileges; a directory link elsewhere.
 	Effect.promise(() => symlink(`${root}/${target}`, `${root}/${path}`, "junction"));
 
-layer(NodeFileSystem.layer)("analyze on disk", (it) => {
+/** Loads the compiler and starts its process once, which takes seconds on a busy machine. */
+const startedCompiler = Layer.effectDiscard(
+	Effect.promise(async () => {
+		const { API } = await import("typescript/async");
+		await new API({ cwd: process.cwd() }).close();
+	}),
+);
+
+layer(Layer.merge(NodeFileSystem.layer, startedCompiler))("analyze on disk", (it) => {
 	// The first analysis on disk takes seconds on a busy machine, so it must not count against
 	// the first test.
 	beforeAll(() =>
@@ -99,10 +107,7 @@ layer(NodeFileSystem.layer)("analyze on disk", (it) => {
 				[pendingPath]: timeout,
 				[draftPath]: draft(`../../${pendingPath}`),
 			});
-			yield* Effect.gen(function* () {
-				const { evidence } = yield* analyze({ packages });
-				yield* changedPaths(yield* TypeScript.Workspace, evidence);
-			}).pipe(
+			yield* analyze({ packages }).pipe(
 				// oxlint-disable-next-line effecttsgo/strict-effect-provide -- the workspace exists only for this run
 				Effect.provide(TypeScriptNode.layer({ root })),
 			);
@@ -929,6 +934,125 @@ export const widgets = Package.make(name, {});
 							? { action: "consume" }
 							: { action: "retain", reason: expected },
 					]);
+				}).pipe(
+					// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
+					Effect.provide(TypeScriptNode.layer({ root })),
+				);
+			}),
+		);
+	}
+
+	for (const preserveSymlinks of [true, false]) {
+		it.effect(`compares the file behind a link with preserveSymlinks ${preserveSymlinks}`, () =>
+			Effect.gen(function* () {
+				const id = "packages/names/index.ts";
+				const other = "packages/names/other.ts";
+				const root = yield* fixture({
+					"tsconfig.json": JSON.stringify({
+						compilerOptions: {
+							module: "preserve",
+							allowImportingTsExtensions: true,
+							noEmit: true,
+							preserveSymlinks,
+						},
+						include: [".deltafold/**/*", "packages/*/.deltafold/**/*"],
+					}),
+					"package.json": '{ "name": "acme", "imports": { "#name": "names" } }',
+					"packages/names/package.json": names("./index.ts"),
+					[id]: 'export { name } from "./other.ts";\n',
+					[other]: 'export const name = "@acme/widgets";\n',
+					"node_modules/keep.txt": "",
+					"tools/use.ts": 'export { name } from "#name";\n',
+					"packages/widgets/.deltafold/package.ts": `import { Package } from "deltafold";
+import { name } from "../../../tools/use.ts";
+export const widgets = Package.make(name, {});
+`,
+					[pendingPath]: timeout,
+					[draftPath]: draft(`../../${pendingPath}`),
+				});
+				yield* link(root, ["packages/names", "node_modules/names"]);
+				yield* Effect.gen(function* () {
+					const workspace = yield* TypeScript.Workspace;
+					const { evidence } = yield* analyze({ packages });
+					expect(yield* changedPaths(workspace, evidence)).toEqual([]);
+
+					yield* write(root, { [other]: 'export const name = "@acme/react";\n' });
+					expect(yield* changedPaths(workspace, evidence)).toEqual([other]);
+
+					yield* write(root, {
+						[id]: 'export const name = "@acme/react";\n',
+						[other]: 'export const name = "@acme/widgets";\n',
+					});
+					expect(yield* changedPaths(workspace, evidence)).toEqual([id]);
+				}).pipe(
+					// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
+					Effect.provide(TypeScriptNode.layer({ root })),
+				);
+			}),
+		);
+	}
+
+	for (const [name, manifest, file, expected] of [
+		["a file beside it", { main: "./index.ts" }, "node_modules/names.js", "unverified"],
+		[
+			"a file beside it and exports",
+			{ exports: "./index.ts" },
+			"node_modules/names.js",
+			"consume",
+		],
+		[
+			"a file nearer to the module",
+			{ exports: "./index.ts" },
+			"tools/node_modules/names.js",
+			"unverified",
+		],
+		[
+			"another file nearer to the module",
+			{ exports: "./index.ts" },
+			"tools/node_modules/other.js",
+			"consume",
+		],
+	] as const) {
+		it.effect(`gives ${expected} for the name from a package with ${name}`, () =>
+			Effect.gen(function* () {
+				const root = yield* fixture({
+					"tsconfig.json": JSON.stringify({
+						compilerOptions: {
+							module: "preserve",
+							allowImportingTsExtensions: true,
+							noEmit: true,
+						},
+						include: [".deltafold/**/*", "packages/*/.deltafold/**/*"],
+					}),
+					"packages/names/package.json": JSON.stringify({ name: "names", ...manifest }),
+					"packages/names/index.ts": 'export const name = "@acme/widgets";\n',
+					"node_modules/keep.txt": "",
+					"tools/use.ts": 'export { name } from "names";\n',
+					"packages/widgets/.deltafold/package.ts": `import { Package } from "deltafold";
+import { name } from "../../../tools/use.ts";
+export const widgets = Package.make(name, {});
+`,
+					[pendingPath]: timeout,
+					[draftPath]: draft(`../../${pendingPath}`),
+				});
+				yield* link(root, ["packages/names", "node_modules/names"]);
+				yield* Effect.gen(function* () {
+					const workspace = yield* TypeScript.Workspace;
+					const before = yield* analyze({ packages });
+					expect(consumption(before, draftPath)).toMatchObject([{ action: "consume" }]);
+
+					yield* write(root, {
+						[file]: 'exports.name = "@acme/react";\n',
+					});
+					expect(yield* changedPaths(workspace, before.evidence)).toHaveLength(
+						expected === "consume" ? 0 : 1,
+					);
+					const [first] = consumption(yield* analyze({ packages }), draftPath);
+					expect(first).toMatchObject(
+						expected === "consume"
+							? { action: "consume" }
+							: { action: "retain", reason: expected },
+					);
 				}).pipe(
 					// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
 					Effect.provide(TypeScriptNode.layer({ root })),

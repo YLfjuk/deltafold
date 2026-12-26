@@ -1,4 +1,4 @@
-import { Array as Arr, Effect, Order, Schema } from "effect";
+import { Array as Arr, Effect, Order, Predicate, Schema } from "effect";
 
 import type { TypeScript } from "@deltafold/typescript";
 import { ReleaseSource } from "../workspace/index.ts";
@@ -58,17 +58,34 @@ export class SourceChanged extends Schema.TaggedError<
 }
 
 /**
+ * The files that `require` takes before a package without `exports` in `node_modules`, such as
+ * `names.js` beside the directory `names`.
+ */
+export const besidesOf = (workspace: TypeScript.Workspace, directory: string, specifier: string) =>
+	`/${directory}`.endsWith(`/node_modules/${specifier}`)
+		? Effect.filter(
+				[".js", ".json", ".node"].map((extension) => `${directory}${extension}`),
+				(file) => Effect.isSuccess(workspace.realPath(file)),
+			)
+		: Effect.succeed([]);
+
+/**
  * Reads the entry of a manifest for a specifier, with the real path of each file that it
  * names. A link can put a directory, a manifest, or one file of a package elsewhere. It gives
- * `undefined` when there is no such package. A directory without a manifest has no entry.
+ * `undefined` when there is no such package. A directory without a manifest has no entry, and
+ * neither has a file in its place.
  */
 export const readMapping = (workspace: TypeScript.Workspace, path: string, specifier: string) =>
 	Effect.gen(function* () {
 		const text = yield* workspace.read(path).pipe(Effect.orElseSucceed(() => undefined));
 		const manifest = text === undefined ? undefined : readModuleMap(withoutByteOrderMark(text));
+		const directory = ReleaseSource.dirname(path);
+		const besides = Predicate.isNotNullish(manifest?.exports)
+			? []
+			: yield* besidesOf(workspace, directory, specifier);
 
 		if (manifest === undefined)
-			return (yield* Effect.isSuccess(workspace.realPath(ReleaseSource.dirname(path))))
+			return besides.length > 0 || (yield* Effect.isSuccess(workspace.realPath(directory)))
 				? { name: undefined, entry: undefined, targets: [], isProven: false, rule: "" }
 				: undefined;
 
@@ -76,17 +93,20 @@ export const readMapping = (workspace: TypeScript.Workspace, path: string, speci
 		const named = { ...manifest, name: packageNameOf(specifier) };
 		const { files, isProven } = entryFilesOf(named, specifier);
 		const targets = yield* Effect.forEach(files, (file) =>
-			workspace
-				.realPath(`${ReleaseSource.dirname(path)}/${file}`)
-				.pipe(Effect.orElseSucceed(() => undefined)),
+			workspace.realPath(`${directory}/${file}`).pipe(Effect.orElseSucceed(() => undefined)),
 		);
 
 		return {
 			name: manifest.name,
 			entry: files[0],
 			targets,
-			isProven,
-			rule: JSON.stringify([manifest.name, ruleTextOf(named, specifier), targets]),
+			isProven: isProven && besides.length === 0,
+			rule: JSON.stringify([
+				manifest.name,
+				ruleTextOf(named, specifier),
+				targets,
+				...besides,
+			]),
 		};
 	});
 

@@ -409,8 +409,7 @@ export const makeGraph = (
 					const isAlias =
 						paths === undefined &&
 						(module === undefined
-							? // An escape hides the name, and only a project can resolve an alias.
-								name.includes("\\") || hasAliasPrefix(name)
+							? hasAliasPrefix(name)
 							: !isBuiltin(name) && isAliasLike(module.project, name));
 
 					return (
@@ -483,16 +482,7 @@ export const makeGraph = (
 
 					const isDirectory = !namesFile(name);
 
-					if (
-						position === "static" ||
-						position === "word" ||
-						(isDirectory && !isRelative(name))
-					)
-						continue;
-
-					const isPath =
-						isRelative(name) ||
-						(name.includes("/") && spellingsOf(name).some(hasCodeExtension));
+					if (position === "static" || (isDirectory && !isRelative(name))) continue;
 
 					// Only the search knows the files that a loader from another module could get.
 					const concealed = hidden.named(name);
@@ -505,7 +495,11 @@ export const makeGraph = (
 							isCertain: false,
 						});
 
-					if (isDirectory && !mayLoad) continue;
+					if (position === "word" || (isDirectory && !mayLoad)) continue;
+
+					const isPath =
+						isRelative(name) ||
+						(name.includes("/") && spellingsOf(name).some(hasCodeExtension));
 
 					// A manifest can map a name to a file, also when the name is in a constant.
 					if (

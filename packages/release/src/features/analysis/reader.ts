@@ -33,7 +33,7 @@ import type { NodeHandle, Project, Symbol, Type } from "typescript/async";
 import type { TypeScript } from "@deltafold/typescript";
 import * as PackageConfig from "../../configs/package.ts";
 import type { Location } from "./contract.ts";
-import { readMapping, SourceChanged } from "./evidence.ts";
+import { besidesOf, readMapping, SourceChanged } from "./evidence.ts";
 import type { ModuleMap } from "./module-map.ts";
 import {
 	packageNameOf,
@@ -43,6 +43,7 @@ import {
 	withDeclarations,
 } from "./module-map.ts";
 import type { RuntimeFiles } from "./runtime-files.ts";
+import { isWorkspacePath } from "./runtime-files.ts";
 import {
 	literalText,
 	memberAccess,
@@ -254,13 +255,41 @@ export const makeReader = (
 		return path.split("/").includes("node_modules") ? undefined : path;
 	};
 
+	/** The path by which the workspace reads a file inside or outside its root. */
+	const readableOf = (absolutePath: string) => {
+		if (workspace.canonical(absolutePath).startsWith(workspace.canonical(prefix)))
+			return absolutePath.slice(prefix.length);
+
+		const up = workspace.root.split("/").filter((part) => part !== "").length;
+
+		return `${"../".repeat(up)}${absolutePath.replace(/^[A-Za-z]:/, "").replace(/^\//, "")}`;
+	};
+
+	/**
+	 * The workspace file that the compiler reads, also when it keeps the path of a link in
+	 * `node_modules`.
+	 */
+	const localPathOf = (absolutePath: string) =>
+		Effect.gen(function* () {
+			const path = pathOf(absolutePath);
+
+			if (path !== undefined || !absolutePath.includes("/node_modules/")) return path;
+
+			const readable = readableOf(absolutePath);
+			const real = yield* runtime.identify(readable);
+
+			return real !== readable && isWorkspacePath(real) ? real : undefined;
+		});
+
 	const accept = (project: Project, file: SourceFile): Effect.Effect<Source, Failure> =>
 		Effect.gen(function* () {
-			const path = pathOf(file.fileName);
+			const source = { path: pathOf(file.fileName), file, project };
+			const path = yield* localPathOf(file.fileName);
 
-			if (path === undefined) return { path, file, project };
+			if (path === undefined) return source;
 
-			names.set(workspace.canonical(file.fileName), path);
+			if (source.path !== undefined) names.set(workspace.canonical(file.fileName), path);
+
 			const known = files.get(path);
 			const text =
 				known ??
@@ -272,7 +301,7 @@ export const makeReader = (
 			if (withoutByteOrderMark(text) !== file.text)
 				return yield* new SourceChanged({ paths: [path] });
 
-			return { path, file, project };
+			return source;
 		});
 
 	/** Adds a file that the compiler did not read to the evidence. */
@@ -307,16 +336,6 @@ export const makeReader = (
 			if (route.entries.get(id)?.isProven !== true) route.entries.set(id, entry);
 	};
 
-	/** The path by which the workspace reads a file inside or outside its root. */
-	const readableOf = (absolutePath: string) => {
-		if (workspace.canonical(absolutePath).startsWith(workspace.canonical(prefix)))
-			return absolutePath.slice(prefix.length);
-
-		const up = workspace.root.split("/").filter((part) => part !== "").length;
-
-		return `${"../".repeat(up)}${absolutePath.replace(/^[A-Za-z]:/, "").replace(/^\//, "")}`;
-	};
-
 	/** The package that a file belongs to. A directory can have a manifest without a name. */
 	const namedPackageAt = (path: string): Effect.Effect<Package | undefined> =>
 		Effect.gen(function* () {
@@ -331,7 +350,7 @@ export const makeReader = (
 	const recordMapping = (path: string, specifier: string, rule: string | undefined) =>
 		mappings.set(path, (mappings.get(path) ?? new Map()).set(specifier, rule));
 
-	/** The directory of a package in the nearest `node_modules`, before it follows a link. */
+	/** Where Node finds a package in the nearest `node_modules`, before it follows a link. */
 	const installedAt = (from: string, specifier: string) =>
 		Effect.gen(function* () {
 			let directory = from;
@@ -343,11 +362,13 @@ export const makeReader = (
 
 				const candidate = `${directory}/node_modules/${packageNameOf(specifier)}`;
 				const path = readableOf(`${candidate}/package.json`);
-				// Node also stops at a directory without a manifest.
+				const key = `${path} ${specifier}`;
+				// Node also stops at a directory without a manifest, and at a file.
 				const isPresent =
-					present.get(path) ??
-					(yield* Effect.isSuccess(workspace.realPath(readableOf(candidate))));
-				present.set(path, isPresent);
+					present.get(key) ??
+					((yield* Effect.isSuccess(workspace.realPath(readableOf(candidate)))) ||
+						(yield* besidesOf(workspace, readableOf(candidate), specifier)).length > 0);
+				present.set(key, isPresent);
 
 				if (isPresent) return candidate;
 
@@ -386,8 +407,8 @@ export const makeReader = (
 	/** Whether a relative path can load only the module that the compiler read for it. */
 	const isSoleFile = (from: string, specifier: string, module: string) =>
 		Effect.gen(function* () {
-			const base = pathOf(from);
-			const local = pathOf(module);
+			const base = yield* localPathOf(from);
+			const local = yield* localPathOf(module);
 
 			if (base === undefined || local === undefined) {
 				const written = workspace.absolute(
@@ -403,7 +424,7 @@ export const makeReader = (
 
 			const { files: found } = yield* runtime.resolve(base, specifier, [local]);
 			const [loaded] = found;
-			const key = workspace.canonical(module);
+			const key = workspace.canonical(workspace.absolute(local));
 
 			return (
 				loaded !== undefined &&
@@ -629,7 +650,8 @@ export const makeReader = (
 
 			const file = yield* ask(() => source.project.program.getSourceFileByPath(handle.path));
 
-			if (file === undefined || pathOf(file.fileName) === undefined) return false;
+			if (file === undefined || (yield* localPathOf(file.fileName)) === undefined)
+				return false;
 
 			const found = repeated.get(file) ?? repeatedNames(file);
 			repeated.set(file, found);

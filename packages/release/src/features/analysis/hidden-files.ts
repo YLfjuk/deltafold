@@ -26,7 +26,9 @@ const extensionPattern = /\.[cm]?[jt]sx?$/i;
 const isHidden = (segment: string) => /^\.(?!\.?$)/.test(segment) && segment !== ".deltafold";
 /** Where a name with a dot can start in a string or a command. An escape can hide the dot. */
 const hiddenPattern =
-	/[/\\"'`}]\.(?!\.?[/\\"'`])|[\s=,(]\.[^\s./\\"'`][^\s/\\"'`]*[/\\]|%2e|\\[ux\d]/i;
+	/[/\\"'`}]\.(?!\.?[/\\"'`])|[\s=,(]\.[^\s./\\"'`(][^\s/\\"'`(]*(?:[\s/\\"'`]|$)|%2e|\\[ux\d]/i;
+/** A hidden directory with an ordinary name. Code has many words such as `/.test`. */
+const plainPattern = /^\.[\p{L}\p{N}_@+~-][\p{L}\p{N}_@+~. -]*(?:\/|$)/u;
 /** Where a name from the `imports` of a manifest can start. */
 const privatePattern = /["'`]#[^"'`\s]/;
 /** Limits for one pattern. The walker takes a pattern with too many alternatives literally. */
@@ -51,9 +53,9 @@ type Found = {
 const isInHidden = (path: string) => path.split("/").slice(0, -1).some(isHidden);
 
 /** The end of a path from its first hidden directory. */
-const hiddenTailOf = (text: string) => {
-	// A string such as `.ts` is an extension, and not a path.
-	if (!/[/\\]/.test(text)) return undefined;
+const hiddenTailOf = (text: string, isWord = false) => {
+	// A string such as `.ts` is an extension, and not a path. A command can have either.
+	if (!isWord && !/[/\\]/.test(text)) return undefined;
 
 	const segments = tailOf(text).split("/");
 
@@ -152,7 +154,8 @@ export const makeHiddenFiles = (
 		if (known.files.size + known.inputs.size > 0) found.set(name, known);
 	};
 	/** The end of a path as `found` has it. A disk that ignores case also ignores it here. */
-	const keyOf = (spelling: string) => hiddenTailOf(workspace.canonical(spelling));
+	const keyOf = (spelling: string, isWord = false) =>
+		hiddenTailOf(workspace.canonical(spelling), isWord);
 	const isFolded = workspace.canonical("A") !== "A";
 	// The search also sees the text between two strings, and Windows has no such file names.
 	const impossible = /^[A-Za-z]:/.test(workspace.root) ? /["*<>|]|\$\{/ : /\$\{/;
@@ -165,7 +168,7 @@ export const makeHiddenFiles = (
 
 				if (!isCode(path)) {
 					for (const token of tokensOf(text)) {
-						const tail = token.includes("*") ? undefined : keyOf(token);
+						const tail = token.includes("*") ? undefined : keyOf(token, true);
 
 						if (tail !== undefined) {
 							tails.add(tail);
@@ -195,9 +198,17 @@ export const makeHiddenFiles = (
 				for (const literal of literals) {
 					const { position, text: name } = literal;
 
+					// A command starts in some directory, and the search looks below each of them.
+					if (position === "word") {
+						const tail = keyOf(name, true);
+
+						if (tail !== undefined && plainPattern.test(tail)) tails.add(tail);
+
+						continue;
+					}
+
 					if (
 						position === "static" ||
-						position === "word" ||
 						!(namesFile(name) || (mayLoad && isRelative(name)))
 					)
 						continue;
@@ -363,7 +374,10 @@ export const makeHiddenFiles = (
 			const files = new Map<string, Loadable>();
 			const inputs = new Map<string, Resolved["inputs"][number]>();
 
-			for (const key of new Set([name, ...spellingsOf(name).map(keyOf)])) {
+			for (const key of new Set([
+				name,
+				...spellingsOf(name).map((spelling) => keyOf(spelling, true)),
+			])) {
 				const known = found.get(key ?? "");
 
 				for (const [path, file] of known?.files ?? []) files.set(path, file);

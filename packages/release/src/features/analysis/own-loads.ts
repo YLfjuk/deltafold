@@ -1,3 +1,5 @@
+import { unescaped } from "./mentions.ts";
+
 /** What a module gives to a loader that starts at the module. */
 export type OwnLoads = {
 	/** The fixed strings that such a loader gets. */
@@ -31,6 +33,17 @@ const boundPattern =
 const skippedPattern =
 	/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`|\/\/[^\n]*|\/\*[\s\S]*?\*\//g;
 const ambientPattern = /\bdeclare\s+(?:const|let|var|function)\s[^;\n]*/g;
+
+/** A string with the characters that its escapes stand for. A tag gets the escapes themselves. */
+const plainString = (part: string, start: number, source: string) => {
+	const plain = part.includes("\\") ? unescaped(part.slice(1, -1)) : "";
+
+	return plain === "" ||
+		/["'`\n]|\\$|\$\{/.test(plain) ||
+		(part.startsWith("`") && /[\w$)\]]/.test(source[start - 1] ?? ""))
+		? part
+		: `${part.slice(0, 1)}${plain}${part.slice(-1)}`;
+};
 
 const escaped = (names: Iterable<string>) =>
 	[...names].map((entry) => entry.replaceAll("$", String.raw`\$`)).join("|");
@@ -116,7 +129,9 @@ const argumentAt = (text: string, masked: string, start: number) => {
 export const ownLoadsOf = (source: string): OwnLoads => {
 	const text = source
 		.replaceAll("\r\n", "\n")
-		.replace(skippedPattern, (part) => (part.startsWith("/") ? " " : part))
+		.replace(skippedPattern, (part, start: number, whole: string) =>
+			part.startsWith("/") ? " " : plainString(part, start, whole),
+		)
 		.replace(ambientPattern, " ")
 		// `load((path))` gives the same as `load(path)`.
 		.replace(/\((\s*\([^()]*\)\s*)\)/g, (_, inner: string) => inner);

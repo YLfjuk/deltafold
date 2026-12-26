@@ -21,7 +21,13 @@ export const readModuleMap = (text: string): ModuleMap | undefined => {
 
 		const { exports, imports, main, name }: { readonly [key: string]: unknown } = parsed;
 
-		return { name, main, exports, imports };
+		// Node ignores `exports` of any other type, such as a number.
+		return {
+			name,
+			main,
+			exports: ["string", "object"].includes(typeof exports) ? exports : undefined,
+			imports,
+		};
 	} catch {
 		return undefined;
 	}
@@ -159,6 +165,43 @@ export const selectedTargetsOf = (manifest: ModuleMap, specifier: string) => {
 		: leavesOf(selected.value).map((value) => pathsOf({ ...selected, value }));
 };
 
+/** Whether Node rejects a path in `exports` or `imports`. It must stay below the manifest. */
+const isInvalidPath = (path: string) => {
+	const [start, ...segments] = path.split(/[\\/]/);
+
+	return (
+		start !== "." ||
+		segments.some((segment) =>
+			spellingsOf(segment).some((spelling) => /^(?:\.{1,2}|node_modules)$/i.test(spelling)),
+		)
+	);
+};
+
+/**
+ * Whether a manifest keeps a specifier from loading, at least for one condition. Node stops at
+ * a condition that has `null`, an empty list, or a target that is not valid.
+ */
+export const isBlocked = (manifest: ModuleMap, specifier: string) => {
+	const rule = selectedRuleOf(manifest, specifier);
+
+	if (rule === undefined) return rulesOf(manifest, specifier).length > 0;
+
+	const { captured = "", isLoose } = rule;
+	const rejects = (value: unknown): boolean => {
+		if (typeof value === "string")
+			return (
+				(!specifier.startsWith("#") || /^[./\\]/.test(value)) &&
+				isInvalidPath(value.replaceAll("*", () => captured))
+			);
+
+		if (Array.isArray(value)) return value.length === 0 || value.some(rejects);
+
+		return !Predicate.isObject(value) || Object.values(value).some(rejects);
+	};
+
+	return !isLoose && rejects(rule.value);
+};
+
 /** The conditions that a runtime or a bundler sets for the code that it runs. */
 const runtimeConditions: ReadonlySet<string> = new Set([
 	"browser",
@@ -252,7 +295,8 @@ export const withDeclarations = (target: string) => {
  * The files that the compiler can read for a specifier. They are `proven` when only one file
  * can load and the others are the declarations beside it. With two files that can load, a
  * condition decides between them, and nothing shows that they do the same. That is also true
- * for a source and its build, for two formats, and for two names of another package.
+ * for a source and its build, for two formats, and for two names of another package. A
+ * condition that blocks the specifier proves nothing either.
  */
 export const entryFilesOf = (manifest: ModuleMap, specifier: string) => {
 	const targets = selectedTargetsOf(manifest, specifier).flatMap(([first]) => first?.path ?? []);
@@ -264,7 +308,10 @@ export const entryFilesOf = (manifest: ModuleMap, specifier: string) => {
 
 	return {
 		files: targets.flatMap(besides),
-		isProven: others.length === 0 && targets.every((path) => files.includes(path)),
+		isProven:
+			others.length === 0 &&
+			targets.every((path) => files.includes(path)) &&
+			!isBlocked(manifest, specifier),
 	};
 };
 
@@ -274,15 +321,6 @@ export const ruleTextOf = (manifest: ModuleMap, specifier: string) => {
 
 	return JSON.stringify([key, value, isLoose]);
 };
-
-const hasNull = (value: unknown): boolean =>
-	value === null ||
-	((Array.isArray(value) || Predicate.isObject(value)) && Object.values(value).some(hasNull));
-
-/** Whether a manifest keeps a specifier from loading, at least for one condition. */
-export const isBlocked = (manifest: ModuleMap, specifier: string) =>
-	rulesOf(manifest, specifier).length > 0 &&
-	hasNull(selectedRuleOf(manifest, specifier)?.value ?? null);
 
 /** Every specifier that a manifest maps, with a target. Both can hold the wildcard `*`. */
 export const mappingsOf = ({ exports, imports, main, name }: ModuleMap) => {
