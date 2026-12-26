@@ -401,32 +401,30 @@ Markdown.render(typed.history(widgets, { releases: [release] }));
 ```
 
 If you know the metadata of an older version, annotate it like any other release
-and add it to `releases`. Otherwise, `missingMetadata` can supply metadata for
-included versions without an annotation. Versions for which it returns
-`undefined` are still reported as missing, and an annotation always wins.
+and add it to `releases`. `missingMetadata` supplies metadata for the other
+included versions. If it returns `undefined`, the version is still reported as
+missing.
 
 Declare every field that a plugin reads in the release definition, including
 optional ones. A plugin that reads `hash?: string` is a type error when the
-definition has no `hash`. Some cases have weaker or stricter checks:
+definition has no `hash`. These calls are checked differently:
 
-- `Changelog.make<M>(...)` checks required fields but not a plugin's optional
-  ones, or a dictionary that `missingMetadata` returns. Omit `<M>` to get both
-  checks.
-- In a function that is generic over the release metadata, TypeScript cannot
-  compare optional fields yet and rejects a plugin that has them. Pass `<M>`
-  there. Plugins with only required fields need no type argument. A generic
-  function that forwards drafts to a typed `changelog.change` should take
-  `Change.Change<Metadata>` instead of a type parameter that extends it.
+- `Changelog.make<M>(...)` does not check the optional fields that a plugin reads,
+  or a dictionary that `missingMetadata` returns. Omit `<M>` to check both.
+- In a function with a type parameter `M` for the release metadata, a plugin with
+  optional fields is a type error. Call `Changelog.make<M>(...)` there.
+- In a function that passes a change to a typed `changelog.change`, give the
+  parameter the type `Change.Change<Metadata>`. A type parameter that extends it
+  is a type error.
 - An annotation typed as a dictionary, such as
-  `Release.Release<Record<string, number>>`, is not compared with the optional
-  fields of the definition, and `definitions.release.make` accepts a dictionary
-  too. Write the metadata as an object literal, or check a dictionary's values
-  first.
+  `Release.Release<Record<string, number>>`, is not compared with optional fields,
+  even if `definitions.release.make` created it. Write the metadata as an object
+  literal, or check the dictionary's values first.
 
-A history does not keep the metadata types of its changes, so definitions are a
-promise you make about it. deltafold does not check older changes against them.
-If the metadata has changed over time, give the changelog a change definition
-that covers every shape, and narrow in the selector:
+A history does not keep the metadata types of its changes, so deltafold cannot
+check older changes against the definitions. If the metadata has changed over
+time, give the changelog a change definition that covers every shape, and narrow
+in the selector:
 
 ```ts
 const historical = {

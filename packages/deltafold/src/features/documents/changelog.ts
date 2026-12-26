@@ -13,19 +13,17 @@ import type { Release } from "../release.ts";
 import * as Document from "./document.ts";
 import { asRelease, blocksOf, insertAll } from "./sections.ts";
 
-// Same shape as `Change.Metadata`, but private. Declaration emit then writes the shape, where
-// it would fail to name `Change.Metadata` for a consumer that imports only this entry point.
+// Copies `Change.Metadata`, which declaration emit cannot name for a consumer that imports only
+// this entry point.
 type Untyped = { readonly [field: string]: unknown };
 
-// Skips index signatures, which name no field.
+// Skips index signatures.
 type KnownKeys<C> = C extends unknown
 	? keyof { [K in keyof C as {} extends Record<K, true> ? never : K]: true }
 	: never;
 
-/**
- * The named fields of each union member with the type read from them, none optional. A member
- * that is not an object, such as `undefined`, stays as it is.
- */
+// Makes optional fields required, so that comparing two results finds the ones that only one
+// side declares. A union member that is not an object, such as `undefined`, stays as it is.
 type FieldsOf<C> = C extends object ? { readonly [K in KnownKeys<C> & keyof C]: C[K] } : C;
 
 // Metadata without a declared field type, such as `Change.Metadata`, fits any object.
@@ -35,7 +33,6 @@ type Accepted<C extends object> = Untyped extends C
 		: C
 	: C;
 
-// What an index signature in `M` supplies for fields that `M` does not name.
 type IndexOf<M> = M extends object ? (string extends keyof M ? M[keyof M] : never) : never;
 
 // The named fields of `M` that rule out the variant `F`, as a discriminant does.
@@ -63,13 +60,12 @@ type Conflicts<M, F> = F extends object
 
 type Misfits<M, F> = M extends unknown ? ([Conflicts<M, F>] extends [never] ? never : M) : never;
 
-// No value has this property, so intersecting with it rejects the argument. The compiler error
-// then lists the declared fields.
+// No value has this property, so TypeScript rejects the argument and its error lists the
+// declared fields.
 type Rejected<C> = { readonly "~fields": FieldsOf<C> };
 
-// Accepts `M` when all of its members fit what `C` declares. The first comparison settles
-// named fields, and generic callers whose two sides are the same type. The second one lets
-// `M` leave optional fields out.
+// The first comparison also accepts a generic caller whose `M` and `C` are the same type. The
+// second one lets `M` leave optional fields out.
 type Checked<M, C> = [FieldsOf<M>, IndexOf<M>] extends [FieldsOf<C>, IndexOf<C>]
 	? unknown
 	: [Misfits<M, FieldsOf<C>>] extends [never]
@@ -83,14 +79,16 @@ type MetadataOf<D> =
 			? M
 			: never;
 
-// Compares all possible drafts at once, so that a fitting one cannot hide another. Without
-// named fields there is nothing to compare, and generic drafts have to stay assignable.
+// Compares all members of a union at once, so that a valid draft cannot hide an invalid one.
+// Skips changelogs without named fields, because the comparison rejects every generic draft.
 type CheckedDrafts<D, C> = [KnownKeys<C>] extends [never] ? unknown : Checked<MetadataOf<D>, C>;
 
 type OptionalKeys<X> = X extends unknown
 	? { [K in KnownKeys<X> & keyof X]: {} extends Pick<X, K> ? K : never }[KnownKeys<X> & keyof X]
 	: never;
 
+// Skips a plugin without optional fields. TypeScript already checks its required ones, and the
+// comparison rejects it while `M` is generic.
 type CheckedPlugin<P, M> = [P] extends [Document.Plugin<infer X>]
 	? [OptionalKeys<X>] extends [never]
 		? unknown
@@ -99,13 +97,13 @@ type CheckedPlugin<P, M> = [P] extends [Document.Plugin<infer X>]
 			: Rejected<X>
 	: unknown;
 
+// Intersects the members of a union, so that a valid plugin list cannot hide an invalid one.
 type AllOf<U> = (U extends unknown ? (value: U) => void : never) extends (value: infer I) => void
 	? I
 	: never;
 
-// Requires a release definition to name every optional field that a plugin reads. Ordinary
-// assignability covers a plugin without any, and it also works while `M` is generic. `R` is
-// `unknown` without a release definition, and for calls with explicit type arguments.
+// `R` is `unknown` without a release definition and for calls with explicit type arguments,
+// which have to keep accepting plugins with undeclared optional fields.
 type CheckedPlugins<P, M, R> = unknown extends R
 	? unknown
 	: AllOf<{ readonly [I in keyof P]: CheckedPlugin<P[I], M> }>;
@@ -125,15 +123,15 @@ export type SectionDefinition<
 	readonly id: string;
 	readonly title: string;
 	/**
-	 * `~fields` is never set. It makes TypeScript check optional fields, which it
-	 * otherwise lets a selector read from metadata that does not declare them.
+	 * `~fields` is never set. Without it, TypeScript accepts a selector that reads optional
+	 * fields the changelog does not declare.
 	 */
 	readonly select: (change: Change.Change<C> & { readonly "~fields"?: F }) => boolean;
 };
 
 /**
  * With `definitions`, `select` reads the metadata of the change definition. A changelog
- * takes such a section when its own `definitions` declare matching change metadata.
+ * accepts such a section only when its own `definitions` declare matching change metadata.
  *
  * @since 0.0.1
  */
@@ -232,12 +230,11 @@ export type Options<M, C extends object = Untyped> = {
 	/**
 	 * Types the change metadata that sections read and `change` accepts, and the release
 	 * metadata that plugins and annotations use. Declare every field that a plugin reads,
-	 * optional ones included. Passing `M` explicitly, as in `Changelog.make<M>(...)`, turns
-	 * off the checks of a plugin's optional fields and of dictionaries that `missingMetadata`
-	 * returns.
+	 * including optional ones. `Changelog.make<M>(...)` does not check a plugin's optional
+	 * fields or a dictionary that `missingMetadata` returns.
 	 *
-	 * Versions do not keep metadata types, so nothing checks that the changes in a history
-	 * match: when older ones carry other metadata, define a type here that covers them too.
+	 * Versions do not keep metadata types, so nothing checks the changes in a history. When
+	 * older changes have other metadata, define a type that covers them too.
 	 *
 	 * @since @next
 	 */
@@ -266,9 +263,9 @@ const paragraphsOf = (text: string): ReadonlyArray<Document.Paragraph> =>
 	});
 
 /**
- * Versions do not keep the metadata types of their changes. The default `Change.Metadata`
- * is sound, because reading any field of an object yields a value or `undefined`. Any
- * other `C` is what the consumer's `definitions` declare about the history.
+ * Versions do not keep the metadata types of their changes. The default type is sound,
+ * because reading any field of an object yields a value or `undefined`. Nothing checks any
+ * other `C`.
  */
 // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the consumer declares `C`
 const selectable = <C extends object>(change: Change.Any) => change as Change.Change<C>;

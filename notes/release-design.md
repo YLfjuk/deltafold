@@ -44,13 +44,20 @@ objects are equivalent. It binds nothing, assumes no version format, and validat
 
 `Changelog.make` and `Changelog.section` take the same object as `definitions`
 and use it only for types. The changelog's definitions decide which typed
-sections and plugins fit it. A section that reads fields as `unknown` fits any
-change metadata declared as a type alias. TypeScript checks a nested
+sections and plugins it accepts. A section that reads fields as `unknown` works
+with any change metadata declared as a type alias. TypeScript checks a nested
 `Changelog.section` call before it infers the changelog's types, so an inline
 section repeats `definitions` to type its selector.
 
-Versions erase the metadata types of their changes, so definitions are the
-consumer's claim about a whole history. When metadata evolves, the consumer
+TypeScript lets a plugin read an optional field that the release definition does
+not declare, and assigns a dictionary to an optional field of another type.
+`Changelog.make` rejects both when it infers the release metadata from
+`definitions`. Calls that pass `<M>` skip these checks, because existing ones have
+to keep compiling. `changelog.change` rejects such dictionaries whenever the
+changelog has a change definition.
+
+Versions do not keep the metadata types of their changes, so nothing checks a
+history against the definitions. When metadata changes over time, the consumer
 declares a type that covers every shape. deltafold neither migrates nor validates
 old metadata.
 
