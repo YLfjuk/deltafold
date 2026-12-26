@@ -53,6 +53,7 @@ export const memoryFs = (
 		readonly partialWrite?: { readonly path: string; readonly contents: string };
 		/** Real paths of the files that a link reaches. */
 		readonly links?: ReadonlyMap<string, string>;
+		readonly beforeRead?: (path: string) => void;
 		readonly beforeWrite?: (path: string, files: Map<string, string>) => void;
 	} = {},
 ) => {
@@ -99,6 +100,7 @@ export const memoryFs = (
 		exists: (path) => Effect.succeed(files.has(path)),
 		realPath: (path) => Effect.succeed(options.links?.get(path) ?? path),
 		readFileString: (path) => {
+			options.beforeRead?.(path);
 			const text = files.get(path);
 
 			return text === undefined

@@ -174,9 +174,19 @@ export const prepare = (
 			}
 		}
 
-		const resolvedFiles = options.snapshot?.manifestFiles ?? new Map<string, FileKeys>();
+		// A path keeps the first file recorded for it. A later lookup could record a link that
+		// changed during preparation, and apply would accept it.
+		const manifestFiles = new Map<string, FileKeys>(options.snapshot?.manifestFiles);
+		const recordFile = (path: string) =>
+			Effect.gen(function* () {
+				if (bindings === undefined || manifestFiles.has(path)) return;
 
-		for (const path of yield* movedFiles(fs, location, resolvedFiles)) {
+				manifestFiles.set(path, yield* fileKeys(fs, location, path));
+			});
+
+		for (const path of handlers.keys()) yield* recordFile(path);
+
+		for (const path of yield* movedFiles(fs, location, manifestFiles)) {
 			issues.push(
 				issue(
 					"StaleSource",
@@ -483,6 +493,7 @@ export const prepare = (
 				const path = fromRoot(decision.manifest);
 
 				if (path !== undefined) {
+					yield* recordFile(path);
 					const text = yield* read(path);
 					const handler = handlerOf(path);
 					const manifest = manifestOf(path, text);
@@ -705,18 +716,14 @@ export const prepare = (
 			}
 		}
 
-		const manifestFiles = new Map<string, FileKeys>();
-
 		if (bindings !== undefined) {
 			// A requirement or policy can name a registered manifest by another path.
 			const pathByFile = new Map<string, string>();
-
 			const owned = new Set([...handlers.keys(), ...editedManifests]);
 
-			for (const path of new Set([...owned, ...resolvedFiles.keys()])) {
-				const keys = yield* fileKeys(fs, location, path);
+			for (const path of new Set([...owned, ...manifestFiles.keys()])) {
+				const keys = manifestFiles.get(path) ?? [];
 				const original = keys.map((key) => pathByFile.get(key)).find(Predicate.isString);
-				manifestFiles.set(path, keys);
 
 				// Two paths to a file that this release does not edit are harmless.
 				if (owned.has(path)) {

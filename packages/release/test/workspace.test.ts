@@ -1275,6 +1275,66 @@ describe("ReleaseFiles.prepare after Workspace.resolve", () => {
 		});
 	});
 
+	it.each([
+		[
+			"a registered manifest",
+			widgetsManifest,
+			`${root}/packages/widgets/.deltafold/versions/1.5.2.ts`,
+		],
+		["a manifest that a requirement names", docsManifest, docsManifest],
+	])("is stale when %s leads to another file during preparation", (_, manifest, trigger) => {
+		const links = new Map<string, string>();
+		let preparing = false;
+		const { files: written, provide } = memoryFs(mixedFiles, {
+			links,
+			beforeRead: (path) => {
+				if (preparing && path === trigger) links.set(manifest, "elsewhere/package.json");
+			},
+		});
+		const own = groupOf([widgets, core], DependentsPolicy.auto({ external: "edit" }));
+
+		return Effect.runPromise(
+			Effect.gen(function* () {
+				const { input, snapshot } = yield* Workspace.resolve(
+					workspaceOf([
+						{ dir: "packages/widgets", package: widgets },
+						{ dir: "crates/core", package: core, adapter: Cargo },
+					]),
+					own,
+					{
+						packages: [
+							{ package: widgets, changes: [timeout] },
+							{ package: core, changes: [timeout] },
+						],
+						requirements: [
+							{
+								dependency: core,
+								dependent: "@acme/docs",
+								range: "^1.5.2",
+								manifest: "docs/package.json",
+							},
+						],
+					},
+				);
+				const plan = Result.getOrThrow(
+					ReleasePlan.calculate(ReleaseDraft.make(own, input)),
+				);
+				preparing = true;
+				const prepared = yield* ReleaseFiles.prepare(plan, { pending, snapshot });
+
+				expect(links.size).toBe(1);
+				expect(prepared.edits).toContainEqual(
+					expect.objectContaining({ path: manifest.slice(root.length + 1) }),
+				);
+				expect(yield* Effect.flip(ReleaseFiles.apply(prepared))).toMatchObject({
+					_tag: "@deltafold/release/StalePlan",
+					paths: [manifest.slice(root.length + 1)],
+				});
+				expect(Object.fromEntries(written)).toEqual(mixedFiles);
+			}).pipe(provide),
+		);
+	});
+
 	it.effect("does not restore a manifest that leads to another file", () => {
 		const links = new Map<string, string>();
 		const { provide } = memoryFs(mixedFiles, {
