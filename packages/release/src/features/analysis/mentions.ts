@@ -1,0 +1,201 @@
+import { ReleaseSource } from "../workspace/index.ts";
+import { isRelative } from "./syntax.ts";
+
+/** A string in the text of a module. */
+export type Literal = {
+	readonly text: string;
+	/**
+	 * `static` is the specifier of an import or of `require`, which loads relative to the
+	 * module. A `call` can pass its first argument to a loader with another base.
+	 */
+	readonly position: "static" | "call" | "other";
+	/** Whether it is the specifier of an `import type` or an `export type`. */
+	readonly isErased: boolean;
+};
+
+/** A file as the strings that lead to it can spell it. */
+export type Named = {
+	readonly path: string;
+	readonly extension: string;
+	/** Absolute, canonical, and without the extension. An index also has its directory. */
+	readonly forms: ReadonlyArray<string>;
+};
+
+const extensionPattern = /\.([cm]?[jt]sx?)$/;
+const gap = String.raw`(?:\s|\/\*(?:(?!\*\/)[\s\S]){0,500}\*\/)*`;
+const quote = String.raw`(["'\`])((?:(?!\1)[^\n])+)\1`;
+const quotedPattern = new RegExp(`(?=${quote})`, "g");
+// A loader can have the name `from`, so parentheses count only after the other two.
+const staticPattern = new RegExp(
+	String.raw`(?:(?<![.\w$])require(?:\.resolve)?${gap}\(|(?<![.\w$])import(?:${gap}\()?|(?<![.\w$])from)${gap}${quote}`,
+	"g",
+);
+const callPattern = new RegExp(
+	String.raw`((?<![.\w$])[.\w$]+|[)\]>])(?:\?\.)?${gap}\(${gap}(["'\`])((?:(?!\2)[^\n])+)\2`,
+	"g",
+);
+// A default import can have the name `type`.
+const erasedPattern = /\b(?:import|export)\s+type\s+(?!from\b)[^"'`;]{0,5000}(["'`])([^"'`\n]+)\1/g;
+/**
+ * Any use of `require` other than a direct call, which can give the name another meaning. A
+ * word after it on the same line is prose in a comment.
+ */
+const loaderPattern = new RegExp(
+	String.raw`createRequire|\brequire\b(?!(?:\.resolve)?${gap}\(${gap}["'\`]|-|[ \t]+(?!(?:as|in|instanceof|satisfies)\b)[A-Za-z])`,
+);
+
+/** Whether a module can create a loader, pass one on, or bind the name `require`. */
+export const passesLoader = (text: string) => loaderPattern.test(text);
+
+/** Where the literal at the end of a match starts. */
+const startOf = (match: RegExpExecArray, literal: string) =>
+	match.index + match[0].length - literal.length - 2;
+
+/**
+ * The strings of a module. It does not parse the text, so it also finds strings in comments
+ * and the text between two strings.
+ */
+export const literalsOf = (text: string): ReadonlyArray<Literal> => {
+	const positions = new Map<number, Literal["position"]>();
+	const erased = new Set<number>();
+	const isRequireUnproven = passesLoader(text);
+
+	for (const match of text.matchAll(callPattern)) {
+		const [, callee = "", , literal = ""] = match;
+		// Methods such as `split(".")` take the shortest strings, which are no paths there.
+		const isMethod = callee.includes(".") && !/[^./]/.test(literal);
+		positions.set(startOf(match, literal), isMethod ? "other" : "call");
+	}
+
+	for (const match of text.matchAll(staticPattern)) {
+		const [call, , literal = ""] = match;
+
+		if (!call.startsWith("require") || !isRequireUnproven)
+			positions.set(startOf(match, literal), "static");
+	}
+
+	for (const match of text.matchAll(erasedPattern)) erased.add(startOf(match, match[2] ?? ""));
+
+	const found = new Map<string, Literal>();
+
+	for (const match of text.matchAll(quotedPattern)) {
+		const [, , literal = ""] = match;
+		const entry: Literal = {
+			text: literal,
+			position: positions.get(match.index) ?? "other",
+			isErased: erased.has(match.index),
+		};
+		found.set(JSON.stringify(entry), entry);
+	}
+
+	return [...found.values()];
+};
+
+export const nameOf = (path: string, absolute: string): Named => {
+	const [, extension = ""] = extensionPattern.exec(absolute) ?? [];
+	const stem = absolute.replace(extensionPattern, "");
+
+	return {
+		path,
+		extension,
+		forms: stem.endsWith("/index") ? [stem, stem.slice(0, -"/index".length)] : [stem],
+	};
+};
+
+/** The end of a path that is certain, without the parts that are computed. */
+export const tailOf = (text: string) => {
+	const fixed = text.includes("${") ? text.slice(text.lastIndexOf("}") + 1) : text;
+	const segments: Array<string> = [];
+
+	for (const segment of fixed
+		.replace(/^file:\/\//, "")
+		.replace(/\\+/g, "/")
+		.split("/")) {
+		if (segment === "..") segments.pop();
+		else if (segment !== "" && segment !== ".") segments.push(segment);
+	}
+
+	return segments.join("/");
+};
+
+/** Whether an argument is more than a prefix such as `./`, which code compares paths with. */
+export const namesFile = (text: string) => /[^./]/.test(text);
+
+const isExternal = (text: string) => /^(?!file:)[a-z][a-z\d+.-]+:/i.test(text);
+
+/** Loaders for TypeScript can take the extension of the compiled file. */
+const allows = (written: string, { extension }: Named) =>
+	written === "" ||
+	written === extension ||
+	(written.includes("js") &&
+		(extension === written.replace("js", "ts") || (written === "js" && extension === "tsx")));
+
+const split = (path: string) => {
+	const [, extension = ""] = extensionPattern.exec(path) ?? [];
+
+	return { extension, stem: path.replace(extensionPattern, "") };
+};
+
+/**
+ * Whether a string could be a path to a file from some directory. A single name without
+ * `./` counts only with the exact extension, because most such strings are ids.
+ */
+export const couldName = ({ position, text }: Literal, file: Named) => {
+	const { extension, stem } = split(tailOf(text));
+
+	if (isExternal(text)) return false;
+
+	// `.` and `..` lead to an index.
+	if (stem === "")
+		return (
+			extension === "" && isRelative(text) && position !== "other" && file.forms.length > 1
+		);
+
+	if (
+		!stem.includes("/") &&
+		!isRelative(text) &&
+		(extension === "" || extension !== file.extension)
+	)
+		return false;
+
+	return (
+		allows(extension, file) &&
+		file.forms.some((form) => form === stem || form.endsWith(`/${stem}`))
+	);
+};
+
+/** Whether a string ends with the name of a file, below a directory that could be a link. */
+export const endsLike = (text: string, file: Named) => {
+	const { extension, stem } = split(tailOf(text));
+
+	return (
+		!isExternal(text) &&
+		text.includes("/") &&
+		namesFile(text) &&
+		allows(extension, file) &&
+		file.forms.some((form) => form.endsWith(`/${stem.slice(stem.lastIndexOf("/") + 1)}`))
+	);
+};
+
+/**
+ * Whether a manifest names a file. Its paths start at its own directory. A command in a
+ * script can start elsewhere, so a longer path also counts by its end.
+ */
+export const manifestNames = (
+	text: string,
+	directory: string,
+	absolute: (path: string) => string,
+	file: Named,
+) =>
+	text.split(/[\s"'`,;=&|()<>]+/).some((token) => {
+		if (token === "" || token.includes("*") || isExternal(token)) return false;
+
+		const { extension, stem } = split(tailOf(token));
+		const target = split(absolute(ReleaseSource.join(directory, token)));
+
+		return (
+			allows(extension, file) &&
+			((namesFile(token) && file.forms.includes(target.stem)) ||
+				(stem.includes("/") && file.forms.some((form) => form.endsWith(`/${stem}`))))
+		);
+	});

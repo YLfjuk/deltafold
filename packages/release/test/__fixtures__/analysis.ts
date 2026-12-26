@@ -8,21 +8,9 @@ import { analyze } from "../../src/features/analysis/index.ts";
 import { memoryFs } from "./memory-fs.ts";
 import type { Files } from "./release-workspace.ts";
 import { packages, workspaceFiles } from "./release-workspace.ts";
+import { root, warmUp } from "./warm-up.ts";
 
-export const root = "/workspace";
-
-/** Starts the process and loads the default libraries, so the first test does not wait for it. */
-const warmUp = async (api: API) => {
-	const path = `${root}/.deltafold/change.ts`;
-	const files = Object.entries(workspaceFiles({}));
-	const snapshot = await api.createSnapshot({
-		openFiles: [path],
-		fileSystem: createFileSystemLayer(files.map(([name, text]) => [`${root}/${name}`, text])),
-	});
-	const project = await snapshot.getDefaultProjectForFile(path);
-	await project?.program.getSemanticDiagnostics(path);
-	await snapshot.dispose();
-};
+export { root };
 
 /** One compiler process for all tests of a file. */
 export class CompilerProcess extends Context.Service<CompilerProcess, API>()(

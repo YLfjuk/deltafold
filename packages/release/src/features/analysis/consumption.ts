@@ -15,6 +15,10 @@ type RetainReason =
 	| "shared"
 	/** A module other than a draft imports the file. */
 	| "imported"
+	/** Another file has a string that could lead to the file. */
+	| "mentioned"
+	/** The release must remove the draft, but another file could still load it. */
+	| "draft-in-use"
 	/** A factory of unknown origin could have changed an id. */
 	| "unverified";
 
@@ -49,6 +53,8 @@ export const consumption = (analysis: Analysis, draftPath: string): ReadonlyArra
 		),
 	);
 
+	const users = [...(draft?.importers ?? []), ...(draft?.mentions ?? [])];
+
 	const dispose = (file: PendingFile): Disposition => {
 		const retain = (reason: RetainReason, subjects: ReadonlyArray<string>): Disposition => ({
 			path: file.path,
@@ -63,6 +69,8 @@ export const consumption = (analysis: Analysis, draftPath: string): ReadonlyArra
 		if (analysis.uncertain.length > 0) return retain("uncertain", analysis.uncertain);
 
 		if (draft === undefined) return retain("uncertain", [draftPath]);
+
+		if (users.length > 0) return retain("draft-in-use", users);
 
 		if (!changes.some(({ key }) => selected.has(key))) return retain("unselected", []);
 
@@ -96,6 +104,10 @@ export const consumption = (analysis: Analysis, draftPath: string): ReadonlyArra
 		const importers = others.filter((path) => !draftPaths.has(path));
 
 		if (importers.length > 0) return retain("imported", importers);
+
+		const mentions = file.mentions.filter((path) => path !== draftPath);
+
+		if (mentions.length > 0) return retain("mentioned", mentions);
 
 		const unverified = ids(({ identity }) => identity === "unverified");
 

@@ -106,7 +106,13 @@ layer(CompilerProcess.layer)("analyze", (it) => {
 					},
 				]);
 				expect(analysis.pending).toEqual([
-					{ path: pendingPath, changes: [key], complete: true, importers: [draftPath] },
+					{
+						path: pendingPath,
+						changes: [key],
+						complete: true,
+						importers: [draftPath],
+						mentions: [],
+					},
 				]);
 				expect(consumption(analysis, draftPath)).toEqual([
 					{ path: pendingPath, action: "consume" },

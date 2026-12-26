@@ -1,8 +1,9 @@
 import { symlink } from "node:fs/promises";
 
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
-import { beforeEach, expect, layer } from "@effect/vitest";
+import { beforeAll, beforeEach, expect, layer } from "@effect/vitest";
 import { Effect, FileSystem } from "effect";
+import type * as Compiler from "typescript/async";
 // Vitest hoists mocks only for `vi` imported from its own module.
 import { vi } from "vite-plus/test";
 
@@ -11,6 +12,7 @@ import { TypeScriptNode } from "@deltafold/typescript/node";
 import { analyze, changedPaths, consumption } from "../src/features/analysis/index.ts";
 import type { Files } from "./__fixtures__/release-workspace.ts";
 import { packages, problems, workspaceFiles } from "./__fixtures__/release-workspace.ts";
+import { warmUp } from "./__fixtures__/warm-up.ts";
 
 const events = vi.hoisted((): Array<string> => []);
 
@@ -108,6 +110,19 @@ const link = (root: string, [target, path]: readonly [target: string, path: stri
 	Effect.promise(() => symlink(`${root}/${target}`, `${root}/${path}`, "junction"));
 
 layer(NodeFileSystem.layer)("analyze on disk", (it) => {
+	// The first start on a machine can take seconds. This uses the original module, so the
+	// first test still sees the workspace load and start its own compiler.
+	beforeAll(async () => {
+		const { API } = await vi.importActual<typeof Compiler>("typescript/async");
+		const api = new API({ cwd: process.cwd() });
+
+		try {
+			await warmUp(api);
+		} finally {
+			await api.close();
+		}
+	});
+
 	beforeEach(() => {
 		events.length = 0;
 	});
@@ -300,7 +315,7 @@ layer(NodeFileSystem.layer)("analyze on disk", (it) => {
 				{
 					path: pendingPath,
 					action: "retain",
-					reason: "imported",
+					reason: "draft-in-use",
 					subjects: ["packages/widgets/helper.ts"],
 				},
 			],
@@ -416,6 +431,56 @@ layer(NodeFileSystem.layer)("analyze on disk", (it) => {
 			["packages/linked", "node_modules/linked"],
 			[],
 		],
+		...(["guide.d.ts", "guide.ts"] as const).map(
+			(types) =>
+				[
+					`reports an alias of a package whose code differs from ${types}`,
+					{
+						"docs/helper.cts":
+							'import "renamed/guide";\nexport const guide = "some text";\n',
+						"packages/tools/package.json": JSON.stringify({
+							name: "linked",
+							exports: {
+								"./guide": { types: `./${types}`, default: "./index.cjs" },
+							},
+						}),
+						[`packages/tools/${types}`]: "export {};\n",
+						"packages/tools/guide.js": "export {};\n",
+						"packages/tools/index.cjs": 'require("../../.deltafold/drafts/next.ts");\n',
+					},
+					["packages/tools", "node_modules/renamed"],
+					["ConsumedImport"],
+				] as const,
+		),
+		...(
+			[
+				["reports", 'require("../.deltafold/drafts/next.ts");\n', ["ConsumedImport"]],
+				["accepts", "exports.child = 1;\n", []],
+			] as const
+		).map(
+			([verb, child, reasons]) =>
+				[
+					`${verb} a linked module that loads a file beside the link`,
+					{
+						...linkedTypes("exports.guide = 1;\n"),
+						...helper("./linked/index.cjs"),
+						"packages/tools/index.cjs": 'require("../child.cjs");\n',
+						"packages/child.cjs": "exports.child = 1;\n",
+						"docs/child.cjs": child,
+					},
+					["packages/tools", "docs/linked"],
+					reasons,
+				] as const,
+		),
+		[
+			"reports a circular link",
+			{
+				...helper("../packages/tools/index.cjs"),
+				"packages/tools/index.cjs": 'require("./self/index.cjs");\n',
+			},
+			["packages/tools", "packages/tools/self"],
+			["UnresolvedBinding"],
+		],
 		[
 			"accepts a link to a durable package",
 			{
@@ -495,6 +560,37 @@ layer(NodeFileSystem.layer)("analyze on disk", (it) => {
 				yield* link(root, [".config/unsafe", "node_modules/tools"]);
 				expect(yield* changedPaths(workspace, evidence)).toEqual([
 					".config/unsafe/index.cjs",
+				]);
+			}).pipe(
+				// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
+				Effect.provide(TypeScriptNode.layer({ root })),
+			);
+		}),
+	);
+
+	it.effect("finds a link that moves to a file that another import already loads", () =>
+		Effect.gen(function* () {
+			const fs = yield* FileSystem.FileSystem;
+			const root = yield* fixture({
+				...helped,
+				"docs/helper.cts":
+					'require("../packages/one/guide.cjs");\nrequire("../packages/two/guide.cjs");\nrequire("linked/guide.cjs");\nexport const guide = "some text";\n',
+				"packages/one/package.json": '{ "name": "one" }',
+				"packages/one/guide.cjs": "exports.guide = 1;\n",
+				"packages/two/package.json": '{ "name": "two" }',
+				"packages/two/guide.cjs": "exports.guide = 2;\n",
+			});
+			yield* link(root, ["packages/one", "node_modules/linked"]);
+			yield* Effect.gen(function* () {
+				const workspace = yield* TypeScript.Workspace;
+				const { evidence, issues } = yield* analyze({ packages });
+				expect(issues).toEqual([]);
+				expect(yield* changedPaths(workspace, evidence)).toEqual([]);
+
+				yield* fs.remove(`${root}/node_modules/linked`).pipe(Effect.orDie);
+				yield* link(root, ["packages/two", "node_modules/linked"]);
+				expect(yield* changedPaths(workspace, evidence)).toEqual([
+					"packages/two/guide.cjs",
 				]);
 			}).pipe(
 				// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root

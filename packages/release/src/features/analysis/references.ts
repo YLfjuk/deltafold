@@ -1,0 +1,176 @@
+import { Effect } from "effect";
+
+import type { TypeScript } from "@deltafold/typescript";
+import { ReleaseSource } from "../workspace/index.ts";
+import type { Literal } from "./mentions.ts";
+import {
+	couldName,
+	endsLike,
+	literalsOf,
+	manifestNames,
+	nameOf,
+	namesFile,
+	passesLoader,
+	tailOf,
+} from "./mentions.ts";
+import type { RuntimeFiles } from "./runtime-files.ts";
+import { isDeclarationFile, isRelative } from "./syntax.ts";
+import type { WorkspaceScan } from "./workspace-scan.ts";
+import { canonicalPath, scanWorkspace } from "./workspace-scan.ts";
+
+const concurrency = 8;
+const extensionPattern = /\.[cm]?[jt]sx?$/;
+
+export const isCode = (path: string) => extensionPattern.test(path) && !isDeclarationFile(path);
+
+const isIndexName = (text: string) => /^(?:\.{0,2}\/)*(?:\.{1,2}|index(?:\.\w+)?)?$/.test(text);
+
+/** Whether a module gives `import()` anything but one string. */
+const computesImport = (text: string) =>
+	/\bimport\s*\(\s*(?!\)|["'`][^"'`$]*["'`]\s*[,)])/.test(text);
+
+const withoutQuery = (text: string) => text.replace(/(?!^)[?#].*$/, "");
+
+/**
+ * Finds the strings that could lead to a removable file: a pending file or a draft. It does
+ * not follow what a program does with a string. A path from any directory still ends with
+ * the same names, so the text of the workspace shows every fixed path that leads there.
+ */
+export const makeReferences = (
+	workspace: TypeScript.Workspace,
+	runtime: RuntimeFiles,
+	removable: ReadonlyArray<string>,
+) =>
+	Effect.gen(function* () {
+		const files = removable.map((path) => nameOf(path, canonicalPath(workspace, path)));
+		const names = [
+			...new Set(
+				files.flatMap(({ forms }) =>
+					forms.map((form) => form.slice(form.lastIndexOf("/") + 1)),
+				),
+			),
+		];
+		const hasIndex = files.some(({ forms }) => forms.length > 1);
+		const listed = new Set(removable);
+		let scan: WorkspaceScan | undefined;
+		/** The path that kept analysis from reading the whole workspace. */
+		let unread: string | undefined;
+
+		if (removable.length > 0) {
+			const found = yield* scanWorkspace(workspace).pipe(
+				Effect.catchTag("@deltafold/typescript/ReadFailed", ({ path }) =>
+					Effect.succeed(path),
+				),
+			);
+
+			if (typeof found === "string") unread = found;
+			else {
+				scan = found;
+				const texts = yield* Effect.forEach(
+					found.paths,
+					(path) => Effect.map(runtime.textOf(path), (text) => ({ path, text })),
+					{ concurrency },
+				);
+				unread = texts.find(({ text }) => text === undefined)?.path;
+			}
+		}
+
+		/** Most files mention no name of a removable file, so they need no closer look. */
+		const isRelevant = (text: string) =>
+			names.some((name) => text.includes(name)) ||
+			(hasIndex && /["'`]\.{1,2}\/?["'`]/.test(text));
+
+		/** The removable files that a string outside an import could lead to from any directory. */
+		const namedBy = (literal: Literal, mayLoad: boolean) => {
+			const { position, text } = literal;
+			const spellings = [...new Set([text, withoutQuery(text)])].map(workspace.canonical);
+
+			// Every directory can have an index, so its name alone needs a loader beside it.
+			if (!mayLoad && isIndexName(text)) return [];
+
+			return files.filter((file) => {
+				if (spellings.some((spelling) => couldName({ ...literal, text: spelling }, file)))
+					return true;
+
+				// A link can give a directory another name, but then no known file fits the path.
+				return (
+					(position === "call" || isRelative(text)) &&
+					extensionPattern.test(withoutQuery(text)) &&
+					(mayLoad || !text.includes("/index.")) &&
+					spellings.some((spelling) => endsLike(spelling, file)) &&
+					spellings.every((spelling) => scan?.endingWith(spelling).length === 0)
+				);
+			});
+		};
+
+		return {
+			unread,
+			scan,
+
+			/** The removable files that a code file or a manifest names outside its imports. */
+			mentionedIn: (path: string, text: string) =>
+				Effect.gen(function* () {
+					const found = new Set<string>();
+					const folded = workspace.canonical(text);
+					const holdsLoader = passesLoader(text);
+
+					if (!isCode(path)) {
+						for (const file of isRelevant(folded) ? files : [])
+							if (
+								manifestNames(
+									folded,
+									ReleaseSource.dirname(path),
+									(target) => canonicalPath(workspace, target),
+									file,
+								)
+							)
+								found.add(file.path);
+
+						return found;
+					}
+
+					if (!holdsLoader && !isRelevant(folded)) return found;
+
+					const mayLoad = holdsLoader || computesImport(text);
+
+					for (const literal of literalsOf(text)) {
+						if (literal.position === "static") continue;
+
+						for (const file of namedBy(literal, mayLoad)) found.add(file.path);
+
+						for (const target of runtime.mapped(literal.text)) {
+							const form = canonicalPath(workspace, target).replace(
+								extensionPattern,
+								"",
+							);
+
+							for (const file of files)
+								if (file.forms.includes(form)) found.add(file.path);
+						}
+
+						// A link or a manifest can lead to a file under a name that differs.
+						if (holdsLoader && literal.position === "call" && namesFile(literal.text)) {
+							const { files: loaded } = yield* runtime.resolve(
+								path,
+								literal.text,
+								undefined,
+							);
+
+							for (const { real } of loaded) if (listed.has(real)) found.add(real);
+						}
+					}
+
+					return found;
+				}),
+
+			/** The removable files that an import could mean when nothing resolves it. */
+			similarTo: (specifier: string) =>
+				files.flatMap((file) =>
+					endsLike(workspace.canonical(specifier), file) ? file.path : [],
+				),
+
+			/** The files that a loader with any base could load for a path. */
+			candidates: (text: string) =>
+				namesFile(text) && tailOf(text) !== "" ? (scan?.endingWith(text) ?? []) : [],
+		};
+	});

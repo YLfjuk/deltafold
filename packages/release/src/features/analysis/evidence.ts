@@ -1,10 +1,10 @@
 import { Array as Arr, Effect, Order, Schema } from "effect";
 
 import type { TypeScript } from "@deltafold/typescript";
+import type { References } from "./contract.ts";
 
 /** A file that an import leads to. */
 export type Target = {
-	/** Empty for a file that code loads without a fixed specifier. */
 	readonly specifier: string;
 	/** Root-relative, or absolute outside the workspace. */
 	readonly target: string;
@@ -19,10 +19,19 @@ export type Evidence = {
 		readonly patterns: ReadonlyArray<string>;
 		readonly paths: ReadonlyArray<string>;
 	}>;
-	/** The modules that import or require each pending file, with an entry for every file. */
-	readonly importers: ReadonlyMap<string, ReadonlyArray<string>>;
+	/** What leads to each removable file, with an entry for every file. */
+	readonly references: ReadonlyMap<string, References>;
+	/** The path that kept analysis from searching the whole workspace for references. */
+	readonly unread: string | undefined;
 	/** Where the imports of each module in `files` lead. */
-	readonly targets: ReadonlyMap<string, ReadonlyArray<Target>>;
+	readonly targets: ReadonlyMap<
+		string,
+		{
+			/** Whether a project of the compiler includes the module. */
+			readonly isCompiled: boolean;
+			readonly targets: ReadonlyArray<Target>;
+		}
+	>;
 	/** The pending files and drafts, which a release can remove. */
 	readonly removable: ReadonlyArray<string>;
 };
@@ -37,7 +46,7 @@ export class SourceChanged extends Schema.TaggedError<
 	}
 }
 
-/** The files that differ from the evidence, which does not cover new importers or targets. */
+/** The files that differ from the evidence, which does not cover new references or targets. */
 export const changedFiles = (
 	workspace: TypeScript.Workspace,
 	evidence: Pick<Evidence, "files" | "matches">,

@@ -8,7 +8,7 @@ import { makeAreas } from "./areas.ts";
 import { readPending } from "./changes.ts";
 import type { Context } from "./context.ts";
 import { reportTo } from "./context.ts";
-import type { Analysis, Change, Draft, SourceIssue, VersionIndex } from "./contract.ts";
+import type { Analysis, Change, DraftContent, SourceIssue, VersionIndex } from "./contract.ts";
 import { readDraft } from "./drafts.ts";
 import type { Evidence } from "./evidence.ts";
 import { changedFiles, SourceChanged } from "./evidence.ts";
@@ -60,10 +60,10 @@ const duplicateChanges = (changes: ReadonlyArray<Change>): ReadonlyArray<SourceI
 
 /** Finds changes that drafts assign to the same package more than once. */
 const duplicateAssignments = (
-	drafts: ReadonlyArray<Draft>,
+	drafts: ReadonlyArray<DraftContent>,
 	changes: ReadonlyMap<string, Change>,
 ): ReadonlyArray<SourceIssue> => {
-	const first = new Map<string, Draft["assignments"][number]>();
+	const first = new Map<string, DraftContent["assignments"][number]>();
 
 	return drafts.flatMap(({ assignments }) =>
 		assignments.flatMap((assignment): ReadonlyArray<SourceIssue> => {
@@ -171,7 +171,13 @@ export const analyze = Effect.fn("deltafold.release.analyze")(function* (options
 	if (paths.length === 0)
 		return {
 			...nothing,
-			evidence: { ...inputs, importers: new Map(), targets: new Map(), removable: [] },
+			evidence: {
+				...inputs,
+				references: new Map(),
+				unread: undefined,
+				targets: new Map(),
+				removable: [],
+			},
 		} satisfies Analysis;
 
 	const { compilerPath, snapshot } = yield* openSources(workspace, texts);
@@ -226,7 +232,7 @@ export const analyze = Effect.fn("deltafold.release.analyze")(function* (options
 	}
 
 	const registered = new Set(options.packages.map(({ name }) => name));
-	const drafts: Array<Draft> = [];
+	const drafts: Array<DraftContent> = [];
 
 	for (const { path, source } of parsed(draftMatch)) {
 		const draft = yield* readDraft(context, source, path, registered);
@@ -249,9 +255,20 @@ export const analyze = Effect.fn("deltafold.release.analyze")(function* (options
 		else indexes.push(index);
 	}
 
-	const importers = yield* graph.importersOf(
-		pendingMatch.paths.filter((path) => !isDeclarationFile(path)),
-	);
+	const references = yield* graph.references;
+	const { unread } = graph;
+	const leadingTo = (path: string) => references.get(path) ?? { importers: [], mentions: [] };
+
+	if (unread !== undefined) {
+		uncertain.add(unread);
+		issues.push({
+			reason: "UnreadWorkspace",
+			message: `Cannot search the workspace for references, because ${unread} is a link or cannot be read.`,
+			subjects: [unread],
+			location: { path: unread },
+		});
+	}
+
 	const targets = yield* graph.targetsOf([...files.keys()]);
 	const changed = yield* changedFiles(workspace, inputs);
 
@@ -263,12 +280,12 @@ export const analyze = Effect.fn("deltafold.release.analyze")(function* (options
 		changes: found,
 		pending: pending.map((file) => ({
 			...file,
-			importers: importers.get(file.path) ?? [],
+			...leadingTo(file.path),
 		})),
-		drafts,
+		drafts: drafts.map((draft) => ({ ...draft, ...leadingTo(draft.path) })),
 		indexes,
 		issues: [...issues, ...duplicateChanges(found), ...duplicateAssignments(drafts, changes)],
 		uncertain: [...uncertain],
-		evidence: { ...inputs, importers, targets, removable },
+		evidence: { ...inputs, references, unread, targets, removable },
 	} satisfies Analysis;
 }, Effect.scoped);

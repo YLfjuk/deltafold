@@ -1052,8 +1052,28 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 			include: ["src/**/*", ".deltafold/**/*", "packages/*/.deltafold/**/*"],
 		});
 		const load = '"../.deltafold/changes/a.cts"';
+		const plain = { "scripts/plain.cjs": 'require("../.deltafold/changes/a.cts");\n' };
+		const child = {
+			"scripts/child/package.json": '{ "main": "../../.deltafold/changes/a.cts" }',
+		};
+		const sibling = {
+			"packages/react/package.json": siblingPackage("../../.deltafold/changes/a.cts"),
+		};
+		const entries = {
+			"./files/*": "./.deltafold/changes/*.cts",
+			"./other": "./src/other.cts",
+		};
+		const entry = {
+			"package.json": JSON.stringify({
+				name: "acme",
+				exports: {
+					...entries,
+					"./active": { types: "./src/other.cts", default: "./.deltafold/changes/a.cts" },
+				},
+			}),
+		};
 		const consumers: ReadonlyArray<
-			readonly [name: string, outcome: string, path: string, text: string]
+			readonly [name: string, outcome: string, path: string, text: string, files?: Files]
 		> = [
 			[
 				"require in a .cts file",
@@ -1082,134 +1102,167 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 			["import()", "imported", "src/use.ts", `export const use = () => import(${load});`],
 			[
 				"a created require",
-				"imported",
+				"mentioned",
 				"src/use.ts",
 				`import { createRequire } from "node:module";\nconst load = createRequire(import.meta.url);\nexport const use = load(${load});`,
 			],
 			[
 				"a created require with another base",
-				"imported",
+				"mentioned",
 				"src/use.ts",
 				'import { createRequire } from "node:module";\nconst load = createRequire(new URL("../package.json", import.meta.url));\nexport const use = load("./.deltafold/changes/a.cts");',
 			],
 			[
 				"a renamed createRequire",
-				"imported",
+				"mentioned",
 				"src/use.ts",
 				`import { createRequire as from } from "node:module";\nconst require = from(import.meta.url);\nexport const use = require(${load});`,
 			],
 			[
 				"a created require that is called at once",
-				"imported",
+				"mentioned",
 				"src/use.ts",
 				`import * as module from "node:module";\nexport const use = module.createRequire(import.meta.url)(${load});`,
 			],
 			[
 				"a created require from another module",
-				"imported",
+				"mentioned",
 				"src/use.ts",
 				'import { load } from "../tools/load.ts";\nexport const use = load("./.deltafold/changes/a.cts");',
 			],
 			[
 				"an imported loader named require",
-				"imported",
+				"mentioned",
 				"src/use.ts",
 				'import { load as require } from "../tools/load.ts";\nexport const use = require("acme/active");',
+				entry,
 			],
 			[
 				"an imported loader named require and a path",
-				"imported",
+				"mentioned",
 				"src/use.ts",
 				'import { load as require } from "../tools/load.ts";\nexport const use = require("./.deltafold/changes/a.cts");',
 			],
 			[
 				"an imported loader in a constant",
-				"imported",
+				"mentioned",
 				"src/use.ts",
 				'import { load } from "../tools/load.ts";\nconst go = load;\nexport const use = go("acme/active");',
+				entry,
 			],
 			[
 				"an imported loader in a namespace",
-				"imported",
+				"mentioned",
 				"src/use.ts",
 				'import * as tools from "../tools/index.ts";\nexport const use = tools.load("acme/active");',
+				entry,
 			],
 			[
 				"a required loader",
-				"imported",
+				"mentioned",
 				"src/use.cts",
 				'const { load } = require("../tools/load");\nexport const use = load("./.deltafold/changes/a.cts");',
 			],
-			...[
-				'require(("acme/active"))',
-				'require("acme/active" as const)',
-				'(require)("acme/active")',
-				'require["resolve"]("acme/active")',
-				'(0, require)("acme/active")',
-				'module.require("acme/active")',
-				'((path: string) => require(path))("acme/active")',
-				'import(("acme/active"))',
-				'import(true ? "acme/active" : "acme/other")',
-			].map(
-				(call) => [call, "imported", "src/use.cts", `export const use = ${call};`] as const,
+			...(
+				[
+					['require(("acme/active"))', "imported"],
+					['require("acme/active" as const)', "imported"],
+					['(require)("acme/active")', "imported"],
+					['require["resolve"]("acme/active")', "imported"],
+					['(0, require)("acme/active")', "mentioned"],
+					['module.require("acme/active")', "mentioned"],
+					['((path: string) => require(path))("acme/active")', "mentioned"],
+					['import(("acme/active"))', "imported"],
+					['import(true ? "acme/active" : "acme/other")', "mentioned"],
+				] as const
+			).map(
+				([call, expected]) =>
+					[call, expected, "src/use.cts", `export const use = ${call};`, entry] as const,
 			),
-			...[
-				`declare const require: (name: string) => unknown;\nexport const use = require(${load});`,
-				'declare const require: (name: string) => unknown;\nexport const use = require("acme/active");',
-				`declare function require(name: string): unknown;\nexport const use = require(${load});`,
-				`declare global {\n\tvar require: (name: string) => unknown;\n}\nexport const use = require(${load});`,
-				'declare const require: (name: string) => unknown;\nconst load = require;\nexport const use = load("acme/active");',
-				'declare const load: (name: string) => unknown;\nexport const use = load("acme/active");',
-			].map(
-				(text) =>
+			...(
+				[
+					[
+						`declare const require: (name: string) => unknown;\nexport const use = require(${load});`,
+						"imported",
+					],
+					[
+						'declare const require: (name: string) => unknown;\nexport const use = require("acme/active");',
+						"imported",
+					],
+					[
+						`declare function require(name: string): unknown;\nexport const use = require(${load});`,
+						"imported",
+					],
+					[
+						`declare global {\n\tvar require: (name: string) => unknown;\n}\nexport const use = require(${load});`,
+						"imported",
+					],
+					[
+						'declare const require: (name: string) => unknown;\nconst load = require;\nexport const use = load("acme/active");',
+						"mentioned",
+					],
+					[
+						'declare const load: (name: string) => unknown;\nexport const use = load("acme/active");',
+						"mentioned",
+					],
+				] as const
+			).map(
+				([text, expected]) =>
 					[
 						`the declaration in ${text.split("\n").join(" ")}`,
-						"imported",
+						expected,
 						"src/use.cts",
 						text,
+						entry,
 					] as const,
 			),
 			[
 				"a real function named require",
-				"consume",
+				"mentioned",
 				"src/use.ts",
 				`function require(name: string) {\n\treturn name;\n}\nexport const use = require(${load});`,
 			],
 			[
 				"a loader from a chain of modules",
-				"imported",
+				"mentioned",
 				"src/use.ts",
 				'import { read } from "../tools/alias.ts";\nexport const use = read("acme/active");',
+				entry,
 			],
 			[
 				"a loader from a chain of modules named require",
-				"imported",
+				"mentioned",
 				"src/use.ts",
 				'import { read as require } from "../tools/alias.ts";\nexport const use = require("acme/active");',
+				entry,
 			],
 			[
 				"a loader in an object from a chain of modules",
-				"imported",
+				"mentioned",
 				"src/use.ts",
 				'import { tools } from "../tools/alias.ts";\nexport const use = tools.read(("acme/active"));',
+				entry,
 			],
 			[
 				"a loader that the module gives to a callback",
-				"imported",
+				"mentioned",
 				"src/use.ts",
 				'import { run } from "../tools/alias.ts";\nexport const use = run((load) => load("acme/active"));',
+				entry,
 			],
 			[
 				"require in an object",
-				"imported",
+				"mentioned",
 				"src/use.cts",
 				'const tools = { require };\nexport const use = tools.require("acme/active");',
+				entry,
 			],
 			[
 				"a loader from a package",
-				"imported",
+				"mentioned",
 				"src/use.ts",
 				'import fresh from "fresh";\nexport const use = fresh("acme/active");',
+				entry,
 			],
 			[
 				"a package that gets another path",
@@ -1221,17 +1274,17 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 				"a chain of modules without a loader",
 				"consume",
 				"src/use.ts",
-				'import { print } from "../tools/plain.ts";\nexport const use = print("acme/active");',
+				'import { print } from "../tools/plain.ts";\nexport const use = print("acme/other");',
 			],
 			[
 				"a parameter named require beside another import",
-				"consume",
+				"mentioned",
 				"src/use.ts",
 				`import { other } from "./other.cts";\nexport const use = (require: (path: string) => unknown) => [other, require(${load})];`,
 			],
 			[
 				"a renamed require",
-				"imported",
+				"mentioned",
 				"src/use.cts",
 				`const load = require;\nexport const use = load(${load});`,
 			],
@@ -1240,6 +1293,7 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 				"imported",
 				"src/use.cts",
 				'export const use = require("acme/active");',
+				entry,
 			],
 			[
 				"a package's own export pattern",
@@ -1255,7 +1309,7 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 			],
 			[
 				"a function that loads nothing",
-				"consume",
+				"mentioned",
 				"src/use.ts",
 				`const print = (path: string) => path;\nexport const use = print(${load});`,
 			],
@@ -1267,19 +1321,19 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 			],
 			[
 				"an alias that cannot be resolved",
-				"imported",
+				"draft-in-use",
 				"src/use.cts",
 				'export const use = require("#changes/a.cts");',
 			],
 			[
 				"a parameter named require",
-				"consume",
+				"mentioned",
 				"src/use.ts",
 				`export const use = (require: (path: string) => unknown) => require(${load});`,
 			],
 			[
 				"an unresolved alias in an import",
-				"imported",
+				"draft-in-use",
 				"src/use.ts",
 				'export * from "@/unknown";',
 			],
@@ -1289,36 +1343,42 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 				"imported",
 				"src/use.cts",
 				'export const use = require("../scripts/child");',
+				child,
 			],
 			[
 				"a loader and a directory whose manifest names the file",
-				"imported",
+				"mentioned",
 				"src/use.cts",
 				'const load = require;\nexport const use = load("../scripts/child");',
+				child,
 			],
 			[
 				"a file outside every project that requires it",
 				"imported",
 				"src/use.cts",
 				'export const use = require("../scripts/plain.cjs");',
+				plain,
 			],
 			[
 				"another package whose export is the file",
 				"imported",
 				"src/use.cts",
 				'export const use = require("@acme/react/guide");',
+				sibling,
 			],
 			[
 				"a loader from the root and a file that requires it",
 				"imported",
 				"src/use.ts",
 				'import { load } from "../tools/load.ts";\nexport const use = load("./scripts/plain.cjs");',
+				plain,
 			],
 			[
 				"a loader that a caller passes and a file that requires it",
 				"imported",
 				"src/use.ts",
 				'import { run } from "../tools/alias.ts";\nexport const use = run((load) => load("./scripts/plain.cjs"));',
+				plain,
 			],
 			[
 				"a loader from the root and a durable file",
@@ -1328,7 +1388,7 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 			],
 			[
 				"a loader from an unknown directory and any file",
-				"imported",
+				"consume",
 				"src/use.ts",
 				'import { load } from "../tools/unknown.ts";\nexport const use = load("./src/other.cts");',
 			],
@@ -1352,29 +1412,14 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 			],
 		];
 
-		const manifest = JSON.stringify({
-			name: "acme",
-			exports: {
-				"./active": { types: "./src/other.cts", default: "./.deltafold/changes/a.cts" },
-				"./files/*": "./.deltafold/changes/*.cts",
-				"./other": "./src/other.cts",
-			},
-		});
-
-		for (const [name, expected, path, text] of consumers) {
+		for (const [name, expected, path, text, files] of consumers) {
 			it.effect(`gives ${expected} for a pending file and ${name}`, () =>
 				Effect.gen(function* () {
-					const result = yield* outcome({
+					const analysis = yield* analyzeFiles({
 						"tsconfig.json": config,
-						"package.json": manifest,
+						"package.json": JSON.stringify({ name: "acme", exports: entries }),
 						"src/other.cts": "export const other = 1;\n",
-						"scripts/child/package.json":
-							'{ "main": "../../.deltafold/changes/a.cts" }',
 						"scripts/durable/package.json": '{ "main": "../../src/other.cts" }',
-						"scripts/plain.cjs": 'require("../.deltafold/changes/a.cts");\n',
-						"packages/react/package.json": siblingPackage(
-							"../../.deltafold/changes/a.cts",
-						),
 						"tools/index.ts": 'export * from "./load.ts";\n',
 						"tools/unknown.ts":
 							'import { createRequire } from "node:module";\nexport const load = createRequire(process.cwd());\n',
@@ -1389,14 +1434,333 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 						"tools/load.ts":
 							'import { createRequire } from "node:module";\nexport const load = createRequire(new URL("../package.json", import.meta.url));\n',
 						[cts]: pending("a"),
+						...files,
 						[path]: `${text}\n`,
 						[next]: select('import { item } from "../changes/a.cts";'),
 					});
+					const [file] = consumption(analysis, next);
 
-					expect(result).toMatchObject({ reasons: [], files: { [cts]: expected } });
+					expect(problems(analysis)).toEqual({ issues: [], uncertain: [] });
+					expect(file).toMatchObject(
+						expected === "consume" ? { action: expected } : { reason: expected },
+					);
+
+					if (file?.action === "retain")
+						// Another file in the case can be the one that names the pending file.
+						expect(file.subjects).toContain(
+							files === plain ? "scripts/plain.cjs" : path,
+						);
 				}),
 			);
 		}
+	});
+
+	describe("references", () => {
+		/** Without `allowJs`, and without the sources, no project includes most of the code. */
+		const config = JSON.stringify({
+			compilerOptions: {
+				module: "preserve",
+				allowJs: false,
+				allowImportingTsExtensions: true,
+				noEmit: true,
+			},
+			include: [".deltafold/**/*", "packages/*/.deltafold/**/*"],
+		});
+		const requiresA = 'require("../.deltafold/changes/a.ts");\n';
+		const cases: ReadonlyArray<
+			readonly [
+				name: string,
+				files: Files,
+				reason: string | undefined,
+				subjects?: ReadonlyArray<string>,
+			]
+		> = [
+			[
+				"a caller's loader and a file that requires the pending file",
+				{
+					"src/use.ts":
+						'export const use = (load: (path: string) => unknown) => load("./scripts/plain.cjs");\n',
+					"scripts/plain.cjs": requiresA,
+				},
+				"imported",
+				["scripts/plain.cjs"],
+			],
+			[
+				"an ordinary callback",
+				{ "src/use.ts": "export const use = (x: string) => x;\nuse('./other.ts');\n" },
+				undefined,
+			],
+			[
+				"declarations that hide a loader",
+				{
+					"tools/load.d.cts": "export declare const load: (path: string) => unknown;\n",
+					"tools/load.cjs": "exports.load = require;\n",
+					"tools/bridge.cjs": requiresA,
+					"src/use.ts":
+						'import { load } from "../tools/load.cjs";\nload("./bridge.cjs");\n',
+				},
+				"imported",
+				["tools/bridge.cjs"],
+			],
+			[
+				"an importer in a project that the compiler does not load",
+				{
+					"packages/app/tsconfig.json": '{ "include": ["src"] }',
+					"packages/app/src/use.ts":
+						'export * from "../../../.deltafold/changes/a.ts";\n',
+				},
+				"imported",
+				["packages/app/src/use.ts"],
+			],
+			[
+				"an alias in a project that the compiler does not load",
+				{ "packages/app/src/use.ts": 'export * from "@changes/a";\n' },
+				"mentioned",
+				["packages/app/src/use.ts"],
+			],
+			[
+				"an alias of another file in a project that the compiler does not load",
+				{ "packages/app/src/use.ts": 'export * from "@/other";\n' },
+				undefined,
+			],
+			[
+				"a config that gives the pending file another name",
+				{
+					"packages/app/tsconfig.json":
+						'{\n\t// Aliases\n\t"compilerOptions": { "paths": { "timeout": ["../../.deltafold/changes/a.ts"] } }\n}',
+				},
+				"mentioned",
+				["packages/app/tsconfig.json"],
+			],
+			[
+				"a manifest that exports the pending file",
+				{
+					"package.json":
+						'{ "name": "acme", "exports": { "./active": "./.deltafold/changes/a.ts" } }',
+				},
+				"mentioned",
+				["package.json"],
+			],
+			[
+				"a script that runs the pending file",
+				{ "package.json": '{ "scripts": { "try": "node .deltafold/changes/a.ts" } }' },
+				"mentioned",
+				["package.json"],
+			],
+			[
+				"manifests that name files like the pending file",
+				{
+					"package.json":
+						'{ "main": "./a.js", "exports": { "./a": "./dist/a.js" }, "scripts": { "a": "a ./a.ts" } }',
+				},
+				undefined,
+			],
+			...(
+				[
+					'load("./a.ts")',
+					'load("../changes/a.js")',
+					"load(`${root}/.deltafold/changes/a.ts`)",
+					'load(path.join(directory, "a.ts"))',
+					'load("C:\\\\work\\\\.deltafold\\\\changes\\\\a.ts")',
+					'load("./a.ts?raw")',
+					'load("./linked/a.ts")',
+					'const paths = ["../.deltafold/changes/a.ts"]',
+				] as const
+			).map(
+				(text) =>
+					[
+						text,
+						{ "scripts/use.mjs": `${text};\n` },
+						"mentioned",
+						["scripts/use.mjs"],
+					] as const,
+			),
+			...(
+				[
+					'load("./a.cts")',
+					'load("a")',
+					'load("https://example.com/changes/a.ts")',
+					'load("../other/a.ts")',
+					'import "./a.ts"',
+					'require("./a")',
+					"// See .deltafold/changes/a.ts.",
+				] as const
+			).map(
+				(text) =>
+					[
+						text,
+						{
+							"scripts/use.cjs": `${text};\n`,
+							"scripts/a.ts": "export {};\n",
+							"other/a.ts": "export {};\n",
+						},
+						undefined,
+					] as const,
+			),
+			[
+				"a require beside a comment with that word",
+				{
+					"scripts/use.cjs": '// These tests require a file.\nrequire("./a.ts");\n',
+					"scripts/a.ts": "export {};\n",
+				},
+				undefined,
+			],
+			[
+				"a loader that takes the name require",
+				{
+					"scripts/use.cjs":
+						'const load = (require) => require("./a.ts");\nload(other);\n',
+					"scripts/a.ts": "export {};\n",
+				},
+				"mentioned",
+				["scripts/use.cjs"],
+			],
+			[
+				"hidden and installed code that names the pending file",
+				{
+					".cache/use.js": requiresA,
+					"node_modules/tool/index.js": 'require("../../.deltafold/changes/a.ts");\n',
+				},
+				undefined,
+			],
+			[
+				"a managed module that names the pending file",
+				{ ".deltafold/tools.ts": 'export const paths = ["./changes/a.ts"];\n' },
+				"mentioned",
+				[".deltafold/tools.ts"],
+			],
+			[
+				"a module that imports the draft",
+				{ "src/use.ts": 'export * from "../.deltafold/drafts/next.ts";\n' },
+				"draft-in-use",
+				["src/use.ts"],
+			],
+			[
+				"a string that names the draft",
+				{ "src/use.ts": 'load("./.deltafold/drafts/next.ts");\n' },
+				"draft-in-use",
+				["src/use.ts"],
+			],
+		];
+
+		for (const [name, files, reason, subjects] of cases) {
+			it.effect(`gives ${reason ?? "consume"} for ${name}`, () =>
+				Effect.gen(function* () {
+					const analysis = yield* analyzeFiles({
+						"tsconfig.json": config,
+						[a]: pending("a"),
+						[next]: select(importItem),
+						...files,
+					});
+
+					expect(problems(analysis)).toEqual({ issues: [], uncertain: [] });
+					expect(consumption(analysis, next)).toEqual([
+						reason === undefined
+							? { path: a, action: "consume" }
+							: { path: a, action: "retain", reason, subjects },
+					]);
+				}),
+			);
+		}
+
+		for (const name of ["next", "index"]) {
+			it.effect(`consumes a file named ${name} beside common uses of the name`, () =>
+				Effect.gen(function* () {
+					const path = `.deltafold/changes/${name}.ts`;
+					const analysis = yield* analyzeFiles({
+						"tsconfig.json": config,
+						"package.json": JSON.stringify({
+							name: "acme",
+							main: "./index.js",
+							exports: { ".": "./dist/index.js", "./next": "./dist/next.js" },
+							scripts: { build: "next build ./index.ts" },
+							dependencies: { next: "1.0.0" },
+						}),
+						"node_modules/next/package.json":
+							'{ "name": "next", "main": "./index.js" }',
+						"node_modules/next/index.js": "",
+						"src/next.ts": "export const next = 1;\n",
+						"src/index.ts": 'export * from "./next.ts";\nexport * from "./next";\n',
+						"src/use.ts": `import next from "next";
+import link from "next/link";
+import other from "missing/other";
+import { next as own } from "./next.js";
+import * as all from "./index.ts";
+import * as same from ".";
+export const labels = ["next", "index", "Next.js", "next.js", "/next", "next/"];
+export const parts = "a.b".split(".").concat(["..", "."]);
+router.push("next");
+`,
+						"src/use.cjs": 'require("next");\nrequire(".");\nrequire("./index");\n',
+						[path]: pending("a"),
+						[next]: select(`import { item } from "../changes/${name}.ts";`),
+					});
+
+					expect(problems(analysis)).toEqual({ issues: [], uncertain: [] });
+					expect(consumption(analysis, next)).toEqual([{ path, action: "consume" }]);
+				}),
+			);
+		}
+
+		for (const [name, expected] of [
+			['require("node:module").createRequire(base)("./index.ts");', "mentioned"],
+			['import(base + "index.ts");', "mentioned"],
+			['test("./index.ts");', "consume"],
+		] as const) {
+			it.effect(`gives ${expected} for an index and ${name}`, () =>
+				Effect.gen(function* () {
+					const path = ".deltafold/changes/index.ts";
+					const analysis = yield* analyzeFiles({
+						"tsconfig.json": config,
+						[path]: pending("a"),
+						[next]: select('import { item } from "../changes/index.ts";'),
+						"scripts/use.cjs": `${name}\n`,
+					});
+
+					expect(consumption(analysis, next)).toMatchObject([
+						expected === "consume" ? { action: expected } : { reason: expected },
+					]);
+				}),
+			);
+		}
+
+		it.effect("keeps every file when the workspace cannot be searched", () => {
+			const memory = memoryWorkspace({ [a]: pending("a"), [next]: select(importItem) });
+
+			return Effect.gen(function* () {
+				const workspace = yield* TypeScript.Workspace;
+				const linked = {
+					...workspace,
+					match: (include: ReadonlyArray<string>) =>
+						include.some((pattern) => pattern.startsWith("**/*."))
+							? Effect.fail(
+									new TypeScript.ReadFailed({
+										root,
+										path: "src/linked.ts",
+										reason: "link",
+									}),
+								)
+							: workspace.match(include),
+				};
+				const analysis = yield* analyze({ packages }).pipe(
+					Effect.provideService(TypeScript.Workspace, linked),
+				);
+
+				expect(analysis.issues).toMatchObject([
+					{ reason: "UnreadWorkspace", location: { path: "src/linked.ts" } },
+				]);
+				expect(consumption(analysis, next)).toEqual([
+					{ path: a, action: "retain", reason: "uncertain", subjects: ["src/linked.ts"] },
+				]);
+				expect(yield* changedPaths(linked, analysis.evidence)).toEqual([]);
+				expect(yield* changedPaths(workspace, analysis.evidence)).toEqual([
+					"src/linked.ts",
+				]);
+			}).pipe(
+				// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
+				Effect.provide(memory.layer),
+			);
+		});
 	});
 
 	describe("helpers", () => {
@@ -1474,6 +1838,34 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 					"docs/guide.js": 'exports.guide = require("../.deltafold/drafts/later.cts");\n',
 				},
 				["ConsumedImport"],
+			],
+			[
+				"passes a path to a loader that declarations hide",
+				helper,
+				{
+					"docs/helper.cts": `import { load } from "../tools/load.cjs";\nload("./bridge.cjs");\n${text}`,
+					"tools/load.d.cts": "export declare const load: (path: string) => unknown;\n",
+					"tools/load.cjs": "exports.load = require;\n",
+					"tools/bridge.cjs": requiresDraft,
+				},
+				["ConsumedImport"],
+			],
+			[
+				"names a file in a string that needs a missing file",
+				helper,
+				{
+					"docs/helper.cts": `export const guide = "../tools/bridge.cjs";\n`,
+					"tools/bridge.cjs": 'require("./missing.cjs");\n',
+				},
+				[],
+			],
+			[
+				"imports only types from a draft",
+				helper,
+				{
+					"docs/helper.cts": `import type { guide as Guide } from "../.deltafold/drafts/later.cts";\nexport type { Guide };\n${text}`,
+				},
+				[],
 			],
 			[
 				"requires a missing file",
@@ -1587,12 +1979,7 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 						["ConsumedImport"],
 					],
 					["a durable file", 'new URL("../package.json", import.meta.url)', durable, []],
-					[
-						"a file from an unknown directory",
-						"process.cwd()",
-						durable,
-						["UnresolvedBinding"],
-					],
+					["a file from an unknown directory", "process.cwd()", durable, []],
 				] as const
 			).map(
 				([name, base, plain, reasons]) =>
@@ -1902,6 +2289,7 @@ export const ProjectChange = Base;
 			"docs/text.d.ts": "export declare const text: string;\n",
 			"docs/text.js": 'export const text = "text";\n',
 			"src/consumer.ts": "export {};\n",
+			"scripts/named.mjs": 'load("./.deltafold/changes/a.ts");\n',
 			"tools/load.ts":
 				'import { createRequire } from "node:module";\nexport const load = createRequire(import.meta.url);\n',
 			"tools/alias.ts": 'import { load } from "./load.ts";\nexport const read = load;\n',
@@ -2029,7 +2417,7 @@ export const item = ReleaseChange.make("a", { bump: "patch" })\`\${title()}\`;
 						},
 					},
 				}),
-				[next],
+				[next, "docs/helper.ts", "package.json"],
 			],
 			[
 				"a manifest edit that moves another package's export",
@@ -2065,7 +2453,7 @@ export const item = ReleaseChange.make("a", { bump: "patch" })\`\${title()}\`;
 				"a manifest edit that points a directory at the file",
 				"scripts/child/package.json",
 				'{ "main": "../../.deltafold/changes/a.ts" }',
-				["src/directory.cts"],
+				["scripts/child/package.json", "src/directory.cts"],
 			],
 			["a new unrelated package", "tools/other/package.json", '{ "name": "other" }', []],
 			[
@@ -2073,6 +2461,30 @@ export const item = ReleaseChange.make("a", { bump: "patch" })\`\${title()}\`;
 				"tools/inner.ts",
 				"export const ReleaseChange = {};\n",
 				["tools/inner.ts"],
+			],
+			[
+				"a new file outside every project that requires the file",
+				"scripts/added.cjs",
+				'require("../.deltafold/changes/a.ts");\n',
+				["scripts/added.cjs"],
+			],
+			[
+				"a new string that names the file",
+				"scripts/added.mjs",
+				'load("./.deltafold/changes/a.ts");\n',
+				["scripts/added.mjs"],
+			],
+			[
+				"a new string that names the draft",
+				"scripts/added.mjs",
+				'load("./.deltafold/drafts/next.ts");\n',
+				["scripts/added.mjs"],
+			],
+			[
+				"an edit beside a string that names the file",
+				"scripts/named.mjs",
+				'load("./.deltafold/changes/a.ts");\nload("other");\n',
+				[],
 			],
 			["an unrelated edit", "src/consumer.ts", "export const other = 1;\n", []],
 			["an unrelated new module", "src/added.ts", "export const other = 1;\n", []],

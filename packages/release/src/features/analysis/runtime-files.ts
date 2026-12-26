@@ -6,9 +6,16 @@ import type { ModuleMap } from "./module-map.ts";
 import { readModuleMap, targetsOf } from "./module-map.ts";
 import { isDeclarationFile, isRelative, withoutByteOrderMark } from "./syntax.ts";
 
+/** A file that can load. A module behind a link can load relative to either path. */
+export type Loadable = {
+	/** The path that led to the file, which can go through a link. */
+	readonly path: string;
+	readonly real: string;
+};
+
 /** What a specifier leads to at run time. */
 type Resolved = {
-	readonly files: ReadonlyArray<string>;
+	readonly files: ReadonlyArray<Loadable>;
 	/**
 	 * `outside` is an installed package or a module of Node. `absent` is a workspace file that
 	 * analysis cannot find, such as one that a build creates. `unknown` could be anything.
@@ -267,8 +274,7 @@ export const makeRuntimeFiles = (
 		/** Finds the workspace files of a package, which can be a link. */
 		const resolvePackage = (from: string, specifier: string) =>
 			Effect.gen(function* () {
-				if (isBuiltin(specifier))
-					return { files: [], status: "outside" } satisfies Resolved;
+				if (isBuiltin(specifier)) return { files: [], status: "outside" } as const;
 
 				const name = packageNameOf(specifier);
 				const owners = yield* ownersOf(from, name);
@@ -276,14 +282,10 @@ export const makeRuntimeFiles = (
 				if (owners === undefined)
 					return {
 						files: [],
-						status:
-							(yield* workspacePackages) === undefined ||
-							(yield* installedManifest(from, name)) !== undefined
-								? "absent"
-								: "unknown",
-					} satisfies Resolved;
+						status: (yield* workspacePackages) === undefined ? "absent" : "unknown",
+					} as const;
 
-				if (owners.length === 0) return { files: [], status: "outside" } satisfies Resolved;
+				if (owners.length === 0) return { files: [], status: "outside" } as const;
 
 				const paths = mapped(
 					owners.map((owner) => ({ ...owner, manifest: { ...owner.manifest, name } })),
@@ -291,7 +293,7 @@ export const makeRuntimeFiles = (
 				);
 				const files = (yield* Effect.forEach(paths, (path) => locate(path))).flat();
 
-				return { files, status: files.length > 0 ? "found" : "absent" } satisfies Resolved;
+				return { files, status: files.length > 0 ? "found" : "absent" } as const;
 			});
 
 		/**
@@ -306,9 +308,10 @@ export const makeRuntimeFiles = (
 		): Effect.Effect<Resolved> =>
 			Effect.gen(function* () {
 				const known = resolved ?? [];
-				const sources = known.filter((path) => !isDeclarationFile(path));
 				const names = known.flatMap(compiledOf);
-				const files = new Set(sources);
+				const files = new Set(known.filter((path) => !isDeclarationFile(path)));
+				// A linked module can load relative to its own path or to the real one.
+				const origins = [...new Set([from, yield* identify(from)])];
 				let status: Resolved["status"] = "absent";
 
 				if (resolved?.length === 0) status = "outside";
@@ -316,16 +319,20 @@ export const makeRuntimeFiles = (
 
 				if (isRelative(specifier)) {
 					// The compiler can prefer a source or an index to the file that Node loads.
-					// A linked module can load relative to its own path or to the real one.
-					for (const origin of new Set([from, yield* identify(from)]))
+					for (const origin of origins)
 						names.push(ReleaseSource.join(ReleaseSource.dirname(origin), specifier));
 				} else {
 					// A name with `#` is private to the package around the module.
 					const packages = specifier.startsWith("#")
-						? (yield* packagesAround(from)).slice(0, 1)
+						? (yield* Effect.forEach(origins, packagesAround)).flatMap((around) =>
+								around.slice(0, 1),
+							)
 						: [
 								...homes.values(),
-								...(yield* Effect.forEach([from, ...known], packagesAround)).flat(),
+								...(yield* Effect.forEach(
+									[...origins, ...known],
+									packagesAround,
+								)).flat(),
 							];
 					const next = new Set(visited).add(specifier);
 
@@ -339,7 +346,7 @@ export const makeRuntimeFiles = (
 							} else if (!next.has(target)) {
 								const found = yield* resolve(from, target, undefined, next);
 
-								for (const file of found.files) files.add(file);
+								for (const { path } of found.files) files.add(path);
 
 								if (resolved === undefined && status !== "absent")
 									({ status } = found);
@@ -347,11 +354,22 @@ export const makeRuntimeFiles = (
 						}
 					}
 
-					// The compiler can give the path of a link instead of its target.
-					if (known.length === 0 && !specifier.startsWith("#")) {
-						const found = yield* resolvePackage(from, specifier);
+					for (const origin of specifier.startsWith("#") ? [] : origins) {
+						// An installed package can have an alias or other code than its types.
+						if (
+							known.length > 0 &&
+							(yield* installedManifest(origin, packageNameOf(specifier))) ===
+								undefined
+						)
+							continue;
 
-						if (resolved === undefined || found.status !== "unknown")
+						const found = yield* resolvePackage(origin, specifier);
+
+						// The compiler can give the path of a link instead of its target.
+						if (
+							known.length === 0 &&
+							(resolved === undefined || found.status !== "unknown")
+						)
 							({ status } = found);
 
 						for (const file of found.files) files.add(file);
@@ -360,35 +378,26 @@ export const makeRuntimeFiles = (
 
 				for (const name of names) for (const file of yield* locate(name)) files.add(file);
 
-				const targets = yield* Effect.forEach(files, identify);
-				const real = new Set(targets.filter(isWorkspacePath));
+				const targets = yield* Effect.forEach(files, (path) =>
+					Effect.map(identify(path), (real) => ({ path, real })),
+				);
+				const local = targets.filter(({ real }) => isWorkspacePath(real));
 
-				if (real.size > 0) status = "found";
+				if (local.length > 0) status = "found";
 				else if (targets.length > 0) status = "outside";
 
-				return { files: [...real], status };
-			});
-
-		/** Finds the files that a string names, when it is not certain to be a specifier. */
-		const resolveMention = (from: string, text: string) =>
-			Effect.gen(function* () {
-				if (!isRelative(text) && !text.startsWith("#")) {
-					const all = yield* workspacePackages;
-					const name = packageNameOf(text);
-
-					if (all?.some(({ manifest }) => manifest.name === name) !== true) return [];
-				}
-
-				return (yield* resolve(from, text, undefined)).files;
+				return { files: local, status };
 			});
 
 		return {
 			textOf,
 			identify,
 			resolve,
-			resolveMention,
 			packagesAround,
+			/** The paths that the manifests around the removable files give a specifier. */
 			mapped: (specifier: string) => mapped([...homes.values()], specifier),
 		};
 	});
 };
+
+export type RuntimeFiles = Effect.Success<ReturnType<typeof makeRuntimeFiles>>;

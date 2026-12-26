@@ -1,0 +1,40 @@
+import { describe, expect, it } from "vite-plus/test";
+
+import { literalsOf } from "../src/features/analysis/mentions.ts";
+
+describe("literalsOf", () => {
+	it.each([
+		['import a from "./a.ts";', "static"],
+		['import("./a.ts");', "static"],
+		['export * from "./a.ts";', "static"],
+		['require("./a.ts");', "static"],
+		['require.resolve("./a.ts");', "static"],
+		['require(/* first */ "./a.ts");', "static"],
+		['module.require("./a.ts");', "call"],
+		['const load = require; require("./a.ts");', "call"],
+		['from("./a.ts");', "call"],
+		['load?.("./a.ts");', "call"],
+		['load<string>("./a.ts");', "call"],
+		['const path = "./a.ts";', "other"],
+		['text.split(".");', "other"],
+	])("reads %s as %s", (text, position) => {
+		expect(literalsOf(text)).toMatchObject([{ position, isErased: false }]);
+	});
+
+	it.each([
+		['import type { A } from "./a.ts";', true],
+		['export type { A } from "./a.ts";', true],
+		['import type from "./a.ts";', false],
+		['import { type A } from "./a.ts";', false],
+	])("reads whether %s disappears: %s", (text, isErased) => {
+		expect(literalsOf(text)).toMatchObject([{ position: "static", isErased }]);
+	});
+
+	it.each(["import ", "require(", "import /*", "import type A "])(
+		"reads a long text after %s in time",
+		(start) => {
+			expect(literalsOf(`${start}${" ".repeat(200_000)}`)).toEqual([]);
+			expect(literalsOf(start.repeat(20_000))).toEqual([]);
+		},
+	);
+});

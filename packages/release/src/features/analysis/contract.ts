@@ -29,6 +29,7 @@ export type SourceReason =
 	| "UnregisteredPackage"
 	| "UnsupportedIndex"
 	| "MissingRelease"
+	| "UnreadWorkspace"
 	| "UnlistedRelease"
 	| "DuplicateRelease";
 
@@ -108,7 +109,18 @@ export type Assignment = {
 	readonly location: Location;
 };
 
-export type Draft = {
+/** The files that lead to a pending file or a draft. A file is in only one of the lists. */
+export type References = {
+	/** Modules whose `import`, `export`, or `require` leads to the file. */
+	readonly importers: ReadonlyArray<string>;
+	/**
+	 * Modules and manifests with a string that could lead to the file. A loader could use the
+	 * string, so the file must stay.
+	 */
+	readonly mentions: ReadonlyArray<string>;
+};
+
+export type DraftContent = {
 	readonly path: string;
 	/** The constant's name, or `"default"` for `export default ReleaseDraft.make(…)`. */
 	readonly name: string;
@@ -117,14 +129,15 @@ export type Draft = {
 	readonly assignments: ReadonlyArray<Assignment>;
 };
 
-export type PendingFile = {
+/** A release must not remove a draft with references, because that could break them. */
+type Draft = DraftContent & References;
+
+export type PendingFile = References & {
 	readonly path: string;
 	/** Keys in `Analysis.changes`. */
 	readonly changes: ReadonlyArray<string>;
 	/** Whether analysis understood every statement in the file. */
 	readonly complete: boolean;
-	/** Workspace modules that import or require the file, drafts included. */
-	readonly importers: ReadonlyArray<string>;
 };
 
 export type VersionIndex = {
@@ -155,7 +168,7 @@ export type Analysis = {
 	readonly issues: ReadonlyArray<SourceIssue>;
 	/**
 	 * Drafts, version modules, and managed indexes that analysis could not read in full or
-	 * rejected. No pending file is consumable while this list has entries.
+	 * rejected, and a path that kept it from searching the workspace for references. No pending file is consumable while this list has entries.
 	 */
 	readonly uncertain: ReadonlyArray<string>;
 	readonly evidence: Evidence;

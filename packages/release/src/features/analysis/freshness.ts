@@ -13,11 +13,9 @@ const without = (targets: ReadonlyArray<Target>, others: ReadonlyArray<Target>) 
 			!others.some((other) => other.specifier === specifier && other.target === target),
 	);
 
-const isListed = ({ specifier }: Target) => specifier !== "";
-
 /**
  * The sorted paths that no longer match the evidence: files that were added, removed, or
- * changed, modules that started or stopped importing a pending file, and files to which an
+ * changed, files that started or stopped leading to a pending file or a draft, and files to which an
  * import now leads instead. An unreadable file counts as changed.
  *
  * It opens a new compiler snapshot when files match and analysis read a release file. If the
@@ -44,34 +42,44 @@ export const changedPaths = (workspace: TypeScript.Workspace, evidence: Evidence
 			snapshot.getProjects(),
 			evidence.removable,
 		);
-		const importers = yield* graph.importersOf([...evidence.importers.keys()]);
+		const references = yield* graph.references;
 		const targets = yield* graph.targetsOf(evidence.targets.keys());
 		const differences = new Set<string>();
 
-		for (const [path, before] of evidence.importers) {
-			const after = importers.get(path) ?? [];
+		if (graph.unread !== evidence.unread)
+			for (const path of [graph.unread, evidence.unread])
+				if (path !== undefined) differences.add(path);
 
-			for (const importer of [
-				...Arr.difference(after, before),
-				...Arr.difference(before, after),
-			])
-				differences.add(importer);
+		for (const [path, before] of evidence.references) {
+			const after = references.get(path);
+
+			for (const kind of ["importers", "mentions"] as const) {
+				const current = after?.[kind] ?? [];
+
+				for (const from of [
+					...Arr.difference(current, before[kind]),
+					...Arr.difference(before[kind], current),
+				])
+					differences.add(from);
+			}
 		}
 
 		const dropped: Array<string> = [];
 
 		for (const [path, before] of evidence.targets) {
-			const after = targets.get(path) ?? [];
+			const after = targets.get(path);
 
 			// No project loads the module now, because something that led to it changed.
-			if (before.some(isListed) && !after.some(isListed)) {
+			if (after === undefined || (before.isCompiled && !after.isCompiled)) {
 				dropped.push(path);
 				continue;
 			}
 
-			const added = without(after, before);
+			const added = without(after.targets, before.targets);
 
-			for (const { target } of added.length > 0 ? added : without(before, after)) {
+			for (const { target } of added.length > 0
+				? added
+				: without(before.targets, after.targets)) {
 				// A file outside the workspace is not evidence, so name the module that uses it.
 				differences.add(/^(?:\/|[A-Za-z]:)/.test(target) ? path : target);
 			}

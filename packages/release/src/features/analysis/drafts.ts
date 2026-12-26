@@ -13,7 +13,7 @@ import {
 
 import { namedKey, readCopied, readReferenced } from "./changes.ts";
 import type { Context } from "./context.ts";
-import type { Assignment, Draft } from "./contract.ts";
+import type { Assignment, DraftContent } from "./contract.ts";
 import type { Reader, Source } from "./reader.ts";
 import { locationOf } from "./reader.ts";
 import {
@@ -332,6 +332,6 @@ export const readDraft = (
 		}
 
 		return complete
-			? ({ path, name: draftName, packages, assignments } satisfies Draft)
+			? ({ path, name: draftName, packages, assignments } satisfies DraftContent)
 			: undefined;
 	});

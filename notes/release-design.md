@@ -525,10 +525,11 @@ find:
   package's manifest gives the specifier.
 - It finds the file that a `require` in a TypeScript module names. For a directory, that
   is the `main` of its manifest and also its index.
-- It follows the literal arguments of a loader, such as one from `createRequire`, from
-  the module that calls it and from each place where the loader can start.
-- It reads a file that no loaded project includes as text, and treats each quoted path
-  in it as a load, even in a comment.
+- It reads the imports of a file that no loaded project includes from its text.
+- A path in any other string could reach a loader with another base directory. Analysis
+  follows the file that the path names from the module, and each workspace file whose path
+  ends the same way. It reports a missing file only for what the module loads itself.
+- A helper that names a draft or a pending file in such a string is reported too.
 - It compares real paths, so a link to a pending file or a draft counts as that file. A
   linked module can load relative to its own path or to its real path.
 - A name with `#` follows the `imports` of the nearest manifest above the module.
@@ -555,35 +556,61 @@ A draft consumes a pending file only when all of these are true:
 - Every draft and version module was read in full, and every index is valid.
 - The file has no issues, and the draft assigns every change in it.
 - The draft assigns those changes only to packages that the caller passed.
-- No other draft uses the file, and no other module imports or requires it.
+- No other draft uses the file, and nothing else in the workspace could lead to it.
+- Nothing but the release itself uses the draft, which the release removes.
 - Every change in the file has a verified identity.
+
+Analysis does not follow what a program does with a path. Instead, it searches the
+workspace for every fixed path that could lead to a pending file or a draft. A path from
+any directory ends with the same names, so `load("./changes/a.ts")` could name
+`.deltafold/changes/a.ts`, whatever `load` does. Such a file is kept with the reason
+`mentioned`, and the reason names the file that contains the string. When it is the draft
+that something else uses, the reason is `draft-in-use` for each pending file. Remove that use
+before the release.
+
+The search follows these rules:
+
+- It reads the code files of the workspace, every `.deltafold` directory, and each
+  `package.json`, `tsconfig.json`, and `jsconfig.json`. It skips `node_modules`, other
+  hidden directories, and linked directories. It runs only when there is a pending file or
+  a draft.
+- An import that resolves counts only for the file it loads. So does `require`, unless the
+  module could give that name another meaning.
+- An import that does not resolve counts when it ends with the name of the file. In a loaded
+  project, an unresolved alias counts for every pending file and draft.
+- A single name needs `./` or the exact extension. `"next"` and `"next.js"` do not name
+  `next.ts`. The name `index` alone counts only in a module that has a loader.
+- A path that fits no workspace file could go through a link, so a relative path or an
+  argument then counts by its last name.
+- A path in a manifest starts at the directory of the manifest. A manifest that names a
+  pending file keeps it, because the name can hide the path from its users.
+- If a file cannot be read or a matched file is a link, the search is incomplete. Analysis
+  reports `UnreadWorkspace` and keeps every pending file.
+
+The search costs one read of each file for an analysis and one for `changedPaths`. In this
+repository, that is 541 files and less than a second.
+
+It keeps some files without need. A string counts even if no loader gets it, such as a
+path in a test, in a comment, or in a link such as `"./next"`. A built file can repeat a
+string of its source.
 
 Discovery has limits:
 
 - The caller must pass every package that can hold drafts, including those of
   other release groups. Analysis does not find a draft anywhere else.
-- Importers are found only in the projects that the compiler loads for the release
-  files, and in the files that their modules load. A module in another project can import
-  a pending file unnoticed. The importer is the file that contains the load, even if only
-  the released draft leads to it.
-- The search by name skips hidden directories. A package that is not installed and is in
-  one counts as missing.
+- A path that a program computes goes unnoticed, such as a directory listing, a glob, a
+  name inside a template, or a string with escapes. So does a path in a file that is not
+  code or a manifest, such as a workflow or a shell script.
+- A loader from another module goes unnoticed when it gets only `./index`, or a path through
+  a link that hides the name.
+- The code of an installed package is not read.
+- Outside the loaded projects, an alias that hides the name of the file is found only where a
+  manifest or a code file spells the path.
+- A linked module loads relative to its own path only with `preserveSymlinks`. Analysis
+  allows for that in helpers, but not in the search.
+- The search by package name skips hidden directories. A package that is not installed and
+  is in one counts as missing.
 - A link that leaves the workspace leads to an installed package.
-- An importer must name the file in an `import`, `export`, `import()`, `require`, or
-  `require.resolve`. A path computed at run time goes unnoticed.
-- When it is unclear what a specifier names, analysis keeps the files it could name:
-    - An alias that the compiler does not resolve could name every pending file.
-    - A loader starts at the module that passes on its `require`, or at the argument of
-      `createRequire`: `__filename`, `import.meta.url`, or a `new URL` of a literal and
-      `import.meta.url`. Any other argument could be any directory. A module that gives
-      such a loader a relative path then counts as an importer of every pending file, and
-      a helper that does so is reported.
-    - In a file that creates or passes on a loader, or loads a module that does, paths
-      also match by their last segment.
-    - An importer or an installed package can also pass a loader to a file. In a file
-      connected to either, a call whose argument names the pending file counts as an import.
-    - A package name follows the `exports` of a manifest above the pending file, under
-      every condition.
 - Hidden files and directories inside these directories are skipped.
 - A release file that no `tsconfig.json` includes does not get the options of nearby
   configs. An alias from `paths` is then unresolved, and analysis reports the
@@ -596,15 +623,15 @@ The evidence holds the exact text of each file that analysis relied on, with any
 order mark. That includes each module that a name passes through, also by `export *`,
 and each workspace module that a copied import loads. An edit to any of them makes the
 evidence stale. It also holds every path that the patterns matched, and the importers of
-each pending file.
+each pending file and draft, with the files that mention them.
 
-The evidence also records where the imports of these modules lead. A new file or an
-edited manifest can redirect an import without a change to the module itself.
+The evidence also records where each specifier in these modules leads. A new file, a
+moved link, or an edited manifest can redirect one without a change to the module.
 
 `changedPaths` compares the evidence with the workspace and also finds new and removed
 drafts. If analysis read a release file, it then opens a new compiler snapshot. There
-it compares the importers of each pending file and the targets of the recorded imports,
-so an unrelated edit does not make the evidence stale. If the compiler fails, nothing
+it searches the workspace again and compares what leads to each pending file and draft,
+and where the recorded specifiers lead. An unrelated edit does not make the evidence stale. If the compiler fails, nothing
 confirms the evidence: do not write or remove files.
 
 Read files through `TypeScript.Workspace` for this comparison, because it keeps the
