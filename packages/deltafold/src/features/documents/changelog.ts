@@ -419,8 +419,13 @@ export const make = <
 >(
 	options: Options<M, C> & {
 		readonly definitions?: { readonly release?: R };
-		readonly plugins?: P & NoInfer<CheckedPlugins<P, M, R>>;
-		readonly missingMetadata?: S & NoInfer<CheckedFallback<S, M, R>>;
+		readonly plugins?: P;
+		readonly missingMetadata?: S;
+		// Keep the checks separate. In `P & NoInfer<...>`, a consumer without
+		// `exactOptionalPropertyTypes` gets `P` inferred from only one member of a union.
+	} & {
+		readonly plugins?: NoInfer<CheckedPlugins<P, M, R>>;
+		readonly missingMetadata?: NoInfer<CheckedFallback<S, M, R>>;
 	} = {},
 ): Changelog<M, C> => {
 	const sections = options.sections ?? [];

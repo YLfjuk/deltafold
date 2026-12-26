@@ -357,9 +357,19 @@ export const maybeChecked = Changelog.make({
 	plugins: [maybeHash],
 	missingMetadata: ({ version }) => (version.id === "1.0.0" ? { date: "today" } : undefined),
 });
-export const optionalPlugins = Changelog.make({
+
+const optionalPlugins = flag ? ([ReleaseChangelog.dependencies()] as const) : ([] as const);
+const variantFallback = flag
+	? () => ({ kind: 1 as const, area: "docs" })
+	: () => ({ kind: 2 as const, count: 1 });
+
+export const conditionalPlugins = Changelog.make({
 	definitions: dependencyRelease,
-	plugins: flag ? ([ReleaseChangelog.dependencies()] as const) : ([] as const),
+	plugins: optionalPlugins,
+});
+export const conditionalFallback = Changelog.make({
+	definitions: variantDefinitions,
+	missingMetadata: variantFallback,
 });
 
 // @ts-expect-error one branch has a numeric `area`.

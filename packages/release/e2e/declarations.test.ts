@@ -21,12 +21,15 @@ const config = {
 	},
 };
 
-const compile = (fixture: string) => {
+const compile = (fixture: string, options: { readonly [name: string]: boolean } = {}) => {
 	const configPath = `${packageDirectory}e2e/tsconfig.consumer.json`;
 	const files = [`${packageDirectory}e2e/__fixtures__/consumers/${fixture}`];
+	const compilerOptions = { ...config.compilerOptions, ...options };
 	using api = new API({ cwd: packageDirectory });
 	using snapshot = api.createSnapshot({
-		fileSystem: createFileSystemLayer([[configPath, JSON.stringify({ ...config, files })]]),
+		fileSystem: createFileSystemLayer([
+			[configPath, JSON.stringify({ compilerOptions, files })],
+		]),
 		openProjects: [configPath],
 	});
 	const program = snapshot.getConfiguredProject(configPath)?.program;
@@ -66,6 +69,12 @@ describe("built declarations", () => {
 		},
 		15_000,
 	);
+
+	it("type-check changelog.ts without exactOptionalPropertyTypes", () => {
+		const { diagnostics } = compile("changelog.ts", { exactOptionalPropertyTypes: false });
+
+		expect(diagnostics).toEqual([]);
+	}, 15_000);
 
 	it.each(["changelog.ts", "changelog-only.ts"])(
 		"emit declarations for the exports of %s",
