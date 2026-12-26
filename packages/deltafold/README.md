@@ -411,6 +411,9 @@ definition has no `hash`. These calls are checked differently:
 
 - `Changelog.make<M>(...)` does not check the optional fields that a plugin reads,
   or a dictionary that `missingMetadata` returns. Omit `<M>` to check both.
+- Options declared as `const options: Changelog.Options<M>` skip the same checks,
+  because that type does not say whether `definitions` is set. Use
+  `satisfies Changelog.Options<M>` instead.
 - In a function with a type parameter `M` for the release metadata, a plugin with
   optional fields is a type error. Call `Changelog.make<M>(...)` there.
 - In a function that passes a change to a typed `changelog.change`, give the

@@ -104,13 +104,6 @@ type AllChecked<P, M> = (P extends unknown ? (value: CheckedPlugin<P, M>) => voi
 	? I
 	: never;
 
-// Compares elements and not whole lists, because `P` can be a union of tuples of different
-// lengths. `R` is `unknown` without a release definition and for calls with explicit type
-// arguments, which have to keep accepting plugins with undeclared optional fields.
-type CheckedPlugins<P extends ReadonlyArray<unknown>, M, R> = unknown extends R
-	? unknown
-	: ReadonlyArray<AllChecked<P[number], M>>;
-
 /**
  * First matching `select` wins; each change appears in at most one section.
  *
@@ -222,19 +215,45 @@ type MissingMetadata<M> = (
 	context: Omit<Document.ReleaseContext<M>, "metadata">,
 ) => NoInfer<M> | undefined;
 
-type CheckedFallback<S, M, R> = unknown extends R
+// The types that a property has in the union members of `O`, without `undefined`.
+type PropertyOf<O, K extends string> = O extends { readonly [P in K]?: infer V }
+	? unknown extends V
+		? never
+		: Exclude<V, undefined>
+	: never;
+
+// Leaves out optional `definitions`, so that existing calls with an `Options` value stay valid.
+type DefinitionsOf<O> = O extends { readonly definitions: infer D } ? D : never;
+
+type ElementOf<P> = P extends ReadonlyArray<infer E> ? E : never;
+
+type SuppliedBy<S> = S extends (...args: never) => (infer T) | undefined ? T : never;
+
+// Skips options without a release definition. `O` is `unknown` for calls with explicit type
+// arguments, which have to keep accepting plugins with undeclared optional fields.
+type CheckedOptions<O, M> = [PropertyOf<DefinitionsOf<O>, "release">] extends [never]
 	? unknown
-	: [S] extends [(...args: never) => (infer T) | undefined]
-		? Checked<T, M>
-		: unknown;
+	: {
+			readonly plugins?: ReadonlyArray<AllChecked<ElementOf<PropertyOf<O, "plugins">>, M>>;
+			readonly missingMetadata?: Checked<SuppliedBy<PropertyOf<O, "missingMetadata">>, M>;
+		};
+
+// Resolves to `T`, but first lets TypeScript infer `A` as the types of all arguments. Inferring
+// from the options instead keeps only one member of a union, because the parameter is optional.
+// An intersection with the inferred type would accept misspelled options.
+type Inferred<A extends ReadonlyArray<unknown>, T extends ReadonlyArray<unknown>> = [A] extends [
+	never,
+]
+	? A
+	: T;
 
 /** @since 0.0.1 */
 export type Options<M, C extends object = Untyped> = {
 	/**
 	 * Types the change metadata that sections read and `change` accepts, and the release
 	 * metadata that plugins and annotations use. Declare every field that a plugin reads,
-	 * including optional ones. `Changelog.make<M>(...)` does not check a plugin's optional
-	 * fields or a dictionary that `missingMetadata` returns.
+	 * including optional ones. `Changelog.make<M>(...)` and options typed as `Options<M>` do
+	 * not check a plugin's optional fields or a dictionary that `missingMetadata` returns.
 	 *
 	 * Versions do not keep metadata types, so nothing checks the changes in a history. When
 	 * older changes have other metadata, define a type that covers them too.
@@ -410,23 +429,14 @@ const stepId = (step: Step) =>
  *
  * @since 0.0.1
  */
-export const make = <
+export const make: <
 	M = unknown,
 	C extends object = Untyped,
-	R = unknown,
-	P extends ReadonlyArray<Document.Plugin<M>> = ReadonlyArray<Document.Plugin<M>>,
-	S extends MissingMetadata<M> = MissingMetadata<M>,
+	A extends ReadonlyArray<unknown> = ReadonlyArray<unknown>,
 >(
-	options: Options<M, C> & {
-		readonly definitions?: { readonly release?: R };
-		readonly plugins?: P;
-		readonly missingMetadata?: S;
-		// Keep the checks separate. In `P & NoInfer<...>`, a consumer without
-		// `exactOptionalPropertyTypes` gets `P` inferred from only one member of a union.
-	} & {
-		readonly plugins?: NoInfer<CheckedPlugins<P, M, R>>;
-		readonly missingMetadata?: NoInfer<CheckedFallback<S, M, R>>;
-	} = {},
+	...args: Inferred<A, [options?: Options<M, C> & NoInfer<CheckedOptions<A[0], M>>]>
+) => Changelog<M, C> = <M = unknown, C extends object = Untyped>(
+	options: Options<M, C> = {},
 ): Changelog<M, C> => {
 	const sections = options.sections ?? [];
 	const plugins = options.plugins ?? [];

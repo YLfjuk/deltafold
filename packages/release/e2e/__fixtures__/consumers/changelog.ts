@@ -363,6 +363,30 @@ const variantFallback = flag
 	? () => ({ kind: 1 as const, area: "docs" })
 	: () => ({ kind: 2 as const, count: 1 });
 
+const datedOptions = flag ? ({ plugins: [date] } as const) : ({ plugins: [] } as const);
+const checkedOptions = flag
+	? ({ definitions: dateRelease, plugins: [date] } as const)
+	: ({ definitions: dateRelease, plugins: [] } as const);
+const conflictingOptions = flag
+	? ({ definitions: dateRelease, plugins: [date] } as const)
+	: ({ definitions: dateRelease, plugins: [date, hash] } as const);
+
+const annotatedOptions: Changelog.Options<Dated> = { definitions: dateRelease, plugins: [hash] };
+const satisfyingOptions = {
+	definitions: dateRelease,
+	plugins: [hash],
+} satisfies Changelog.Options<Dated>;
+
+export const uncheckedOptions = Changelog.make(annotatedOptions);
+export const selectedOptions: Changelog.Changelog<Dated> = Changelog.make(datedOptions);
+export const spreadOptions = Changelog.make({ ...datedOptions });
+export const selectedChecked = Changelog.make(checkedOptions);
+export const forwardOptions = <M>(options?: Changelog.Options<M>) => Changelog.make(options);
+export const forwardArguments = (...args: [] | [Changelog.Options<Dated>]) =>
+	Changelog.make(...args);
+export const forwardEitherOptions = (
+	options: Changelog.Options<Dated> | Changelog.Options<Hashed>,
+) => Changelog.make(options);
 export const conditionalPlugins = Changelog.make({
 	definitions: dependencyRelease,
 	plugins: optionalPlugins,
@@ -400,6 +424,12 @@ Changelog.make({
 	// @ts-expect-error one of the lists reads `hash`.
 	plugins: [date] as Array<Document.Plugin<Dated>> | Array<Document.Plugin<Hashed>>,
 });
+// @ts-expect-error one of the options has a plugin that reads `hash`.
+Changelog.make(conflictingOptions);
+// @ts-expect-error the definition declares no `hash`.
+Changelog.make(satisfyingOptions);
+// @ts-expect-error `plugin` is not an option.
+Changelog.make({ plugin: [date] });
 Changelog.make({
 	definitions: dateRelease,
 	// @ts-expect-error the longer list reads `hash`.
