@@ -1,7 +1,9 @@
 import { Predicate } from "effect";
 import type { Project } from "typescript/async";
 
+import { ReleaseSource } from "../workspace/index.ts";
 import { spellingsOf } from "./mentions.ts";
+import { isDeclarationFile } from "./syntax.ts";
 
 /** The fields of a `package.json` that map specifiers to files. */
 export type ModuleMap = {
@@ -111,13 +113,23 @@ export const targetsOf = (manifest: ModuleMap, specifier: string) =>
 
 /**
  * The one rule that decides where a specifier leads. Node takes an exact key first, and then
- * the pattern with the longest start. A wildcard cannot be empty.
+ * the pattern with the longest start. A pattern has one wildcard, which cannot be empty.
  */
 const selectedRuleOf = (manifest: ModuleMap, specifier: string) => {
+	// Node rejects a private name with this ending.
+	if (specifier.startsWith("#") && specifier.endsWith("/")) return undefined;
+
 	let selected: Rule | undefined;
 
 	for (const rule of rulesOf(manifest, specifier)) {
-		if (rule.captured === "") continue;
+		const wildcards = rule.key.split("*").length - 1;
+
+		if (
+			rule.captured === undefined
+				? rule.key.endsWith("/")
+				: rule.captured === "" || wildcards > 1
+		)
+			continue;
 
 		const [start = ""] = rule.key.split("*");
 		const [best = ""] = selected?.key.split("*") ?? [];
@@ -145,6 +157,105 @@ export const selectedTargetsOf = (manifest: ModuleMap, specifier: string) => {
 	return selected === undefined
 		? []
 		: leavesOf(selected.value).map((value) => pathsOf({ ...selected, value }));
+};
+
+/** The conditions that a runtime or a bundler sets for the code that it runs. */
+const runtimeConditions: ReadonlySet<string> = new Set([
+	"browser",
+	"bun",
+	"default",
+	"deno",
+	"import",
+	"module",
+	"module-sync",
+	"node",
+	"node-addons",
+	"production",
+	"react-server",
+	"require",
+	"worker",
+]);
+
+/** The targets that need no condition other than those of a runtime. */
+const runtimeLeavesOf = (value: unknown): ReadonlyArray<string> => {
+	if (typeof value === "string") return [value];
+
+	if (Array.isArray(value)) return value.flatMap(runtimeLeavesOf);
+
+	return Predicate.isObject(value)
+		? Object.entries(value).flatMap(([condition, entry]) =>
+				runtimeConditions.has(condition) ? runtimeLeavesOf(entry) : [],
+			)
+		: [];
+};
+
+const moduleNameOf = (path: string) => path.replace(/(?:\.d)?\.[cm]?[jt]sx?$/i, "");
+
+/** The names that a file can have below the directory of a build. */
+const buildNamesOf = (path: string) => {
+	const names = ReleaseSource.join(moduleNameOf(path)).split("/");
+	const below = (names.length > 1 ? names.slice(1) : names).join("/");
+
+	return below.endsWith("/index") ? [below, below.slice(0, -"/index".length)] : [below];
+};
+
+/**
+ * The targets of a rule that are the source of another one, such as `src/a.ts` of
+ * `dist/a.js`. A manifest gives a source under a condition that no runtime sets. Its path
+ * below the first directory is that of the build, because many files can share a name.
+ */
+const sourcePairsOf = (value: unknown) => {
+	const inRuntime = new Set(runtimeLeavesOf(value));
+	const targets = leavesOf(value);
+
+	return targets
+		.filter(
+			(source) =>
+				!inRuntime.has(source) &&
+				/\.[cm]?tsx?$/i.test(source) &&
+				!isDeclarationFile(source),
+		)
+		.flatMap((source) =>
+			targets
+				.filter(
+					(compiled) =>
+						/\.[cm]?jsx?$/i.test(compiled) &&
+						buildNamesOf(source).some((name) => buildNamesOf(compiled).includes(name)),
+				)
+				.map((compiled) => ({ source, compiled })),
+		);
+};
+
+/** The targets that can stand for a compiled target when there is no build. */
+export const sourcesFor = (manifest: ModuleMap, specifier: string, target: string) => {
+	const selected = selectedRuleOf(manifest, specifier);
+
+	if (selected === undefined) return [];
+
+	const pathOf = (value: string) => pathsOf({ ...selected, value })[0]?.path;
+
+	return sourcePairsOf(selected.value).flatMap(({ compiled, source }) =>
+		pathOf(compiled) === target ? (pathOf(source) ?? []) : [],
+	);
+};
+
+/**
+ * The targets of a specifier when all of them are one module: its formats, its declarations,
+ * and its source in `src`. Otherwise a condition decides which module loads, so it gives none.
+ */
+export const entryTargetsOf = (manifest: ModuleMap, specifier: string) => {
+	const targets = selectedTargetsOf(manifest, specifier).flatMap((forms) =>
+		forms.map(({ path }) => path),
+	);
+	const [, second, ...others] = new Set(targets.map(moduleNameOf));
+
+	return second === undefined ||
+		(others.length === 0 &&
+			sourcePairsOf(selectedRuleOf(manifest, specifier)?.value).some(({ source }) =>
+				source.startsWith("./src/"),
+			))
+		? targets
+		: [];
 };
 
 const hasNull = (value: unknown): boolean =>
@@ -191,6 +302,46 @@ export const matchesPaths = ({ program }: Project, specifier: string) =>
 		return end === undefined
 			? specifier === pattern
 			: specifier.startsWith(start) && specifier.endsWith(end);
+	});
+
+/**
+ * Whether the `paths` of a project give a file that a specifier resolves to. The compiler also
+ * resolves names by a manifest, so the file must be where a pattern puts it. `config` is the
+ * path of the project's config. A declaration file does not show what loads.
+ */
+export const resolvesByPaths = (
+	{ program }: Project,
+	config: string | undefined,
+	specifier: string,
+	resolved: ReadonlyArray<string>,
+) =>
+	config !== undefined &&
+	Object.entries(program.getCompilerOptions().paths ?? {}).some(([pattern, targets]) => {
+		const [start = "", end] = pattern.split("*");
+
+		if (
+			end === undefined
+				? specifier !== pattern
+				: !specifier.startsWith(start) || !specifier.endsWith(end)
+		)
+			return false;
+
+		const captured = specifier.slice(start.length, specifier.length - (end ?? "").length);
+
+		return targets.some((target) => {
+			const name = moduleNameOf(
+				ReleaseSource.join(
+					ReleaseSource.dirname(config),
+					target.replace("*", () => captured),
+				),
+			);
+
+			return resolved.some(
+				(file) =>
+					!isDeclarationFile(file) &&
+					[name, `${name}/index`].includes(moduleNameOf(file)),
+			);
+		});
 	});
 
 /** Whether a specifier looks like an alias from `paths` or a package's `imports`. */

@@ -255,7 +255,25 @@ const valuesOf = (value: unknown): ReadonlyArray<string> => {
 		: [];
 };
 
-/** The string values of a JSON file. They count as strings of the module that loads the file. */
+const keysOf = (value: unknown): ReadonlyArray<string> => {
+	if (Array.isArray(value)) return value.flatMap(keysOf);
+
+	return Predicate.isObject(value)
+		? Object.entries(value).flatMap(([key, entry]) => [key, ...keysOf(entry)])
+		: [];
+};
+
+/**
+ * The parts of a JSON file that look like a path or like a private name, also in a key or in a
+ * longer string. A module can load each one that leads to a file.
+ */
+export const pathsInJson = (text: string) =>
+	[...new Set(tokensOf(text))].filter((token) => isRelative(token) || token.startsWith("#"));
+
+/**
+ * The strings of a JSON file. They count as strings of the module that loads the file. The keys
+ * of a manifest are names or subpaths, so they are not among them.
+ */
 export const literalsInJson = (path: string, text: string): ReadonlyArray<Literal> => {
 	let parsed: unknown;
 
@@ -268,7 +286,9 @@ export const literalsInJson = (path: string, text: string): ReadonlyArray<Litera
 	const own =
 		isPackageManifest(path) && Predicate.hasProperty(parsed, "name") ? parsed.name : undefined;
 
-	return Array.from(new Set(valuesOf(parsed)), (value) => ({
+	const strings = [...valuesOf(parsed), ...(isPackageManifest(path) ? [] : keysOf(parsed))];
+
+	return Array.from(new Set(strings), (value) => ({
 		text: value,
 		position: "other",
 		isErased: false,

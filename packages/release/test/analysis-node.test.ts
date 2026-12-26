@@ -633,6 +633,80 @@ layer(NodeFileSystem.layer)("analyze on disk", (it) => {
 		);
 	}
 
+	for (const [name, settings, more, changed] of [
+		[
+			"a key",
+			'{ "./other.cjs": true }',
+			{},
+			{ "tools/settings.json": '{ "./link/timeout.ts": true }' },
+		],
+		[
+			"a key without an extension",
+			'{ "./other.cjs": true }',
+			{},
+			{ "tools/settings.json": '{ "./link/timeout": true }' },
+		],
+		[
+			"a key of a manifest",
+			'{ "next": "./package.json" }',
+			{ "tools/package.json": '{ "run": { "./other.cjs": true } }' },
+			{ "tools/package.json": '{ "run": { "./link/timeout": true } }' },
+		],
+		[
+			"a longer string",
+			'{ "run": "node ./other.cjs" }',
+			{},
+			{ "tools/settings.json": '{ "run": "node ./link/timeout" }' },
+		],
+		[
+			"JSON that a manifest maps",
+			'{ "next": "#more" }',
+			{
+				"tools/package.json": '{ "imports": { "#more": "./more.json" } }',
+				"tools/more.json": '{ "run": "./other.cjs" }',
+			},
+			{ "tools/more.json": '{ "run": "./link/timeout.ts" }' },
+		],
+		[
+			"JSON that a manifest maps in a key",
+			'{ "#more": true }',
+			{
+				"tools/package.json": '{ "imports": { "#more": "./more.json" } }',
+				"tools/more.json": '{ "./other.cjs": true }',
+			},
+			{ "tools/more.json": '{ "./link/timeout": true }' },
+		],
+	] as const) {
+		it.effect(`keeps a file that a module loads through a link in ${name}`, () =>
+			Effect.gen(function* () {
+				const root = yield* fixture({
+					[pendingPath]: timeout,
+					[draftPath]: draft(`../../${pendingPath}`),
+					"tools/settings.json": settings,
+					"tools/other.cjs": "exports.run = 1;\n",
+					"tools/use.cjs":
+						'for (const path of Object.keys(require("./settings.json"))) require(path);\n',
+					...more,
+				});
+				yield* link(root, ["packages/widgets/.deltafold/changes", "tools/link"]);
+				yield* Effect.gen(function* () {
+					const workspace = yield* TypeScript.Workspace;
+					const before = yield* analyze({ packages });
+					expect(consumption(before, draftPath)).toMatchObject([{ action: "consume" }]);
+
+					yield* write(root, changed);
+					expect(yield* changedPaths(workspace, before.evidence)).not.toEqual([]);
+					expect(consumption(yield* analyze({ packages }), draftPath)).toMatchObject([
+						{ action: "retain" },
+					]);
+				}).pipe(
+					// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
+					Effect.provide(TypeScriptNode.layer({ root })),
+				);
+			}),
+		);
+	}
+
 	it.effect("agrees with Node about each name that a manifest maps", () =>
 		Effect.gen(function* () {
 			const existing = ["a.cjs", "lib/a.cjs", "lib/x.cjs", "lib/b.cjs"];
@@ -647,6 +721,8 @@ layer(NodeFileSystem.layer)("analyze on disk", (it) => {
 				{ "*": { import: "./*.cjs", default: "./lib/*.cjs" } },
 				{ "*": { node: { require: "./b.cjs" }, default: "./a.cjs" } },
 				{ a: ["./b.cjs", "./a.cjs"], "*": ["./lib/*.cjs"] },
+				{ "*": "./lib/*.cjs", "**": "./*.cjs", "*a*": "./b.cjs" },
+				{ "*": "./*.cjs", "lib/": "./b.cjs", "lib/*": "./lib/*.cjs" },
 			];
 			const root = yield* fixture(
 				Object.fromEntries(

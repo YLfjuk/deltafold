@@ -41,6 +41,9 @@ const outcome = (files: Files) =>
 		),
 	}));
 
+const genuine =
+	"export declare const make: (id: string) => (strings: TemplateStringsArray) => { readonly _tag: 'Change'; readonly id: string };\n";
+
 const guidePackage = (target: string, types = "./docs/guide.d.ts") =>
 	JSON.stringify({
 		name: "acme",
@@ -754,6 +757,34 @@ export const item = api.ReleaseChange.make("a", { bump: "patch" })\`Text.\`;
 				{ "./*": "./private/*.ts", "./rel*": "./rel*.ts", "./release": undefined },
 				"unverified",
 			],
+			...[
+				{ browser: "./private/release.ts", default: "./release.ts" },
+				{ node: "./release.ts", default: "./private/release.ts" },
+				{ browser: "./private/release.ts", default: "./dist/release.js" },
+				{ import: { custom: "./private/release.ts" }, default: "./dist/release.js" },
+				{
+					source: "./private/release.ts",
+					node: "./release.ts",
+					default: "./dist/release.js",
+				},
+				{ source: "./private/release.ts", default: "./dist/release.js" },
+				{ source: "./src/release.ts", default: "./private/release.ts" },
+				["./release.ts", "./private/release.ts"],
+			].map(
+				(targets) =>
+					[
+						`that only one target has in ${JSON.stringify(targets)}`,
+						"private/release",
+						{ "./release": targets },
+						"unverified",
+					] as const,
+			),
+			[
+				"that a key with two wildcards maps",
+				"private/release",
+				{ "./*": "./*.ts", "./**": "./private/*.ts", "./release": undefined },
+				"unverified",
+			],
 			[
 				"that a pattern maps with an empty wildcard",
 				"private/release",
@@ -810,6 +841,55 @@ export const item = Change.make("a")\`Text.\`;
 			);
 		}
 
+		for (const [alias, target] of [
+			["src/release.ts", { source: "./src/release.ts", default: "./dist/release.js" }],
+			[
+				"src/release.ts",
+				{
+					source: "./src/release.ts",
+					types: "./dist/release.d.ts",
+					import: "./dist/release.mjs",
+					default: "./dist/release.cjs",
+				},
+			],
+			[
+				"src/release/index.ts",
+				{ source: "./src/release/index.ts", default: "./dist/release.js" },
+			],
+			["release.ts", { browser: "./release.ts", default: "./release.ts" }],
+		] as const) {
+			it.effect(`gives consume for a public source in ${JSON.stringify(target)}`, () =>
+				Effect.gen(function* () {
+					const result = yield* outcome({
+						"tsconfig.json": JSON.stringify({
+							compilerOptions: {
+								module: "preserve",
+								allowImportingTsExtensions: true,
+								noEmit: true,
+								paths: { "deltafold/release": [`./packages/deltafold/${alias}`] },
+							},
+							include: [".deltafold/**/*"],
+						}),
+						"packages/deltafold/package.json": JSON.stringify({
+							name: "deltafold",
+							exports: { "./release": target },
+						}),
+						[`packages/deltafold/${alias}`]:
+							'export * as Change from "deltafold-change";\n',
+						"node_modules/deltafold-change/package.json":
+							'{ "name": "deltafold-change", "types": "./index.d.ts" }',
+						"node_modules/deltafold-change/index.d.ts": genuine,
+						[a]: `import { Change } from "deltafold/release";
+export const item = Change.make("a")\`Text.\`;
+`,
+						[next]: select(importItem),
+					});
+
+					expect(result.files).toEqual({ [a]: "consume" });
+				}),
+			);
+		}
+
 		it.effect("rejects an index whose version two star exports define", () =>
 			Effect.gen(function* () {
 				const directory = "packages/widgets/.deltafold/versions";
@@ -853,8 +933,6 @@ export const item = Change.make("a")\`Text.\`;
 		for (const [specifier, alias, target, expected, isGenuine = false] of entries) {
 			it.effect(`gives ${expected} for ${alias} when ${specifier} is ${target}`, () =>
 				Effect.gen(function* () {
-					const genuine =
-						"export declare const make: (id: string) => (strings: TemplateStringsArray) => { readonly _tag: 'Change'; readonly id: string };\n";
 					const result = yield* outcome({
 						"tsconfig.json": JSON.stringify({
 							compilerOptions: {
@@ -3660,14 +3738,17 @@ router.push("next");
 								source: "./src/one.ts",
 								default: "./dist/one.js",
 							},
-							"#two": { source: "./src/two/index.ts", default: "./dist/two.mjs" },
+							"#two": {
+								import: { source: "./src/two/index.ts", default: "./dist/two.mjs" },
+							},
+							"#w/*": { source: "./src/*.ts", default: "./dist/*.js" },
 							"#three": "./src/one.ts",
 							"#t*": "./missing/*.js",
 						},
 					}),
 					"docs/src/one.ts": text,
 					"docs/src/two/index.ts": text,
-					"docs/helper.cts": `for (const path of ["#one", "#two", "#three"]) require(path);\n${text}`,
+					"docs/helper.cts": `for (const path of ["#one", "#two", "#three", "#w/one"]) require(path);\n${text}`,
 				},
 				[],
 			],
@@ -4771,13 +4852,20 @@ export const later = ReleaseDraft.make(group, { packages: [] });
 							'{ "next": "./more.json" }',
 							{ "docs/more.json": '{ "run": "./child.cjs" }' },
 						],
+						[
+							"a file through other JSON that a manifest maps",
+							'{ "next": "#more" }',
+							{ "docs/more.json": '{ "run": "./child.cjs" }' },
+						],
+						["a file in a key", '{ "./child.cjs": true }', {}],
 					] as const
 				).map(
 					([gives, settings, extra]) =>
 						[
 							`a helper with JSON by ${by} that gives ${gives}`,
 							{
-								"docs/package.json": '{ "imports": { "#child": "./child.cjs" } }',
+								"docs/package.json":
+									'{ "imports": { "#child": "./child.cjs", "#more": "./more.json" } }',
 								"docs/settings.json": settings,
 								"docs/child.cjs": durable,
 								...extra,
@@ -4788,6 +4876,54 @@ export const later = ReleaseDraft.make(group, { packages: [] });
 								...(loader === "docs/plain.cjs"
 									? { "docs/plain.cjs": `${load}${call}\n` }
 									: {}),
+							},
+							["docs/child.cjs", undefined],
+							{ issues: ["UnresolvedBinding", "UnsupportedDraft"], result: broken },
+						] as const,
+				),
+			),
+			// A pattern in `paths` that leads to no file does not decide what the name loads.
+			...[
+				'const key = "#child";\nrequire(key);',
+				'import child = require("#child");\nvoid child;',
+				'for (const key of ["#child"]) require(key);',
+			].flatMap((call) =>
+				(
+					[
+						[{ "#child": "./child.cjs", "#*": "./other.cjs" }, { "*": ["./src/*"] }],
+						[
+							{ "#child": { require: "./child.cjs", default: "./other.cjs" } },
+							{ "*": ["./src/*"] },
+						],
+						[
+							{ "#child": { types: "./child.d.cts", default: "./child.cjs" } },
+							{ "#*": ["./*"] },
+						],
+						[
+							{ "#child": { types: "./child.d.cts", default: "./child.cjs" } },
+							{ "#*": ["./docs/*"] },
+						],
+					] as const
+				).map(
+					([imports, paths], index) =>
+						[
+							`a project with unused paths and ${call.slice(0, 24)} for map ${index + 1}`,
+							{
+								"tsconfig.json": JSON.stringify({
+									compilerOptions: {
+										module: "preserve",
+										allowJs: true,
+										allowImportingTsExtensions: true,
+										noEmit: true,
+										paths,
+									},
+									include: [".deltafold/**/*", "docs/helper.cts"],
+								}),
+								"docs/package.json": JSON.stringify({ imports }),
+								"docs/child.cjs": durable,
+								"docs/child.d.cts": "export declare const guide: string;\n",
+								"docs/other.cjs": durable,
+								"docs/helper.cts": `${call}\nexport const guide = "text";\n`,
 							},
 							["docs/child.cjs", undefined],
 							{ issues: ["UnresolvedBinding", "UnsupportedDraft"], result: broken },
@@ -4815,6 +4951,11 @@ export const later = ReleaseDraft.make(group, { packages: [] });
 					["a workspace package", "demo-lib", {}],
 					["another file", "./other.cjs", { "docs/other.cjs": durable }],
 					["a source of another file", "./other.cts", { "docs/other.cts": plain }],
+					[
+						"another file with its name",
+						"./other/child.cts",
+						{ "docs/other/child.cts": "export const child = 1;\n" },
+					],
 				] as const
 			).flatMap(([remains, fallback, extra]) =>
 				["docs/helper.cts", "docs/plain.cjs"].map(
@@ -4840,6 +4981,29 @@ export const later = ReleaseDraft.make(group, { packages: [] });
 							{ issues: ["UnresolvedBinding", "UnsupportedDraft"], result: broken },
 						] as const,
 				),
+			),
+			...(
+				[
+					["with the same name elsewhere", { source: "./src/deep/child.cts" }],
+					["that a runtime condition names", { browser: "./src/child.cts" }],
+				] as const
+			).map(
+				([name, other]) =>
+					[
+						`a helper that loses a build beside a source ${name}`,
+						{
+							"docs/package.json": JSON.stringify({
+								imports: { "#child": { ...other, default: "./dist/child.cjs" } },
+							}),
+							"docs/dist/child.cjs": durable,
+							"docs/plain.cjs": durable,
+							"docs/src/child.cts": "export const child = 1;\n",
+							"docs/src/deep/child.cts": "export const child = 1;\n",
+							"docs/helper.cts": `require("#child");\n${plain}`,
+						},
+						["docs/dist/child.cjs", undefined],
+						{ issues: ["UnresolvedBinding", "UnsupportedDraft"], result: broken },
+					] as const,
 			),
 			...["docs/helper.cts", "docs/plain.cjs"].map(
 				(path) =>

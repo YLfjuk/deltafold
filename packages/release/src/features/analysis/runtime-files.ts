@@ -4,7 +4,14 @@ import type { TypeScript } from "@deltafold/typescript";
 import { ReleaseSource } from "../workspace/index.ts";
 import { spellingsOf } from "./mentions.ts";
 import type { ModuleMap } from "./module-map.ts";
-import { isBlocked, readModuleMap, rulesOf, selectedTargetsOf, targetsOf } from "./module-map.ts";
+import {
+	isBlocked,
+	readModuleMap,
+	rulesOf,
+	selectedTargetsOf,
+	sourcesFor,
+	targetsOf,
+} from "./module-map.ts";
 import { isDeclarationFile, isRelative, withoutByteOrderMark } from "./syntax.ts";
 import { anyCase, canonicalPath, patternOf } from "./workspace-scan.ts";
 
@@ -120,20 +127,6 @@ const compiledOf = (path: string) => {
 
 	return format === "" ? [`${stem}.js`, `${stem}.jsx`] : [`${stem}.${format}js`];
 };
-
-/** The names that a file can have in a build: its own, and that of its directory for an index. */
-const buildNamesOf = (path: string) => {
-	const names = path.replace(/\.[cm]?[jt]sx?$/i, "").split("/");
-	const [directory, stem = ""] = names.length > 1 ? names.slice(-2) : [undefined, ...names];
-
-	return stem === "index" && directory !== undefined ? [stem, directory] : [stem];
-};
-
-/** Whether a file is the likely source of a compiled one, such as `src/a.ts` of `dist/a.js`. */
-const isSourceOf = (source: string, compiled: string) =>
-	/\.[cm]?tsx?$/i.test(source) &&
-	/\.[cm]?jsx?$/i.test(compiled) &&
-	buildNamesOf(source).some((name) => buildNamesOf(compiled).includes(name));
 
 /**
  * Finds the files that load at run time. The compiler can stop at declarations, and it does
@@ -420,7 +413,7 @@ export const makeRuntimeFiles = (
 				if (isBlocked(manifest, specifier)) return true;
 
 				const missing: Array<string> = [];
-				const existingFiles: Array<string> = [];
+				const present = new Set<string>();
 
 				for (const forms of selectedTargetsOf(manifest, specifier)) {
 					const [first] = forms;
@@ -440,13 +433,16 @@ export const makeRuntimeFiles = (
 							? Effect.map(locate(target), (found) => found.files)
 							: locateExact(target);
 					})).flat();
-					existingFiles.push(...files);
 
 					if (files.length === 0) missing.push(first.path);
+					else present.add(first.path);
 				}
 
 				return missing.some(
-					(path) => !existingFiles.some((source) => isSourceOf(source, path)),
+					(path) =>
+						!sourcesFor(manifest, specifier, path).some((source) =>
+							present.has(source),
+						),
 				);
 			});
 

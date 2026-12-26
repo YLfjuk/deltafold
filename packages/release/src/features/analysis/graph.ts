@@ -18,10 +18,11 @@ import {
 	loadsValues,
 	namesFile,
 	passesLoader,
+	pathsInJson,
 	spellingsOf,
 	tokensOf,
 } from "./mentions.ts";
-import { hasAliasPrefix, isAliasLike, matchesPaths } from "./module-map.ts";
+import { hasAliasPrefix, isAliasLike, matchesPaths, resolvesByPaths } from "./module-map.ts";
 import type { OwnLoads } from "./own-loads.ts";
 import { ownLoadsOf } from "./own-loads.ts";
 import type { Reader } from "./reader.ts";
@@ -320,7 +321,6 @@ export const makeGraph = (
 					Effect.gen(function* () {
 						for (const literal of literals)
 							if (
-								isRelative(literal.text) &&
 								couldLoad(literal) &&
 								(own.isPartial || spellingsOf(literal.text).some(isJson))
 							)
@@ -344,8 +344,13 @@ export const makeGraph = (
 
 				yield* addNamed(literalsOf(text));
 
-				for (const json of found)
-					yield* addNamed(literalsInJson(json, (yield* runtime.textOf(json)) ?? ""));
+				for (const json of found) {
+					const source = (yield* runtime.textOf(json)) ?? "";
+					yield* addNamed(literalsInJson(json, source));
+
+					for (const name of pathsInJson(source))
+						add((yield* runtime.resolve(path, name, undefined)).files);
+				}
 
 				const paths = [...found];
 				data.set(key, paths);
@@ -413,9 +418,15 @@ export const makeGraph = (
 
 					return (
 						status === "absent" ||
-						// A project can map the name itself, and then the manifest does not decide.
+						// A project can lead the name to a file, and then the manifest does not decide.
 						(resolved.isIncomplete === true &&
-							(module === undefined || !matchesPaths(module.project, name))) ||
+							(module === undefined ||
+								!resolvesByPaths(
+									module.project,
+									reader.pathOf(module.project.configFileName ?? ""),
+									name,
+									pathsIn(reader, paths) ?? [],
+								))) ||
 						// A file outside every project often has optional packages.
 						(status === "unknown" && (module !== undefined || isAlias)) ||
 						// An alias can have the name of an installed package.
@@ -444,7 +455,7 @@ export const makeGraph = (
 				for (const source of json)
 					for (const name of new Set(tokensOf((yield* runtime.textOf(source)) ?? ""))) {
 						const resolved =
-							mayLoad && isRelative(name)
+							mayLoad && (isRelative(name) || name.startsWith("#"))
 								? yield* runtime.resolve(path, name, undefined)
 								: { files: [], inputs: [] };
 						const concealed = hidden.named(name);
@@ -697,6 +708,17 @@ export const makeGraph = (
 
 						const json = yield* jsonAt(undefined, { path, real });
 						follow(json.map((found) => ({ path: found, real: found })));
+
+						for (const source of json)
+							for (const name of pathsInJson((yield* runtime.textOf(source)) ?? "")) {
+								const { files } = yield* runtime.resolve(path, name, undefined);
+								note(
+									mentions,
+									real,
+									files.map((file) => file.real),
+								);
+								follow(files);
+							}
 
 						if (path === real || !pending.has(real))
 							note(mentions, real, yield* mentionedIn(real, json));
