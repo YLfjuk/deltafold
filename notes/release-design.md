@@ -497,13 +497,17 @@ declaration that cannot move, such as one that uses a local constant or
 
 An id is the string passed to the factory. The identity of a change is `verified`
 only when compiler symbols lead from the factory to a public `make` or `define` of
-`Change` or `ReleaseChange`. A matching type is not proof, and neither is another
+`Change` or `ReleaseChange`. The package's manifest must map the import to its public
+module, because an alias can give another file the same name. A matching type is not proof, and neither is another
 function in the same package. Analysis finds a member in the namespace that its
 object evaluates to. Any other factory could change the id, so the consumer must
 evaluate the change and compare ids before it removes the file.
 
-A name must lead to one value. Analysis reports a name that a module declares twice,
-and a name that is used as a value but imported or exported as a type.
+A name must lead to one value. Analysis follows the exports that exist when the program
+runs, so it ignores `export type`. It reports a name that a module declares twice, a
+name to which two `export *` give different values, and a name that is used as a value
+but exists only as a type. A copied declaration can read the members of a workspace
+namespace, but cannot use the namespace as an object.
 
 A draft consumes a pending file only when all of these are true:
 
@@ -523,8 +527,9 @@ Discovery has limits:
   `require.resolve`. A path computed at run time goes unnoticed.
 - When it is unclear what a specifier names, analysis keeps the files it could name:
     - An alias that the compiler does not resolve could name every pending file.
-    - In a file that uses `createRequire` or passes `require` on, paths can start at any
-      directory, so they match by their last segment.
+    - A loader from `createRequire` can start at any directory. In a file that creates or
+      passes on a loader, or imports from a module that mentions one, paths match by their
+      last segment.
     - A package name follows the `exports` of a manifest above the pending file, under
       every condition.
 - Hidden files and directories inside these directories are skipped.

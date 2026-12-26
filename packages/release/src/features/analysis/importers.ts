@@ -3,6 +3,9 @@ import type { Identifier, Node, SourceFile, StringLiteralLikeNode } from "typesc
 import {
 	isCallExpression,
 	isIdentifier,
+	isImportDeclaration,
+	isImportEqualsDeclaration,
+	isNamespaceImport,
 	isPropertyAccessExpression,
 	isStringLiteralLikeNode,
 	SyntaxKind,
@@ -14,7 +17,7 @@ import { ReleaseSource } from "../workspace/index.ts";
 import type { ModuleMap } from "./module-map.ts";
 import { readModuleMap, targetsOf } from "./module-map.ts";
 import type { Reader } from "./reader.ts";
-import { ask } from "./reader.ts";
+import { ask, isAlias } from "./reader.ts";
 
 const concurrency = 8;
 
@@ -94,7 +97,7 @@ const keyOf = (workspace: TypeScript.Workspace, path: string) =>
 	withoutExtension(workspace.canonical(workspace.absolute(path)));
 
 /** Whether an unresolved specifier could be an alias from `paths` or a package's `imports`. */
-const isAlias = ({ configFileName, program }: Project, specifier: string) => {
+const couldBeAlias = ({ configFileName, program }: Project, specifier: string) => {
 	if (specifier.startsWith("node:")) return false;
 
 	// Without a config the aliases are unknown, so any name could be one.
@@ -132,25 +135,41 @@ const enclosingPackages = (workspace: TypeScript.Workspace, pending: ReadonlyArr
 		return [...found.values()].filter((entry) => entry !== undefined);
 	});
 
-/** Whether a function comes from another module that creates or wraps a loader. */
-const isImportedLoader = (reader: Reader, project: Project, file: SourceFile, callee: Node) =>
+/** The names that a file imports. */
+const importedNames = (file: SourceFile) =>
+	file.statements.flatMap((statement): ReadonlyArray<Identifier> => {
+		if (isImportEqualsDeclaration(statement)) return [statement.name];
+
+		if (!isImportDeclaration(statement)) return [];
+
+		const { name, namedBindings } = statement.importClause ?? {};
+		const names = name === undefined ? [] : [name];
+
+		if (namedBindings === undefined) return names;
+
+		return isNamespaceImport(namedBindings)
+			? [...names, namedBindings.name]
+			: [...names, ...namedBindings.elements.map((element) => element.name)];
+	});
+
+/** The files that declare what these names stand for, except the file that uses them. */
+const originsOf = ({ checker }: Project, file: SourceFile, names: ReadonlyArray<Node>) =>
 	Effect.gen(function* () {
-		const name = isPropertyAccessExpression(callee) ? callee.name : callee;
-		const symbol = yield* ask(() => project.checker.getSymbolAtLocation(name));
+		const symbols =
+			names.length === 0 ? [] : yield* ask(() => checker.getSymbolAtLocation(names));
+		const origins = yield* Effect.forEach(
+			symbols.filter((symbol) => symbol !== undefined),
+			(symbol) =>
+				isAlias(symbol)
+					? ask(() => checker.getAliasedSymbol(symbol))
+					: Effect.succeed(symbol),
+			{ concurrency },
+		);
 
-		if (symbol === undefined) return false;
-
-		const source = { path: reader.pathOf(file.fileName), file, project };
-		const [handle] = (yield* reader.chainOf(source, symbol)).at(-1)?.declarations ?? [];
-
-		if (handle === undefined || handle.path === file.path) return false;
-
-		const origin = yield* ask(() => project.program.getSourceFileByPath(handle.path));
-
-		return (
-			origin !== undefined &&
-			reader.pathOf(origin.fileName) !== undefined &&
-			loaderPattern.test(origin.text)
+		return new Set(
+			origins.flatMap(({ declarations }) =>
+				declarations.flatMap(({ path }) => (path === file.path ? [] : path)),
+			),
 		);
 	});
 
@@ -211,12 +230,12 @@ export const findImporters = (
 				return pathsOf((key) => key === target);
 			}
 
-			return isAlias(project, specifier)
+			return couldBeAlias(project, specifier)
 				? pending
 				: [...similar(specifier), ...mapped(specifier)];
 		};
 
-		const scan = (project: Project, fileName: string) =>
+		const scan = (project: Project, fileName: string, sources: ReadonlyMap<string, string>) =>
 			Effect.gen(function* () {
 				const file = yield* ask(() => project.program.getSourceFile(fileName));
 				const from = reader.pathOf(fileName);
@@ -235,41 +254,62 @@ export const findImporters = (
 					);
 				const { creates, others, passed, required, strings } = loadsOf(file);
 				const specifiers = file.imports.filter(isStringLiteralLikeNode);
-				const targets = new Set<string>();
-				let hasLoader = creates;
+				const imported = new Set<Node>(specifiers);
+				const calls = [...required, ...others];
+				// A loader can start at any directory, so these are all the files it could load.
+				const loadable = new Set([
+					...calls.flatMap(({ specifier: { text } }) => [
+						...candidates(project, from, text),
+						...similar(text),
+					]),
+					...strings.flatMap((string) =>
+						imported.has(string) ? [] : similar(string.text),
+					),
+				]);
+				const direct: Array<StringLiteralLikeNode> = [];
 
-				for (const name of passed) hasLoader ||= !(yield* isLocal(name));
+				for (const { callee, specifier } of required)
+					if (!(yield* isLocal(callee))) direct.push(specifier);
 
-				/** What a call could load when the directory it loads from is unknown. */
-				const loadable = ({ specifier: { text } }: Call) => [
-					...candidates(project, from, text),
-					...similar(text),
-				];
+				/** Whether the file has a loader that starts at an unknown directory. */
+				const hasLoader = Effect.gen(function* () {
+					if (creates) return true;
 
-				if (hasLoader) {
-					// Any call or path in the file can belong to the loader.
-					const imported = new Set<Node>(specifiers);
+					for (const name of passed) if (!(yield* isLocal(name))) return true;
 
-					for (const call of [...required, ...others])
-						for (const path of loadable(call)) targets.add(path);
+					const callees = calls.map(({ callee }) =>
+						isPropertyAccessExpression(callee) ? callee.name : callee,
+					);
+					const origins = yield* originsOf(project, file, [
+						...importedNames(file),
+						...callees,
+					]);
+					const modules: Array<string> = [];
 
-					for (const string of strings)
-						if (!imported.has(string))
-							for (const path of similar(string.text)) targets.add(path);
-				} else {
-					for (const { callee, specifier } of required)
-						if (!(yield* isLocal(callee))) specifiers.push(specifier);
+					for (const { text } of direct) {
+						if (!text.startsWith(".")) continue;
 
-					for (const call of others) {
-						const paths = loadable(call);
+						const path = ReleaseSource.join(ReleaseSource.dirname(from), text);
+						const module = sources.get(keyOf(workspace, path));
 
-						if (
-							paths.length > 0 &&
-							(yield* isImportedLoader(reader, project, file, call.callee))
-						)
-							for (const path of paths) targets.add(path);
+						// The compiler does not load what a TypeScript file requires.
+						if (module === undefined) return true;
+
+						modules.push(module);
 					}
-				}
+
+					for (const path of [...origins, ...modules]) {
+						if (reader.pathOf(path) === undefined) continue;
+
+						const origin = yield* ask(() => program.getSourceFile(path));
+
+						if (origin !== undefined && loaderPattern.test(origin.text)) return true;
+					}
+
+					return false;
+				});
+				const targets = new Set(loadable.size > 0 && (yield* hasLoader) ? loadable : []);
+				specifiers.push(...direct);
 
 				const symbols =
 					specifiers.length === 0
@@ -307,11 +347,13 @@ export const findImporters = (
 		for (const project of pending.length === 0 ? [] : projects) {
 			const names = yield* ask(() => project.program.getSourceFileNames());
 
-			yield* Effect.forEach(
-				names.filter((name) => reader.pathOf(name) !== undefined),
-				(name) => scan(project, name),
-				{ concurrency, discard: true },
-			);
+			const local = names.filter((name) => reader.pathOf(name) !== undefined);
+			const sources = new Map(local.map((name) => [keyOf(workspace, name), name]));
+
+			yield* Effect.forEach(local, (name) => scan(project, name, sources), {
+				concurrency,
+				discard: true,
+			});
 		}
 
 		return new Map(

@@ -239,9 +239,9 @@ export const relocate = (context: Context, source: Source, node: Node) =>
 			}
 
 			// A barrel outside the pending directories can still re-export a pending change.
-			const origin = (yield* reader.chainOf(source, symbol)).at(-1);
+			const chain = yield* reader.chainOf(source, symbol);
 
-			if (origin === undefined) {
+			if (chain.length === 0) {
 				report(
 					source,
 					reference,
@@ -252,27 +252,50 @@ export const relocate = (context: Context, source: Source, node: Node) =>
 				continue;
 			}
 
-			if (values.has(reference) && (yield* reader.lacksValue(source, reference))) {
+			const { missing, symbols, whole } = yield* reader.follow(
+				source,
+				reference,
+				values.has(reference),
+			);
+			const consumed = [...chain, ...symbols].flatMap(({ declarations }) => {
+				const [handle] = declarations;
+				const path =
+					handle === undefined || handle.path === file.path
+						? undefined
+						: reader.pathOf(handle.path);
+				const area = path === undefined ? "module" : areas.areaOf(path);
+
+				return path !== undefined && (area === "pending" || area === "draft") ? path : [];
+			});
+
+			if (consumed.length > 0) {
 				report(
 					source,
 					reference,
-					"UnresolvedBinding",
-					`"${text}" is used as a value but imported or exported as a type.`,
+					"ConsumedImport",
+					`"${text}" comes from ${consumed.at(-1)}, which a release can remove.`,
 					[text],
 				);
 				continue;
 			}
 
-			const originPath = origin.declarations[0]?.path;
-			const path = originPath === undefined ? undefined : reader.pathOf(originPath);
-			const area = path === undefined ? "module" : areas.areaOf(path);
-
-			if (area === "pending" || area === "draft") {
+			if (missing) {
 				report(
 					source,
 					reference,
-					"ConsumedImport",
-					`"${text}" comes from ${path}, which a release can remove.`,
+					"UnresolvedBinding",
+					`"${text}" is used as a value, but it leads to a type or to more than one value.`,
+					[text],
+				);
+				continue;
+			}
+
+			if (whole) {
+				report(
+					source,
+					reference,
+					"UnsupportedImport",
+					`Read each member of "${text}" by name, so analysis can find where it comes from.`,
 					[text],
 				);
 				continue;

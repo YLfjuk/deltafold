@@ -11,6 +11,19 @@ import { packages, workspaceFiles } from "./release-workspace.ts";
 
 export const root = "/workspace";
 
+/** Starts the process and loads the default libraries, so the first test does not wait for it. */
+const warmUp = async (api: API) => {
+	const path = `${root}/.deltafold/change.ts`;
+	const files = Object.entries(workspaceFiles({}));
+	const snapshot = await api.createSnapshot({
+		openFiles: [path],
+		fileSystem: createFileSystemLayer(files.map(([name, text]) => [`${root}/${name}`, text])),
+	});
+	const project = await snapshot.getDefaultProjectForFile(path);
+	await project?.program.getSemanticDiagnostics(path);
+	await snapshot.dispose();
+};
+
 /** One compiler process for all tests of a file. */
 export class CompilerProcess extends Context.Service<CompilerProcess, API>()(
 	"@deltafold/release/test/CompilerProcess",
@@ -20,7 +33,7 @@ export class CompilerProcess extends Context.Service<CompilerProcess, API>()(
 		Effect.acquireRelease(
 			Effect.sync(() => new API({ cwd: root })),
 			(api) => Effect.promise(() => api.close()),
-		),
+		).pipe(Effect.tap((api) => Effect.promise(() => warmUp(api)))),
 	);
 }
 

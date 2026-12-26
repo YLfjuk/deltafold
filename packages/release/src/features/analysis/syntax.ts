@@ -1,8 +1,14 @@
 import type {
 	BindingName,
+	AsExpression,
 	Expression,
+	Node,
+	NonNullExpression,
 	ObjectLiteralExpression,
+	ParenthesizedExpression,
+	SatisfiesExpression,
 	SourceFile,
+	TypeAssertion,
 	VariableStatement,
 } from "typescript/ast";
 import {
@@ -11,6 +17,7 @@ import {
 	isBindingElement,
 	isClassDeclaration,
 	isComputedPropertyName,
+	isElementAccessExpression,
 	isEnumDeclaration,
 	isExportAssignment,
 	isExportDeclaration,
@@ -20,14 +27,18 @@ import {
 	isModuleDeclaration,
 	isNamespaceExport,
 	isNamespaceImport,
+	isNonNullExpression,
 	isNoSubstitutionTemplateLiteral,
 	isParenthesizedExpression,
+	isPropertyAccessExpression,
 	isPropertyAssignment,
+	isQualifiedName,
 	isSatisfiesExpression,
 	isShorthandPropertyAssignment,
 	isSpreadAssignment,
 	isSpreadElement,
 	isStringLiteral,
+	isTypeAssertion,
 	isVariableStatement,
 	NodeFlags,
 	SyntaxKind,
@@ -35,17 +46,57 @@ import {
 
 import type { Location } from "./contract.ts";
 
+/** Whether a node only wraps an expression and keeps its value. */
+const isWrapper = (
+	node: Node,
+): node is
+	| AsExpression
+	| NonNullExpression
+	| ParenthesizedExpression
+	| SatisfiesExpression
+	| TypeAssertion =>
+	isParenthesizedExpression(node) ||
+	isSatisfiesExpression(node) ||
+	isAsExpression(node) ||
+	isTypeAssertion(node) ||
+	isNonNullExpression(node);
+
 export const unwrap = (node: Expression): Expression => {
 	let current = node;
 
-	while (
-		isParenthesizedExpression(current) ||
-		isSatisfiesExpression(current) ||
-		isAsExpression(current)
-	)
-		current = current.expression;
+	while (isWrapper(current)) current = current.expression;
 
 	return current;
+};
+
+/** The outermost node that still has the value of `node`. */
+const wrapped = (node: Node): Node => {
+	let current = node;
+
+	while (isWrapper(current.parent) && current.parent.expression === current)
+		current = current.parent;
+
+	return current;
+};
+
+type MemberAccess = { readonly node: Node; readonly name: string };
+
+/** The member that code reads from `object` under a fixed name. */
+export const memberAccess = (object: Node): MemberAccess | undefined => {
+	const target = wrapped(object);
+	const { parent } = target;
+
+	if (isPropertyAccessExpression(parent) && parent.expression === target)
+		return { node: parent, name: parent.name.text };
+
+	if (isQualifiedName(parent) && parent.left === target)
+		return { node: parent, name: parent.right.text };
+
+	if (!isElementAccessExpression(parent) || parent.expression !== target) return undefined;
+
+	const name = literalText(unwrap(parent.argumentExpression));
+
+	return name === undefined ? undefined : { node: parent, name };
 };
 
 export const isExported = (statement: VariableStatement) =>
