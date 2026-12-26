@@ -479,6 +479,9 @@ describe("changelog definitions", () => {
 			// @ts-expect-error the changelog's fields are numbers.
 			sections: [optional],
 		});
+		// @ts-expect-error a reused selector keeps the fields it reads.
+		Changelog.section("copy", { title: "Copy", select: optional.select });
+		Changelog.section("copy", { definitions, title: "Copy", select: optional.select });
 		const literal = {
 			_tag: "ChangelogSection",
 			id: "literal",

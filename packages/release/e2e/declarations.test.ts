@@ -16,6 +16,7 @@ const config = {
 		strict: true,
 		exactOptionalPropertyTypes: true,
 		skipLibCheck: true,
+		declaration: true,
 		noEmit: true,
 	},
 };
@@ -38,6 +39,9 @@ const compile = (fixture: string) => {
 			...program.getProgramDiagnostics(),
 			...files.flatMap((file) => program.getSemanticDiagnostics(file)),
 		].map((diagnostic) => diagnostic.text),
+		declarationDiagnostics: files
+			.flatMap((file) => program.getDeclarationDiagnostics(file))
+			.map((diagnostic) => diagnostic.text),
 		packageFiles: program
 			.getSourceFileNames()
 			.filter((file) => /\/packages\/[^/]+\/(?:src|dist)\//.test(file)),
@@ -49,6 +53,7 @@ describe("built declarations", () => {
 		["core.ts", ["deltafold"]],
 		["release.ts", ["deltafold", "release"]],
 		["changelog.ts", ["deltafold", "release"]],
+		["changelog-only.ts", ["deltafold"]],
 	])(
 		"type-check %s without workspace sources",
 		(fixture, packages) => {
@@ -58,6 +63,14 @@ describe("built declarations", () => {
 			expect(diagnostics).toEqual([]);
 			expect(loaded.filter((file) => !file.includes("/dist/"))).toEqual([]);
 			expect(new Set(loaded.map((file) => file.split("/")[0]))).toEqual(new Set(packages));
+		},
+		15_000,
+	);
+
+	it.each(["changelog.ts", "changelog-only.ts"])(
+		"emit declarations for the exports of %s",
+		(fixture) => {
+			expect(compile(fixture).declarationDiagnostics).toEqual([]);
 		},
 		15_000,
 	);

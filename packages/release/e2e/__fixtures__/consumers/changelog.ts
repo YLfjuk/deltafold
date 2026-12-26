@@ -217,3 +217,24 @@ export const variants = Changelog.make({
 		}),
 	],
 });
+
+export const reused = Changelog.section("reused", {
+	definitions: { change: Change.define<{ readonly area: string }>() },
+	title: "Reused",
+	select: optional.select,
+});
+export const spread = { ...optional, title: "Spread" };
+export const selector = optional.select;
+export const untypedSpread = { ...ReleaseChangelog.bySignificance[0], title: "Spread" };
+
+Changelog.section("reused", {
+	title: "Reused",
+	// @ts-expect-error a reused selector keeps the fields it reads.
+	select: optional.select,
+});
+Changelog.section("reused", {
+	definitions: { change: Change.define<Record<string, number>>() },
+	title: "Reused",
+	// @ts-expect-error the definition's fields are numbers.
+	select: optional.select,
+});

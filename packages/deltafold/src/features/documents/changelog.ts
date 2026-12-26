@@ -13,6 +13,10 @@ import type { Release } from "../release.ts";
 import * as Document from "./document.ts";
 import { asRelease, blocksOf, insertAll } from "./sections.ts";
 
+// Same shape as `Change.Metadata`, but private. Declaration emit then writes the shape, where
+// it would fail to name `Change.Metadata` for a consumer that imports only this entry point.
+type Untyped = { readonly [field: string]: unknown };
+
 // Skips index signatures, which name no field.
 type KnownKeys<C> = C extends unknown
 	? keyof { [K in keyof C as {} extends Record<K, true> ? never : K]: true }
@@ -22,13 +26,11 @@ type KnownKeys<C> = C extends unknown
 type FieldsOf<C> = C extends unknown ? { readonly [K in KnownKeys<C> & keyof C]: C[K] } : never;
 
 // Metadata without a declared field type, such as `Change.Metadata`, fits any object.
-type Accepted<C extends object> = Change.Metadata extends C
+type Accepted<C extends object> = Untyped extends C
 	? [KnownKeys<C>] extends [never]
 		? object
 		: C
 	: C;
-
-declare const Fields: unique symbol;
 
 /**
  * First matching `select` wins; each change appears in at most one section.
@@ -36,7 +38,7 @@ declare const Fields: unique symbol;
  * @since 0.0.1
  */
 export type SectionDefinition<
-	C extends object = Change.Metadata,
+	C extends object = Untyped,
 	// Keep `F` a parameter. With `FieldsOf<C>` in the body, TypeScript misjudges the variance
 	// of `C`, accepts sections it should reject, and rejects valid ones.
 	F extends object = FieldsOf<C>,
@@ -45,10 +47,10 @@ export type SectionDefinition<
 	readonly id: string;
 	readonly title: string;
 	/**
-	 * The `Fields` property is never set. It makes TypeScript check optional fields, which it
+	 * `~fields` is never set. It makes TypeScript check optional fields, which it
 	 * otherwise lets a selector read from metadata that does not declare them.
 	 */
-	readonly select: (change: Change.Change<C> & { readonly [Fields]?: F }) => boolean;
+	readonly select: (change: Change.Change<C> & { readonly "~fields"?: F }) => boolean;
 };
 
 /**
@@ -57,7 +59,7 @@ export type SectionDefinition<
  *
  * @since 0.0.1
  */
-export const section = <C extends object = Change.Metadata>(
+export const section = <C extends object = Untyped>(
 	id: string,
 	options: {
 		/** @since @next */
@@ -66,7 +68,7 @@ export const section = <C extends object = Change.Metadata>(
 			readonly release?: Definitions.Any["release"];
 		};
 		readonly title: string;
-		readonly select: (change: Change.Change<NoInfer<C>>) => boolean;
+		readonly select: SectionDefinition<NoInfer<C>, NoInfer<FieldsOf<C>>>["select"];
 	},
 ): SectionDefinition<C> => ({
 	_tag: "ChangelogSection",
@@ -106,13 +108,13 @@ export type GuideOptions = {
 };
 
 /** @since 0.0.1 */
-export type Changelog<M, C extends object = Change.Metadata, F extends object = FieldsOf<C>> = {
+export type Changelog<M, C extends object = Untyped, F extends object = FieldsOf<C>> = {
 	readonly sections: ReadonlyArray<SectionDefinition<C, F>>;
 	readonly plugins: ReadonlyArray<Document.Plugin<M>>;
 	/**
-	 * A document for changes that are not assigned to a release yet. A change typed as
-	 * `Change.Any` or `Change.Change` has lost its metadata type, so TypeScript cannot
-	 * check its optional fields.
+	 * A document for changes that are not assigned to a release yet. TypeScript does not
+	 * check an optional field that the change's type does not name, as in `Change.Any` or
+	 * metadata typed `Record<string, number>`.
 	 */
 	readonly change: (
 		change: Change.Change<Accepted<C>> | ReadonlyArray<Change.Change<Accepted<C>>>,
@@ -136,12 +138,14 @@ export type Changelog<M, C extends object = Change.Metadata, F extends object = 
 };
 
 /** @since 0.0.1 */
-export type Options<M, C extends object = Change.Metadata> = {
+export type Options<M, C extends object = Untyped> = {
 	/**
 	 * Types the change metadata that sections read and `change` accepts, and the release
-	 * metadata that plugins and annotations use. Versions do not keep metadata types, so nothing checks that the
-	 * changes in a history match: when older ones carry other metadata, define a type here
-	 * that covers them too.
+	 * metadata that plugins and annotations use. Declare the optional fields that a plugin
+	 * reads too, because TypeScript does not report them as missing.
+	 *
+	 * Versions do not keep metadata types, so nothing checks that the changes in a history
+	 * match: when older ones carry other metadata, define a type here that covers them too.
 	 *
 	 * @since @next
 	 */
@@ -316,7 +320,7 @@ const stepId = (step: Step) =>
  *
  * @since 0.0.1
  */
-export const make = <M = unknown, C extends object = Change.Metadata>(
+export const make = <M = unknown, C extends object = Untyped>(
 	options: Options<M, C> = {},
 ): Changelog<M, C> => {
 	const sections = options.sections ?? [];
