@@ -83,6 +83,9 @@ const isMemberName = (node: Identifier) => {
 	);
 };
 
+/** Names that CommonJS gives each module. */
+const commonJsNames = new Set(["__dirname", "__filename", "exports", "module", "require"]);
+
 const isConstAssertion = (node: Identifier) =>
 	node.text === "const" && node.parent.kind === SyntaxKind.TypeReference;
 
@@ -123,10 +126,7 @@ export const relocate = (context: Context, source: Source, node: Node) =>
 
 			if (
 				isImportTypeNode(current) ||
-				(isCallExpression(current) &&
-					(current.expression.kind === SyntaxKind.ImportKeyword ||
-						(isIdentifier(current.expression) &&
-							current.expression.text === "require")))
+				(isCallExpression(current) && current.expression.kind === SyntaxKind.ImportKeyword)
 			) {
 				report(
 					source,
@@ -151,6 +151,20 @@ export const relocate = (context: Context, source: Source, node: Node) =>
 		for (const reference of references) {
 			const { text } = reference;
 			const symbol = yield* reader.symbolAt(source, reference);
+			const own = (symbol?.declarations ?? []).filter(
+				({ kind, path }) => path === file.path && kind !== SyntaxKind.SourceFile,
+			);
+
+			if (own.length === 0 && commonJsNames.has(text)) {
+				report(
+					source,
+					reference,
+					"ModuleRelative",
+					`"${text}" depends on the module that contains it.`,
+					[text],
+				);
+				continue;
+			}
 
 			if (symbol === undefined) {
 				if (!reported.has(text))
@@ -165,8 +179,6 @@ export const relocate = (context: Context, source: Source, node: Node) =>
 				reported.add(text);
 				continue;
 			}
-
-			const own = symbol.declarations.filter(({ path }) => path === file.path);
 
 			if (own.length === 0) {
 				globals.add(text);
@@ -218,7 +230,19 @@ export const relocate = (context: Context, source: Source, node: Node) =>
 			}
 
 			// A barrel outside the pending directories can still re-export a pending change.
-			const origin = yield* reader.aliased(source, symbol);
+			const origin = (yield* reader.chainOf(source, symbol)).at(-1);
+
+			if (origin === undefined) {
+				report(
+					source,
+					reference,
+					"UnresolvedBinding",
+					`"${text}" comes from a circular re-export.`,
+					[text],
+				);
+				continue;
+			}
+
 			const originPath = origin.declarations[0]?.path;
 			const path = originPath === undefined ? undefined : reader.pathOf(originPath);
 			const area = path === undefined ? "module" : areas.areaOf(path);

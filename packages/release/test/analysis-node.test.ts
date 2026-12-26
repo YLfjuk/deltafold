@@ -118,6 +118,26 @@ layer(NodeFileSystem.layer)("analyze on disk", (it) => {
 		}),
 	);
 
+	it.effect("finds a new importer on disk with the same compiler", () =>
+		Effect.gen(function* () {
+			const root = yield* fixture({ [pendingPath]: timeout });
+			yield* Effect.gen(function* () {
+				const workspace = yield* TypeScript.Workspace;
+				const { evidence } = yield* analyze({ packages });
+
+				yield* write(root, { "src/unrelated.ts": "export {};\n" });
+				expect(yield* changedPaths(workspace, evidence)).toEqual([]);
+
+				yield* write(root, { "src/use.ts": `export * from "../${pendingPath}";\n` });
+				expect(yield* changedPaths(workspace, evidence)).toEqual(["src/use.ts"]);
+				expect(events).toEqual(["start"]);
+			}).pipe(
+				// oxlint-disable-next-line effecttsgo/strict-effect-provide -- the test observes this layer's lifetime
+				Effect.provide(TypeScriptNode.layer({ root })),
+			);
+		}),
+	);
+
 	const edits: ReadonlyArray<readonly [name: string, path: string, text: string]> = [
 		["a changed file", pendingPath, `${timeout}// Edited\n`],
 		["a new draft", "packages/react/.deltafold/drafts/late.ts", "export {};\n"],

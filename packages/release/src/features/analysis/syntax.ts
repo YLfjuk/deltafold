@@ -11,13 +11,13 @@ import {
 	isIdentifier,
 	isNoSubstitutionTemplateLiteral,
 	isParenthesizedExpression,
-	isPropertyAccessExpression,
 	isPropertyAssignment,
 	isSatisfiesExpression,
 	isShorthandPropertyAssignment,
 	isSpreadAssignment,
 	isSpreadElement,
 	isStringLiteral,
+	isVariableStatement,
 	NodeFlags,
 	SyntaxKind,
 } from "typescript/ast";
@@ -53,15 +53,28 @@ export const soleConstant = (statement: VariableStatement) => {
 		: undefined;
 };
 
+/** The names that top-level variable statements declare more than once. */
+export const repeatedNames = (file: SourceFile): ReadonlySet<string> => {
+	const seen = new Set<string>();
+	const repeated = new Set<string>();
+
+	for (const statement of file.statements) {
+		if (!isVariableStatement(statement)) continue;
+
+		for (const { name } of statement.declarationList.declarations) {
+			if (!isIdentifier(name)) continue;
+
+			if (seen.has(name.text)) repeated.add(name.text);
+
+			seen.add(name.text);
+		}
+	}
+
+	return repeated;
+};
+
 export const literalText = (node: Expression) =>
 	isStringLiteral(node) || isNoSubstitutionTemplateLiteral(node) ? node.text : undefined;
-
-/** The name a reference reads: `b` in `a.b`, or a plain identifier. */
-export const referenceName = (node: Expression) => {
-	if (isIdentifier(node)) return node;
-
-	return isPropertyAccessExpression(node) ? node.name : undefined;
-};
 
 type Property = Expression | "missing" | "ambiguous";
 

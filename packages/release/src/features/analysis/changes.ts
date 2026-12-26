@@ -13,7 +13,7 @@ import type { Change, Copied } from "./contract.ts";
 import type { Declared, Source } from "./reader.ts";
 import { locationOf } from "./reader.ts";
 import { relocate } from "./relocation.ts";
-import { isExported, soleConstant, unwrap } from "./syntax.ts";
+import { isExported, repeatedNames, soleConstant, unwrap } from "./syntax.ts";
 
 export const namedKey = (path: string, name: string) => `${path}#${name}`;
 
@@ -144,6 +144,7 @@ export const readReferenced = (
 export const readPending = (context: Context, source: Source, path: string) =>
 	Effect.gen(function* () {
 		const changes: Array<string> = [];
+		const repeated = repeatedNames(source.file);
 		let complete = true;
 
 		for (const statement of source.file.statements) {
@@ -161,6 +162,18 @@ export const readPending = (context: Context, source: Source, path: string) =>
 					statement,
 					"UnsupportedStatement",
 					"A pending file can hold only imports and exported changes, one per statement. Move helpers to another module.",
+				);
+				continue;
+			}
+
+			if (repeated.has(constant.name)) {
+				complete = false;
+				context.report(
+					source,
+					statement,
+					"UnsupportedStatement",
+					`"${constant.name}" is declared more than once.`,
+					[constant.name],
 				);
 				continue;
 			}

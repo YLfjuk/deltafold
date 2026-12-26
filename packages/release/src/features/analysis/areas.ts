@@ -1,4 +1,5 @@
 import type { TypeScript } from "@deltafold/typescript";
+import * as GenConfig from "../../configs/gen.ts";
 import { ReleaseSource } from "../workspace/index.ts";
 
 export type RegisteredPackage = {
@@ -32,7 +33,7 @@ export const makeAreas = (
 			homes.map((home) => ReleaseSource.join(home, ".deltafold", name)),
 		);
 	const versionsOf = ({ directory, versions }: RegisteredPackage) =>
-		ReleaseSource.join(versions ?? ReleaseSource.join(directory, ".deltafold/versions"));
+		ReleaseSource.join(versions ?? ReleaseSource.join(directory, GenConfig.versionsDirectory));
 	const directories = {
 		pending: inside("changes"),
 		draft: inside("drafts"),

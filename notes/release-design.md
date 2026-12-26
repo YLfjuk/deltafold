@@ -480,8 +480,8 @@ It looks in the workspace root and in each package the caller passes:
 
 - `.deltafold/changes/**` holds pending changes. A file can contain only imports
   and exported changes.
-- `.deltafold/drafts/**` holds drafts, one exported `ReleaseDraft.make` constant
-  per file.
+- `.deltafold/drafts/**` holds drafts. Each file has one `ReleaseDraft.make` call,
+  as an exported constant or as the default export.
 - The versions directory, `.deltafold/versions` by default, holds version modules
   and the managed `index.ts`. An index can export `versions` alone or with
   `releases`. Releases match versions by binding, so their order does not matter.
@@ -497,15 +497,17 @@ declaration that cannot move, such as one that uses a local constant or
 
 An id is the string passed to the factory. The identity of a change is `verified`
 only when compiler symbols lead from the factory to `Change.make`,
-`Change.define`, or `ReleaseChange.define`. A matching type is not proof. Any
-other factory could change the id, so the consumer must evaluate the change and
-compare ids before it removes the file.
+`Change.define`, or `ReleaseChange.define`. A matching type is not proof: analysis
+finds a member in the namespace that its object evaluates to, and ignores
+type-only imports. Any other factory could change the id, so the consumer must
+evaluate the change and compare ids before it removes the file.
 
 A draft consumes a pending file only when all of these are true:
 
-- Every draft and version module was read in full.
+- Every draft and version module was read in full, and every index is valid.
 - The file has no issues, and the draft assigns every change in it.
-- No other draft uses the file, and no other module imports it.
+- The draft assigns those changes only to packages that the caller passed.
+- No other draft uses the file, and no other module imports or requires it.
 - Every change in the file has a verified identity.
 
 Discovery has limits:
@@ -514,16 +516,23 @@ Discovery has limits:
   other release groups. Analysis does not find a draft anywhere else.
 - Importers are found only in the projects that the compiler loads for the release
   files. A module in another project can import a pending file unnoticed.
+- An importer must name the file in an `import`, `export`, `import()`, `require`, or
+  `require.resolve`. A path computed at run time goes unnoticed. An alias passed to
+  `require` counts as an import of each pending file with the same last segment.
 - Hidden files and directories inside these directories are skipped.
 - TypeScript 7.1.2 crashes when it opens a file and the nearest `tsconfig.json`
   selects no files, such as a root config with `"files": []` and `references`.
   Analysis then never finishes.
 
 The evidence holds the exact text of each file that analysis relied on, with any
-byte order mark, and every path its patterns matched. `changedPaths` compares it
-with the workspace and also finds new and removed drafts. Read files through
-`TypeScript.Workspace` for this comparison, because it keeps the byte order mark.
-Analysis fails if a file changes while it runs.
+byte order mark, every path its patterns matched, and the importers of each pending
+file. `changedPaths` compares it with the workspace and also finds new and removed
+drafts. If there are pending files, it then opens a new compiler snapshot and
+compares their importers, so an unrelated edit does not make the evidence stale. If
+the compiler fails, nothing confirms the evidence: do not write or remove files.
+
+Read files through `TypeScript.Workspace` for this comparison, because it keeps the
+byte order mark. Analysis fails if a file changes while it runs.
 
 ## Deferred authoring tooling
 

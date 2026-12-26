@@ -11,6 +11,8 @@ export type Evidence = {
 		readonly patterns: ReadonlyArray<string>;
 		readonly paths: ReadonlyArray<string>;
 	}>;
+	/** The modules that import or require each pending file, with an entry for every file. */
+	readonly importers: ReadonlyMap<string, ReadonlyArray<string>>;
 };
 
 /** Files changed while analysis read them. */
@@ -23,13 +25,10 @@ export class SourceChanged extends Schema.TaggedError<
 	}
 }
 
-/**
- * The sorted paths that were added, removed, or changed since the evidence was collected.
- * An unreadable file counts as changed.
- */
-export const changedPaths = (
+/** The files that differ from the evidence, which does not cover new importers. */
+export const changedFiles = (
 	workspace: TypeScript.Workspace,
-	evidence: Evidence,
+	evidence: Pick<Evidence, "files" | "matches">,
 ): Effect.Effect<ReadonlyArray<string>, TypeScript.ReadFailed> =>
 	Effect.gen(function* () {
 		const changed = new Set<string>();

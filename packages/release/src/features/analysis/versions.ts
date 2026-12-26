@@ -61,6 +61,16 @@ export const readIndex = (context: Context, source: Source, path: string, packag
 				continue;
 			}
 
+			if (lists.has(constant.name)) {
+				report(
+					source,
+					statement,
+					"UnsupportedIndex",
+					`The index declares "${constant.name}" more than once.`,
+				);
+				continue;
+			}
+
 			lists.set(constant.name, array.elements);
 		}
 

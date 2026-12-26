@@ -25,7 +25,7 @@ import * as PackageConfig from "../../configs/package.ts";
 import { readManifest } from "../../foundation/npm/index.ts";
 import type { Location } from "./contract.ts";
 import { SourceChanged } from "./evidence.ts";
-import { literalText, propertyOf, referenceName, spanOf, unwrap } from "./syntax.ts";
+import { literalText, propertyOf, spanOf, unwrap } from "./syntax.ts";
 
 /** The compiler stopped answering, so there is no analysis. */
 export class AnalysisFailed extends Schema.TaggedError<
@@ -47,13 +47,30 @@ export type Source = {
 
 export type Declared = { readonly source: Source; readonly declaration: VariableDeclaration };
 
+type Value = {
+	readonly source: Source;
+	readonly expression: Expression;
+	/** The constants on the way to the expression. */
+	readonly visited: ReadonlySet<string>;
+};
+
 type Failure = AnalysisFailed | SourceChanged;
 
 export const ask = <A>(request: () => Promise<A>) =>
 	Effect.tryPromise({ try: request, catch: (cause) => new AnalysisFailed({ cause }) });
 
-export const withoutByteOrderMark = (text: string) =>
+const withoutByteOrderMark = (text: string) =>
 	text.startsWith("\uFEFF") ? text.slice(1) : text;
+
+export const isDeclarationFile = (path: string) => /\.d\.[cm]?ts$/.test(path);
+
+export const openSources = (
+	workspace: TypeScript.Workspace,
+	texts: Iterable<readonly [path: string, text: string]>,
+) =>
+	workspace.open(
+		Array.from(texts, ([path, text]) => ({ path, text: withoutByteOrderMark(text) })),
+	);
 
 export const locationOf = ({ file, path }: Source, node: Node): Location => ({
 	path: path ?? file.fileName,
@@ -73,13 +90,20 @@ const aliasKinds: ReadonlySet<SyntaxKind> = new Set([
 	SyntaxKind.NamespaceImport,
 ]);
 
-// A member of the `Definition` type is also called `make`, and any object can have that type.
 const definingKinds: ReadonlySet<SyntaxKind> = new Set([
 	SyntaxKind.FunctionDeclaration,
 	SyntaxKind.VariableDeclaration,
 	SyntaxKind.ExportSpecifier,
 	SyntaxKind.ImportSpecifier,
 ]);
+
+const namespaceKinds: ReadonlySet<SyntaxKind> = new Set([
+	SyntaxKind.ModuleDeclaration,
+	SyntaxKind.SourceFile,
+]);
+
+// `SymbolFlags.Value`. Importing the enum would load the compiler API.
+const valueFlags = 111551;
 
 const symbolAt = (source: Source, node: Node) => {
 	const { checker } = source.project;
@@ -164,18 +188,31 @@ export const makeReader = (workspace: TypeScript.Workspace, files: Map<string, s
 			return yield* ask(() => checker.getImmediateAliasedSymbol(symbol));
 		});
 
-	/** The symbol at the end of a chain of imports and re-exports. */
-	const aliased = (source: Source, symbol: Symbol) =>
+	/**
+	 * The symbols from a name to what it stands for, through imports and re-exports. It is
+	 * empty for a circular re-export.
+	 */
+	const chainOf = (source: Source, symbol: Symbol) =>
 		Effect.gen(function* () {
-			let current = symbol;
+			const chain = new Map<number, Symbol>();
 
-			for (;;) {
-				const next: Symbol | undefined = yield* nextAlias(source, current);
+			for (let current: Symbol | undefined = symbol; current !== undefined;) {
+				if (chain.has(current.id)) return [];
 
-				if (next === undefined) return current;
-
-				current = next;
+				chain.set(current.id, current);
+				current = yield* nextAlias(source, current);
 			}
+
+			return [...chain.values()];
+		});
+
+	/** Like `chainOf`, but empty when a step imports or exports only a type. */
+	const valueChainOf = (source: Source, symbol: Symbol) =>
+		Effect.gen(function* () {
+			const chain = yield* chainOf(source, symbol);
+			const flags = yield* ask(() => source.project.checker.getSymbolFlags(symbol, true));
+
+			return (flags & valueFlags) === 0 ? [] : chain;
 		});
 
 	const nodeOf = (source: Source, handle: NodeHandle<Declaration>) =>
@@ -187,14 +224,10 @@ export const makeReader = (workspace: TypeScript.Workspace, files: Map<string, s
 			return { source: yield* accept(source.project, node.getSourceFile()), node };
 		});
 
-	/** The `const` that a symbol names, through any imports and re-exports. */
-	const constantOf = (
-		source: Source,
-		symbol: Symbol,
-	): Effect.Effect<Declared | undefined, Failure> =>
+	/** The `const` that a symbol declares. */
+	const constantOf = (source: Source, symbol: Symbol) =>
 		Effect.gen(function* () {
-			const target = yield* aliased(source, symbol);
-			const [handle, ...others] = target.declarations.filter(
+			const [handle, ...others] = symbol.declarations.filter(
 				({ kind }) =>
 					kind !== SyntaxKind.TypeAliasDeclaration &&
 					kind !== SyntaxKind.InterfaceDeclaration,
@@ -215,22 +248,74 @@ export const makeReader = (workspace: TypeScript.Workspace, files: Map<string, s
 			return { source: found.source, declaration: found.node };
 		});
 
-	const declarationOf = (source: Source, expression: Expression) =>
+	/** The namespace that an expression evaluates to. An object with the same type is not one. */
+	const namespaceOf = (
+		source: Source,
+		expression: Expression,
+		visited: ReadonlySet<string>,
+	): Effect.Effect<Symbol | undefined, Failure> =>
 		Effect.gen(function* () {
-			const name = referenceName(unwrap(expression));
-			const symbol = name === undefined ? undefined : yield* symbolAt(source, name);
+			const value = yield* valueOf(source, expression, visited);
+			const symbol = (yield* resolve(value.source, value.expression, value.visited)).at(-1);
+
+			return symbol?.declarations.some(({ kind }) => namespaceKinds.has(kind)) === true
+				? symbol
+				: undefined;
+		});
+
+	/**
+	 * The symbols from a reference to the value it reads. The type checker finds a member
+	 * through the type of its object, which another object can share, so this finds it in the
+	 * namespace that the object expression evaluates to.
+	 */
+	const resolve = (
+		source: Source,
+		expression: Expression,
+		visited: ReadonlySet<string> = new Set(),
+	): Effect.Effect<ReadonlyArray<Symbol>, Failure> =>
+		Effect.gen(function* () {
+			const node = unwrap(expression);
+
+			if (isIdentifier(node)) {
+				const symbol = yield* symbolAt(source, node);
+
+				return symbol === undefined ? [] : yield* valueChainOf(source, symbol);
+			}
+
+			if (!isPropertyAccessExpression(node)) return [];
+
+			const namespace = yield* namespaceOf(source, node.expression, visited);
+
+			if (namespace === undefined) return [];
+
+			const members = yield* ask(() => source.project.checker.getExportsOfModule(namespace));
+			const member = members.find(({ name }) => name === node.name.text);
+
+			return member === undefined ? [] : yield* valueChainOf(source, member);
+		});
+
+	const declarationOf = (source: Source, expression: Expression, visited?: ReadonlySet<string>) =>
+		Effect.gen(function* () {
+			const symbol = (yield* resolve(source, expression, visited)).at(-1);
 
 			return symbol === undefined ? undefined : yield* constantOf(source, symbol);
 		});
 
-	/** Follows constants to the expression that gives the value. It evaluates nothing. */
-	const valueOf = (source: Source, expression: Expression) =>
+	/**
+	 * Follows constants to the expression that gives the value. It evaluates nothing.
+	 * `visited` holds the constants that callers are following, so circular ones end.
+	 */
+	const valueOf = (
+		source: Source,
+		expression: Expression,
+		visited: ReadonlySet<string> = new Set(),
+	): Effect.Effect<Value, Failure> =>
 		Effect.gen(function* () {
-			let current = { source, expression: unwrap(expression) };
-			const seen = new Set<string>();
+			const seen = new Set(visited);
+			let current: Value = { source, expression: unwrap(expression), visited: seen };
 
 			for (;;) {
-				const declared = yield* declarationOf(current.source, current.expression);
+				const declared = yield* declarationOf(current.source, current.expression, seen);
 				const initializer = declared?.declaration.initializer;
 
 				if (declared === undefined || initializer === undefined) return current;
@@ -240,7 +325,11 @@ export const makeReader = (workspace: TypeScript.Workspace, files: Map<string, s
 				if (seen.has(key)) return current;
 
 				seen.add(key);
-				current = { source: declared.source, expression: unwrap(initializer) };
+				current = {
+					source: declared.source,
+					expression: unwrap(initializer),
+					visited: seen,
+				};
 			}
 		});
 
@@ -253,8 +342,7 @@ export const makeReader = (workspace: TypeScript.Workspace, files: Map<string, s
 			if (text !== undefined || !isPropertyAccessExpression(value.expression)) return text;
 
 			const { expression: object, name } = value.expression;
-			const symbol = yield* symbolAt(value.source, object);
-			const target = symbol === undefined ? undefined : yield* aliased(value.source, symbol);
+			const target = (yield* resolve(value.source, object)).at(-1);
 			const [handle] = target?.declarations ?? [];
 			const json = handle === undefined ? undefined : yield* nodeOf(value.source, handle);
 
@@ -309,21 +397,15 @@ export const makeReader = (workspace: TypeScript.Workspace, files: Map<string, s
 	 */
 	const isOwn = (source: Source, callee: Expression, name: string) =>
 		Effect.gen(function* () {
-			const reference = referenceName(callee);
-			let symbol = reference === undefined ? undefined : yield* symbolAt(source, reference);
-
-			while (symbol !== undefined) {
-				const current: Symbol = symbol;
-				const [handle] = current.declarations;
+			for (const symbol of yield* resolve(source, callee)) {
+				const [handle] = symbol.declarations;
 
 				if (handle === undefined) return false;
 
 				const owner = yield* packageOf(handle.path);
 
 				if (owner === corePackage || owner === PackageConfig.name)
-					return current.name === name && definingKinds.has(handle.kind);
-
-				symbol = yield* nextAlias(source, current);
+					return symbol.name === name && definingKinds.has(handle.kind);
 			}
 
 			return false;
@@ -362,8 +444,8 @@ export const makeReader = (workspace: TypeScript.Workspace, files: Map<string, s
 		accept,
 		load,
 		symbolAt,
-		aliased,
-		constantOf,
+		chainOf,
+		resolve,
 		declarationOf,
 		valueOf,
 		stringOf,

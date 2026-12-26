@@ -101,3 +101,19 @@ export const problems = ({ issues, uncertain }: Analysis) => ({
 	]),
 	uncertain,
 });
+
+/** A root draft with these package entries. `body` holds more imports and declarations. */
+export const draft = (
+	entries: string,
+	body = "",
+) => `import { ReleaseDraft } from "@deltafold/release";
+import { react } from "../../packages/react/.deltafold/package.ts";
+import { widgets } from "../../packages/widgets/.deltafold/package.ts";
+import { ProjectChange } from "../change.ts";
+import { group } from "../release.ts";
+${body}
+export const next = ReleaseDraft.make(group, { packages: [${entries}] });
+`;
+
+export const change = (id: string) =>
+	`ProjectChange.make("${id}", { bump: "patch", area: "docs" })\`Text.\``;

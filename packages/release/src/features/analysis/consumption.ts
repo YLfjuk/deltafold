@@ -9,6 +9,8 @@ type RetainReason =
 	| "unsupported"
 	/** The file also declares changes that the draft does not assign. */
 	| "partly-selected"
+	/** The draft assigns the file's changes to a package that the release does not have. */
+	| "unregistered"
 	/** Another draft still uses the file. */
 	| "shared"
 	/** A module other than a draft imports the file. */
@@ -41,6 +43,12 @@ export const consumption = (analysis: Analysis, draftPath: string): ReadonlyArra
 		),
 	);
 
+	const unregistered = new Set(
+		analysis.issues.flatMap(({ location, reason, subjects }) =>
+			reason === "UnregisteredPackage" && location.path === draftPath ? subjects : [],
+		),
+	);
+
 	const dispose = (file: PendingFile): Disposition => {
 		const retain = (reason: RetainReason, subjects: ReadonlyArray<string>): Disposition => ({
 			path: file.path,
@@ -67,6 +75,12 @@ export const consumption = (analysis: Analysis, draftPath: string): ReadonlyArra
 		const unselected = ids(({ key }) => !selected.has(key));
 
 		if (unselected.length > 0) return retain("partly-selected", unselected);
+
+		const lost = draft.assignments.flatMap(({ change, package: name }) =>
+			file.changes.includes(change) && unregistered.has(name) ? name : [],
+		);
+
+		if (lost.length > 0) return retain("unregistered", lost);
 
 		const others = file.importers.filter((path) => path !== draftPath);
 		const sharing = analysis.drafts.flatMap(({ path, assignments }) =>

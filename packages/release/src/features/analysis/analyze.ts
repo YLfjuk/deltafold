@@ -1,5 +1,4 @@
-import { Array as Arr, Effect, Order } from "effect";
-import type { Node } from "typescript/ast";
+import { Effect } from "effect";
 import type { Project } from "typescript/async";
 
 import { TypeScript } from "@deltafold/typescript";
@@ -12,9 +11,10 @@ import { reportTo } from "./context.ts";
 import type { Analysis, Change, Draft, SourceIssue, VersionIndex } from "./contract.ts";
 import { readDraft } from "./drafts.ts";
 import type { Evidence } from "./evidence.ts";
-import { changedPaths, SourceChanged } from "./evidence.ts";
+import { changedFiles, SourceChanged } from "./evidence.ts";
+import { findImporters } from "./importers.ts";
 import type { Reader, Source } from "./reader.ts";
-import { AnalysisFailed, ask, makeReader, withoutByteOrderMark } from "./reader.ts";
+import { AnalysisFailed, ask, isDeclarationFile, makeReader, openSources } from "./reader.ts";
 import { spanOf } from "./syntax.ts";
 import { readIndex } from "./versions.ts";
 
@@ -30,8 +30,6 @@ const modules = "**/*.{ts,mts,cts}";
 // A draft in another file type still uses pending files, so find it and report it.
 const draftModules = "**/*.{ts,mts,cts,tsx,js,mjs,cjs,jsx}";
 const concurrency = 8;
-
-const isDeclarationFile = (path: string) => /\.d\.[cm]?ts$/.test(path);
 
 /** Finds duplicate ids among the changes that a release copies. */
 const duplicateChanges = (changes: ReadonlyArray<Change>): ReadonlyArray<SourceIssue> => {
@@ -104,54 +102,6 @@ const readSyntaxErrors = ({ file, project }: Source, path: string) =>
 			})),
 	);
 
-/** Finds which modules of the loaded projects import each pending file. */
-const findImporters = (
-	reader: Reader,
-	projects: ReadonlyArray<Project>,
-	pending: ReadonlySet<string>,
-) =>
-	Effect.gen(function* () {
-		const importers = new Map<string, Set<string>>();
-
-		const scan = (project: Project, fileName: string) =>
-			Effect.gen(function* () {
-				const file = yield* ask(() => project.program.getSourceFile(fileName));
-				const specifiers: ReadonlyArray<Node> = file?.imports ?? [];
-
-				if (file === undefined || specifiers.length === 0) return;
-
-				const symbols = yield* ask(() => project.checker.getSymbolAtLocation(specifiers));
-				const targets = symbols.flatMap((symbol) =>
-					(symbol?.declarations ?? []).flatMap((handle) => {
-						const path = reader.pathOf(handle.path);
-
-						return path !== undefined && pending.has(path) ? [path] : [];
-					}),
-				);
-
-				if (targets.length === 0) return;
-
-				const { path } = yield* reader.accept(project, file);
-
-				if (path === undefined) return;
-
-				for (const target of targets)
-					importers.set(target, (importers.get(target) ?? new Set<string>()).add(path));
-			});
-
-		for (const project of projects) {
-			const names = yield* ask(() => project.program.getSourceFileNames());
-
-			yield* Effect.forEach(
-				names.filter((name) => reader.pathOf(name) !== undefined),
-				(name) => scan(project, name),
-				{ concurrency, discard: true },
-			);
-		}
-
-		return importers;
-	});
-
 /** Records each project's configuration, because it decides how modules resolve. */
 const recordConfigs = (reader: Reader, projects: ReadonlyArray<Project>) =>
 	Effect.forEach(
@@ -216,13 +166,12 @@ export const analyze = Effect.fn("deltafold.release.analyze")(function* (options
 		{ concurrency },
 	);
 	const files = new Map(texts);
-	const evidence: Evidence = { files, matches };
+	const inputs = { files, matches };
 
-	if (paths.length === 0) return { ...nothing, evidence } satisfies Analysis;
+	if (paths.length === 0)
+		return { ...nothing, evidence: { ...inputs, importers: new Map() } } satisfies Analysis;
 
-	const { compilerPath, snapshot } = yield* workspace.open(
-		texts.map(([path, text]) => ({ path, text: withoutByteOrderMark(text) })),
-	);
+	const { compilerPath, snapshot } = yield* openSources(workspace, texts);
 	const reader = makeReader(workspace, files);
 	const issues: Array<SourceIssue> = [];
 	const uncertain = new Set<string>();
@@ -289,11 +238,17 @@ export const analyze = Effect.fn("deltafold.release.analyze")(function* (options
 
 		const index = yield* readIndex(context, source, path, registeredPackage.name);
 
-		if (index !== undefined) indexes.push(index);
+		if (index === undefined) uncertain.add(path);
+		else indexes.push(index);
 	}
 
-	const importers = yield* findImporters(reader, projects, new Set(pendingMatch.paths));
-	const changed = yield* changedPaths(workspace, evidence);
+	const importers = yield* findImporters(
+		workspace,
+		reader,
+		projects,
+		pendingMatch.paths.filter((path) => !isDeclarationFile(path)),
+	);
+	const changed = yield* changedFiles(workspace, inputs);
 
 	if (changed.length > 0) return yield* new SourceChanged({ paths: changed });
 
@@ -303,12 +258,12 @@ export const analyze = Effect.fn("deltafold.release.analyze")(function* (options
 		changes: found,
 		pending: pending.map((file) => ({
 			...file,
-			importers: Arr.sort(importers.get(file.path) ?? [], Order.String),
+			importers: importers.get(file.path) ?? [],
 		})),
 		drafts,
 		indexes,
 		issues: [...issues, ...duplicateChanges(found), ...duplicateAssignments(drafts, changes)],
 		uncertain: [...uncertain],
-		evidence,
+		evidence: { ...inputs, importers },
 	} satisfies Analysis;
 }, Effect.scoped);

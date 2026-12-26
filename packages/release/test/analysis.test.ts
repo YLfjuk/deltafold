@@ -4,7 +4,7 @@ import { Effect } from "effect";
 import { TypeScript } from "@deltafold/typescript";
 import { analyze, changedPaths, consumption } from "../src/features/analysis/index.ts";
 import { analyzeFiles, CompilerProcess, memoryWorkspace, root } from "./__fixtures__/analysis.ts";
-import { packages, problems } from "./__fixtures__/release-workspace.ts";
+import { change, draft, packages, problems } from "./__fixtures__/release-workspace.ts";
 
 const pendingPath = "packages/widgets/.deltafold/changes/timeout.ts";
 const otherPath = ".deltafold/changes/headers.ts";
@@ -29,16 +29,6 @@ const useTimeout =
 	'import { timeout } from "../../packages/widgets/.deltafold/changes/timeout.ts";';
 const useHeaders = 'import { headers } from "../changes/headers.ts";';
 
-/** A root draft with these package entries. `body` holds more imports and declarations. */
-const draft = (entries: string, body = "") => `import { ReleaseDraft } from "@deltafold/release";
-import { react } from "../../packages/react/.deltafold/package.ts";
-import { widgets } from "../../packages/widgets/.deltafold/package.ts";
-import { ProjectChange } from "../change.ts";
-import { group } from "../release.ts";
-${body}
-export const next = ReleaseDraft.make(group, { packages: [${entries}] });
-`;
-
 /** A draft in the react package that assigns the timeout change to `model`. */
 const laterDraft = (
 	model: "react" | "widgets",
@@ -50,9 +40,6 @@ import { group } from "../../../../.deltafold/release.ts";
 
 export const later = ReleaseDraft.make(group, { packages: [{ package: ${model}, changes: [timeout] }] });
 `;
-
-const change = (id: string) =>
-	`ProjectChange.make("${id}", { bump: "patch", area: "docs" })\`Text.\``;
 
 layer(CompilerProcess.layer)("analyze", (it) => {
 	describe("changes", () => {
@@ -774,14 +761,28 @@ import { again, release as rc, version as c } from "./1.2.0.ts";
 			["UnsupportedIndex", "export const versions = [a, ...[b]];"],
 			["UnsupportedIndex", "export const versions = [a];\nexport const extra = 1;"],
 			["UnsupportedIndex", "export const releases = [];"],
+			["UnsupportedIndex", "export const versions = [a];\nexport const versions = [];"],
+			[
+				"UnsupportedIndex",
+				"export const versions = [a];\nexport const releases = [];\nexport const releases = [];",
+			],
 		];
 
 		for (const [reason, body] of rejected) {
 			it.effect(`reports ${reason} for ${body.replaceAll("\n", " ")}`, () =>
 				Effect.gen(function* () {
-					const analysis = yield* read(`${imports}${body}\n`);
+					const analysis = yield* analyzeFiles({
+						...modules,
+						[`${versions}/index.ts`]: `${imports}${body}\n`,
+						[otherPath]: headers,
+						[draftPath]: draft("{ package: widgets, changes: [headers] }", useHeaders),
+					});
 
 					expect(analysis.issues.map((issue) => issue.reason)).toEqual([reason]);
+					expect(analysis.uncertain).toEqual([`${versions}/index.ts`]);
+					expect(consumption(analysis, draftPath)).toMatchObject([
+						{ action: "retain", reason: "uncertain" },
+					]);
 					expect(analysis.indexes).toEqual([]);
 				}),
 			);

@@ -2,7 +2,11 @@ import { Effect } from "effect";
 import type { Expression, Node } from "typescript/ast";
 import {
 	isCallExpression,
+	isExportAssignment,
+	isIdentifier,
 	isObjectLiteralExpression,
+	isPropertyAccessExpression,
+	isSourceFile,
 	isTaggedTemplateExpression,
 	isVariableStatement,
 } from "typescript/ast";
@@ -10,22 +14,33 @@ import {
 import { namedKey, readCopied, readReferenced } from "./changes.ts";
 import type { Context } from "./context.ts";
 import type { Assignment, Draft } from "./contract.ts";
-import type { Source } from "./reader.ts";
+import type { Reader, Source } from "./reader.ts";
 import { locationOf } from "./reader.ts";
-import { arrayElements, isExported, propertyOf, soleConstant, unwrap } from "./syntax.ts";
+import {
+	arrayElements,
+	isExported,
+	propertyOf,
+	repeatedNames,
+	soleConstant,
+	unwrap,
+} from "./syntax.ts";
 
 const packageNameOf = ({ reader }: Context, source: Source, expression: Expression) =>
 	Effect.gen(function* () {
 		if ((yield* reader.literalPropertyOf(source, expression, "_tag")) !== "Package")
 			return undefined;
 
-		const literal = yield* reader.literalPropertyOf(source, expression, "name");
+		const value = yield* reader.valueOf(source, expression);
+		const call = value.expression;
+
+		// What remains a reference has no value that analysis can prove.
+		if (isIdentifier(call) || isPropertyAccessExpression(call)) return undefined;
+
+		const literal = yield* reader.literalPropertyOf(value.source, call, "name");
 
 		if (literal !== undefined) return literal;
 
 		// A name read from a JSON manifest has the type `string`.
-		const value = yield* reader.valueOf(source, expression);
-		const call = value.expression;
 
 		if (
 			!isCallExpression(call) ||
@@ -50,6 +65,22 @@ const readChange = (context: Context, source: Source, path: string, element: Exp
 
 			return undefined;
 		};
+		const reference = unwrap(element);
+
+		if (
+			(isIdentifier(reference) || isPropertyAccessExpression(reference)) &&
+			(yield* reader.resolve(source, reference)).length === 0
+		) {
+			report(
+				source,
+				element,
+				"UnresolvedBinding",
+				"Cannot find the change that this refers to. Import its value directly, not as a type or through a circular re-export.",
+			);
+
+			return undefined;
+		}
+
 		let declared = yield* reader.declarationOf(source, element);
 		const seen = new Set<Node>();
 
@@ -76,8 +107,13 @@ const readChange = (context: Context, source: Source, path: string, element: Exp
 		const statement = declared.declaration.parent.parent;
 		const constant = isVariableStatement(statement) ? soleConstant(statement) : undefined;
 
-		if (constant === undefined || !isVariableStatement(statement))
-			return unsupported("Declare the change alone in a top-level const statement.");
+		if (
+			constant === undefined ||
+			!isVariableStatement(statement) ||
+			!isSourceFile(statement.parent) ||
+			repeatedNames(statement.parent).has(constant.name)
+		)
+			return unsupported("Declare the change once, alone in a top-level const statement.");
 
 		const area = areas.areaOf(from);
 
@@ -105,6 +141,63 @@ const readChange = (context: Context, source: Source, path: string, element: Exp
 			: unsupported(`Export "${constant.name}" from ${from} where it is declared.`);
 	});
 
+type Candidate = {
+	readonly name: string;
+	readonly node: Node;
+	readonly exported: boolean;
+	readonly initializer: Expression | undefined;
+};
+
+const isDraft = (reader: Reader, source: Source, node: Node) =>
+	Effect.map(reader.literalPropertyOf(source, node, "_tag"), (tag) => tag === "ReleaseDraft");
+
+/** Finds every draft that a file declares, by constant or default export. */
+const candidatesOf = ({ reader }: Context, source: Source) =>
+	Effect.gen(function* () {
+		const candidates: Array<Candidate> = [];
+
+		for (const statement of source.file.statements) {
+			if (!isVariableStatement(statement)) continue;
+
+			for (const declaration of statement.declarationList.declarations) {
+				if (!(yield* isDraft(reader, source, declaration.name))) continue;
+
+				candidates.push({
+					name: declaration.name.getText(source.file),
+					node: declaration,
+					exported: isExported(statement),
+					initializer: soleConstant(statement)?.initializer,
+				});
+			}
+		}
+
+		for (const statement of source.file.statements) {
+			if (
+				!isExportAssignment(statement) ||
+				!(yield* isDraft(reader, source, statement.expression))
+			)
+				continue;
+
+			const { expression, isExportEquals } = statement;
+			const declared = yield* reader.declarationOf(source, expression);
+			const local = candidates.findIndex(({ node }) => node === declared?.declaration);
+			const constant = candidates[local];
+
+			// `export default next` exports a draft that this file already declares.
+			if (constant !== undefined && !isExportEquals)
+				candidates[local] = { ...constant, exported: true };
+			else
+				candidates.push({
+					name: "default",
+					node: statement,
+					exported: !isExportEquals,
+					initializer: expression,
+				});
+		}
+
+		return candidates;
+	});
+
 /** Reads a draft in full. It reports what it cannot read and then gives `undefined`. */
 export const readDraft = (
 	context: Context,
@@ -114,21 +207,7 @@ export const readDraft = (
 ) =>
 	Effect.gen(function* () {
 		const { reader, report } = context;
-		const candidates = [];
-
-		for (const statement of source.file.statements) {
-			if (!isVariableStatement(statement)) continue;
-
-			for (const declaration of statement.declarationList.declarations) {
-				if (
-					(yield* reader.literalPropertyOf(source, declaration.name, "_tag")) ===
-					"ReleaseDraft"
-				)
-					candidates.push({ statement, declaration });
-			}
-		}
-
-		const [candidate, second] = candidates;
+		const [candidate, second] = yield* candidatesOf(context, source);
 
 		if (candidate === undefined) {
 			report(
@@ -142,31 +221,25 @@ export const readDraft = (
 		}
 
 		if (second !== undefined) {
-			report(
-				source,
-				second.declaration,
-				"MultipleDrafts",
-				"Declare each draft in its own file.",
-			);
+			report(source, second.node, "MultipleDrafts", "Declare each draft in its own file.");
 
 			return undefined;
 		}
 
-		const constant = soleConstant(candidate.statement);
-		const call = constant === undefined ? undefined : unwrap(constant.initializer);
+		const { exported, initializer, name: draftName, node } = candidate;
+		const call = initializer === undefined ? undefined : unwrap(initializer);
 
 		if (
-			constant === undefined ||
 			call === undefined ||
-			!isExported(candidate.statement) ||
+			!exported ||
 			!isCallExpression(call) ||
 			!(yield* reader.isOwn(source, unwrap(call.expression), "make"))
 		) {
 			report(
 				source,
-				candidate.declaration,
+				node,
 				"UnsupportedDraft",
-				"Export the draft as a const that calls ReleaseDraft.make.",
+				"Export the result of ReleaseDraft.make as a const or as the default export.",
 			);
 
 			return undefined;
@@ -259,6 +332,6 @@ export const readDraft = (
 		}
 
 		return complete
-			? ({ path, name: constant.name, packages, assignments } satisfies Draft)
+			? ({ path, name: draftName, packages, assignments } satisfies Draft)
 			: undefined;
 	});

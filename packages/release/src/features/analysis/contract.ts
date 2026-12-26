@@ -110,6 +110,7 @@ export type Assignment = {
 
 export type Draft = {
 	readonly path: string;
+	/** The constant's name, or `"default"` for `export default ReleaseDraft.make(…)`. */
 	readonly name: string;
 	/** Selected packages, including those without changes. */
 	readonly packages: ReadonlyArray<string>;
@@ -122,7 +123,7 @@ export type PendingFile = {
 	readonly changes: ReadonlyArray<string>;
 	/** Whether analysis understood every statement in the file. */
 	readonly complete: boolean;
-	/** Workspace modules that import the file, drafts included. */
+	/** Workspace modules that import or require the file, drafts included. */
 	readonly importers: ReadonlyArray<string>;
 };
 
@@ -153,8 +154,8 @@ export type Analysis = {
 	readonly indexes: ReadonlyArray<VersionIndex>;
 	readonly issues: ReadonlyArray<SourceIssue>;
 	/**
-	 * Drafts and managed version modules that could not be read in full. Any of them may use
-	 * a pending file, so no pending file is consumable while this list has entries.
+	 * Drafts, version modules, and managed indexes that analysis could not read in full or
+	 * rejected. No pending file is consumable while this list has entries.
 	 */
 	readonly uncertain: ReadonlyArray<string>;
 	readonly evidence: Evidence;
