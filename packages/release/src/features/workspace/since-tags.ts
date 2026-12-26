@@ -8,9 +8,8 @@ const mention = /@since[ \t]+@next(?![\w-])/g;
 /** The start of the comment or the line's `*`, then the text. */
 const commentLine = /^([ \t]*\/\*\*|[ \t]*\*(?!\/)|)([^]*)$/;
 const sinceNext = /^([ \t]*)((?:@\w+[ \t]+)*?@since[ \t]+)@next(?=\s|\*\/|$)/;
-/** A code block's marker, after a list or quote prefix. A block can also open after a tag. */
-const fenceLine =
-	/^([ \t]*(?:@\w+[^`~]*?)?(?:(?:[-*+]|\d+[.)])[ \t]{1,4}|>[ \t]{0,4})*)(`{3,}|~{3,})(.*)$/;
+/** A code block's marker, alone or right after `@example`, then the block's language. */
+const fenceLine = /^([ \t]*)(@example[ \t]+)?(`{3,}|~{3,}(?!~))([^`]*)$/;
 const codeSpan = /(`+)(?!`)[^]*?[^`]\1(?!`)/g;
 
 /** The indentation that every line without a `*` shares. */
@@ -36,9 +35,6 @@ const openedIn = (text: string) => ({
 
 const isBlank = (line: string) => /^\*?$/.test(line.trim());
 
-/** The start of `@example ```ts`, where the block can be the example. */
-const exampleTag = /^[ \t]*(?:@\w+[ \t]+)*@example[ \t]*$/;
-
 /**
  * Whether the lines after a marker close its block for certain. A blank line can end a caption
  * instead, and with more markers the next one could open a block of its own.
@@ -49,28 +45,19 @@ const closeOneBlock = (lines: ReadonlyArray<string>) => {
 	return markers.length === 1 && !lines.slice(0, markers[0]).some(isBlank);
 };
 
-type Fence = {
-	readonly marker: string;
-	/** What later lines of the same list item or quote start with. */
-	readonly prefix: string;
-	/**
-	 * `"nested"` blocks open right after a list or quote marker, and `"indented"` ones may belong
-	 * to an earlier list item. Nothing certainly closes an `"unclear"` one.
-	 */
-	readonly kind: "top" | "nested" | "indented" | "unclear";
-};
-
 /**
- * Stamps the tags that start a line and are not part of an example in Markdown. Returns
- * `undefined` when the budget runs out.
+ * Stamps the tags that start a line and are not part of an example in Markdown. Only a block that
+ * is not in a list or quote, and whose markers are the same, has a clear end. After any other
+ * marker, later tags stay. Returns `undefined` when the budget runs out.
  */
 const stampComment = (comment: string, version: string, budget: Budget) => {
 	const lines = comment.split(/(?<=\n|\r(?!\n))/);
 	const shared = sharedIndent(lines.slice(1));
-	let open: Fence | undefined;
+	/** The marker of the block that is open. */
+	let block: string | undefined;
+	let isUnclear = false;
 	let hasList = false;
 	const html = { tags: 0, comments: 0 };
-	let inParagraph = false;
 	/** Whether a line since the last blank one has a backtick that no other one there closes. */
 	let mayOpenSpan = false;
 	let count = 0;
@@ -94,66 +81,35 @@ const stampComment = (comment: string, version: string, budget: Budget) => {
 			const rest = star === "" ? line.slice(lead.length) : afterStar;
 			// More space than this starts an indented code block. One space after `*` is usual.
 			const shallow = star === "" ? /^ {0,3}$/ : /^(?: {0,4}|\t)$/;
-			const isFence = /`{3}|~{3}/.test(rest);
-			const ticks = countOf(rest, /`/g);
-			// The patterns below can take this much longer on a line with these characters.
-			budget.left -= stepCost + rest.length * (1 + ticks + (isFence ? rest.length : 0));
+			// A code span can take this much longer to find on a line with backticks.
+			budget.left -= stepCost + rest.length * (1 + countOf(rest, /`/g));
 
-			if (budget.left < 0) return line;
+			if (isUnclear || budget.left < 0) return line;
 
-			const [, prefix = "", marker, info = ""] =
-				(isFence ? fenceLine.exec(rest.replace(/\*\/$/, "").trimEnd()) : undefined) ?? [];
-
-			// A list item or quote ends before a line without its prefix, and so does its block.
-			// How far a tab reaches depends on the column, so it does not show such an end.
-			if (
-				open !== undefined &&
-				!rest.startsWith(open.prefix) &&
-				!/^ *\t/.test(rest) &&
-				(/\S/.test(rest) || open.prefix.includes(">"))
-			) {
-				if (open.kind === "nested") open = undefined;
-				else if (open.kind === "indented") open = { ...open, kind: "unclear" };
-			}
-
-			if (open !== undefined) {
-				if (
-					open.kind !== "unclear" &&
-					marker?.startsWith(open.marker) &&
-					info.trim() === "" &&
-					(open.kind === "top" ? shallow.test(prefix) : prefix === open.prefix)
-				)
-					open = undefined;
+			if (/`{3}|~{3}/.test(rest)) {
+				const [, indent = "", example, marker, info = ""] =
+					fenceLine.exec(rest.replace(/\*\/$/, "").trimEnd()) ?? [];
+				const isPlain =
+					marker !== undefined &&
+					shallow.test(indent) &&
+					!(hasList && indent.length > (star === "" ? 0 : 1));
+				const isEnd = marker === block && example === undefined && info.trim() === "";
+				const isStart =
+					block === undefined &&
+					!mayOpenSpan &&
+					(example === undefined ||
+						(/^\s*\S*$/.test(info) && closeOneBlock(lines.slice(index + 1))));
+				isUnclear = !isPlain || !(isEnd || isStart);
+				block = block === undefined ? marker : undefined;
 
 				return line;
 			}
 
-			if (marker !== undefined && !(marker.startsWith("`") && info.includes("`"))) {
-				const container = prefix.replace(/@\w.*/, "");
-				const isExample =
-					exampleTag.test(prefix) &&
-					/^\s*\S*$/.test(info) &&
-					closeOneBlock(lines.slice(index + 1));
-				const isNested = container.trim() !== "";
-				const isIndented = hasList && container.length > (star === "" ? 0 : 1);
-				open = {
-					marker,
-					prefix: container.replace(/[^>\s]/g, " "),
-					// After a tag, a marker can be part of the text, as in "Use ~~~ here".
-					// Deeper markers can be text in an indented code block, and only a list that
-					// starts at 1 can follow a paragraph without a blank line.
-					kind:
-						(prefix.includes("@") && !isExample) ||
-						!shallow.test(/^[ \t]*/.exec(container)?.[0] ?? "") ||
-						(inParagraph && /\d/.test(container.replace(/\b1[.)]/g, "")))
-							? "unclear"
-							: isNested
-								? "nested"
-								: isIndented
-									? "indented"
-									: "top",
-				};
-				hasList ||= isNested;
+			const prose = rest.replace(codeSpan, "");
+
+			if (block !== undefined) {
+				// Readers that do not know `~~~` can start a code span in such a block.
+				isUnclear = block.startsWith("~") && prose.includes("`");
 
 				return line;
 			}
@@ -165,13 +121,11 @@ const stampComment = (comment: string, version: string, budget: Budget) => {
 				html.tags <= 0 &&
 				html.comments <= 0 &&
 				!(mayOpenSpan && closesSpan(index));
-			const prose = rest.replace(codeSpan, "");
 			const opened = openedIn(prose);
 			html.tags += opened.tags;
 			html.comments += opened.comments;
 			hasList ||= /^[ \t>]*(?:[-*+]|\d+[.)])(?:\s|$)/.test(rest);
-			inParagraph = /\S/.test(rest);
-			mayOpenSpan = inParagraph && (mayOpenSpan || prose.includes("`"));
+			mayOpenSpan = /\S/.test(rest) && (mayOpenSpan || prose.includes("`"));
 
 			if (!isTag) return line;
 

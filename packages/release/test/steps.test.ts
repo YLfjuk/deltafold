@@ -745,7 +745,11 @@ describe("Replace.since", () => {
 		["after a regex with a quote", 'a.replace(/["`/*]/g, "x");\n/** @since @next */'],
 		["after a regex with slashes", "const a = /\\/\\//;\n/** @since @next */"],
 		["after two divisions and a comment", "const a = b / c; // d\n/** @since @next */"],
-		["after a longer closing fence", "/**\n * ```\n * a\n * ````\n * @since @next\n */"],
+		[
+			"after two code blocks",
+			"/**\n * ```ts\n * a\n *\n * b\n * ```\n *\n * ~~~\n * c\n * ~~~\n * @since @next\n */",
+		],
+		["before a code block", "/**\n * @since @next\n * > ```\n * > a\n * > ```\n */"],
 		["after division", "const a = (b + c) / 2 / d;\n/** @since @next */"],
 		["after a URL string", 'const a = "https://a.b/`";\n/** @since @next */'],
 		["after a line comment", "// don't `\n/** @since @next */"],
@@ -817,6 +821,11 @@ describe("Replace.since", () => {
 			[5],
 		],
 		["a code span with line breaks", "/**\n * `a\n * @since @next\n * b`\n */", [3]],
+		[
+			"a code span around an empty list item",
+			"/**\n * a `b\n * *\n * @since @next\n * c` d\n */",
+			[4],
+		],
 		["preformatted HTML", "/**\n * <pre>\n * @since @next\n * </pre>\n */", [3]],
 		["a code block with CR line ends", "/**\r * ```\r * @since @next\r * ```\r */", [3]],
 		["a code block after a list", "/**\n * - ```\n * ```\n * @since @next\n * ```\n */", [4]],
@@ -872,6 +881,56 @@ describe("Replace.since", () => {
 			"text after two examples, where the first can be a caption",
 			"/**\n * @example ```ts\n * a\n * ```\n * @example ~~~\n * b\n * ~~~\n * @since @next\n */",
 			[8],
+		],
+		[
+			"text after a longer closing fence",
+			"/**\n * ```\n * a\n * ````\n * @since @next\n */",
+			[5],
+		],
+		[
+			"text after a shorter closing fence",
+			"/**\n * ````\n * a\n * ```\n * @since @next\n */",
+			[5],
+		],
+		[
+			"text after a code block in a list",
+			"/**\n * - ```ts\n *   a\n *   ```\n * @since @next\n */",
+			[5],
+		],
+		[
+			"text after an indented code block in a list",
+			"/**\n * - a\n *   ```ts\n *   b\n *   ```\n * @since @next\n */",
+			[6],
+		],
+		[
+			"text after a code block in a quote",
+			"/**\n * > ```ts\n * > a\n * > ```\n * @since @next\n */",
+			[5],
+		],
+		[
+			"text after a quote that ends its code block",
+			"/**\n * > ```ts\n * > a\n * @since @next\n */",
+			[4],
+		],
+		[
+			"text after a list that ends its code block",
+			"/**\n * - ```ts\n *   a\n * @since @next\n */",
+			[4],
+		],
+		[
+			"text after a code block that holds other markers",
+			"/**\n * ~~~md\n * ```\n * ~~~\n * @since @next\n */",
+			[5],
+		],
+		[
+			"text after a backtick that a code block could close",
+			"/**\n * a `b\n * ```\n * c `d\n * ```\n * @since @next\n */",
+			[6],
+		],
+		[
+			"text after a ~~~ block with a backtick",
+			"/**\n * ~~~\n * a `b\n * ~~~\n * @since @next\n * c` d\n */",
+			[5],
 		],
 		["an unclosed code block after a tag", "/**\n * @example ~~~\n * @since @next\n */", [3]],
 		["a line comment", "// @since @next", [1]],
@@ -1009,10 +1068,6 @@ export const After = () => <><p>/** @since @next */</p></>;
 	it.effect.each([
 		["a code block", "```ts\n * a\n * ```"],
 		["an indented code block", "  ```ts\n * a\n * ```"],
-		["a code block in a list", "- ```ts\n *   a\n *   ```"],
-		["a code block in a quote", "> ```ts\n * > a\n * > ```"],
-		["a quote that ends its code block", "> ```ts\n * > a"],
-		["a list that ends its code block", "- ```ts\n *   a"],
 		["an indented code block", "    a `b`\n *"],
 		["a code block after a tag", "@example ```ts\n * a\n * ```"],
 	] as const)("stamps tags after %s", ([, block]) =>
@@ -1064,7 +1119,7 @@ export const After = () => <><p>/** @since @next */</p></>;
 
 	it.effect.each([
 		["nested braces", `const a = ${"1 / {b: ".repeat(5000)}1${"}".repeat(5000)};\n`],
-		["a long line in a comment", `/**\n * ${"- ".repeat(3000)}\`\`\`\n * @since @next\n */\n`],
+		["a long line in a comment", `/**\n * ${"` ".repeat(3000)}\n * @since @next\n */\n`],
 	] as const)("leaves the whole file when it takes too much work: %s", ([, costly]) =>
 		Effect.gen(function* () {
 			const tag = "/** @since @next */\n";

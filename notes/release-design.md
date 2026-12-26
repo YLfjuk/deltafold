@@ -569,9 +569,15 @@ with syntax errors, that can still be the wrong text.
 It leaves the whole file when no reading remains, when the file contains U+2028 or U+2029, when
 an element's name contains a Unicode escape, or when the file takes more than a fixed amount of
 work. In a comment it leaves tags that Markdown could show as code, such as those in fenced or
-indented blocks. A fence can open on the line of `@example` when the next fence closes it, no
-blank line comes between them, and no other fence follows. Any other fence on a tag's line could
-be prose, so later tags in that comment stay. Every tag it leaves is reported as `SkippedTags`.
+indented blocks.
+
+Markdown readers disagree on where some fenced blocks end, so `Replace.since` supports only
+blocks with a clear end. Such a block is outside lists and quotes, its two fences are the same,
+and no other fence comes between them. It can open on the line of `@example` when it has no
+blank line and no fence follows it. After any other fence, later tags in that comment stay. They
+also stay when a backtick before the block, or inside a `~~~` block, could start a code span
+that ends elsewhere. An unchanged example matters more than a stamped tag, so some real tags
+stay. Every tag it leaves is reported as `SkippedTags`.
 
 When apply supports steps, it must also refuse a step that edits a pending change module,
 because apply removes those files. `stage` does not know the pending paths.

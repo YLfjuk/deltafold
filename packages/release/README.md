@@ -601,6 +601,19 @@ It fails with `PrepareError` if a versions directory leads outside the workspace
 code examples. Notices are information and never fail a release. `Replace.since` expects
 source without syntax errors, and leaves a tag when it cannot tell what the text is.
 
+When a code block's end is unclear, `Replace.since` leaves every later tag in that comment
+rather than risk changing an example. It stamps tags before the first code block, and tags
+after a block that:
+
+- is not in a list or quote
+- opens on its own line, or right after `@example` if it has no blank lines and is the
+  comment's last block
+- closes with the marker that opened it, such as ` ``` `, and has no other
+  marker inside
+
+After any other block, and after some stray backticks, check the notices and stamp the
+real tags yourself. To avoid this, put `@since` before the examples.
+
 Callbacks are ordinary code, and `stage` cannot stop one from writing a file. Return
 new content from them and leave the writing to deltafold.
 
