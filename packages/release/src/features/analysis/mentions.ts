@@ -246,16 +246,52 @@ const unescaped = (text: string) =>
 	});
 
 /**
+ * The arguments of a command that has quotes or escapes. They can have a space, and an
+ * argument can be a command itself, as in `sh -c "node 'a b.ts'"`.
+ */
+const argumentsOf = (command: string): ReadonlyArray<string> => {
+	if (!/["'\\]/.test(command)) return [];
+
+	return Array.from(
+		command.matchAll(/(?:"(?:\\[\s\S]|[^"\\])*"|'[^']*'|\\[\s\S]|[^\s"'\\;&|<>()])+/g),
+		([word]) => word,
+	).flatMap((word) => {
+		const plain = word.replace(
+			/"((?:\\[\s\S]|[^"\\])*)"|'([^']*)'|\\([\s\S])/g,
+			(_, double?: string, single?: string, escaped = "") =>
+				double?.replace(/\\(["\\$`])/g, "$1") ?? single ?? escaped,
+		);
+		const quoted = Array.from(
+			word.matchAll(/"((?:\\[\s\S]|[^"\\])*)"|'([^']*)'/g),
+			([, double, single = ""]) => double ?? single,
+		);
+
+		// A word that does not get shorter has nothing left to read.
+		return [plain, ...plain.split(/[=,]/), ...quoted].flatMap((part) =>
+			part.length < command.length ? [part, ...argumentsOf(part)] : [part],
+		);
+	});
+};
+
+/** The words of a command, and its arguments without their quotes. */
+export const wordsOf = (command: string) => [
+	...command.split(/[\s"'`,;=&|()<>]+/),
+	...argumentsOf(command),
+];
+
+/**
  * The parts of a manifest that can be paths: each word, also inside a command, and each whole
  * string, because a path can have a space.
  */
 export const tokensOf = (text: string) =>
-	(text.includes("\\") ? [text, unescaped(text)] : [text])
-		.flatMap((source) => [
-			...source.split(/[\s"'`,;=&|()<>]+/),
-			...Array.from(source.matchAll(/"([^"\n]+)"/g), ([, string = ""]) => string),
-		])
-		.flatMap((token) => (token === "" ? [] : spellingsOf(token)));
+	[
+		...(text.includes("\\") ? [text, unescaped(text)] : [text]).flatMap((source) =>
+			source.split(/[\s"'`,;=&|()<>]+/),
+		),
+		...Array.from(text.matchAll(/"((?:[^"\\\n]|\\.)+)"/g), ([, string = ""]) =>
+			unescaped(string),
+		).flatMap((string) => [string, ...wordsOf(string)]),
+	].flatMap((token) => (token === "" ? [] : spellingsOf(token)));
 
 const valuesOf = (value: unknown): ReadonlyArray<string> => {
 	if (typeof value === "string") return [value];

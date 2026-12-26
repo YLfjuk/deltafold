@@ -242,7 +242,7 @@ export const sourcesFor = (manifest: ModuleMap, specifier: string, target: strin
 };
 
 /** A compiled target and the declarations beside it, which describe it. */
-const withDeclarations = (target: string) => {
+export const withDeclarations = (target: string) => {
 	const [, stem, format] = /^(.*)\.([cm]?)jsx?$/.exec(target) ?? [];
 
 	return stem === undefined ? [target] : [target, `${stem}.d.${format ?? ""}ts`];
@@ -263,6 +263,16 @@ export const entryFilesOf = (manifest: ModuleMap, specifier: string) => {
 		files: targets.flatMap(withDeclarations),
 		isProven: others.length === 0 && targets.every((path) => files.includes(path)),
 	};
+};
+
+/**
+ * The entry that decides where a specifier leads, as text to compare later. `directory` is
+ * the real one, because a link can lead to another copy of a package.
+ */
+export const ruleTextOf = (manifest: ModuleMap, specifier: string, directory: string) => {
+	const { key, value } = selectedRuleOf(manifest, specifier) ?? {};
+
+	return JSON.stringify([directory, key, value]);
 };
 
 const hasNull = (value: unknown): boolean =>
@@ -350,31 +360,47 @@ const compiledFrom = (path: string) =>
 		.concat(path, path.replace(/\.([cm]?)js(x?)$/, ".$1ts$2"), path.replace(/\.js$/, ".tsx"));
 
 /**
- * Whether the `paths` of a project give a file that a specifier resolves to. The compiler also
- * resolves names by a manifest when its pattern leads nowhere, so the file must be where that
- * pattern puts it. `config` is the path of the project's config. A declaration file does not
- * show what loads.
+ * The targets that the selected pattern in the `paths` of a project gives a specifier.
+ * `config` is the path of the project's config.
  */
-export const resolvesByPaths = (
+export const pathTargetsOf = (
 	{ program }: Project,
 	config: string | undefined,
 	specifier: string,
-	resolved: ReadonlyArray<string>,
-) => {
+): ReadonlyArray<string> => {
 	const paths = program.getCompilerOptions().paths ?? {};
 	const selected = selectedPatternOf(Object.keys(paths), specifier);
 
-	if (config === undefined || selected === undefined) return false;
+	if (config === undefined || selected === undefined) return [];
 
-	return (paths[selected.pattern] ?? []).some((target) =>
-		compiledFrom(
-			ReleaseSource.join(
-				ReleaseSource.dirname(config),
-				target.replace("*", () => selected.captured),
-			),
-		).some((file) => !isDeclarationFile(file) && resolved.includes(file)),
+	return (paths[selected.pattern] ?? []).map((target) =>
+		ReleaseSource.join(
+			ReleaseSource.dirname(config),
+			target.replace("*", () => selected.captured),
+		),
 	);
 };
+
+/**
+ * Whether the `paths` of a project give a file that a specifier resolves to. The compiler also
+ * resolves names by a manifest when its pattern leads nowhere, so the file must be where that
+ * pattern puts it. A declaration file does not show what loads.
+ */
+export const resolvesByPaths = (
+	project: Project,
+	config: string | undefined,
+	specifier: string,
+	resolved: ReadonlyArray<string>,
+) =>
+	pathTargetsOf(project, config, specifier).some((target) =>
+		compiledFrom(target).some((file) => !isDeclarationFile(file) && resolved.includes(file)),
+	);
+
+/** Whether a target of `paths` can put a file at a path, also a declaration file. */
+export const putsAt = (target: string, path: string) =>
+	[target, moduleNameOf(target)].some((name) =>
+		[name, moduleNameOf(name), `${name}/index`].includes(moduleNameOf(path)),
+	);
 
 /** Whether a specifier looks like an alias from `paths` or a package's `imports`. */
 export const isAliasLike = (project: Project, specifier: string) =>

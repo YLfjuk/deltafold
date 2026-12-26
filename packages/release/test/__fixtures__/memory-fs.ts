@@ -54,6 +54,8 @@ export const memoryFs = (
 		readonly beforeWrite?: (path: string, files: Map<string, string>) => void;
 		/** Directories that refuse a listing, although their files can be read by name. */
 		readonly unlisted?: ReadonlySet<string>;
+		/** Files that are links, with the file that each one leads to. */
+		readonly links?: ReadonlyMap<string, string>;
 	} = {},
 ) => {
 	const files = new Map(Object.entries(initial));
@@ -108,7 +110,7 @@ export const memoryFs = (
 		glob,
 		stat,
 		readDirectoryEntries,
-		realPath: (path) => Effect.as(stat(path), path),
+		realPath: (path) => Effect.as(stat(path), options.links?.get(path) ?? path),
 		readLink: (path) => Effect.fail(notFound("readLink", path)),
 		readFile: (path) => {
 			const text = files.get(path);

@@ -6,7 +6,7 @@ import { TypeScript } from "@deltafold/typescript";
 import { analyze, changedPaths } from "../../src/features/analysis/index.ts";
 import { memoryFs } from "./memory-fs.ts";
 import type { Files } from "./release-workspace.ts";
-import { change, draft, packages, workspaceFiles } from "./release-workspace.ts";
+import { change, draft, linkTargetOf, packages, workspaceFiles } from "./release-workspace.ts";
 
 export const root = "/workspace";
 
@@ -22,11 +22,23 @@ export const workspaceOn = <R>(
 	files: Files,
 	unlisted?: ReadonlySet<string>,
 ): MemoryWorkspace<R> => {
+	const all = workspaceFiles(files);
+	const links = new Map<string, string>();
+
+	for (const [path, text] of Object.entries(all)) {
+		const target = linkTargetOf(text);
+
+		if (target !== undefined) links.set(`${root}/${path}`, `${root}/${target}`);
+	}
+
 	const memory = memoryFs(
 		Object.fromEntries(
-			Object.entries(workspaceFiles(files)).map(([path, text]) => [`${root}/${path}`, text]),
+			Object.entries(all).map(([path, text]) => [
+				`${root}/${path}`,
+				all[linkTargetOf(text) ?? path] ?? text,
+			]),
 		),
-		unlisted === undefined ? {} : { unlisted },
+		{ links, ...(unlisted !== undefined && { unlisted }) },
 	);
 	let opened = 0;
 	const compiler = Layer.effect(

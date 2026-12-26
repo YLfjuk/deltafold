@@ -16,6 +16,7 @@ import {
 	namesFile,
 	spellingsOf,
 	tailOf,
+	wordsOf,
 } from "./mentions.ts";
 import { mappingsOf, packageNameOf, readModuleMap } from "./module-map.ts";
 import type { RuntimeFiles } from "./runtime-files.ts";
@@ -129,12 +130,22 @@ export const makeReferences = (
 		const namedBy = (literal: Literal, mayLoad: boolean) => {
 			const { position, text } = literal;
 			const spellings = spellingsOf(text).map(workspace.canonical);
+			// A command holds paths between other words. Prose rarely has one with an extension.
+			const words = /\s/.test(text)
+				? wordsOf(text)
+						.filter((word) => /[\\/]/.test(word) && extensionPattern.test(word))
+						.map(workspace.canonical)
+				: [];
 
 			// Every directory can have an index, so its name alone needs a loader beside it.
 			if (!mayLoad && isIndexName(text)) return [];
 
 			return files.filter((file) => {
-				if (spellings.some((spelling) => couldName({ ...literal, text: spelling }, file)))
+				if (
+					[...spellings, ...words].some((spelling) =>
+						couldName({ ...literal, text: spelling }, file),
+					)
+				)
 					return true;
 
 				// A link can give a directory another name, but then no known file fits the path.
@@ -163,7 +174,14 @@ export const makeReferences = (
 					const mayLoad = loadsValues(text);
 
 					if (!isCode(path)) {
-						for (const file of folded.includes("*") || isRelevant(folded) ? files : [])
+						// A command can put quotes and escapes inside a name.
+						const plain = workspace.canonical(text.replace(/[\\"']/g, ""));
+
+						for (const file of folded.includes("*") ||
+						isRelevant(folded) ||
+						isRelevant(plain)
+							? files
+							: [])
 							if (
 								manifestNames(
 									text,

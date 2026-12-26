@@ -505,13 +505,28 @@ The compiler must read that file or the declarations beside it, because an alias
 give another file the same name. With two files, such as a source and its build or two
 formats, a condition decides which one loads, and nothing shows that they do the same.
 The published packages name one file for each entry. In a workspace that has their
-source, each entry names two, so its changes are not verified. The same rule holds for
-each import between a change and its id or factory, when a manifest maps it. Analysis
-still reads a draft or a version index that depends on a condition, and then it verifies
-no change. A matching type is not proof, and neither is another function in the same
-package. Analysis finds a member in the namespace that its object evaluates to. Any
-other factory could change the id, so the consumer must evaluate the change and compare
-ids before it removes the file.
+source, each entry names two, so its changes are not verified.
+
+Each import between a change and its id, its factory, or the package that a draft gives it
+must also lead to one file:
+
+- For a package, the manifest that Node uses must name that file. It is the importing
+  package's own manifest, or the one in the nearest `node_modules`. The directory of the
+  file does not show this, because a link can rename a package and a package can export a
+  file of another one.
+- For a name in the `paths` of a project, its pattern must have one target, which gives the
+  file with its extension. An installed package with that name must lead to the same file.
+- For a relative path, no other file can fit it. With `tools.ts` and `tools.js`, the
+  compiler can read one and Node can load the other.
+- The draft must show the name of a package in its source. A name that only the type shows
+  proves nothing.
+
+If one import can lead elsewhere, analysis does not verify the changes that depend on it,
+whatever file it read first. It still reads a draft or a version index that depends on such
+an import, and then it verifies no change. A matching type is not proof, and neither is
+another function in the same package. Analysis finds a member in the namespace that its
+object evaluates to. Any other factory could change the id, so the consumer must evaluate
+the change and compare ids before it removes the file.
 
 A name must lead to one value. Analysis follows the exports that exist when the program
 runs, so it ignores `export type`. It reports a name that a module declares twice, a
@@ -660,6 +675,9 @@ The search follows these rules:
   `next.ts`. The name `index` alone counts only in a module that has a loader.
 - A path that fits no workspace file could go through a link, so a relative path or an
   argument then counts by its last name.
+- In a command, a quoted or escaped argument is one path, also with a space and inside
+  another command. Variables and globs are not expanded. In a string of a code file, a
+  command counts only for a path that has a separator and an extension.
 - A path in a manifest starts at the directory of the manifest. A manifest that names a
   pending file keeps it, because the name can hide the path from its users.
 - A wildcard in the `exports` or `imports` of a package can give a file another name. For
@@ -697,7 +715,12 @@ Discovery has limits:
   through a link that hides the name. The same is true when it reaches code in a hidden
   directory through a link, by the name of a package, or by a name that only the `imports`
   of the loader's package maps.
-- The code of an installed package is not read.
+- The code of an installed package is not read. Analysis trusts that a published declaration
+  describes the file beside it, and that `deltafold` and `@deltafold/release` are the real
+  packages.
+- Identity assumes that the program is loaded as Node or the project's config describes. A
+  bundler alias, a loader hook, or an import map can lead an import elsewhere, so the
+  consumer must evaluate the change before it removes the file.
 - Outside the loaded projects, an alias that hides the name of the file is found only where a
   manifest or a code file spells the path.
 - If only the `--preserve-symlinks` option of Node, and no config, makes a package load
@@ -722,8 +745,11 @@ each pending file and draft, with the files that mention them.
 The evidence also records where each specifier in these modules leads. A new file, a
 moved link, or an edited manifest can redirect one without a change to the module. For a
 module that loads at run time, the evidence also has the manifest entries that apply to the
-specifier, with their names and with their conditions in order. An edit of such an entry makes the evidence stale
-even when the same files could load. An edit of any other field does not.
+specifier, with their names and with their conditions in order. It has the same for each
+import that identity depends on, also in an installed package, and it notes where a package
+could be installed that would load instead. An edit of such an entry makes the evidence
+stale even when the same files could load. An edit of any other field of an installed
+manifest does not. The code of an installed package is not compared.
 
 `changedPaths` compares the evidence with the workspace and also finds new and removed
 drafts. If analysis read a release file, it then opens a new compiler snapshot. There

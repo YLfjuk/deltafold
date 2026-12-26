@@ -5,6 +5,7 @@ import type { Evidence, Target } from "./evidence.ts";
 import { changedFiles, SourceChanged } from "./evidence.ts";
 import { makeGraph } from "./graph.ts";
 import { makeReader, openSources } from "./reader.ts";
+import { openRuntimeFiles } from "./runtime-files.ts";
 import { isDeclarationFile } from "./syntax.ts";
 
 const without = (targets: ReadonlyArray<Target>, others: ReadonlyArray<Target>) =>
@@ -39,10 +40,13 @@ export const changedPaths = (workspace: TypeScript.Workspace, evidence: Evidence
 			}),
 		);
 		const { snapshot } = yield* openSources(workspace, new Map(opened));
+		const projects = snapshot.getProjects();
+		const runtime = yield* openRuntimeFiles(workspace, projects, evidence.removable);
 		const graph = yield* makeGraph(
 			workspace,
-			makeReader(workspace, files),
-			snapshot.getProjects(),
+			makeReader(workspace, files, runtime),
+			runtime,
+			projects,
 			evidence.removable,
 		);
 		const references = yield* graph.references;

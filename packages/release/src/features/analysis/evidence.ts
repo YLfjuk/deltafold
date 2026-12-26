@@ -1,7 +1,11 @@
 import { Array as Arr, Effect, Order, Schema } from "effect";
 
 import type { TypeScript } from "@deltafold/typescript";
+import { ReleaseSource } from "../workspace/index.ts";
 import type { References } from "./contract.ts";
+import type { ModuleMap } from "./module-map.ts";
+import { packageNameOf, readModuleMap, ruleTextOf } from "./module-map.ts";
+import { withoutByteOrderMark } from "./syntax.ts";
 
 /** A file that an import leads to. */
 export type Target = {
@@ -21,6 +25,12 @@ export type Evidence = {
 		readonly patterns: ReadonlyArray<string>;
 		readonly paths: ReadonlyArray<string>;
 	}>;
+	/**
+	 * The manifest entries that map the imports behind an id or a factory, by the path of the
+	 * manifest and by specifier. An entry is `undefined` where a manifest would count but does
+	 * not exist. An installed manifest is not among `files`.
+	 */
+	readonly mappings: ReadonlyMap<string, ReadonlyMap<string, string | undefined>>;
 	/** What leads to each removable file, with an entry for every file. */
 	readonly references: ReadonlyMap<string, References>;
 	/** The path that kept analysis from searching the whole workspace for references. */
@@ -48,10 +58,36 @@ export class SourceChanged extends Schema.TaggedError<
 	}
 }
 
+/** Reads the manifest at a path, with the real directory of its package. */
+export const readPackage = (workspace: TypeScript.Workspace, path: string) =>
+	Effect.gen(function* () {
+		const manifest = readModuleMap(withoutByteOrderMark(yield* workspace.read(path)));
+		const real = yield* workspace.realPath(path);
+
+		return manifest === undefined
+			? undefined
+			: {
+					manifest,
+					directory: ReleaseSource.dirname(
+						/^(?:\/|[A-Za-z]:)/.test(real) ? real : workspace.absolute(real),
+					),
+				};
+	}).pipe(Effect.orElseSucceed(() => undefined));
+
+/** The entry of a package that maps a specifier. A dependency can have another name. */
+export const mappingOf = (
+	{ directory, manifest }: { readonly directory: string; readonly manifest: ModuleMap },
+	specifier: string,
+) =>
+	JSON.stringify([
+		manifest.name,
+		ruleTextOf({ ...manifest, name: packageNameOf(specifier) }, specifier, directory),
+	]);
+
 /** The files that differ from the evidence, which does not cover new references or targets. */
 export const changedFiles = (
 	workspace: TypeScript.Workspace,
-	evidence: Pick<Evidence, "files" | "matches">,
+	evidence: Pick<Evidence, "files" | "mappings" | "matches">,
 ): Effect.Effect<ReadonlyArray<string>, TypeScript.ReadFailed> =>
 	Effect.gen(function* () {
 		const changed = new Set<string>();
@@ -70,6 +106,13 @@ export const changedFiles = (
 				.pipe(Effect.orElseSucceed((): string | undefined => undefined));
 
 			if (current !== text) changed.add(path);
+		}
+
+		for (const [path, rules] of evidence.mappings) {
+			const found = yield* readPackage(workspace, path);
+
+			for (const [specifier, rule] of rules)
+				if ((found && mappingOf(found, specifier)) !== rule) changed.add(path);
 		}
 
 		return Arr.sort(changed, Order.String);

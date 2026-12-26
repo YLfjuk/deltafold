@@ -36,21 +36,23 @@ const packageNameOf = ({ reader }: Context, source: Source, expression: Expressi
 		// What remains a reference has no value that analysis can prove.
 		if (isIdentifier(call) || isPropertyAccessExpression(call)) return undefined;
 
+		if (
+			isCallExpression(call) &&
+			(yield* reader.isOwn(value.source, unwrap(call.expression), ["Package"], "make"))
+		) {
+			const [argument] = call.arguments;
+			const name =
+				argument === undefined ? undefined : yield* reader.stringOf(value.source, argument);
+
+			if (name !== undefined) return name;
+		}
+
 		const literal = yield* reader.literalPropertyOf(value.source, call, "name");
 
-		if (literal !== undefined) return literal;
+		// Only the type gives this name, so nothing shows where it comes from.
+		if (literal !== undefined) reader.distrust();
 
-		// A name read from a JSON manifest has the type `string`.
-
-		if (
-			!isCallExpression(call) ||
-			!(yield* reader.isOwn(value.source, unwrap(call.expression), ["Package"], "make"))
-		)
-			return undefined;
-
-		const [name] = call.arguments;
-
-		return name === undefined ? undefined : yield* reader.stringOf(value.source, name);
+		return literal;
 	});
 
 const readChange = (context: Context, source: Source, path: string, element: Expression) =>

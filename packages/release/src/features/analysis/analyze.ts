@@ -15,6 +15,7 @@ import { changedFiles, SourceChanged } from "./evidence.ts";
 import { makeGraph } from "./graph.ts";
 import type { Reader, Source } from "./reader.ts";
 import { AnalysisFailed, ask, makeReader, openSources } from "./reader.ts";
+import { openRuntimeFiles } from "./runtime-files.ts";
 import { isDeclarationFile, spanOf } from "./syntax.ts";
 import { readIndex } from "./versions.ts";
 
@@ -166,13 +167,14 @@ export const analyze = Effect.fn("deltafold.release.analyze")(function* (options
 		{ concurrency },
 	);
 	const files = new Map(texts);
-	const inputs = { files, matches };
 
 	if (paths.length === 0)
 		return {
 			...nothing,
 			evidence: {
-				...inputs,
+				files,
+				matches,
+				mappings: new Map(),
 				references: new Map(),
 				unread: undefined,
 				targets: new Map(),
@@ -181,11 +183,16 @@ export const analyze = Effect.fn("deltafold.release.analyze")(function* (options
 		} satisfies Analysis;
 
 	const { compilerPath, snapshot } = yield* openSources(workspace, texts);
-	const reader = makeReader(workspace, files);
+	const projects = snapshot.getProjects();
+	const removable = [...pendingMatch.paths, ...draftMatch.paths].filter(
+		(path) => !isDeclarationFile(path),
+	);
+	const runtime = yield* openRuntimeFiles(workspace, projects, removable);
+	const reader = makeReader(workspace, files, runtime);
+	const inputs = { files, matches, mappings: reader.mappings };
 	const issues: Array<SourceIssue> = [];
 	const uncertain = new Set<string>();
 	const changes = new Map<string, Change>();
-	const projects = snapshot.getProjects();
 	const sources = new Map<string, Source>();
 	const malformed = new Set<string>();
 
@@ -209,10 +216,7 @@ export const analyze = Effect.fn("deltafold.release.analyze")(function* (options
 	}
 
 	yield* recordConfigs(reader, projects);
-	const removable = [...pendingMatch.paths, ...draftMatch.paths].filter(
-		(path) => !isDeclarationFile(path),
-	);
-	const graph = yield* makeGraph(workspace, reader, projects, removable);
+	const graph = yield* makeGraph(workspace, reader, runtime, projects, removable);
 	const context: Context = { reader, areas, graph, changes, report: reportTo(issues) };
 
 	/** The sources of one area that the compiler could parse. */

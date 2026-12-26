@@ -90,6 +90,14 @@ export const packages: AnalyzeOptions["packages"] = [
 
 export type Files = Readonly<Record<string, string>>;
 
+const linkPrefix = "link:";
+
+/** The text that stands for a link to another file of the workspace. */
+export const linkTo = (path: string) => `${linkPrefix}${path}`;
+
+export const linkTargetOf = (text: string) =>
+	text.startsWith(linkPrefix) ? text.slice(linkPrefix.length) : undefined;
+
 /** Every file of the base workspace, with more files on top. */
 export const workspaceFiles = (files: Files): Files => ({ ...installed, ...base, ...files });
 

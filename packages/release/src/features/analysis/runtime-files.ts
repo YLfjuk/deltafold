@@ -1,4 +1,5 @@
 import { Array as Arr, Effect, Order, PlatformError, Predicate } from "effect";
+import type { Project } from "typescript/async";
 
 import type { TypeScript } from "@deltafold/typescript";
 import { ReleaseSource } from "../workspace/index.ts";
@@ -657,5 +658,17 @@ export const makeRuntimeFiles = (
 		};
 	});
 };
+
+/** Finds the files that load for the projects of one snapshot. */
+export const openRuntimeFiles = (
+	workspace: TypeScript.Workspace,
+	projects: ReadonlyArray<Project>,
+	removable: ReadonlyArray<string>,
+) =>
+	makeRuntimeFiles(
+		workspace,
+		removable,
+		projects.some(({ program }) => program.getCompilerOptions().preserveSymlinks === true),
+	);
 
 export type RuntimeFiles = Effect.Success<ReturnType<typeof makeRuntimeFiles>>;

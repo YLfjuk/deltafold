@@ -737,6 +737,90 @@ layer(NodeFileSystem.layer)("analyze on disk", (it) => {
 		);
 	}
 
+	it.effect(
+		"verifies a change with packages in a store, and finds an edit of their entries",
+		() =>
+			Effect.gen(function* () {
+				const fs = yield* FileSystem.FileSystem;
+				const root = yield* fixture({
+					[pendingPath]: timeout,
+					[draftPath]: draft(`../../${pendingPath}`),
+				});
+				const store = "node_modules/.pnpm";
+				const core = `${store}/deltafold@1.0.0/node_modules/deltafold`;
+				const release = `${store}/@deltafold+release@1.0.0/node_modules/@deltafold/release`;
+
+				for (const [from, to] of [
+					["node_modules/deltafold", core],
+					["node_modules/@deltafold/release", release],
+				] as const) {
+					yield* fs.makeDirectory(`${root}/${to}/..`, { recursive: true });
+					yield* fs.rename(`${root}/${from}`, `${root}/${to}`);
+					yield* link(root, [to, from]);
+				}
+
+				yield* link(root, [core, `${release}/../../deltafold`]);
+				yield* Effect.gen(function* () {
+					const workspace = yield* TypeScript.Workspace;
+					const before = yield* analyze({ packages });
+					expect(consumption(before, draftPath)).toMatchObject([{ action: "consume" }]);
+					expect(yield* changedPaths(workspace, before.evidence)).toEqual([]);
+
+					yield* write(root, {
+						[`${core}/browser.js`]: "export {};\n",
+						[`${core}/package.json`]: JSON.stringify({
+							name: "deltafold",
+							type: "module",
+							exports: { ".": { browser: "./browser.js", default: "./index.js" } },
+						}),
+					});
+					expect(yield* changedPaths(workspace, before.evidence)).not.toEqual([]);
+					expect(consumption(yield* analyze({ packages }), draftPath)).toMatchObject([
+						{ action: "retain", reason: "unverified" },
+					]);
+				}).pipe(
+					// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
+					Effect.provide(TypeScriptNode.layer({ root })),
+				);
+			}),
+	);
+
+	for (const [name, exports, expected] of [
+		["one file", "./a.ts", "consume"],
+		["its types and another file", { types: "./a.ts", default: "./b.ts" }, "retain"],
+	] as const) {
+		it.effect(`gives ${expected} for the id of a linked package that exports ${name}`, () =>
+			Effect.gen(function* () {
+				const root = yield* fixture({
+					[pendingPath]: `import { Change } from "deltafold";
+import { id } from "../../../../tools/id.ts";
+export const timeout = Change.make(id)\`Text.\`;
+`,
+					[draftPath]: draft(`../../${pendingPath}`),
+					"tools/id.ts": 'export { id } from "ids";\n',
+					"packages/ids/package.json": JSON.stringify({
+						name: "@acme/ids",
+						type: "module",
+						exports: { ".": exports },
+					}),
+					"packages/ids/a.ts": 'export const id = "a";\n',
+					"packages/ids/b.ts": 'export const id = "b";\n',
+				});
+				yield* link(root, ["packages/ids", "node_modules/ids"]);
+				yield* Effect.gen(function* () {
+					const workspace = yield* TypeScript.Workspace;
+					const before = yield* analyze({ packages });
+					expect(before.changes).toMatchObject([{ id: "a" }]);
+					expect(consumption(before, draftPath)).toMatchObject([{ action: expected }]);
+					expect(yield* changedPaths(workspace, before.evidence)).toEqual([]);
+				}).pipe(
+					// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
+					Effect.provide(TypeScriptNode.layer({ root })),
+				);
+			}),
+		);
+	}
+
 	for (const [specifier, target, types] of [
 		["#settings", "settings.json", "settings.d.ts"],
 		["#settings.js", "settings.json", "settings.d.ts"],

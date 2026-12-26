@@ -28,8 +28,8 @@ import { ownLoadsOf } from "./own-loads.ts";
 import type { Reader } from "./reader.ts";
 import { ask } from "./reader.ts";
 import { hasCodeExtension, isCode, makeReferences } from "./references.ts";
-import type { Loadable, Resolved } from "./runtime-files.ts";
-import { isBuiltin, makeRuntimeFiles } from "./runtime-files.ts";
+import type { Loadable, Resolved, RuntimeFiles } from "./runtime-files.ts";
+import { isBuiltin } from "./runtime-files.ts";
 import { isDeclarationFile, isErasedImport, isRelative } from "./syntax.ts";
 import { canonicalPath } from "./workspace-scan.ts";
 
@@ -112,15 +112,11 @@ const note = (found: ReadonlyMap<string, Set<string>>, from: string, targets: It
 export const makeGraph = (
 	workspace: TypeScript.Workspace,
 	reader: Reader,
+	runtime: RuntimeFiles,
 	projects: ReadonlyArray<Project>,
 	removable: ReadonlyArray<string>,
 ) =>
 	Effect.gen(function* () {
-		const runtime = yield* makeRuntimeFiles(
-			workspace,
-			removable,
-			projects.some(({ program }) => program.getCompilerOptions().preserveSymlinks === true),
-		);
 		const references = yield* makeReferences(workspace, runtime, removable);
 		const isListed = new Set(removable);
 		/** The first path that analysis could not follow to every file. */
