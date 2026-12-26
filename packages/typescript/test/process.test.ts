@@ -90,6 +90,35 @@ layer(NodeFileSystem.layer)("a compiler process that dies", (it) => {
 		);
 	}
 
+	it.effect("fails concurrent and later snapshots when its output cannot be read", () =>
+		Effect.gen(function* () {
+			const cause = new Error("read");
+			const children = intercept("initialize", (child) => child.stdout.destroy(cause));
+			const exits = yield* run(
+				Effect.gen(function* () {
+					const attempt = Effect.exit(Effect.scoped(open));
+					const together = yield* Effect.all([attempt, attempt], {
+						concurrency: "unbounded",
+					});
+
+					return [...together, yield* attempt];
+				}),
+			);
+
+			for (const exit of exits) {
+				expect(exit).toMatchObject(
+					Exit.fail({
+						_tag: "@deltafold/typescript/CompilerUnavailable",
+						cause: { message: "Could not read from the TypeScript compiler", cause },
+					}),
+				);
+			}
+
+			expect(children).toHaveLength(1);
+			expect(children.every(hasExited)).toBe(true);
+		}),
+	);
+
 	it.effect("rejects a request on an open snapshot, then closes every scope", () =>
 		Effect.gen(function* () {
 			killOn("getDefaultProjectForFile");
@@ -120,6 +149,26 @@ layer(NodeFileSystem.layer)("a compiler process that dies", (it) => {
 			);
 
 			expect(exits.some(Exit.isSuccess)).toBe(true);
+			expect(children).toHaveLength(1);
+			expect(children.every(hasExited)).toBe(true);
+		}),
+	);
+
+	it.effect("keeps the process that starts while the first open is interrupted", () =>
+		Effect.gen(function* () {
+			const children = intercept("none", () => {});
+			yield* run(
+				Effect.gen(function* () {
+					const first = yield* Effect.forkChild(Effect.scoped(open), {
+						startImmediately: true,
+					});
+					yield* Fiber.interrupt(first);
+					expect(children).toHaveLength(1);
+
+					yield* Effect.scoped(open);
+				}),
+			);
+
 			expect(children).toHaveLength(1);
 			expect(children.every(hasExited)).toBe(true);
 		}),

@@ -1,13 +1,17 @@
-// The package compiles without Node.js types, so this declares what `src/node` uses.
+// `@deltafold/typescript` compiles without Node.js types, so this declares what its Node.js
+// entry and tests use. Packages that do not compile that entry exclude this file.
 
 declare module "node:buffer" {
-	export class Buffer extends Uint8Array {
-		static byteLength(text: string): number;
-		static concat(chunks: ReadonlyArray<Uint8Array>): Buffer;
-		static from(text: string, encoding: "base64"): Buffer;
+	export interface Buffer extends Uint8Array {
 		indexOf(value: number | string, fromIndex?: number): number;
 		toString(encoding?: "utf8", start?: number, end?: number): string;
 	}
+
+	export const Buffer: {
+		byteLength(text: string): number;
+		concat(chunks: ReadonlyArray<Uint8Array>): Buffer;
+		from(text: string, encoding: "base64"): Buffer;
+	};
 }
 
 declare module "node:child_process" {
@@ -17,7 +21,11 @@ declare module "node:child_process" {
 			write(text: string): void;
 			end(): void;
 		};
-		readonly stdout: { on(event: "data", listener: (chunk: Uint8Array) => void): void };
+		readonly stdout: {
+			on(event: "data", listener: (chunk: Uint8Array) => void): void;
+			on(event: "error", listener: (error: Error) => void): void;
+			destroy(error: Error): void;
+		};
 		once(event: "error", listener: (error: Error) => void): void;
 		once(event: "close", listener: (code: number | null, signal: string | null) => void): void;
 		kill(signal: "SIGKILL"): boolean;
@@ -61,5 +69,5 @@ declare module "node:url" {
 }
 
 interface ImportMeta {
-	readonly url: string;
+	url: string;
 }

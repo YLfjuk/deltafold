@@ -17,5 +17,7 @@
 		"e2e/__fixtures__/workspace/packages/widgets/.deltafold/versions/1.2.0.ts",
 		"e2e/__fixtures__/workspace/packages/widgets/.deltafold/versions/index.ts"
 	],
-	"include": ["e2e", "../../@types"]
+	"include": ["e2e", "../../@types"],
+	// This project uses the full Node.js types.
+	"exclude": ["../../@types/node.d.ts"]
 }

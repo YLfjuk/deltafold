@@ -28,7 +28,7 @@ const compiler = (cwd: string) =>
 		const scope = yield* Effect.scope;
 		// The first snapshot loads the API and starts the process, which the layer's scope
 		// stops. A failed start stays cached, so nothing starts the compiler again.
-		const start = yield* Effect.cached(
+		const cachedStart = yield* Effect.cached(
 			Effect.acquireRelease(
 				request(async () => {
 					const { API } = await import("typescript/async");
@@ -38,6 +38,9 @@ const compiler = (cwd: string) =>
 				(api) => Effect.ignore(request(() => api.close())),
 			).pipe(Scope.provide(scope)),
 		);
+		// The cache forgets a start whose last caller is interrupted, but the process still
+		// starts. Callers therefore wait for it, so the next one reuses it.
+		const start = Effect.uninterruptible(cachedStart);
 
 		const allocate = (path: string, taken: Set<string>) =>
 			Effect.gen(function* () {
