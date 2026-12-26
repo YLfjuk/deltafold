@@ -518,6 +518,18 @@ workspace. It reports `ConsumedImport` when that includes a draft or a pending f
 even if the declaration reads a name from elsewhere. An `import type` or `export type`
 loads nothing, so it does not count.
 
+Analysis follows the files that load at run time, which the compiler does not always
+find:
+
+- For declarations, it reads the compiled file beside them, and every target that the
+  package's manifest gives the specifier.
+- It finds the file that a `require` in a TypeScript module names.
+- It reads a file that no loaded project includes as text, and treats each quoted path
+  in it as a load.
+
+It reports `UnresolvedBinding` when it cannot find the file. Build a package before
+analysis if its source is not among its export targets.
+
 A draft consumes a pending file only when all of these are true:
 
 - Every draft and version module was read in full, and every index is valid.
@@ -556,10 +568,14 @@ and each workspace module that a copied import loads. An edit to any of them mak
 evidence stale. It also holds every path that the patterns matched, and the importers of
 each pending file.
 
+The evidence also records where the imports of these modules lead. A new file or an
+edited manifest can redirect an import without a change to the module itself.
+
 `changedPaths` compares the evidence with the workspace and also finds new and removed
-drafts. If there are pending files, it then opens a new compiler snapshot and
-compares their importers, so an unrelated edit does not make the evidence stale. If
-the compiler fails, nothing confirms the evidence: do not write or remove files.
+drafts. If analysis read a release file, it then opens a new compiler snapshot. There
+it compares the importers of each pending file and the targets of the recorded imports,
+so an unrelated edit does not make the evidence stale. If the compiler fails, nothing
+confirms the evidence: do not write or remove files.
 
 Read files through `TypeScript.Workspace` for this comparison, because it keeps the
 byte order mark. Analysis fails if a file changes while it runs.

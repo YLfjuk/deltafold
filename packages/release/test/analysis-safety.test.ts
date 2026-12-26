@@ -39,6 +39,13 @@ const outcome = (files: Files) =>
 		),
 	}));
 
+const guidePackage = (target: string, types = "./docs/guide.d.ts") =>
+	JSON.stringify({
+		name: "acme",
+		exports: { "./guide": { types, default: target } },
+		imports: { "#guide": { types, default: target } },
+	});
+
 layer(CompilerProcess.layer)("consumption safety", (it) => {
 	describe("values", () => {
 		const altered = `import { ReleaseChange } from "@deltafold/release";
@@ -734,6 +741,11 @@ export const item = Change.make("a")\`Text.\`;
 						"packages/deltafold/change.ts":
 							'export { make } from "../../tools/genuine.js";\n',
 						"tools/genuine.d.ts": genuine,
+						"tools/genuine.js": "exports.make = () => {};\n",
+						...(target.endsWith("js") && {
+							[`packages/deltafold/${target.slice(2)}`]:
+								'export * as Change from "./change.js";\n',
+						}),
 						"packages/deltafold/index.ts": nothing,
 						"packages/deltafold/release.ts": nothing,
 						[`packages/deltafold/${alias}`]: isGenuine
@@ -747,6 +759,7 @@ export const item = Change.make("a")\`Text.\`;
 						[next]: select(importItem),
 					});
 
+					expect(result.issues).toEqual([]);
 					expect(result.ids).toEqual(["a"]);
 					expect(result.files).toEqual({ [a]: expected });
 				}),
@@ -1137,6 +1150,28 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 			].map(
 				(call) => [call, "imported", "src/use.cts", `export const use = ${call};`] as const,
 			),
+			...[
+				`declare const require: (name: string) => unknown;\nexport const use = require(${load});`,
+				'declare const require: (name: string) => unknown;\nexport const use = require("acme/active");',
+				`declare function require(name: string): unknown;\nexport const use = require(${load});`,
+				`declare global {\n\tvar require: (name: string) => unknown;\n}\nexport const use = require(${load});`,
+				'declare const require: (name: string) => unknown;\nconst load = require;\nexport const use = load("acme/active");',
+				'declare const load: (name: string) => unknown;\nexport const use = load("acme/active");',
+			].map(
+				(text) =>
+					[
+						`the declaration in ${text.split("\n").join(" ")}`,
+						"imported",
+						"src/use.cts",
+						text,
+					] as const,
+			),
+			[
+				"a real function named require",
+				"consume",
+				"src/use.ts",
+				`function require(name: string) {\n\treturn name;\n}\nexport const use = require(${load});`,
+			],
 			[
 				"a loader from a chain of modules",
 				"imported",
@@ -1292,6 +1327,193 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 		}
 	});
 
+	describe("helpers", () => {
+		const later = ".deltafold/drafts/later.cts";
+		const declared = { "docs/guide.d.ts": "export declare const guide: string;\n" };
+		const durable = 'exports.guide = "text";\n';
+		const text = 'export const guide = "text";\n';
+		const helper = 'import { guide } from "../../docs/helper.cts";';
+		const cases: ReadonlyArray<
+			readonly [name: string, imports: string, files: Files, reasons: ReadonlyArray<string>]
+		> = [
+			[
+				"requires a module that requires a draft",
+				helper,
+				{
+					"docs/helper.cts": `require("./child.cts");\n${text}`,
+					"docs/child.cts": 'require("../.deltafold/drafts/later.cts");\n',
+				},
+				["ConsumedImport"],
+			],
+			[
+				"requires a module without its extension that requires a draft",
+				helper,
+				{
+					"docs/helper.cts": `require("./child");\n${text}`,
+					"docs/child/index.ts": 'require("../../.deltafold/drafts/later.cts");\n',
+				},
+				["ConsumedImport"],
+			],
+			[
+				"loads a draft with createRequire",
+				helper,
+				{
+					"docs/helper.cts": `import { createRequire } from "node:module";\nconst load = createRequire(__filename);\nload("../.deltafold/drafts/later.cts");\n${text}`,
+				},
+				["ConsumedImport"],
+			],
+			[
+				"loads a draft with a loader from another module",
+				helper,
+				{
+					"docs/helper.cts": `import { load } from "./load.ts";\nload("./.deltafold/drafts/later.cts");\n${text}`,
+					"docs/load.ts":
+						'import { createRequire } from "node:module";\nexport const load = createRequire(new URL("../package.json", import.meta.url));\n',
+				},
+				["ConsumedImport"],
+			],
+			[
+				"declares the require that loads a draft",
+				helper,
+				{
+					"docs/helper.cts": `declare const require: (name: string) => unknown;\nrequire("../.deltafold/drafts/later.cts");\n${text}`,
+				},
+				["ConsumedImport"],
+			],
+			[
+				"requires a file outside every project that requires a draft",
+				helper,
+				{
+					"docs/helper.cts": `require("./plain.cjs");\n${text}`,
+					"docs/plain.cjs": 'require("./deep.cjs");\n',
+					"docs/deep.cjs": 'require("../.deltafold/drafts/later.cts");\n',
+				},
+				["ConsumedImport"],
+			],
+			[
+				"has declarations beside code that requires a draft",
+				'import { guide } from "../../docs/guide.js";',
+				{
+					...declared,
+					"docs/guide.js": 'exports.guide = require("../.deltafold/drafts/later.cts");\n',
+				},
+				["ConsumedImport"],
+			],
+			[
+				"requires a missing file",
+				helper,
+				{ "docs/helper.cts": `require("./missing.cjs");\n${text}` },
+				["UnresolvedBinding"],
+			],
+			[
+				"requires durable modules",
+				helper,
+				{
+					"docs/helper.cts": `require("./child.cts");\nrequire("./plain.cjs");\nrequire("./data.json");\n${text}`,
+					"docs/child.cts": 'require("./helper.cts");\nexport {};\n',
+					"docs/plain.cjs": `// It's durable.\n${durable}`,
+					"docs/data.json": "{}",
+				},
+				[],
+			],
+			[
+				"has declarations beside durable code",
+				'import { guide } from "../../docs/guide.js";',
+				{ ...declared, "docs/guide.js": durable },
+				[],
+			],
+			[
+				"is a package export that loads a draft at run time",
+				'import { guide } from "acme/guide";',
+				{ ...declared, "package.json": guidePackage(`./${later}`) },
+				["ConsumedImport"],
+			],
+			[
+				"loads a package export that is a draft at run time",
+				helper,
+				{
+					...declared,
+					"package.json": guidePackage(`./${later}`),
+					"docs/helper.cts": `import "acme/guide";\n${text}`,
+				},
+				["ConsumedImport"],
+			],
+			[
+				"loads a package import that is a draft at run time",
+				helper,
+				{
+					...declared,
+					"package.json": guidePackage(`./${later}`),
+					"docs/helper.cts": `import "#guide";\n${text}`,
+				},
+				["ConsumedImport"],
+			],
+			[
+				"is a package export whose code requires a draft",
+				'import { guide } from "acme/guide";',
+				{
+					...declared,
+					"package.json": guidePackage("./docs/guide.cjs"),
+					"docs/guide.cjs":
+						'exports.guide = require("../.deltafold/drafts/later.cts").guide;\n',
+				},
+				["ConsumedImport"],
+			],
+			[
+				"is a package export without its code",
+				'import { guide } from "acme/guide";',
+				{ ...declared, "package.json": guidePackage("./docs/guide.cjs") },
+				["UnresolvedBinding"],
+			],
+			[
+				"is a package export with durable code",
+				'import { guide } from "acme/guide";',
+				{
+					...declared,
+					"package.json": guidePackage("./docs/guide.cjs"),
+					"docs/guide.cjs": durable,
+				},
+				[],
+			],
+			[
+				"is a package export with source and no build",
+				'import { guide } from "acme/guide";',
+				{
+					"docs/guide.ts": text,
+					"package.json": guidePackage("./dist/guide.js", "./docs/guide.ts"),
+				},
+				[],
+			],
+		];
+
+		for (const [name, imports, files, reasons] of cases) {
+			it.effect(`gives ${reasons.join(" ") || "no issues"} for a helper that ${name}`, () =>
+				Effect.gen(function* () {
+					const result = yield* outcome({
+						[later]: `import { ReleaseDraft } from "@deltafold/release";
+import { group } from "../release.ts";
+export const guide = "gone";
+export const later = ReleaseDraft.make(group, { packages: [] });
+`,
+						...files,
+						[a]: `import { ProjectChange } from "../change.ts";
+${imports}
+export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\${guide}\`;
+`,
+						[next]: select(importItem),
+					});
+
+					expect(result.reasons).toEqual(
+						reasons.length === 0 ? [] : [...reasons, "UnsupportedDraft"],
+					);
+					expect(result.files).toEqual({
+						[a]: reasons.length === 0 ? "consume" : "uncertain",
+					});
+				}),
+			);
+		}
+	});
+
 	it.effect("consumes a file that only its own id seems to name", () =>
 		Effect.gen(function* () {
 			const result = yield* outcome({
@@ -1323,19 +1545,32 @@ export const ProjectChange = Base;
 			}),
 			"package.json": JSON.stringify({
 				name: "acme",
-				exports: { "./active": "./.deltafold/changes/a.ts" },
+				exports: {
+					"./active": "./.deltafold/changes/a.ts",
+					"./text": { types: "./docs/text.d.ts", default: "./docs/text.js" },
+				},
 			}),
+			"docs/text.d.ts": "export declare const text: string;\n",
+			"docs/text.js": 'export const text = "text";\n',
 			"src/consumer.ts": "export {};\n",
 			"tools/load.ts":
 				'import { createRequire } from "node:module";\nexport const load = createRequire(import.meta.url);\n',
 			"tools/alias.ts": 'import { load } from "./load.ts";\nexport const read = load;\n',
 			"docs/helper.ts":
-				'import { word } from "./words.ts";\nexport const title = () => word;\n',
+				'import { more } from "./more";\nimport { word } from "./words.ts";\nrequire("./child");\nimport "acme/text";\nexport const title = () => word + more;\n',
+			"docs/more/index.ts": 'export const more = "more";\n',
+			"docs/child/index.cjs": "exports.child = 1;\n",
+			"packages/widgets/.deltafold/names/index.ts": 'export const name = "widgets";\n',
+			"packages/widgets/.deltafold/package.ts": `import { Package } from "deltafold";
+import { name } from "./names";
+export const widgets = Package.make("@acme/widgets", { name });
+`,
+			"tools/api/index.ts": 'export * from "../outer.ts";\n',
 			"docs/words.ts": 'export const word = "word";\n',
 			"tools/outer.ts": 'export * from "./inner.ts";\n',
 			"tools/inner.ts": 'export * from "@deltafold/release";\n',
 			[a]: `import { title } from "../../docs/helper.ts";
-import { ReleaseChange } from "../../tools/outer.ts";
+import { ReleaseChange } from "../../tools/api";
 export const item = ReleaseChange.make("a", { bump: "patch" })\`\${title()}\`;
 `,
 			[next]: select(importItem),
@@ -1388,6 +1623,58 @@ export const item = ReleaseChange.make("a", { bump: "patch" })\`\${title()}\`;
 			],
 			["an edit of a module that no helper loads", "docs/links.ts", "export {};\n", []],
 			[
+				"a new module that takes over a factory's import",
+				"tools/api.ts",
+				"export const ReleaseChange = {};\n",
+				["tools/api.ts"],
+			],
+			[
+				"a new module that takes over a helper's import",
+				"docs/more.ts",
+				'export const more = "other";\n',
+				["docs/more.ts"],
+			],
+			[
+				"a new file that takes over a helper's require",
+				"docs/child.cts",
+				'require("../.deltafold/drafts/next.ts");\n',
+				["docs/child.cts"],
+			],
+			[
+				"an edit of a file that a helper requires",
+				"docs/child/index.cjs",
+				'require("../../.deltafold/drafts/next.ts");\n',
+				["docs/child/index.cjs"],
+			],
+			[
+				"a new module that takes over a package's import",
+				"packages/widgets/.deltafold/names.ts",
+				'export const name = "other";\n',
+				["packages/widgets/.deltafold/names.ts"],
+			],
+			[
+				"an edit of the code behind declarations",
+				"docs/text.js",
+				'import "../.deltafold/drafts/next.ts";\n',
+				["docs/text.js"],
+			],
+			[
+				"a manifest edit that moves only the code behind declarations",
+				"package.json",
+				JSON.stringify({
+					name: "acme",
+					exports: {
+						"./active": "./.deltafold/changes/a.ts",
+						"./text": {
+							types: "./docs/text.d.ts",
+							default: "./.deltafold/drafts/next.ts",
+						},
+					},
+				}),
+				[next],
+			],
+			["a new unrelated package", "tools/other/package.json", '{ "name": "other" }', []],
+			[
 				"an edit of a module between two star exports",
 				"tools/inner.ts",
 				"export const ReleaseChange = {};\n",
@@ -1431,16 +1718,16 @@ export const item = ReleaseChange.make("a", { bump: "patch" })\`\${title()}\`;
 			);
 		});
 
-		it.effect("opens the compiler only to compare importers", () => {
-			const memory = memoryWorkspace({ [next]: draft("widgets") });
+		it.effect("opens no compiler without release files", () => {
+			const memory = memoryWorkspace({});
 
 			return Effect.gen(function* () {
 				const workspace = yield* TypeScript.Workspace;
 				const { evidence } = yield* analyze({ packages });
-				expect(memory.opened()).toBe(1);
+				expect(memory.opened()).toBe(0);
 
 				expect(yield* changedPaths(workspace, evidence)).toEqual([]);
-				expect(memory.opened()).toBe(1);
+				expect(memory.opened()).toBe(0);
 			}).pipe(
 				// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
 				Effect.provide(memory.layer),

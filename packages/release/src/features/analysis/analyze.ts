@@ -12,10 +12,10 @@ import type { Analysis, Change, Draft, SourceIssue, VersionIndex } from "./contr
 import { readDraft } from "./drafts.ts";
 import type { Evidence } from "./evidence.ts";
 import { changedFiles, SourceChanged } from "./evidence.ts";
-import { findImporters } from "./importers.ts";
+import { makeGraph } from "./graph.ts";
 import type { Reader, Source } from "./reader.ts";
-import { AnalysisFailed, ask, isDeclarationFile, makeReader, openSources } from "./reader.ts";
-import { spanOf } from "./syntax.ts";
+import { AnalysisFailed, ask, makeReader, openSources } from "./reader.ts";
+import { isDeclarationFile, spanOf } from "./syntax.ts";
 import { readIndex } from "./versions.ts";
 
 export type AnalyzeOptions = {
@@ -169,14 +169,16 @@ export const analyze = Effect.fn("deltafold.release.analyze")(function* (options
 	const inputs = { files, matches };
 
 	if (paths.length === 0)
-		return { ...nothing, evidence: { ...inputs, importers: new Map() } } satisfies Analysis;
+		return {
+			...nothing,
+			evidence: { ...inputs, importers: new Map(), targets: new Map(), removable: [] },
+		} satisfies Analysis;
 
 	const { compilerPath, snapshot } = yield* openSources(workspace, texts);
 	const reader = makeReader(workspace, files);
 	const issues: Array<SourceIssue> = [];
 	const uncertain = new Set<string>();
 	const changes = new Map<string, Change>();
-	const context: Context = { reader, areas, changes, report: reportTo(issues) };
 	const projects = snapshot.getProjects();
 	const sources = new Map<string, Source>();
 	const malformed = new Set<string>();
@@ -201,6 +203,11 @@ export const analyze = Effect.fn("deltafold.release.analyze")(function* (options
 	}
 
 	yield* recordConfigs(reader, projects);
+	const removable = [...pendingMatch.paths, ...draftMatch.paths].filter(
+		(path) => !isDeclarationFile(path),
+	);
+	const graph = yield* makeGraph(workspace, reader, projects, removable);
+	const context: Context = { reader, areas, graph, changes, report: reportTo(issues) };
 
 	/** The sources of one area that the compiler could parse. */
 	const parsed = (match: Evidence["matches"][number]) =>
@@ -242,12 +249,10 @@ export const analyze = Effect.fn("deltafold.release.analyze")(function* (options
 		else indexes.push(index);
 	}
 
-	const importers = yield* findImporters(
-		workspace,
-		reader,
-		projects,
+	const importers = yield* graph.importersOf(
 		pendingMatch.paths.filter((path) => !isDeclarationFile(path)),
 	);
+	const targets = yield* graph.targetsOf([...files.keys()]);
 	const changed = yield* changedFiles(workspace, inputs);
 
 	if (changed.length > 0) return yield* new SourceChanged({ paths: changed });
@@ -264,6 +269,6 @@ export const analyze = Effect.fn("deltafold.release.analyze")(function* (options
 		indexes,
 		issues: [...issues, ...duplicateChanges(found), ...duplicateAssignments(drafts, changes)],
 		uncertain: [...uncertain],
-		evidence: { ...inputs, importers },
+		evidence: { ...inputs, importers, targets, removable },
 	} satisfies Analysis;
 }, Effect.scoped);

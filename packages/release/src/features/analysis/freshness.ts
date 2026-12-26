@@ -1,24 +1,33 @@
 import { Array as Arr, Effect, Order, Schema } from "effect";
 
 import type { TypeScript } from "@deltafold/typescript";
-import type { Evidence } from "./evidence.ts";
+import type { Evidence, Target } from "./evidence.ts";
 import { changedFiles, SourceChanged } from "./evidence.ts";
-import { findImporters } from "./importers.ts";
-import { isDeclarationFile, makeReader, openSources } from "./reader.ts";
+import { makeGraph } from "./graph.ts";
+import { makeReader, openSources } from "./reader.ts";
+import { isDeclarationFile } from "./syntax.ts";
+
+const without = (targets: ReadonlyArray<Target>, others: ReadonlyArray<Target>) =>
+	targets.filter(
+		({ specifier, target }) =>
+			!others.some((other) => other.specifier === specifier && other.target === target),
+	);
+
+const isListed = ({ specifier }: Target) => specifier !== "";
 
 /**
  * The sorted paths that no longer match the evidence: files that were added, removed, or
- * changed, and modules that started or stopped importing a pending file. An unreadable file
- * counts as changed.
+ * changed, modules that started or stopped importing a pending file, and files to which an
+ * import now leads instead. An unreadable file counts as changed.
  *
- * It opens a new compiler snapshot when files match and there are pending files. If the
+ * It opens a new compiler snapshot when files match and analysis read a release file. If the
  * compiler fails, the evidence is unconfirmed, so do not write or remove anything.
  */
 export const changedPaths = (workspace: TypeScript.Workspace, evidence: Evidence) =>
 	Effect.gen(function* () {
 		const changed = yield* changedFiles(workspace, evidence);
 
-		if (changed.length > 0 || evidence.importers.size === 0) return changed;
+		if (changed.length > 0 || evidence.targets.size === 0) return changed;
 
 		const files = new Map(evidence.files);
 		const opened = evidence.matches.flatMap(({ paths }) =>
@@ -29,16 +38,18 @@ export const changedPaths = (workspace: TypeScript.Workspace, evidence: Evidence
 			}),
 		);
 		const { snapshot } = yield* openSources(workspace, new Map(opened));
-		const current = yield* findImporters(
+		const graph = yield* makeGraph(
 			workspace,
 			makeReader(workspace, files),
 			snapshot.getProjects(),
-			[...evidence.importers.keys()],
+			evidence.removable,
 		);
+		const importers = yield* graph.importersOf([...evidence.importers.keys()]);
+		const targets = yield* graph.targetsOf(evidence.targets.keys());
 		const differences = new Set<string>();
 
 		for (const [path, before] of evidence.importers) {
-			const after = current.get(path) ?? [];
+			const after = importers.get(path) ?? [];
 
 			for (const importer of [
 				...Arr.difference(after, before),
@@ -47,7 +58,26 @@ export const changedPaths = (workspace: TypeScript.Workspace, evidence: Evidence
 				differences.add(importer);
 		}
 
-		return Arr.sort(differences, Order.String);
+		const dropped: Array<string> = [];
+
+		for (const [path, before] of evidence.targets) {
+			const after = targets.get(path) ?? [];
+
+			// No project loads the module now, because something that led to it changed.
+			if (before.some(isListed) && !after.some(isListed)) {
+				dropped.push(path);
+				continue;
+			}
+
+			const added = without(after, before);
+
+			for (const { target } of added.length > 0 ? added : without(before, after)) {
+				// A file outside the workspace is not evidence, so name the module that uses it.
+				differences.add(/^(?:\/|[A-Za-z]:)/.test(target) ? path : target);
+			}
+		}
+
+		return Arr.sort(differences.size > 0 ? differences : dropped, Order.String);
 	}).pipe(
 		Effect.scoped,
 		// The compiler read a file that changed after the comparison above.

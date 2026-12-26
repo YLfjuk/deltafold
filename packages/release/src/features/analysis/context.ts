@@ -3,6 +3,7 @@ import type { Node } from "typescript/ast";
 
 import type { Areas } from "./areas.ts";
 import type { Change, SourceIssue, SourceReason } from "./contract.ts";
+import type { Graph } from "./graph.ts";
 import type { Reader, Source } from "./reader.ts";
 import { locationOf } from "./reader.ts";
 
@@ -10,6 +11,7 @@ import { locationOf } from "./reader.ts";
 export type Context = {
 	readonly reader: Reader;
 	readonly areas: Areas;
+	readonly graph: Graph;
 	/** Every change read so far, by key. */
 	readonly changes: Map<string, Change>;
 	readonly report: (

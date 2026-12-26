@@ -18,10 +18,9 @@ import {
 
 import type { Context } from "./context.ts";
 import type { Import } from "./contract.ts";
-import { isAliasLike } from "./module-map.ts";
 import type { Source } from "./reader.ts";
 import { ask } from "./reader.ts";
-import { isRelative } from "./syntax.ts";
+import { isErasedImport, isRelative } from "./syntax.ts";
 
 type Name = Import["names"][number];
 type ImportStatement = {
@@ -99,7 +98,7 @@ const isConstAssertion = (node: Identifier) =>
  */
 export const relocate = (context: Context, source: Source, node: Node) =>
 	Effect.gen(function* () {
-		const { areas, reader } = context;
+		const { areas, graph, reader } = context;
 		const { file, project } = source;
 		let movable = true;
 		const report: Context["report"] = (...issue) => {
@@ -341,15 +340,10 @@ export const relocate = (context: Context, source: Source, node: Node) =>
 					});
 				});
 
-			const broken = (
-				path === undefined || isRemovable(path)
-					? []
-					: yield* reader.dependenciesOf(project, resolved.resolvedFileName)
-			).find((dependency) =>
-				dependency.path === undefined
-					? isAliasLike(project, dependency.specifier)
-					: isRemovable(dependency.path),
-			);
+			const broken =
+				source.path === undefined || isErasedImport(at)
+					? undefined
+					: yield* graph.findBroken(project, source.path, specifier, isRemovable);
 
 			if (path !== undefined && isRemovable(path)) {
 				report(source, at, "ConsumedImport", `A release can remove "${specifier}".`, [
@@ -359,10 +353,10 @@ export const relocate = (context: Context, source: Source, node: Node) =>
 				report(
 					source,
 					at,
-					broken.path === undefined ? "UnresolvedBinding" : "ConsumedImport",
-					broken.path === undefined
-						? `"${specifier}" needs "${broken.specifier}" in ${broken.from}, which cannot be resolved.`
-						: `"${specifier}" needs ${broken.path}, which ${broken.from} loads and a release can remove.`,
+					broken.kind === "unknown" ? "UnresolvedBinding" : "ConsumedImport",
+					broken.kind === "unknown"
+						? `"${specifier}" needs "${broken.specifier}" in ${broken.from}, but analysis cannot find the file that it loads.`
+						: `"${specifier}" needs ${broken.path}, which ${broken.from} can load and a release can remove.`,
 					[specifier],
 				);
 			} else if (relative && path === undefined) {

@@ -22,6 +22,12 @@ import {
 	isEnumDeclaration,
 	isExportAssignment,
 	isExportDeclaration,
+	isExportSpecifier,
+	isExternalModuleReference,
+	isImportClause,
+	isImportEqualsDeclaration,
+	isImportSpecifier,
+	isLiteralTypeNode,
 	isFunctionDeclaration,
 	isIdentifier,
 	isImportDeclaration,
@@ -49,6 +55,62 @@ import type { Location } from "./contract.ts";
 
 /** Whether a specifier names a path from the module that contains it. */
 export const isRelative = (specifier: string) => /^\.{1,2}(?:\/|$)/.test(specifier);
+
+export const withoutByteOrderMark = (text: string) =>
+	text.startsWith("\uFEFF") ? text.slice(1) : text;
+
+export const isDeclarationFile = (path: string) => /\.d\.[cm]?ts$/.test(path);
+
+export const typeKinds: ReadonlySet<SyntaxKind> = new Set([
+	SyntaxKind.InterfaceDeclaration,
+	SyntaxKind.TypeAliasDeclaration,
+]);
+
+/** Whether an import or a re-export passes on only a type. */
+export const isTypeOnlyAlias = (node: Node) => {
+	for (let current = node; current.kind !== SyntaxKind.SourceFile; current = current.parent) {
+		if (
+			(isImportSpecifier(current) ||
+				isImportEqualsDeclaration(current) ||
+				isExportSpecifier(current) ||
+				isExportDeclaration(current)) &&
+			current.isTypeOnly
+		)
+			return true;
+
+		if (isImportClause(current) && current.phaseModifier === SyntaxKind.TypeKeyword)
+			return true;
+	}
+
+	return false;
+};
+
+/** Whether an import disappears before the program runs. */
+export const isErasedImport = ({ parent }: Node) =>
+	isLiteralTypeNode(parent) ||
+	(isImportDeclaration(parent) &&
+		parent.importClause?.phaseModifier === SyntaxKind.TypeKeyword) ||
+	(isExportDeclaration(parent) && parent.isTypeOnly) ||
+	(isExternalModuleReference(parent) &&
+		isImportEqualsDeclaration(parent.parent) &&
+		parent.parent.isTypeOnly);
+
+/** Whether `declare` describes a value that another program must supply. */
+export const isAmbient = (node: Node) => {
+	for (let current = node; current.kind !== SyntaxKind.SourceFile; current = current.parent) {
+		if (
+			(isVariableStatement(current) ||
+				isFunctionDeclaration(current) ||
+				isClassDeclaration(current) ||
+				isEnumDeclaration(current) ||
+				isModuleDeclaration(current)) &&
+			current.modifiers?.some(({ kind }) => kind === SyntaxKind.DeclareKeyword) === true
+		)
+			return true;
+	}
+
+	return false;
+};
 
 /** Whether a node only wraps an expression and keeps its value. */
 const isWrapper = (

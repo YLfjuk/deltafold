@@ -24,29 +24,19 @@ import {
 	isVariableDeclaration,
 	getCombinedNodeFlags,
 	NodeFlags,
-	isLiteralTypeNode,
-	isClassDeclaration,
-	isEnumDeclaration,
 	isExternalModuleReference,
-	isFunctionDeclaration,
 	isImportEqualsDeclaration,
-	isModuleDeclaration,
-	isStringLiteralLikeNode,
-	isVariableStatement,
 	SyntaxKind,
 } from "typescript/ast";
 import type { NodeHandle, Project, Symbol, Type } from "typescript/async";
 
 import type { TypeScript } from "@deltafold/typescript";
 import * as PackageConfig from "../../configs/package.ts";
-import { ReleaseSource } from "../workspace/index.ts";
 import type { Location } from "./contract.ts";
 import { SourceChanged } from "./evidence.ts";
-import { loadsOf } from "./loads.ts";
 import type { ModuleMap } from "./module-map.ts";
 import { readModuleMap, targetsOf } from "./module-map.ts";
 import {
-	isRelative,
 	literalText,
 	memberAccess,
 	memberOfAccess,
@@ -54,6 +44,11 @@ import {
 	repeatedNames,
 	spanOf,
 	unwrap,
+	isAmbient,
+	isDeclarationFile,
+	isTypeOnlyAlias,
+	typeKinds,
+	withoutByteOrderMark,
 } from "./syntax.ts";
 
 /** The compiler stopped answering, so there is no analysis. */
@@ -85,13 +80,6 @@ type Value = {
 
 type Package = { readonly directory: string; readonly manifest: ModuleMap | undefined };
 
-/** An import by a workspace module. `path` is absent when nothing resolves the specifier. */
-type Dependency = {
-	readonly from: string;
-	readonly specifier: string;
-	readonly path: string | undefined;
-};
-
 /**
  * The symbols from a name to its value. An `erased` name does not exist when the program
  * runs. An `invalid` one stops the program or has no certain value.
@@ -111,10 +99,6 @@ type Failure = AnalysisFailed | SourceChanged;
 
 export const ask = <A>(request: () => Promise<A>) =>
 	Effect.tryPromise({ try: request, catch: (cause) => new AnalysisFailed({ cause }) });
-
-const withoutByteOrderMark = (text: string) => (text.startsWith("\uFEFF") ? text.slice(1) : text);
-
-export const isDeclarationFile = (path: string) => /\.d\.[cm]?ts$/.test(path);
 
 export const openSources = (
 	workspace: TypeScript.Workspace,
@@ -147,11 +131,6 @@ const withDeclarations = (target: string) => {
 
 	return stem === undefined ? [target] : [target, `${stem}.d.${format ?? ""}ts`];
 };
-
-const typeKinds: ReadonlySet<SyntaxKind> = new Set([
-	SyntaxKind.InterfaceDeclaration,
-	SyntaxKind.TypeAliasDeclaration,
-]);
 
 const namespaceKinds: ReadonlySet<SyntaxKind> = new Set([
 	SyntaxKind.ModuleDeclaration,
@@ -195,52 +174,6 @@ const moduleSpecifierOf = (node: Node) => {
 	return undefined;
 };
 
-/** Whether an import or a re-export passes on only a type. */
-const isTypeOnlyAlias = (node: Node) => {
-	for (let current = node; current.kind !== SyntaxKind.SourceFile; current = current.parent) {
-		if (
-			(isImportSpecifier(current) ||
-				isImportEqualsDeclaration(current) ||
-				isExportSpecifier(current) ||
-				isExportDeclaration(current)) &&
-			current.isTypeOnly
-		)
-			return true;
-
-		if (isImportClause(current) && current.phaseModifier === SyntaxKind.TypeKeyword)
-			return true;
-	}
-
-	return false;
-};
-
-/** Whether an import disappears before the program runs. */
-const isErasedImport = ({ parent }: Node) =>
-	isLiteralTypeNode(parent) ||
-	(isImportDeclaration(parent) &&
-		parent.importClause?.phaseModifier === SyntaxKind.TypeKeyword) ||
-	(isExportDeclaration(parent) && parent.isTypeOnly) ||
-	(isExternalModuleReference(parent) &&
-		isImportEqualsDeclaration(parent.parent) &&
-		parent.parent.isTypeOnly);
-
-/** Whether `declare` describes a value that another program must supply. */
-const isAmbient = (node: Node) => {
-	for (let current = node; current.kind !== SyntaxKind.SourceFile; current = current.parent) {
-		if (
-			(isVariableStatement(current) ||
-				isFunctionDeclaration(current) ||
-				isClassDeclaration(current) ||
-				isEnumDeclaration(current) ||
-				isModuleDeclaration(current)) &&
-			current.modifiers?.some(({ kind }) => kind === SyntaxKind.DeclareKeyword) === true
-		)
-			return true;
-	}
-
-	return false;
-};
-
 /** The export that an import or a re-export takes from its module. */
 const exportNameOf = (node: Node) => {
 	if (isImportClause(node)) return "default";
@@ -279,7 +212,6 @@ export const makeReader = (workspace: TypeScript.Workspace, files: Map<string, s
 	const repeated = new WeakMap<SourceFile, ReadonlySet<string>>();
 	/** The public modules of deltafold and this package that sources import, by project. */
 	const entries = new Map<Project, Map<number, Symbol>>();
-	const dependencies = new Map<Project, Map<string, ReadonlyArray<Dependency>>>();
 	const exportedValues = new Map<Project, Map<string, ReadonlyArray<Symbol>>>();
 
 	for (const path of files.keys()) names.set(workspace.canonical(workspace.absolute(path)), path);
@@ -315,6 +247,11 @@ export const makeReader = (workspace: TypeScript.Workspace, files: Map<string, s
 
 			return { path, file, project };
 		});
+
+	/** Adds a file that the compiler did not read to the evidence. */
+	const record = (path: string, text: string) => {
+		if (!files.has(path)) files.set(path, text);
+	};
 
 	const load = (project: Project, fileName: string) =>
 		Effect.gen(function* () {
@@ -842,80 +779,6 @@ export const makeReader = (workspace: TypeScript.Workspace, files: Map<string, s
 			};
 		});
 
-	/** What a file loads when it runs. `path` is absent when the compiler cannot find it. */
-	const importsFrom = (project: Project, fileName: string) =>
-		Effect.gen(function* () {
-			const source = yield* load(project, fileName);
-
-			if (source === undefined || isDeclarationFile(fileName) || fileName.endsWith(".json"))
-				return [];
-
-			const { dynamic, required } = loadsOf(source.file);
-			const specifiers = [
-				...source.file.imports
-					.filter(isStringLiteralLikeNode)
-					.filter((node) => !isErasedImport(node)),
-				...dynamic,
-				...required.map(({ specifier }) => specifier),
-			];
-
-			return yield* Effect.forEach(specifiers, (specifier) =>
-				Effect.map(
-					ask(() =>
-						project.program.getResolvedModuleFromModuleSpecifier(specifier, fileName),
-					),
-					(module) => ({ specifier: specifier.text, path: module?.resolvedFileName }),
-				),
-			);
-		});
-
-	/**
-	 * Every workspace module that a module loads, directly or through others. A module cannot
-	 * run when one of these is gone, whichever names it uses.
-	 */
-	const dependenciesOf = (project: Project, fileName: string) =>
-		Effect.gen(function* () {
-			const known = dependencies.get(project) ?? new Map<string, ReadonlyArray<Dependency>>();
-			dependencies.set(project, known);
-			const cached = known.get(fileName);
-
-			if (cached !== undefined) return cached;
-
-			const found: Array<Dependency> = [];
-			const modules = new Set([fileName]);
-
-			for (const module of modules) {
-				const from = pathOf(module);
-
-				if (from === undefined) continue;
-
-				for (const { path, specifier } of yield* importsFrom(project, module)) {
-					if (path !== undefined) {
-						const target = pathOf(path);
-
-						if (target === undefined) continue;
-
-						found.push({ from, specifier, path: target });
-						modules.add(path);
-						continue;
-					}
-
-					// The compiler does not resolve what a TypeScript file requires.
-					found.push({
-						from,
-						specifier,
-						path: isRelative(specifier)
-							? ReleaseSource.join(ReleaseSource.dirname(from), specifier)
-							: undefined,
-					});
-				}
-			}
-
-			known.set(fileName, found);
-
-			return found;
-		});
-
 	const declarationOf = (source: Source, expression: Expression, visited?: ReadonlySet<string>) =>
 		Effect.gen(function* () {
 			const symbol = (yield* resolve(source, expression, visited)).at(-1);
@@ -1084,7 +947,7 @@ export const makeReader = (workspace: TypeScript.Workspace, files: Map<string, s
 		resolve,
 		typePathsOf,
 		follow,
-		dependenciesOf,
+		record,
 		declarationOf,
 		valueOf,
 		stringOf,

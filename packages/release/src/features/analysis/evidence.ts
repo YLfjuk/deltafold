@@ -2,6 +2,14 @@ import { Array as Arr, Effect, Order, Schema } from "effect";
 
 import type { TypeScript } from "@deltafold/typescript";
 
+/** A file that an import leads to. */
+export type Target = {
+	/** Empty for a file that code loads without a fixed specifier. */
+	readonly specifier: string;
+	/** Root-relative, or absolute outside the workspace. */
+	readonly target: string;
+};
+
 /** What an analysis read, by root-relative path. */
 export type Evidence = {
 	/** Exact file texts, with any byte order mark. */
@@ -13,6 +21,10 @@ export type Evidence = {
 	}>;
 	/** The modules that import or require each pending file, with an entry for every file. */
 	readonly importers: ReadonlyMap<string, ReadonlyArray<string>>;
+	/** Where the imports of each module in `files` lead. */
+	readonly targets: ReadonlyMap<string, ReadonlyArray<Target>>;
+	/** The pending files and drafts, which a release can remove. */
+	readonly removable: ReadonlyArray<string>;
 };
 
 /** Files changed while analysis read them. */
@@ -25,7 +37,7 @@ export class SourceChanged extends Schema.TaggedError<
 	}
 }
 
-/** The files that differ from the evidence, which does not cover new importers. */
+/** The files that differ from the evidence, which does not cover new importers or targets. */
 export const changedFiles = (
 	workspace: TypeScript.Workspace,
 	evidence: Pick<Evidence, "files" | "matches">,
