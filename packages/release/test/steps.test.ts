@@ -853,6 +853,26 @@ describe("Replace.since", () => {
 			"/**\n * @example ~~~ opens a block.\n * ~~~\n * @since @next\n * ~~~\n */",
 			[4],
 		],
+		[
+			"a code block after an example's caption",
+			"/**\n * @example ``` fences\n *\n * ```\n * @since @next\n * ```\n */",
+			[5],
+		],
+		[
+			"a code block after a caption without a blank line",
+			"/**\n * @example ``` fences\n * ```\n * @since @next\n * ```\n */",
+			[4],
+		],
+		[
+			"text after a caption that a block could follow",
+			"/**\n * @example ``` fences\n *\n * ```\n * @since @next\n */",
+			[5],
+		],
+		[
+			"text after two examples, where the first can be a caption",
+			"/**\n * @example ```ts\n * a\n * ```\n * @example ~~~\n * b\n * ~~~\n * @since @next\n */",
+			[8],
+		],
 		["an unclosed code block after a tag", "/**\n * @example ~~~\n * @since @next\n */", [3]],
 		["a line comment", "// @since @next", [1]],
 		["a line comment that looks like a doc comment", "// /** @since @next */", [1]],
@@ -995,10 +1015,6 @@ export const After = () => <><p>/** @since @next */</p></>;
 		["a list that ends its code block", "- ```ts\n *   a"],
 		["an indented code block", "    a `b`\n *"],
 		["a code block after a tag", "@example ```ts\n * a\n * ```"],
-		[
-			"two code blocks after tags",
-			"@example ```ts\n * a\n * ```\n * @example ~~~\n * b\n * ~~~",
-		],
 	] as const)("stamps tags after %s", ([, block]) =>
 		Effect.gen(function* () {
 			const { text } = yield* stamp(`/**\n * ${block}\n * @since @next\n */`);
@@ -1006,14 +1022,14 @@ export const After = () => <><p>/** @since @next */</p></>;
 		}),
 	);
 
-	it.effect("stamps tags before a marker in prose and between examples", () =>
+	it.effect("stamps tags before examples and leaves those between them", () =>
 		Effect.gen(function* () {
 			const example = " * @example ~~~ts\n * a\n * ~~~\n";
 			const { text, skipped } = yield* stamp(
-				`/**\n${example} * @since @next\n${example} * @see Use ~~~ too.\n * @since @next\n */`,
+				`/**\n * @since @next\n${example} * @since @next\n${example} */`,
 			);
-			expect(text.split("\n")[4]).toBe(" * @since 1.6.0");
-			expect(skipped).toEqual([10]);
+			expect(text.split("\n")[1]).toBe(" * @since 1.6.0");
+			expect(skipped).toEqual([6]);
 		}),
 	);
 

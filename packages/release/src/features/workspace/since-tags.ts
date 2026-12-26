@@ -34,8 +34,20 @@ const openedIn = (text: string) => ({
 	comments: countOf(text, /<!--/g) - countOf(text, /-->/g),
 });
 
-/** The start of `@example ```ts`, where the block is the example. */
+const isBlank = (line: string) => /^\*?$/.test(line.trim());
+
+/** The start of `@example ```ts`, where the block can be the example. */
 const exampleTag = /^[ \t]*(?:@\w+[ \t]+)*@example[ \t]*$/;
+
+/**
+ * Whether the lines after a marker close its block for certain. A blank line can end a caption
+ * instead, and with more markers the next one could open a block of its own.
+ */
+const closeOneBlock = (lines: ReadonlyArray<string>) => {
+	const markers = lines.flatMap((line, index) => (/`{3}|~{3}/.test(line) ? [index] : []));
+
+	return markers.length === 1 && !lines.slice(0, markers[0]).some(isBlank);
+};
 
 type Fence = {
 	readonly marker: string;
@@ -65,10 +77,10 @@ const stampComment = (comment: string, version: string, budget: Budget) => {
 	/** Whether a code span that opened earlier could end on this line or after it. */
 	const closesSpan = (index: number) => {
 		for (let at = index; at < lines.length; at++) {
-			const line = lines[at]?.trim() ?? "";
+			const line = lines[at] ?? "";
 			budget.left -= line.length + 1;
 
-			if (line === "" || line === "*") return false;
+			if (isBlank(line)) return false;
 
 			if (line.includes("`")) return true;
 		}
@@ -118,17 +130,20 @@ const stampComment = (comment: string, version: string, budget: Budget) => {
 
 			if (marker !== undefined && !(marker.startsWith("`") && info.includes("`"))) {
 				const container = prefix.replace(/@\w.*/, "");
+				const isExample =
+					exampleTag.test(prefix) &&
+					/^\s*\S*$/.test(info) &&
+					closeOneBlock(lines.slice(index + 1));
 				const isNested = container.trim() !== "";
 				const isIndented = hasList && container.length > (star === "" ? 0 : 1);
 				open = {
 					marker,
 					prefix: container.replace(/[^>\s]/g, " "),
-					// After another tag, a marker can be part of the text, as in "Use ~~~ here".
+					// After a tag, a marker can be part of the text, as in "Use ~~~ here".
 					// Deeper markers can be text in an indented code block, and only a list that
 					// starts at 1 can follow a paragraph without a blank line.
 					kind:
-						(prefix.includes("@") &&
-							!(exampleTag.test(prefix) && /^\s*\S*$/.test(info))) ||
+						(prefix.includes("@") && !isExample) ||
 						!shallow.test(/^[ \t]*/.exec(container)?.[0] ?? "") ||
 						(inParagraph && /\d/.test(container.replace(/\b1[.)]/g, "")))
 							? "unclear"
