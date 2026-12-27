@@ -12,6 +12,7 @@ import { HiddenSearchLimit, isInHidden, makeHiddenFiles } from "./hidden-files.t
 import { loadsOf } from "./loads.ts";
 import type { Literal } from "./mentions.ts";
 import {
+	buildsStrings,
 	couldLoad,
 	fileNamesIn,
 	literalsInJson,
@@ -628,11 +629,20 @@ export const makeGraph = (
 					});
 				}
 
-				// A longer string in the JSON can hold a path, and so can a key.
-				for (const source of json)
+				// A longer string in the JSON can hold a path, and so can a key. An edit of any JSON
+				// that the module can load can change the module, however the module names it.
+				for (const source of json) {
+					loads.push({
+						specifier: source,
+						files: [{ path: source, real: source }],
+						inputs: [],
+						isMissing: false,
+						isCertain: false,
+					});
+
 					for (const name of new Set(tokensOf((yield* runtime.textOf(source)) ?? ""))) {
 						const resolved =
-							mayLoad && (isRelative(name) || name.startsWith("#"))
+							isRelative(name) || name.startsWith("#")
 								? yield* runtime.resolve(path, name, undefined)
 								: { files: [], inputs: [] };
 						const concealed = hidden.named(name);
@@ -646,6 +656,7 @@ export const makeGraph = (
 								isCertain: false,
 							});
 					}
+				}
 
 				for (const name of names) {
 					const resolved = yield* runtime.resolve(path, name, undefined);
@@ -745,10 +756,13 @@ export const makeGraph = (
 						({ position, text: name }) => position === "static" && name.includes("${"),
 					);
 
-				/** The strings that the module adds to a path that it computes. */
-				const parts = new Set(
-					literals.flatMap(({ isPart, text: name }) => (isPart ? name : [])),
-				);
+				/**
+				 * Whether the module can turn a string such as `/tools/run.cjs` into a path in the
+				 * workspace, itself or with code that it imports. Without that, it is a route.
+				 */
+				const addsToPaths =
+					(module?.specifiers ?? specifiersIn(text)).some(({ isErased }) => !isErased) ||
+					buildsStrings(text);
 
 				for (const place of yield* placesOf({ path, real }, fileNamesIn(text, literals))) {
 					const { text: name } = place;
@@ -769,7 +783,7 @@ export const makeGraph = (
 							isCertain:
 								computes ||
 								name.includes("${") ||
-								(/^[\\/]/.test(name) && parts.has(name)),
+								(/^[\\/]/.test(name) && addsToPaths),
 						});
 				}
 

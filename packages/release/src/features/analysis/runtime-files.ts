@@ -7,6 +7,7 @@ import { spellingsOf } from "./mentions.ts";
 import type { ModuleMap } from "./module-map.ts";
 import {
 	isBlocked,
+	mainOf,
 	mapsWhole,
 	packageNameOf,
 	readModuleMap,
@@ -377,9 +378,9 @@ export const makeRuntimeFiles = (
 			// A source can have the name of a directory such as `file.js`, which Node loads.
 			if (!files.includes(path)) {
 				const [directory] = yield* packageAt(path);
-				const main = directory?.manifest.main;
+				const main = mainOf(directory?.manifest.main);
 				const entry =
-					typeof main === "string"
+					main !== undefined
 						? yield* locate(ReleaseSource.join(path, main), new Set(visited).add(path))
 						: undefined;
 				files = [
@@ -491,7 +492,7 @@ export const makeRuntimeFiles = (
 				if (specifier !== packageNameOf(specifier) || found.files.includes(target))
 					return found;
 
-				const index = yield* locate(directory);
+				const index = yield* locate(directory, undefined, true);
 
 				return {
 					files: [...found.files, ...index.files],

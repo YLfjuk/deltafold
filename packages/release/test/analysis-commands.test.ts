@@ -113,6 +113,12 @@ layer(CompilerProcess.layer)("consumption safety", (it) => {
 			['path.join(process.cwd(), "config/guide")', "config/guide.json", "load"],
 			['path.join(__dirname, "guide")', "docs/guide.json", "load"],
 			['path.join(__dirname, "my guide.json")', "docs/my guide.json", "load"],
+			['__dirname + "/" + "guide"', "docs/guide.json", "load"],
+			['__dirname + "/" + /* name */ "guide"', "docs/guide.json", "load"],
+			['__dirname + "/" + // name\n"guide"', "docs/guide.json", "load"],
+			['__dirname + "/" + (("guide"))', "docs/guide.json", "load"],
+			['"./" + ("guide") + ".json"', "docs/guide.json", "load"],
+			['"./" + "guide" /* name */ + ".json"', "docs/guide.json", "load"],
 			["`${__dirname}/../config/guide.json`", "config/guide.json", "load"],
 		] as const) {
 			it.effect(`checks ${file} for a helper with ${loader}(${load})`, () => {
@@ -168,9 +174,9 @@ layer(CompilerProcess.layer)("consumption safety", (it) => {
 			"tools/other.cjs": "exports.a = 1;\n",
 		};
 		const forms = [
-			["an argument", (name: string) => `load("${name}")`],
-			["an argument in parentheses", (name: string) => `load(("${name}"))`],
-			["a constant", () => "load(key)"],
+			["an argument", (name: string) => ["", `load("${name}")`]],
+			["an argument in parentheses", (name: string) => ["", `load(("${name}"))`]],
+			["a constant", (name: string) => [`const key = "${name}";\n`, "load(key)"]],
 		] as const;
 
 		for (const [name, isUsed = true] of [
@@ -182,13 +188,15 @@ layer(CompilerProcess.layer)("consumption safety", (it) => {
 			["#other", false],
 		] as const) {
 			for (const [form, codeOf] of forms) {
+				const [constant, call] = codeOf(name);
+
 				for (const target of [a, next])
 					it.effect(
 						`${isUsed ? "follows" : "skips"} JSON that a loader gets for ${name} in ${form} to ${target}`,
 						() => {
 							const memory = memoryWorkspace({
 								...tool(
-									`const { load } = require("./load.cjs");\nconst key = "${name}";\nload(load(${codeOf(name)}.next).run);`,
+									`const { load } = require("./load.cjs");\n${constant}load(load(${call}.next).run);`,
 								),
 								...names,
 								"tools/more.json": '{ "run": "./other.cjs" }\n',
@@ -225,7 +233,7 @@ layer(CompilerProcess.layer)("consumption safety", (it) => {
 					() => {
 						const memory = memoryWorkspace({
 							...names,
-							"tools/helper.cts": `import { load } from "./load.cjs";\nconst key = "${name}";\nexport const guide = load(${codeOf(name)}.next).text;\n`,
+							"tools/helper.cts": `import { load } from "./load.cjs";\n${constant}export const guide = load(${call}.next).text;\n`,
 							"tools/load.d.cts": "export declare const load: NodeJS.Require;\n",
 							"tools/more.json": '{ "text": "one" }\n',
 							[a]: `import { guide } from "../../tools/helper.cts";\n${pending("a").replace("`Text.`", "`${guide}`")}`,
@@ -253,6 +261,61 @@ layer(CompilerProcess.layer)("consumption safety", (it) => {
 					},
 				);
 			}
+		}
+
+		for (const [key, file, loader = "docs", isUsed = true] of [
+			["./more.json", "docs/more.json"],
+			["./more", "docs/more.json"],
+			["./more.cjs", "docs/more.cjs"],
+			["./more", "docs/more.cjs"],
+			["./more.cjs", "tools/more.cjs", "tools"],
+			["./other.json", "docs/more.json", "docs", false],
+		] as const) {
+			for (const [container, name] of [
+				["package.json", "#my settings"],
+				["package.json", "./package.json"],
+				["settings.json", "./settings.json"],
+			] as const)
+				it.effect(
+					`${isUsed ? "checks" : "skips"} ${file} for the key ${key} of ${container} as ${name}`,
+					() => {
+						const textOf = (text: string) =>
+							file.endsWith(".json")
+								? `{ "text": "${text}" }\n`
+								: `exports.text = "${text}";\n`;
+						const memory = memoryWorkspace({
+							[`${loader}/load.cts`]: "export const load = require;\n",
+							"docs/helper.cts": `import { load } from "../${loader}/load.cts";\nconst own = require("${container === "package.json" ? "./package.json" : name}");\nexport const guide = load(Object.keys(${name.startsWith("#") ? `load("${name}")` : "own"}.guides)[0]).text;\n`,
+							[`docs/${container}`]: JSON.stringify({
+								imports: { "#my settings": "./package.json" },
+								guides: { [key]: true },
+							}),
+							[file]: textOf("one"),
+							[a]: `import { guide } from "../../docs/helper.cts";\n${pending("a").replace("`Text.`", "`${guide}`")}`,
+							[next]: select(importItem),
+						});
+
+						return Effect.gen(function* () {
+							const workspace = yield* TypeScript.Workspace;
+							const { evidence, issues } = yield* analyze({ packages });
+							expect(issues).toEqual([]);
+							expect(yield* changedPaths(workspace, evidence)).toEqual([]);
+
+							memory.files.set(`${root}/${file}`, textOf("two"));
+							expect(yield* changedPaths(workspace, evidence)).toEqual(
+								isUsed ? [file] : [],
+							);
+
+							memory.files.delete(`${root}/${file}`);
+							expect((yield* changedPaths(workspace, evidence)).length > 0).toBe(
+								isUsed,
+							);
+						}).pipe(
+							// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
+							Effect.provide(memory.layer),
+						);
+					},
+				);
 		}
 
 		for (const loader of ["require", "load"] as const) {

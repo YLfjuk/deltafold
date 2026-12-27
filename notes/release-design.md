@@ -600,7 +600,8 @@ find:
   slash, such as `./dist/`, leads only to the directory, also when `dist.js` exists. After a
   last backslash, Node on Windows also looks for `dist.js`, so analysis then follows both. It
   does so for any string outside an import, because `join(root, "dist/")` ends in a backslash
-  there. A `main` that points back to its own directory, such as `"."`, leads to both too.
+  there. A `main` that points back to its own directory, such as `"."`, leads to both too. An
+  empty `main` counts as none.
 - A helper that names a draft or a pending file in such a string is reported too.
 - It compares real paths, so a link to a pending file or a draft counts as that file. A
   linked module can load relative to its own path or to its real path. For a package in
@@ -645,7 +646,8 @@ find:
   JSON counts also when the compiler reads declarations in its place. A path can have
   backslashes, as on Windows. The values that are patterns, declaration files, or the name
   of the package itself do not have to lead to a file. A path in a key of a `package.json`
-  or in a longer string, such as a command, is followed when it leads to a file.
+  or in a longer string, such as a command, is followed when it leads to a file. An edit of
+  any JSON that the module can load makes the analysis stale.
 - JSON also counts when a string of the module leads to it from one of the places that the
   search for references below uses, as in `join(root, "config", "settings.json")`. The string
   can have a space, and it can leave out `.json`. A single word such as `"settings"` counts
@@ -808,10 +810,10 @@ Discovery has limits:
   `cd .private && node ./use.js`. The same is true when it changes to any other directory and
   then names a file such as `run` from there.
 - A loader from another module goes unnoticed when it gets only `./index` or `.`, or a path
-  through a link that hides the name. The same is true for a file such as `bin/run` that
-  the path names only from the directory of the loader, or from one that code computes. It is
-  also true when it reaches code in a hidden directory through a link, by the name of a
-  package, or by a name that only the `imports` of the loader's package maps.
+  through a link that hides the name. The same is true for a file such as `bin/run`
+  or `data.json` that the path names only from the directory of the loader, or from one that
+  code computes. It is also true when it reaches code in a hidden directory through a link,
+  by the name of a package, or by a name that only the `imports` of the loader's package maps.
 - When a helper needs a package that is installed above the workspace root, an edit of that
   package's manifest goes unnoticed.
 - The code of an installed package is not read. Analysis trusts that a published declaration

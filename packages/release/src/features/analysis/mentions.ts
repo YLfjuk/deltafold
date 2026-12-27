@@ -43,7 +43,6 @@ const loadPattern = /(?<![.\w$])(?:require(?:\.resolve)?|import|from)(?![\w$])/g
 /** Methods that search a string for their first argument, or put it between others. */
 const searchPattern =
 	/\.(?:split|join|replace|replaceAll|includes|startsWith|endsWith|indexOf|lastIndexOf)$/;
-const plusPattern = /\s*\+/y;
 const identifier = String.raw`[^\s"'\`(){}[\]*,;:=<>/]+`;
 /** The whole word `type`. A name such as `type$` only starts with it. */
 const typeWord = String.raw`\btype(?![\w$\\]|[^\x00-\x7F])`;
@@ -92,6 +91,9 @@ const computesImport = (text: string) =>
 
 /** Whether a module can load a path or a name that it holds in a variable. */
 export const loadsValues = (text: string) => passesLoader(text) || computesImport(text);
+
+/** Whether a module adds a string to another one. */
+export const buildsStrings = (text: string) => /\+|\$\{|\.(?:concat|join|replace)/.test(text);
 
 export const isPackageManifest = (path: string) => /(?:^|\/)package\.json$/i.test(path);
 
@@ -459,10 +461,25 @@ const readLiterals = (text: string): ReadonlyArray<Literal> => {
 		}
 	}
 
+	/** Where a string or a parenthesis after a plus sign starts. */
+	const added = new Set<number>();
+
+	for (const { 0: plus, index } of text.matchAll(/\+=?/g)) {
+		let at = skip(index + plus.length);
+
+		while (text[at] === "(") at = skip(at + 1);
+
+		added.add(at);
+	}
+
+	/** How many parentheses that call nothing open directly before a position. */
+	const groups = new Map<number, number>();
 	const isCallInComment = makeIsInComment(text);
 
 	for (const { index } of text.matchAll(/\(/g)) {
 		const start = skip(index + 1);
+
+		if (calleeOf(text, index) === undefined) groups.set(start, (groups.get(index) ?? 0) + 1);
 
 		// A parenthesis in a comment can lead to the argument of the call around it.
 		if (positions.has(start)) continue;
@@ -517,7 +534,11 @@ const readLiterals = (text: string): ReadonlyArray<Literal> => {
 
 	/** Adds the string that starts at `index`, where the code spells it as `written`. */
 	const addAt = (index: number, written: string, literal: string) => {
-		plusPattern.lastIndex = index + written.length + 2;
+		let next = skip(index + written.length + 2);
+
+		for (let open = groups.get(index) ?? 0; open > 0 && text[next] === ")"; open--)
+			next = skip(next + 1);
+
 		const whole: Literal = {
 			text: literal,
 			position: positions.get(index) ?? "other",
@@ -525,8 +546,8 @@ const readLiterals = (text: string): ReadonlyArray<Literal> => {
 			isPart:
 				literal.includes("${") ||
 				searched.has(index) ||
-				plusPattern.test(text) ||
-				/\+\s*$/.test(text.slice(Math.max(0, index - 40), index)),
+				added.has(index) ||
+				text[next] === "+",
 		};
 		const position = uncertain.get(index);
 		add(whole);
@@ -714,8 +735,8 @@ export const pathsInJson = (text: string) =>
 	[...new Set(tokensOf(text))].filter((token) => isRelative(token) || token.startsWith("#"));
 
 /**
- * The strings of a JSON file. They count as strings of the module that loads the file. The keys
- * of a manifest are names or subpaths, so they are not among them.
+ * The strings of a JSON file. They count as strings of the module that loads the file. Most keys
+ * of a manifest are names or subpaths, so only a key with an extension is among them.
  */
 export const literalsInJson = (path: string, text: string): ReadonlyArray<Literal> => {
 	let parsed: unknown;
@@ -729,14 +750,24 @@ export const literalsInJson = (path: string, text: string): ReadonlyArray<Litera
 	const own =
 		isPackageManifest(path) && Predicate.hasProperty(parsed, "name") ? parsed.name : undefined;
 
-	const strings = [...valuesOf(parsed), ...(isPackageManifest(path) ? [] : keysOf(parsed))];
+	const values = new Set(valuesOf(parsed));
+	const keys = new Set(
+		keysOf(parsed).filter(
+			(key) => !isPackageManifest(path) || /\.(?:[cm]?[jt]sx?|json)$/i.test(key),
+		),
+	);
 
-	return Array.from(new Set(strings), (value) => ({
+	return Array.from(new Set([...values, ...keys]), (value) => ({
 		text: value,
 		position: "other",
 		isErased: false,
-		// These do not load: a pattern, a declaration file, and the name of the package itself.
-		isPart: value.includes("*") || isDeclarationFile(value) || value === own,
+		// These do not have to load: a pattern, a declaration file, the name of the package itself,
+		// and a key of a manifest.
+		isPart:
+			value.includes("*") ||
+			isDeclarationFile(value) ||
+			value === own ||
+			(isPackageManifest(path) && !values.has(value)),
 	}));
 };
 

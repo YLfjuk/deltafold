@@ -4187,13 +4187,80 @@ router.push("next");
 				},
 				[],
 			],
-			...["/tools/bridge.cjs", "/tools/bridge"].map(
+			...(
+				[
+					["{}", ["UnresolvedBinding"]],
+					['{ "main": "" }', ["UnresolvedBinding"]],
+					['{ "main": "." }', []],
+				] as const
+			).map(
+				([manifest, expected]) =>
+					[
+						`loads a directory without an index and with the manifest ${manifest}`,
+						helper,
+						{
+							"docs/helper.cts": 'export const guide = require("./worker/").guide;\n',
+							"docs/worker/package.json": manifest,
+							"docs/worker.js": durable,
+						},
+						expected,
+					] as const,
+			),
+			...["{}", '{ "main": "" }'].map(
+				(manifest) =>
+					[
+						`loads a linked package without an index and with the manifest ${manifest}`,
+						helper,
+						{
+							"docs/helper.cts": 'export const guide = require("worker").guide;\n',
+							"packages/worker/package.json": JSON.stringify({
+								name: "worker",
+								...JSON.parse(manifest),
+							}),
+							"node_modules/worker/package.json": linkTo(
+								"packages/worker/package.json",
+							),
+							"packages/worker.js": durable,
+						},
+						["UnresolvedBinding"],
+					] as const,
+			),
+			...[
+				'load(process.cwd() + "/tools/bridge.cjs")',
+				'load(process.cwd() + /* path */ "/tools/bridge.cjs")',
+				'load(process.cwd() + // path\n"/tools/bridge.cjs")',
+				'load(process.cwd() + ("/tools/bridge.cjs"))',
+				'load(process.cwd() + (/* path */ ("/tools/bridge")))',
+				'load(process.cwd().concat("/tools/bridge.cjs"))',
+				'load([process.cwd(), "/tools/bridge.cjs"].join(""))',
+				"load(process.cwd() + path)",
+				'fromRoot("/tools/bridge.cjs")',
+				"fromRoot(path)",
+			].map(
+				(call) =>
+					[
+						`builds a path to a file that needs a missing file with ${call}`,
+						helper,
+						{
+							"docs/load.cts":
+								"export const load = require;\nexport const fromRoot = (path: string) => require(process.cwd() + path);\n",
+							"docs/helper.cts": `import { fromRoot, load } from "./load.cts";\n${call.includes("path)") ? 'const path = "/tools/bridge.cjs";\n' : ""}export const guide = ${call}.guide;\n`,
+							"tools/bridge.cjs": 'require("./missing.cjs");\n',
+						},
+						["UnresolvedBinding"],
+					] as const,
+			),
+			...[
+				'"/tools/bridge.cjs"',
+				'"/tools/bridge"',
+				'location.pathname.startsWith("/tools/bridge.cjs")',
+			].map(
 				(route) =>
 					[
 						`names a file in the route ${route} that needs a missing file`,
 						helper,
 						{
-							"docs/helper.cts": `export const guide = "${route}";\n`,
+							"docs/helper.cts": `export const guide = ${route};\n`,
 							"tools/bridge.cjs": 'require("./missing.cjs");\n',
 							"tools/bridge.js": 'require("./missing.cjs");\n',
 						},
@@ -4983,6 +5050,8 @@ export const ProjectChange = Base;
 					["./worker/", "worker.js", undefined, '{ "main": "../worker" }'],
 					["./worker/", "worker/index.js", undefined, '{ "main": "." }'],
 					["./worker/", "worker.js", "consume", '{ "main": "./index.js" }'],
+					["./worker/", "worker.js", "consume", '{ "main": "" }'],
+					["./worker/", "worker/index.js", undefined, '{ "main": "" }'],
 				] as const
 			).map(
 				([specifier, file, expected, manifest = "{}"]) =>

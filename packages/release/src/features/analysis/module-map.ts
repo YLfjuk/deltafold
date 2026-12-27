@@ -77,7 +77,9 @@ const lookup = (mapping: object, key: string): ReadonlyArray<Rule> =>
 const hasPaths = (exports: unknown): exports is object =>
 	Predicate.isObject(exports) && Object.keys(exports).some((path) => path.startsWith("."));
 
-const mainOf = (main: unknown) => (typeof main === "string" ? main : "index.js");
+/** The entry of a package without `exports`. Node takes an empty `main` for none. */
+export const mainOf = (main: unknown) =>
+	typeof main === "string" && main !== "" ? main : undefined;
 
 /** The entries of a manifest that apply to a specifier. */
 export const rulesOf = (
@@ -94,7 +96,12 @@ export const rulesOf = (
 
 	if (exports === undefined || exports === null)
 		return [
-			{ key, value: key === "." ? mainOf(main) : key, captured: undefined, isLoose: true },
+			{
+				key,
+				value: key === "." ? (mainOf(main) ?? "index.js") : key,
+				captured: undefined,
+				isLoose: true,
+			},
 		];
 
 	if (hasPaths(exports)) return lookup(exports, key);
@@ -391,7 +398,8 @@ export const mappingsOf = ({ exports, imports, main, name }: ModuleMap) => {
 		: [];
 
 	if (typeof name === "string") {
-		if (exports === undefined || exports === null) entries.push([name, mainOf(main)]);
+		if (exports === undefined || exports === null)
+			entries.push([name, mainOf(main) ?? "index.js"]);
 		else if (hasPaths(exports))
 			entries.push(
 				...Object.entries(exports).map(
