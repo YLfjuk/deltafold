@@ -1,13 +1,4 @@
-import {
-	cast,
-	escaped,
-	gap,
-	isAmbiguous,
-	name,
-	readable,
-	skippedPattern,
-	type,
-} from "./code-text.ts";
+import { cast, escaped, gap, name, readable, skippedPattern, tokensOf, type } from "./code-text.ts";
 import { ownCreationsIn } from "./created-in-text.ts";
 import { loadsValues } from "./mentions.ts";
 
@@ -24,7 +15,7 @@ export type OwnLoads = {
 const quoted = String.raw`"[^"\n]*"|'[^'\n]*'|\`[^\`$\n]*\``;
 const partPattern = new RegExp(String.raw`${quoted}|\?\?|\?\.|&&|\|\||[?:]|[\w$]+`, "g");
 const constantPattern = new RegExp(
-	`${name}${type}${gap}=${gap}(${quoted})${cast}(?=${gap}(?:[;,)]|$)|[ \\t]*\\n)`,
+	`${name}${type}${gap}=${gap}(${quoted})${cast}(?=${gap}(?:[;,)}]|$))`,
 	"g",
 );
 /** Where a name gets a value, also in a loop or as one of several names. */
@@ -116,8 +107,9 @@ const argumentAt = (text: string, masked: string, start: number) => {
  * an inner block counts unless the module gives the same name another meaning.
  */
 export const ownLoadsOf = (source: string): OwnLoads => {
-	const text = readable(source);
-	const { own: created, startsElsewhere } = ownCreationsIn(source, text);
+	const tokens = tokensOf(source);
+	const { isRough, text } = readable(source, tokens);
+	const { own: created, startsElsewhere } = ownCreationsIn(source, tokens);
 	const { names: outer, plain } = outerNamesOf(text);
 	const loaders = new Set(outer.has("require") ? [] : ["require"]);
 	const add = (loader: string, index: number) => {
@@ -174,7 +166,7 @@ export const ownLoadsOf = (source: string): OwnLoads => {
 	// `paths.map(require)` and `{ load: require }` hide what the loader gets. So does a value from
 	// a condition, a function, or a pattern.
 	let isPartial =
-		(loadsValues(source) && isAmbiguous(source)) ||
+		(isRough && loadsValues(source)) ||
 		new RegExp(
 			String.raw`(?:[(,:[{?|&}]|=>|\breturn\b|\}${gap}=)${gap}${loader}${end}|${loader}${gap}(?:\.(?:apply|bind|call)\b|\|\||&&|\?(?![.?]))`,
 		).test(text);

@@ -782,6 +782,15 @@ layer(CompilerProcess.layer)("consumption safety", (it) => {
 						["docs/use.mjs", `run("node", ["--import", "${name}"]);\n`],
 					].map(([at = "", value = ""]) => [at, value] as const),
 				),
+				...["setup%local", "setup%20local", "setup local", "setup+local"].flatMap((name) =>
+					(
+						[
+							["package.json", { scripts: { start: `node -r "${name}" index.js` } }],
+							["package.json", { scripts: { start: `node --require='${name}' .` } }],
+							["data/run.json", { args: ["-r", name] }],
+						] as const
+					).map(([at, value]) => [at, JSON.stringify(value)] as const),
+				),
 				["docs/use.mjs", 'run("node -r @scope/other -r @-scope/other index.js");\n', false],
 			] as const) {
 				it.effect(
@@ -798,6 +807,15 @@ layer(CompilerProcess.layer)("consumption safety", (it) => {
 										`node_modules/${name}/${file}`,
 										linkTo(`.internal/setup/${file}`),
 									]),
+								),
+							),
+							// Node takes any name of a directory.
+							...Object.fromEntries(
+								["setup%local", "setup%20local", "setup local", "setup+local"].map(
+									(name) => [
+										`node_modules/${name}/index.js`,
+										linkTo(".internal/setup/run.cjs"),
+									],
 								),
 							),
 							// Node also takes a file beside the packages.
@@ -848,6 +866,14 @@ layer(CompilerProcess.layer)("consumption safety", (it) => {
 				["a member with an escape", 'M.create\\u0052equire(BASE)("./run");'],
 				["a sum", 'M["create" + "Require"](BASE)("./run");'],
 				["a member", 'M.createRequire(BASE)("./run");'],
+				[
+					"an escape in the name of the module",
+					'const { ["create" + "Require"]: make } = process.getBuiltinModule("modu\\le"); make(BASE)("./run");',
+				],
+				[
+					"a line break in the name of the module",
+					'const { ["create" + "Require"]: make } = process.getBuiltinModule("modu\\\nle"); make(BASE)("./run");',
+				],
 				["another path", 'M["create\\u0052equire"](BASE)("./walk");', false],
 			] as const)
 				for (const user of ["docs/use.mjs", "docs/use.ts"])
@@ -855,7 +881,7 @@ layer(CompilerProcess.layer)("consumption safety", (it) => {
 						`${isUsed ? "follows" : "skips"} a loader of ${user} to ${target} by ${name}`,
 						() => {
 							const memory = memoryWorkspace({
-								[user]: `import * as M from "node:module";\n${code.replace("BASE", 'new URL("../tools/", import.meta.url)')}\n`,
+								[user]: `${code.startsWith("M") ? 'import * as M from "node:module";\n' : ""}${code.replace("BASE", 'new URL("../tools/", import.meta.url)')}\n`,
 								"tools/run": "exports.a = 1;\n",
 								[a]: pending("a"),
 								[next]: select(importItem),

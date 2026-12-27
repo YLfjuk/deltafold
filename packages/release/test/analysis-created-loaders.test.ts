@@ -340,7 +340,6 @@ const cases: ReadonlyArray<readonly [code: string, isReported: boolean, inText?:
 			[
 				`${start}const base = pathToFileURL(import.meta.filename);\nconst load = ${call}(base);\nconst again = ${call}(base);`,
 				false,
-				true,
 			] as const,
 	),
 	...[
@@ -410,7 +409,6 @@ const cases: ReadonlyArray<readonly [code: string, isReported: boolean, inText?:
 			[
 				`const { createRequire: make } = ${value};\nconst load = make(${index === 4 ? "process.cwd()" : elsewhere[0]});`,
 				index !== 4,
-				true,
 			] as const,
 	),
 	[
@@ -471,6 +469,7 @@ const cases: ReadonlyArray<readonly [code: string, isReported: boolean, inText?:
 	[
 		'import { createRequire } from "./own.ts";\nimport * as tools from "node:module";\nconst load = tools.createRequire(import.meta.url);\nexport const own = createRequire(tools.builtinModules);\nexport { createRequire };',
 		false,
+		true,
 	],
 	// Patterns that export the function of a namespace.
 	...[
@@ -486,7 +485,7 @@ const cases: ReadonlyArray<readonly [code: string, isReported: boolean, inText?:
 		false,
 	],
 	// Text that a reading without a parser can take for a comment or a string.
-	...["/\\//", "/[^/*]/", "/[//]/", "/['\"]/", "/`/"].flatMap((regex) =>
+	...["/\\//", "/[^/*]/", "/[//]/", "/['\"]/", "/`/", "/[/]/"].flatMap((regex) =>
 		[
 			`if (${regex}.test(import.meta.url)) (import.meta.url) = ${elsewhere[0]}.href;`,
 			`if (isLocal) ${regex}.test(import.meta.url), (import.meta.url = ${elsewhere[0]}.href);`,
@@ -503,6 +502,19 @@ const cases: ReadonlyArray<readonly [code: string, isReported: boolean, inText?:
 		`${makes}const isLocal = /[/]\\w+$/.test("a/b");\nconst half = (4 + 2) / 2 / 3; // it's\nconst name = \`\${half ? "a" : "b"}\`;\nconst load = createRequire(import.meta.url);`,
 		false,
 	],
+	...[
+		`export default /\\//.test(import.meta.url) && (import.meta.url = ${elsewhere[0]}.href);`,
+		`const half = (4 + 2) / 2; if (/\\//.test(import.meta.url)) (import.meta.url) = ${elsewhere[0]}.href;`,
+		`{}\n/\\//.test(import.meta.url) && (import.meta.url = ${elsewhere[0]}.href);`,
+		`const at = /[[/]'"]/v;\nimport.meta.url = ${elsewhere[0]}.href; // "'`,
+		...["\r", "\u2028", "\u2029"].map(
+			(line) => `// The end of a line.${line}import.meta.url = ${elsewhere[0]}.href;`,
+		),
+		`import/* the module */.meta.url = ${elsewhere[0]}.href;`,
+	].map(
+		(change) =>
+			[`${makes}${change}\nconst load = createRequire(import.meta.url);`, true] as const,
+	),
 	// More of the expression can follow a type.
 	...[
 		'require("./own.ts") as object && require("node:module")',
@@ -574,6 +586,19 @@ const cases: ReadonlyArray<readonly [code: string, isReported: boolean, inText?:
 		'import { getBuiltinModule } from "node:process";\nconst M = getBuiltinModule("module");\n',
 		'const name = "node:module";\nconst M = await import(name);\n',
 		'const M = await import(isLocal ? "node:module" : "./own.ts");\n',
+		'const id = "node:module";\nconst name = id;\nconst M = process.getBuiltinModule(name);\n',
+		'const id = "node:module";\nconst M = process.getBuiltinModule(id);\n',
+		'const id = "node:module";\nconst name = id;\nconst M = await import(name);\n',
+		'const [name] = ["module"];\nconst M = process.getBuiltinModule(name);\n',
+		'const [name] = ["module"];\nconst M = await import(name);\n',
+		'const names = { own: "module" };\nconst M = require(names.own);\n',
+		`${makes}const tools = { read: createRequire(import.meta.url) };\nconst M = tools.read("node:module");\n`,
+		`${makes}const read = createRequire(import.meta.url);\nconst M = read("node:module");\n`,
+		"const M = module.constructor;\n",
+		'import*as M from"node:module";\n',
+		'import{ Module as M }from"node:module";\n',
+		'import M from "node:modu\\le";\n',
+		'import M from "node:modu\\\nle";\n',
 	].map(
 		(start) =>
 			[`${start}const load = M["create" + "Require"](${elsewhere[0]});`, true] as const,
@@ -581,6 +606,7 @@ const cases: ReadonlyArray<readonly [code: string, isReported: boolean, inText?:
 	...[
 		'M["create" + "Require"]',
 		"M[key]",
+		"new M.Module(name)",
 		"M.default[key]",
 		"M.Module[key]",
 		"Reflect.get(M, key)",
@@ -598,6 +624,11 @@ const cases: ReadonlyArray<readonly [code: string, isReported: boolean, inText?:
 		"Object.values({\n\tM\n})[0][key]",
 		"(() =>\n\tM)()[key]",
 		"`${M[key]}`",
+		'typeof M[key](base)("./data.json").text',
+		"M.Module.prototype.constructor[key]",
+		"M.prototype[key]",
+		'M._load("module")[key]',
+		"new M.Module(name).constructor[key]",
 	].map((use) => [`import * as M from "node:module";\nconst value = ${use};`, true] as const),
 	...[
 		"const { [key]: make } = M;",
@@ -627,11 +658,11 @@ const cases: ReadonlyArray<readonly [code: string, isReported: boolean, inText?:
 	['const value = `${require("node:module")[key]}`;', true],
 	// Code that only reads fixed members of the module, or uses the same word.
 	...[
-		'import * as M from "node:module";\nconst names = M.builtinModules;\nconst own = new M.Module("own");',
+		'import * as M from "node:module";\nconst names = M.builtinModules;',
 		'import M from "node:module";\nif (M.isBuiltin(name) && M.default.isBuiltin(name)) use(M.builtinModules);',
 		'import M, { builtinModules } from "node:module";\nconst { isBuiltin, builtinModules: names } = M;',
 		'import * as M from "node:module";\nconst tools = M;\nconst names = tools.builtinModules;',
-		'import { Module } from "node:module";\nconst own = new Module("own");\nconst load = Module.createRequire(import.meta.url);',
+		'import { Module } from "node:module";\nconst load = Module.createRequire(import.meta.url);',
 		'const M = require("node:module");\nconst names = M.builtinModules;',
 		'const M = __importStar(require("node:module"));\nconst names = M.default.builtinModules;',
 		'const names = require("node:module").builtinModules;\nuse(require("node:module").builtinModules);',
@@ -644,6 +675,29 @@ const cases: ReadonlyArray<readonly [code: string, isReported: boolean, inText?:
 		'const kinds = ["module", "commonjs"];\nconst kind = isLocal ? "module" : "commonjs";\nuse("module");',
 		`${makes}const load = createRequire(import.meta.url);\nconst isModule = kind === "module";`,
 	].map((code) => [code, false] as const),
+	['import * as M from "node:module";\ntype Own = M.Module;', false, true],
+	// Code that replaces a function of `node:url`.
+	...[
+		"url.pathToFileURL = () => other;",
+		'url["pathToFileURL"] = () => other;',
+		"[url.pathToFileURL] = [() => other];",
+		"Object.assign(url, { pathToFileURL: () => other });",
+		"const tools = url;\ntools.pathToFileURL = () => other;",
+		"url[key] = () => other;",
+	].flatMap((change) =>
+		["url.pathToFileURL", "convert"].map(
+			(call) =>
+				[
+					`${makes}import url, { pathToFileURL as convert } from "node:url";\n${change}\nconst load = createRequire(${call}(import.meta.filename));`,
+					true,
+				] as const,
+		),
+	),
+	[
+		`${makes}import url from "node:url";\nconst home = url.format(new URL("data", import.meta.url));\nconst load = createRequire(url.pathToFileURL(import.meta.filename));`,
+		false,
+		true,
+	],
 	// Code that only uses the same name.
 	[
 		'import { createRequire } from "./own.ts";\nconst load = createRequire(process.cwd());',
@@ -652,12 +706,9 @@ const cases: ReadonlyArray<readonly [code: string, isReported: boolean, inText?:
 	[
 		'import { createRequire } from "./own.ts";\nimport { builtinModules } from "node:module";\nconst load = createRequire(builtinModules);',
 		false,
-	],
-	[
-		'import * as tools from "./own.ts";\nconst load = tools.createRequire(process.cwd());',
-		false,
 		true,
 	],
+	['import * as tools from "./own.ts";\nconst load = tools.createRequire(process.cwd());', false],
 	[
 		"const createRequire = (base: string) => base;\nconst load = createRequire(process.cwd());",
 		false,
@@ -665,7 +716,6 @@ const cases: ReadonlyArray<readonly [code: string, isReported: boolean, inText?:
 	[
 		'const tools = { createRequire: (base: string) => base };\nconst load = tools.createRequire("base");',
 		false,
-		true,
 	],
 	[
 		"class Tools {\n\tcreateRequire(base: string) {\n\t\treturn this.createRequire(base);\n\t}\n}",

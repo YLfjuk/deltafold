@@ -150,6 +150,7 @@ export const boundLoadsOf = (reader: Reader, source: Source) =>
 			bindings,
 			written,
 			exportsCreator || opensNode,
+			calls,
 		);
 
 		/** Whether a node, or what a name in it stands for, meets a condition. */

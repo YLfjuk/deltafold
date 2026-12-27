@@ -1,21 +1,17 @@
 import { Effect } from "effect";
 import type { CallExpression, Expression, Identifier, Node } from "typescript/ast";
 import {
-	isArrayLiteralExpression,
 	isAwaitExpression,
 	isBinaryExpression,
 	isBindingElement,
 	isCallExpression,
 	isClassDeclaration,
 	isClassExpression,
-	isDeleteExpression,
 	isElementAccessExpression,
 	isEnumDeclaration,
 	isExportDeclaration,
 	isExportSpecifier,
 	isExpressionStatement,
-	isForInStatement,
-	isForOfStatement,
 	isIdentifier,
 	isImportEqualsDeclaration,
 	isImportSpecifier,
@@ -24,14 +20,10 @@ import {
 	isNewExpression,
 	isObjectBindingPattern,
 	isObjectLiteralExpression,
-	isPostfixUnaryExpression,
-	isPrefixUnaryExpression,
 	isPropertyAccessExpression,
 	isPropertyAssignment,
 	isQualifiedName,
 	isShorthandPropertyAssignment,
-	isSpreadAssignment,
-	isSpreadElement,
 	isStringLiteral,
 	isTypeOfExpression,
 	isTypeQueryNode,
@@ -43,7 +35,13 @@ import {
 
 import type { Bindings, Local, Value } from "./bindings.ts";
 import { isRead } from "./bindings.ts";
-import { isBuiltinLoad, isNodeSpecifier, nodeModules } from "./node-module.ts";
+import {
+	isBuiltinLoad,
+	isNodeSpecifier,
+	nodeModules,
+	opensUrlModule,
+	urlModules,
+} from "./node-module.ts";
 import type { Failure, Reader, Source } from "./reader.ts";
 import {
 	importOf,
@@ -51,6 +49,7 @@ import {
 	isExportedDeclaration,
 	isReexport,
 	isTypeOnlyAlias,
+	isWriteTarget,
 	literalText,
 	memberOfAccess,
 	outermost,
@@ -59,7 +58,6 @@ import {
 } from "./syntax.ts";
 
 const creator = "createRequire";
-const urlModules: ReadonlySet<string> = new Set(["url", "node:url"]);
 /** How a value gives the location of a file. Code can change a `URL` object. */
 type Location = "path" | "url" | "object";
 /** Functions that give the same file in the other form. */
@@ -100,38 +98,6 @@ const patternSources = (node: Node): ReadonlyArray<Expression> => {
 	return isVariableDeclaration(current) && current.initializer !== undefined
 		? [...found, current.initializer]
 		: [];
-};
-
-const isAssignment = (node: Node, target: Node) =>
-	isBinaryExpression(node) &&
-	node.left === target &&
-	node.operatorToken.kind >= SyntaxKind.FirstAssignment &&
-	node.operatorToken.kind <= SyntaxKind.LastAssignment;
-
-/** Whether code gives a new value to an expression, also through a pattern around it. */
-const isWriteTarget = (node: Node): boolean => {
-	const target = wrapped(node);
-	const { parent } = target;
-
-	if (
-		isAssignment(parent, target) ||
-		((isForOfStatement(parent) || isForInStatement(parent)) && parent.initializer === target) ||
-		((isPrefixUnaryExpression(parent) || isPostfixUnaryExpression(parent)) &&
-			(parent.operator === SyntaxKind.PlusPlusToken ||
-				parent.operator === SyntaxKind.MinusMinusToken)) ||
-		isDeleteExpression(parent)
-	)
-		return true;
-
-	return (
-		(isObjectLiteralExpression(parent) ||
-			isArrayLiteralExpression(parent) ||
-			isSpreadAssignment(parent) ||
-			isSpreadElement(parent) ||
-			isShorthandPropertyAssignment(parent) ||
-			(isPropertyAssignment(parent) && parent.initializer === target)) &&
-		isWriteTarget(parent)
-	);
 };
 
 /**
@@ -197,6 +163,7 @@ export const createdLoadersOf = (
 	bindings: Bindings,
 	written: ReadonlyMap<string, ReadonlyArray<Node>>,
 	exportsCreator: boolean,
+	calls: ReadonlyArray<CallExpression>,
 ) => {
 	const { find, isJoined, valuesOf } = bindings;
 	/** Whether the file names the module, so that any value in it could be the module. */
@@ -280,6 +247,8 @@ export const createdLoadersOf = (
 			return paths.length > 0 && !paths.some(isDeclarationFile);
 		});
 
+	let isUrlOpen: boolean | undefined;
+
 	/** The function of `node:url` that a call uses to convert a location. */
 	const converterOf = (callee: Expression) =>
 		Effect.gen(function* () {
@@ -297,13 +266,16 @@ export const createdLoadersOf = (
 							name = imported.text;
 					}
 
-			return name !== undefined && urlModules.has((yield* originOf(callee)) ?? "")
-				? converters.get(name)
-				: undefined;
+			if (name === undefined || !urlModules.has((yield* originOf(callee)) ?? ""))
+				return undefined;
+
+			isUrlOpen ??= yield* opensUrlModule(calls, bindings, written);
+
+			return isUrlOpen ? undefined : converters.get(name);
 		});
 
 	/** The calls of the function, by their place. */
-	const calls = new Map<string, CallExpression>();
+	const creations = new Map<string, CallExpression>();
 
 	/**
 	 * Whether nothing but the function of Node gets the `URL` object that a name holds. Any
@@ -328,7 +300,7 @@ export const createdLoadersOf = (
 					!(isVariableDeclaration(parent) && parent.name === node) &&
 					!(
 						isCallExpression(parent) &&
-						calls.has(keyOf(parent)) &&
+						creations.has(keyOf(parent)) &&
 						nodeModules.has((yield* originOf(parent.expression)) ?? "")
 					)
 				)
@@ -435,7 +407,7 @@ export const createdLoadersOf = (
 				return false;
 
 			if (isCallExpression(parent) && parent.expression === node) {
-				calls.set(keyOf(parent), parent);
+				creations.set(keyOf(parent), parent);
 
 				return false;
 			}
@@ -555,7 +527,7 @@ export const createdLoadersOf = (
 		const ownCalls = new Set<string>();
 
 		// Which calls get a location also decides whether they can change it.
-		for (const [key, call] of calls) {
+		for (const [key, call] of creations) {
 			const [base] = call.arguments;
 
 			if (base !== undefined && (yield* locationOf(base)) !== undefined) ownCalls.add(key);

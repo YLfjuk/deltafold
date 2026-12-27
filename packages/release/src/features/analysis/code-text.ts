@@ -4,150 +4,250 @@ export const gap = String.raw`\s*`;
 export const name = String.raw`(?<![.\w$])([\w$]+)`;
 export const type = String.raw`(?:${gap}:[^;=\n]+)?`;
 /** Types after a value. Any other type could end in more of the expression. */
-export const cast = String.raw`(?:\s+(?:as|satisfies)\s+[\w$.]+(?:<[\w$.,\s]*>)?(?:\[\])*)*`;
+export const cast = String.raw`(?:\s+(?:as|satisfies)\s+[\w$.]+(?:\s*\[\s*\])*)*`;
 export const skippedPattern =
 	/"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'|`(?:\\[\s\S]|[^`\\])*`|\/\/[^\n]*|\/\*[\s\S]*?\*\//g;
 const ambientPattern = /\bdeclare\s+(?:const|let|var|function)\s[^;\n]*/g;
 
+export const escaped = (names: Iterable<string>) =>
+	[...names].map((entry) => entry.replaceAll("$", String.raw`\$`)).join("|");
+
+type Token = {
+	/** A regular expression counts as a value without its text. */
+	readonly kind: "word" | "string" | "template" | "regex" | "mark";
+	readonly text: string;
+	/** Whether a statement can end before the token, because the next line starts there. */
+	readonly endsStatement: boolean;
+};
+
+const spacePattern = /(?:\s|\/\/[^\n]*|\/\*[\s\S]*?\*\/)+/y;
+const tokenPattern =
+	/([\p{ID_Continue}$\u200c\u200d]+)|("(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*')|\.{3}|=>|[=!]==?|\?\.(?!\d)|\?\?=?|&&=?|\|\|=?|\+\+|--|[-+*/%&|^]=|[^"'`\\]/uy;
+const templatePattern = /(?:\\[\s\S]|\$(?!\{)|[^`\\$])*(?:`|\$\{)/y;
+const regexPattern = /\/(?:\\.|\[(?:\\.|[^[\]\\\n])*\]|[^/\\[\n])+\/[\p{ID_Continue}$]*/uy;
+/** Words that a value follows. */
+const operatorPattern =
+	/^(?:await|break|case|continue|debugger|default|delete|do|else|extends|in|instanceof|new|of|return|throw|typeof|void|yield)$/;
+/** Words among them that can also be names. */
+const contextualPattern = /^(?:await|of|yield)$/;
+const headPattern = /^(?:for|if|while|with)$/;
+
+const matchAt = (pattern: RegExp, text: string, index: number) => {
+	pattern.lastIndex = index;
+
+	return pattern.exec(text);
+};
+
+/**
+ * Splits a module into tokens, without its comments. It gives `undefined` when only a parser
+ * could tell code from other text, such as in JSX, or for a slash that could divide or start a
+ * regular expression.
+ */
+export const tokensOf = (source: string): ReadonlyArray<Token> | undefined => {
+	const text = source.replace(/^\uFEFF?#!.*/, "").replace(/\r\n?|[\u2028\u2029]/g, "\n");
+
+	if (/<!--|-->/.test(text)) return undefined;
+
+	const tokens: Array<Token> = [];
+	/** For each open mark, whether an expression can start after the closing one. */
+	const open: Array<{ readonly mark: string; readonly isHead: boolean }> = [];
+	/** What comes before the next token: a value, an operator, or something that can be both. */
+	let before: "value" | "operator" | "either" = "operator";
+	let index = 0;
+
+	while (index < text.length) {
+		const space = matchAt(spacePattern, text, index)?.[0] ?? "";
+		index += space.length;
+
+		if (index === text.length) break;
+
+		const previous = tokens.at(-1);
+		const isMember = previous?.text === "." || previous?.text === "?.";
+		const character = text[index] ?? "";
+		const add = (kind: Token["kind"], part: string) => {
+			tokens.push({
+				kind,
+				text: part,
+				endsStatement:
+					space.includes("\n") &&
+					before !== "operator" &&
+					(kind === "string" ||
+						(kind === "word" && !/^(?:as|in|instanceof|satisfies)$/.test(part))),
+			});
+			index += part.length;
+		};
+
+		if (character === "`" || (character === "}" && open.at(-1)?.mark === "${")) {
+			const part = matchAt(templatePattern, text, index + 1)?.[0];
+
+			if (part === undefined) return undefined;
+
+			if (character === "}") open.pop();
+
+			add("template", `${character}${part}`);
+
+			if (part.endsWith("${")) open.push({ mark: "${", isHead: false });
+
+			before = part.endsWith("${") ? "operator" : "value";
+			continue;
+		}
+
+		if (character === "/" && before === "operator") {
+			const regex = matchAt(regexPattern, text, index)?.[0];
+
+			if (regex === undefined) return undefined;
+
+			add("regex", regex);
+			before = "value";
+			continue;
+		}
+
+		// Without another slash on the line, it can only divide.
+		if (
+			character === "/" &&
+			before === "either" &&
+			matchAt(/\/[^\n]*\//y, text, index) !== null
+		)
+			return undefined;
+
+		// A type or an element can start here, and an element has text of its own.
+		if (
+			character === "<" &&
+			(before === "operator" ||
+				(before === "either" && contextualPattern.test(previous?.text ?? "")))
+		)
+			return undefined;
+
+		const match = matchAt(tokenPattern, text, index);
+
+		if (match === null) return undefined;
+
+		const [part, word, string] = match;
+
+		// `value!` keeps the value.
+		if (part === "!" && before === "value" && !space.includes("\n")) {
+			index++;
+			continue;
+		}
+
+		add(word === undefined ? (string === undefined ? "mark" : "string") : "word", part);
+
+		if (word !== undefined)
+			before =
+				isMember || !operatorPattern.test(word)
+					? "value"
+					: contextualPattern.test(word)
+						? "either"
+						: "operator";
+		else if (string !== undefined) before = "value";
+		else if (/^[([{]$/.test(part)) {
+			const second = tokens.at(-3)?.text ?? "";
+			const isHead =
+				part === "(" &&
+				previous?.kind === "word" &&
+				(previous.text === "await"
+					? second === "for"
+					: headPattern.test(previous.text) && !/[.#]$/.test(second));
+			open.push({ mark: part, isHead });
+			before = "operator";
+		} else if (/^[)\]}]$/.test(part)) {
+			const isHead = open.pop()?.isHead === true;
+			before = part === "}" ? "either" : isHead ? "operator" : "value";
+		} else before = /^(?:\+\+|--|>)$/.test(part) ? "either" : "operator";
+	}
+
+	return open.length > 0 ? undefined : tokens;
+};
+
 /** A string with the characters that its escapes stand for. A tag gets the escapes themselves. */
-const plainString = (part: string, start: number, source: string) => {
+const plainString = (part: string, isTagged: boolean) => {
 	const plain = part.includes("\\") ? unescaped(part.slice(1, -1)) : "";
 
-	return plain === "" ||
-		/["'`\n]|\\$|\$\{/.test(plain) ||
-		(part.startsWith("`") && /[\w$)\]]/.test(source[start - 1] ?? ""))
+	return plain === "" || /["'`\n]|\\$|\$\{/.test(plain) || isTagged
 		? part
 		: `${part.slice(0, 1)}${plain}${part.slice(-1)}`;
 };
 
-export const escaped = (names: Iterable<string>) =>
-	[...names].map((entry) => entry.replaceAll("$", String.raw`\$`)).join("|");
+/** Whether a token is a string without code in it. */
+const isWholeString = ({ kind, text }: Token) =>
+	kind === "string" || (kind === "template" && /^`[\s\S]*`$/.test(text));
 
-/** The text of a module without comments, and with the characters that escapes stand for. */
-export const readable = (source: string) =>
-	source
-		.replaceAll("\r\n", "\n")
-		.replace(skippedPattern, (part, start: number, whole: string) =>
-			part.startsWith("/") ? " " : plainString(part, start, whole),
-		)
-		.replace(ambientPattern, " ")
-		// `load((path))` gives the same as `load(path)`.
-		.replace(/\((\s*\([^()]*\)\s*)\)/g, (_, inner: string) => inner);
+/** Joins tokens with one space, except around a dot and in a template. */
+const joined = (tokens: ReadonlyArray<Token>, textOf: (token: Token, index: number) => string) => {
+	let text = "";
 
-const tokenPattern =
-	/\s+|\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'|`(?:\\[\s\S]|[^`\\])*`|[\w$\u0080-\uffff]+|[\s\S]/y;
-const regexPattern = /\/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\[\n])+\//y;
-/** Words after which a slash starts a regular expression, and does not divide. */
-const operatorPattern =
-	/^(?:await|case|delete|do|else|in|instanceof|new|of|return|throw|typeof|void|yield)$/;
-
-/** Whether code in a template goes on after the first backtick in it. */
-const isCutOff = (template: string) => {
-	let rest = template;
-
-	for (let previous = ""; previous !== rest;) {
-		previous = rest;
-		rest = rest.replace(/\{[^{}]*\}/g, "");
+	for (const [index, token] of tokens.entries()) {
+		const isJoined = [token, tokens[index - 1]].some((side) =>
+			/^\??\.$/.test(side?.text ?? ""),
+		);
+		text += `${token.endsStatement ? " ;" : ""}${isJoined || text === "" ? "" : " "}${textOf(token, index)}`;
 	}
 
-	return rest.includes("${");
+	return text;
 };
 
 /**
- * Whether `skippedPattern` could take code of a module for a string or a comment. That happens
- * after a regular expression with a quote or a comment sign, and in a template in a template.
+ * The code of a module on one line, for patterns that must see every token. A semicolon stands
+ * where a line ends a statement. A string keeps its text only when it is one word.
  */
-export const isAmbiguous = (source: string) => {
-	const text = source.replace(/^#!.*/, "").replaceAll("\r\n", "\n");
-	let previous = "";
+export const codeOf = (tokens: ReadonlyArray<Token>) =>
+	joined(tokens, (token) => {
+		const { kind, text } = token;
 
-	for (let index = 0; index < text.length;) {
-		if (text[index] === "/" && !/[/*]/.test(text[index + 1] ?? "")) {
-			const isValue =
-				/[\w$\u0080-\uffff\]"'`]$/.test(previous) && !operatorPattern.test(previous);
-			regexPattern.lastIndex = index;
-			const [regex] = (isValue ? null : regexPattern.exec(text)) ?? [];
+		if (kind === "regex") return "/_/";
 
-			// After `)` or `}`, only what surrounds them tells a division from an expression.
-			if (regex === undefined && !isValue && !/[)}]/.test(previous)) return true;
+		if (!isWholeString(token))
+			return kind === "template" ? text.replace(/^(.)[\s\S]*?(`|\$\{)$/, "$1$2") : text;
 
-			if (regex !== undefined) {
-				index += regex.length;
+		const plain = unescaped(text.slice(1, -1));
 
-				if (/["'`]|\/[/*]/.test(`${regex}${text[index] ?? ""}`)) return true;
+		return /^[\w:]+$/.test(plain) ? `"${plain}"` : '"_"';
+	})
+		// The optional form of a call or a member reads the same.
+		.replace(/\?\.(?=[([])/g, " ")
+		.replaceAll("?.", ".");
 
-				previous = "]";
-				continue;
-			}
-		}
+/** The text of a module without comments, and with the characters that escapes stand for. */
+const readTokens = (tokens: ReadonlyArray<Token>) =>
+	joined(tokens, (token, index) => {
+		if (token.kind === "regex") return "/_/";
 
-		tokenPattern.lastIndex = index;
-		const [token = ""] = tokenPattern.exec(text) ?? [];
+		return isWholeString(token)
+			? plainString(
+					token.text,
+					token.kind === "template" && /[\w$)\]]$/.test(tokens[index - 1]?.text ?? ""),
+				)
+			: token.text;
+	});
 
-		if (/^["'`]$/.test(token) || (token.startsWith("`") && isCutOff(token))) return true;
+/** The same for a module that `tokensOf` cannot read. The result can miss code. */
+const readRoughly = (source: string) =>
+	source
+		.replace(/\r\n?|[\u2028\u2029]/g, "\n")
+		.replace(skippedPattern, (part) =>
+			part.startsWith("/") ? " " : plainString(part, part.startsWith("`")),
+		);
 
-		if (!/^(?:\s|\/[/*])/.test(token)) previous = token;
+/** Whether a template is in the code of another one, which `skippedPattern` cannot read. */
+const nestsTemplates = (tokens: ReadonlyArray<Token>) => {
+	let depth = 0;
 
-		index += token.length;
+	for (const { kind, text } of tokens) {
+		if (kind !== "template") continue;
+
+		if (text.startsWith("`") && depth > 0) return true;
+
+		depth += (text.endsWith("${") ? 1 : 0) - (text.startsWith("}") ? 1 : 0);
 	}
 
 	return false;
 };
 
-/** The places of a name in a text whose strings have no contents. */
-export const placesIn = (masked: string, word: string) =>
-	Array.from(
-		masked.matchAll(new RegExp(String.raw`(?<![\w$])${escaped([word])}(?![\w$])`, "g")),
-		({ index }) => ({
-			index,
-			before: masked.slice(Math.max(0, index - 200), index),
-			after: masked.slice(index + word.length),
-		}),
-	);
-
-/** The end of a statement. A line that starts like one of these continues the value. */
-export const end = String.raw`[ \t]*(?:;|$|\n\s*(?!(?:in|instanceof)\b|[\s.?+*/%&|^!<=>,([\x60-]))`;
-
-/** Reads the parentheses of a text whose strings have no contents. */
-export const parenthesesOf = (masked: string) => {
-	const pairs = new Map<number, number>();
-	const around = new Map<number, number>();
-	const open: Array<number> = [];
-
-	for (const { 0: mark, index } of masked.matchAll(/[()[\]{},]/g))
-		if (mark === ",") around.set(index, open.at(-1) ?? -1);
-		else if (/[([{]/.test(mark)) open.push(index);
-		else {
-			const start = open.pop() ?? -1;
-			pairs.set(start, index);
-			around.set(index, start);
-		}
-
-	/** Whether what follows a parenthesis shows that it has parameters or a condition. */
-	const opensBlock = (start: number) =>
-		/^\s*(?:\{|=>|:)/.test(masked.slice((pairs.get(start) ?? masked.length) + 1)) ||
-		/(?:\bfunction\b\s*\*?\s*[\w$]*|\bcatch|\bfor)\s*$/.test(masked.slice(0, start));
-
-	return {
-		opensBlock,
-		/** Whether the value that ends at a comma or a parenthesis is an argument. */
-		isArgument: (at: number) => {
-			const start = around.get(at) ?? -1;
-			const callee = masked.slice(Math.max(0, start - 200), Math.max(0, start));
-
-			return (
-				masked[start] === "(" &&
-				/[\w$)\]]\s*(?:\?\.\s*)?$/.test(callee) &&
-				// After a condition, as in `if (a) (b) = c`, a parenthesis only groups what is in it.
-				!/^\s*(?:[^\s\w;,)\]}=]{0,3}=(?![=>])|\+\+|--)/.test(
-					masked.slice((pairs.get(start) ?? masked.length) + 1),
-				) &&
-				// So does one after these words.
-				!/(?<![\w$.])(?:await|case|delete|do|else|extends|in|instanceof|of|return|throw|typeof|void|yield)\s*$/.test(
-					callee,
-				) &&
-				!opensBlock(start)
-			);
-		},
-	};
-};
+/** The text of a module for patterns that read its strings, and whether it can miss code. */
+export const readable = (source: string, tokens: ReadonlyArray<Token> | undefined) => ({
+	isRough: tokens === undefined || nestsTemplates(tokens),
+	text: (tokens === undefined ? readRoughly(source) : readTokens(tokens))
+		.replace(ambientPattern, " ")
+		// `load((path))` gives the same as `load(path)`.
+		.replace(/\((\s*\([^()]*\)\s*)\)/g, (_, inner: string) => inner),
+});

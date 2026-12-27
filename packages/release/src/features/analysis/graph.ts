@@ -659,8 +659,8 @@ export const makeGraph = (
 							: isRelative(name) ||
 								isAbsolute(name) ||
 								name.includes("*") ||
-								// Only the path in a package can have a space. Node takes any other name.
-								/^\.|[\s\\%"<>|]/.test(packageNameOf(name))
+								// `require` takes any other name, also one that no package could have.
+								/^\.|\n/.test(packageNameOf(name))
 					)
 						continue;
 

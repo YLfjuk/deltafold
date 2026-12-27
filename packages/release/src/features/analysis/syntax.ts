@@ -19,12 +19,15 @@ import {
 	isBindingElement,
 	isClassDeclaration,
 	isComputedPropertyName,
+	isDeleteExpression,
 	isElementAccessExpression,
 	isEnumDeclaration,
 	isExportAssignment,
 	isExportDeclaration,
 	isExportSpecifier,
 	isExternalModuleReference,
+	isForInStatement,
+	isForOfStatement,
 	isFunctionDeclaration,
 	isIdentifier,
 	isImportClause,
@@ -37,7 +40,10 @@ import {
 	isNamespaceImport,
 	isNonNullExpression,
 	isNoSubstitutionTemplateLiteral,
+	isObjectLiteralExpression,
 	isParenthesizedExpression,
+	isPostfixUnaryExpression,
+	isPrefixUnaryExpression,
 	isPropertyAccessExpression,
 	isPropertyAssignment,
 	isQualifiedName,
@@ -366,4 +372,36 @@ export const isExportedDeclaration = (node: Node) => {
 	const statement = isVariableDeclaration(current) ? current.parent.parent : undefined;
 
 	return statement !== undefined && isVariableStatement(statement) && isExported(statement);
+};
+
+const isAssignment = (node: Node, target: Node) =>
+	isBinaryExpression(node) &&
+	node.left === target &&
+	node.operatorToken.kind >= SyntaxKind.FirstAssignment &&
+	node.operatorToken.kind <= SyntaxKind.LastAssignment;
+
+/** Whether code gives a new value to an expression, also through a pattern around it. */
+export const isWriteTarget = (node: Node): boolean => {
+	const target = wrapped(node);
+	const { parent } = target;
+
+	if (
+		isAssignment(parent, target) ||
+		((isForOfStatement(parent) || isForInStatement(parent)) && parent.initializer === target) ||
+		((isPrefixUnaryExpression(parent) || isPostfixUnaryExpression(parent)) &&
+			(parent.operator === SyntaxKind.PlusPlusToken ||
+				parent.operator === SyntaxKind.MinusMinusToken)) ||
+		isDeleteExpression(parent)
+	)
+		return true;
+
+	return (
+		(isObjectLiteralExpression(parent) ||
+			isArrayLiteralExpression(parent) ||
+			isSpreadAssignment(parent) ||
+			isSpreadElement(parent) ||
+			isShorthandPropertyAssignment(parent) ||
+			(isPropertyAssignment(parent) && parent.initializer === target)) &&
+		isWriteTarget(parent)
+	);
 };

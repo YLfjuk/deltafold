@@ -56,6 +56,8 @@ describe("ownLoadsOf", () => {
 		['const half = (4 + 2) / 2 / 3; const load = require; load("./child"); // it\'s', false],
 		['const target = "./child" as string || path; require(target);', true],
 		['require("./child" as string || path);', true],
+		['const target = "./child" as string\n\t&& "."; require(target);', true],
+		['const target = "./child"\n\t+ path; require(target);', true],
 	])("tells whether a loader gets a value that it cannot read: %j", (text, isPartial) => {
 		expect(ownLoadsOf(text).isPartial).toBe(isPartial);
 	});

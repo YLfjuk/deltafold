@@ -97,29 +97,29 @@ export const unescaped = (text: string) =>
 			if (!Number.isNaN(code)) return code > 0x10ffff ? "" : String.fromCodePoint(code);
 
 			// An escaped end of a line is not part of the string.
-			if (/[\r\n]/.test(character)) return "";
+			if (/[\r\n\u2028\u2029]/.test(character)) return "";
 
 			return /[bfnrtv]/.test(character) ? " " : character;
 		},
 	);
 
-/** A module with each escape that gives the code of a character, also in a name. */
-const spelledOut = (text: string) =>
-	text.replace(/\\(?:u\{[\da-fA-F]+\}|u[\da-fA-F]{4}|x[\da-fA-F]{2}|[0-3]?[0-7]{2})/g, unescaped);
+/** Whether a pattern matches a module, also with the characters that its escapes stand for. */
+const matches = (pattern: RegExp, text: string) =>
+	pattern.test(text) || (text.includes("\\") && pattern.test(unescaped(text)));
 
 /**
  * Whether a module can use the `createRequire` of Node. The name of the module alone counts,
  * because code can compute the name of a member.
  */
 export const namesCreator = (text: string) =>
-	/createRequire|(["'`])(?:node:)?module\1/.test(spelledOut(text));
+	matches(/createRequire|(["'`])(?:node:)?module\1|\bmodule\s*\.\s*constructor\b/, text);
 
 const loaderNamesIn = (text: string) => text.match(/createRequire|\brequire\b/g)?.length ?? 0;
 
 /** Whether a module can create a loader, pass one on, or bind the name `require`. */
 export const passesLoader = (text: string) =>
 	loaderPattern.test(text) ||
-	(text.includes("\\") && loaderNamesIn(spelledOut(text)) > loaderNamesIn(text));
+	(text.includes("\\") && loaderNamesIn(unescaped(text)) > loaderNamesIn(text));
 
 /** Whether a module gives `import()` anything but one string. */
 const computesImport = (text: string) =>

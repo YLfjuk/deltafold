@@ -1,15 +1,14 @@
 import { Effect } from "effect";
 import type { BindingName, CallExpression, Expression, Identifier, Node } from "typescript/ast";
 import {
-	isArrayLiteralExpression,
-	isArrowFunction,
 	isAwaitExpression,
 	isBinaryExpression,
 	isBindingElement,
 	isCallExpression,
+	isCaseClause,
 	isComputedPropertyName,
-	isConditionalExpression,
 	isElementAccessExpression,
+	isExportDeclaration,
 	isExportSpecifier,
 	isExpressionStatement,
 	isExternalModuleReference,
@@ -18,15 +17,11 @@ import {
 	isImportDeclaration,
 	isImportEqualsDeclaration,
 	isImportSpecifier,
+	isLiteralTypeNode,
 	isNamespaceImport,
-	isNewExpression,
 	isObjectBindingPattern,
-	isParameterDeclaration,
 	isPropertyAccessExpression,
-	isPropertyAssignment,
-	isPropertyDeclaration,
 	isQualifiedName,
-	isReturnStatement,
 	isShorthandPropertyAssignment,
 	isStringLiteralLikeNode,
 	isTypeOfExpression,
@@ -37,12 +32,14 @@ import {
 } from "typescript/ast";
 
 import type { Bindings } from "./bindings.ts";
+import { harmlessMembers } from "./node-members.ts";
 import type { Failure } from "./reader.ts";
 import {
 	importOf,
 	isExportedDeclaration,
 	isReexport,
 	isTypeOnlyAlias,
+	isWriteTarget,
 	literalText,
 	memberAccess,
 	memberOfAccess,
@@ -52,9 +49,8 @@ import {
 } from "./syntax.ts";
 
 export const nodeModules: ReadonlySet<string> = new Set(["module", "node:module"]);
+export const urlModules: ReadonlySet<string> = new Set(["url", "node:url"]);
 const processModules: ReadonlySet<string> = new Set(["process", "node:process"]);
-/** Members of the module that hold the module again. */
-const repeats: ReadonlySet<string> = new Set(["default", "Module"]);
 /** Members of a promise, which give the module to another function. */
 const continuations: ReadonlySet<string> = new Set(["catch", "finally", "then"]);
 /** Functions that a compiler adds around a load, and that give the module again. */
@@ -72,9 +68,18 @@ type Written = ReadonlyMap<string, ReadonlyArray<Node>>;
 export const isNodeSpecifier = (node: Node | undefined) =>
 	node !== undefined && isStringLiteralLikeNode(node) && nodeModules.has(node.text);
 
-/** Whether a file has a string with the name of the module. */
+/** Whether a file reads `module.constructor`, which is the module too. */
+const namesConstructor = (written: Written) =>
+	(written.get("constructor") ?? []).some(({ parent }) => {
+		const object = isPropertyAccessExpression(parent) || isElementAccessExpression(parent);
+
+		return object && isIdentifier(parent.expression) && parent.expression.text === "module";
+	});
+
+/** Whether a file has a string with the name of the module, or its own way to the module. */
 export const namesNodeModule = (written: Written) =>
-	[...nodeModules].some((name) => written.get(name)?.some(isNodeSpecifier) === true);
+	[...nodeModules].some((name) => written.get(name)?.some(isNodeSpecifier) === true) ||
+	namesConstructor(written);
 
 /** Whether a file only calls `getBuiltinModule`, or asks for its type. */
 const isGetterKept = (written: Written) =>
@@ -141,50 +146,24 @@ export const isBuiltinLoad = (callee: Expression, { find }: Bindings, written: W
 				);
 	});
 
-/** Whether a string with the name of the module is where code can load it without a trace. */
-const isLoose = (node: Node) => {
-	const value = wrapped(node);
-	const { parent } = value;
-
-	// `require.call(null, name)` loads another argument than the first.
-	if (isCallExpression(parent))
-		return ["apply", "bind", "call"].includes(
-			memberOfAccess(unwrap(parent.expression))?.name ?? "",
-		);
-
-	if (isConditionalExpression(parent)) return parent.condition !== value;
-
-	if (isBinaryExpression(parent)) {
-		const { kind } = parent.operatorToken;
-
-		return kind !== SyntaxKind.EqualsToken && !comparisons.has(kind);
-	}
-
-	// Other values can be the word `module` too, such as the `type` of a package.
-	return (
-		isStringLiteralLikeNode(node) &&
-		node.text !== "module" &&
-		(isArrayLiteralExpression(parent) ||
-			isArrowFunction(parent) ||
-			isBindingElement(parent) ||
-			isParameterDeclaration(parent) ||
-			isPropertyAssignment(parent) ||
-			isPropertyDeclaration(parent) ||
-			isReturnStatement(parent))
-	);
+type Kind = {
+	readonly specifiers: ReadonlySet<string>;
+	/** Members of the module that hold the module again. */
+	readonly repeats: ReadonlySet<string>;
+	/** Whether code can read a member without getting what the file must not have. */
+	readonly isHarmless: (member: string) => boolean;
 };
 
 /**
- * Whether a file can read a member of `node:module` that analysis cannot name, which could be
- * `createRequire`. The file proves the opposite when it only reads fixed members of the module,
- * also through another name. `hasOpenLoads` says whether it uses a loader for anything but one
- * string.
+ * Whether a file can do more with a module of Node than read fixed members of it. `isLoad` says
+ * whether a call can give the module.
  */
-export const opensNodeModule = (
+const opensModule = (
+	{ isHarmless, repeats, specifiers }: Kind,
 	calls: ReadonlyArray<CallExpression>,
-	{ find, valuesOf }: Bindings,
+	{ find }: Bindings,
 	written: Written,
-	hasOpenLoads: boolean,
+	isLoad: (call: CallExpression) => boolean,
 ) => {
 	/** The names that stand for the module, by the text of the name. */
 	const names = new Map<string, Set<number>>();
@@ -223,7 +202,7 @@ export const opensNodeModule = (
 
 				if (
 					text === undefined ||
-					(repeats.has(text) && (yield* opensPattern(name, isPublic)))
+					(repeats.has(text) ? yield* opensPattern(name, isPublic) : !isHarmless(text))
 				)
 					return true;
 			}
@@ -231,7 +210,7 @@ export const opensNodeModule = (
 			return false;
 		});
 
-	/** Whether a use of the module can read a member that analysis cannot name. */
+	/** Whether a use of the module can do more than read a member that analysis can name. */
 	const isOpen = (use: Node): Effect.Effect<boolean, Failure> =>
 		Effect.gen(function* () {
 			const node = outermost(use);
@@ -241,8 +220,7 @@ export const opensNodeModule = (
 				isTypeQueryNode(parent) ||
 				isTypeReferenceNode(parent) ||
 				isTypeOfExpression(parent) ||
-				isExpressionStatement(parent) ||
-				(isNewExpression(parent) && parent.expression === node)
+				isExpressionStatement(parent)
 			)
 				return false;
 
@@ -251,13 +229,16 @@ export const opensNodeModule = (
 			const access = memberAccess(node);
 
 			if (access !== undefined) {
-				if (!repeats.has(access.name)) return continuations.has(access.name);
-
 				const { parent: owner } = access.node;
 
-				return isQualifiedName(access.node)
-					? isImportEqualsDeclaration(owner) && !owner.isTypeOnly
-					: yield* isOpen(access.node);
+				// Another name in a type gives no value.
+				if (isQualifiedName(access.node) && !isImportEqualsDeclaration(owner)) return false;
+
+				if (isWriteTarget(access.node)) return true;
+
+				if (!repeats.has(access.name)) return !isHarmless(access.name);
+
+				return isQualifiedName(access.node) || (yield* isOpen(access.node));
 			}
 
 			if (isCallExpression(parent)) {
@@ -273,60 +254,9 @@ export const opensNodeModule = (
 			);
 		});
 
-	/** Whether a call can load a module by its first argument. */
-	const isLoad = (expression: Expression): Effect.Effect<boolean, Failure> =>
-		Effect.gen(function* () {
-			const callee = unwrap(expression);
-
-			// `createRequire(base)("node:module")` calls the loader that a call gives.
-			if (callee.kind === SyntaxKind.ImportKeyword || isCallExpression(callee)) return true;
-
-			if (isBinaryExpression(callee)) return yield* isLoad(callee.right);
-
-			const name = isIdentifier(callee) ? callee.text : memberOfAccess(callee)?.name;
-
-			// A computed member can be `getBuiltinModule` too.
-			if (name === undefined) return isElementAccessExpression(callee);
-
-			if (name === "require" || name === getter) return true;
-
-			if (!hasOpenLoads || !isIdentifier(callee)) return false;
-
-			const local = yield* find(callee);
-
-			// Analysis does not follow a loader from another module.
-			return local?.nodes.some((node) => importOf(node) === undefined) === true;
-		});
-
-	const loadsNode = (call: CallExpression) =>
-		Effect.gen(function* () {
-			const [first] = call.arguments;
-
-			if (first === undefined) return false;
-
-			const value = unwrap(first);
-			let isNamed = isNodeSpecifier(value);
-
-			if (isIdentifier(value)) {
-				const local = yield* find(value);
-				isNamed =
-					local !== undefined && (yield* valuesOf(value, local)).some(isNodeSpecifier);
-			}
-
-			return isNamed && (yield* isLoad(call.expression));
-		});
-
 	return Effect.gen(function* () {
-		if (!namesNodeModule(written)) return false;
-
-		if (!isGetterKept(written)) return true;
-
-		for (const specifier of [...nodeModules].flatMap((name) => written.get(name) ?? [])) {
-			if (!isNodeSpecifier(specifier)) continue;
-
+		for (const specifier of [...specifiers].flatMap((name) => written.get(name) ?? [])) {
 			const { parent } = specifier;
-
-			if (hasOpenLoads && isLoose(specifier)) return true;
 
 			if (isExternalModuleReference(parent) && isImportEqualsDeclaration(parent.parent)) {
 				if (parent.parent.isTypeOnly) continue;
@@ -356,8 +286,7 @@ export const opensNodeModule = (
 						yield* declare(element.name);
 		}
 
-		for (const call of calls)
-			if ((yield* loadsNode(call)) && (yield* isOpen(call))) return true;
+		for (const call of calls) if (isLoad(call) && (yield* isOpen(call))) return true;
 
 		const checked = new Set<Node>();
 		let known = -1;
@@ -409,3 +338,110 @@ export const opensNodeModule = (
 		return false;
 	});
 };
+
+/** The last value of `(0, value)`. */
+const lastOf = (expression: Expression): Expression => {
+	const node = unwrap(expression);
+
+	return isBinaryExpression(node) && node.operatorToken.kind === SyntaxKind.CommaToken
+		? lastOf(node.right)
+		: node;
+};
+
+/** Whether a call loads one of these modules by a name for a loader. */
+const loads = (
+	{ arguments: [first], expression }: CallExpression,
+	specifiers: ReadonlySet<string>,
+) => {
+	const callee = lastOf(expression);
+	const name = isIdentifier(callee) ? callee.text : memberOfAccess(callee)?.name;
+
+	return (
+		first !== undefined &&
+		specifiers.has(literalText(unwrap(first)) ?? "") &&
+		(callee.kind === SyntaxKind.ImportKeyword || name === "require" || name === getter)
+	);
+};
+
+/** Whether a file can change a function of `node:url`, or pass the module to other code. */
+export const opensUrlModule = (
+	calls: ReadonlyArray<CallExpression>,
+	bindings: Bindings,
+	written: Written,
+) =>
+	opensModule(
+		{
+			specifiers: urlModules,
+			repeats: new Set(["default"]),
+			isHarmless: (member) => !continuations.has(member),
+		},
+		calls,
+		bindings,
+		written,
+		(call) => loads(call, urlModules),
+	);
+
+/**
+ * Whether a file can read a member of `node:module` that analysis cannot name, which could be
+ * `createRequire`. The file proves the opposite when each string with the name of the module is
+ * in an import, a load, or a comparison, and when it only reads harmless members of the module.
+ * `hasOpenLoads` says whether it uses a loader for anything but one string. Without that, the
+ * string can also be an ordinary word.
+ */
+export const opensNodeModule = (
+	calls: ReadonlyArray<CallExpression>,
+	bindings: Bindings,
+	written: Written,
+	hasOpenLoads: boolean,
+) =>
+	Effect.gen(function* () {
+		if (!namesNodeModule(written)) return false;
+
+		if (namesConstructor(written) || !isGetterKept(written)) return true;
+
+		/** Calls of another function than a known loader that get the name of the module. */
+		const others = new Set<Node>();
+
+		if (hasOpenLoads || written.has(getter))
+			for (const specifier of [...nodeModules].flatMap((name) => written.get(name) ?? [])) {
+				const value = wrapped(specifier);
+				const { parent } = value;
+
+				if (
+					!isNodeSpecifier(specifier) ||
+					isImportDeclaration(parent) ||
+					isExportDeclaration(parent) ||
+					isExternalModuleReference(parent) ||
+					isLiteralTypeNode(parent) ||
+					isCaseClause(parent) ||
+					(isBinaryExpression(parent) && comparisons.has(parent.operatorToken.kind))
+				)
+					continue;
+
+				if (!isCallExpression(parent) || parent.arguments[0] !== value) return true;
+
+				if (loads(parent, nodeModules)) continue;
+
+				const callee = lastOf(parent.expression);
+
+				if (isIdentifier(callee)) {
+					const local = yield* bindings.find(callee);
+
+					// Analysis does not follow a loader from another module.
+					if (local?.nodes.some((node) => importOf(node) === undefined) === true)
+						return true;
+				} else others.add(parent);
+			}
+
+		return yield* opensModule(
+			{
+				specifiers: nodeModules,
+				repeats: new Set(["default", "Module"]),
+				isHarmless: (member) => member === "createRequire" || harmlessMembers.has(member),
+			},
+			calls,
+			bindings,
+			written,
+			(call) => loads(call, nodeModules) || others.has(call),
+		);
+	});
