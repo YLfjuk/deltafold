@@ -42,5 +42,7 @@ export default defineConfig({
 	},
 	test: {
 		include: ["test/**/*.test.ts", "e2e/*.test.ts"],
+		// Most analysis test files start their own compiler, and more of them at once slow each other down.
+		maxWorkers: 2,
 	},
 });
