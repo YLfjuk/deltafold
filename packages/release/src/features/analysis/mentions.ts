@@ -28,27 +28,20 @@ export type Named = {
 };
 
 const extensionPattern = /\.([cm]?[jt]sx?)$/;
-const gap = String.raw`(?:\s|\/\*(?:(?!\*\/)[\s\S]){0,500}\*\/|\/\/[^\n\r\u2028\u2029]{0,500}[\n\r\u2028\u2029])*`;
+/** Space and comments. Without a match, a string counts as more than it may be. */
+const gap = String.raw`\s*(?:(?:\/\*(?:(?!\*\/)[\s\S]){0,500}\*\/|\/\/[^\n\r\u2028\u2029]{0,500}[\n\r\u2028\u2029])\s*){0,20}`;
 const quote = String.raw`(["'\`])((?:(?!\1)[^\n])+)\1`;
 const quotedPattern = new RegExp(`(?=${quote})`, "g");
 /** An escape, which can hide a quote or continue a string on a new line. */
 const escape = String.raw`\\(?:\r\n|[\s\S])`;
 /** A string as code spells it. */
 const stringOf = (mark: string) => String.raw`(["'\`])((?:${escape}|(?!${mark})[^\\\n])+)${mark}`;
-// A loader can have the name `from`, so parentheses count only after the other two.
-const staticPattern = new RegExp(
-	String.raw`(?:(?<![.\w$])require(?:\.resolve)?${gap}\(|(?<![.\w$])import(?:${gap}\()?|(?<![.\w$])from)${gap}${stringOf(String.raw`\1`)}`,
-	"g",
-);
-const callPattern = new RegExp(
-	String.raw`((?<![.\w$])[.\w$]+|[)\]>])(?:\?\.)?${gap}\(${gap}${stringOf(String.raw`\2`)}`,
-	"g",
-);
+const stringPattern = new RegExp(stringOf(String.raw`\1`), "y");
+const loadPattern = /(?<![.\w$])(?:require(?:\.resolve)?|import|from)(?![\w$])/g;
 /** Methods that search a string for their first argument, or put it between others. */
 const searchPattern =
 	/\.(?:split|join|replace|replaceAll|includes|startsWith|endsWith|indexOf|lastIndexOf)$/;
 const plusPattern = /\s*\+/y;
-const closingPattern = new RegExp(String.raw`${gap}[,)]`, "y");
 const identifier = String.raw`[^\s"'\`(){}[\]*,;:=<>/]+`;
 /** The whole word `type`. A name such as `type$` only starts with it. */
 const typeWord = String.raw`\btype(?![\w$\\]|[^\x00-\x7F])`;
@@ -227,6 +220,79 @@ const pathsInCommand = (command: string) =>
 	);
 
 /**
+ * Gives a function that finds the end of the space and the comments at a position. It reads
+ * each comment once, because many words in a long comment can look like an import.
+ */
+const makeSkip = (text: string) => {
+	const ends = new Map<number, number>();
+	const space = /\s*/y;
+
+	/** Finds the next end of a comment, or the end of the text. */
+	const endOf = (pattern: RegExp) => {
+		let from = 0;
+		let to = -1;
+
+		return (index: number) => {
+			if (index < from || index > to) {
+				pattern.lastIndex = index;
+				from = index;
+				to = pattern.exec(text)?.index ?? text.length;
+			}
+
+			return to;
+		};
+	};
+	const lineEnd = endOf(/[\n\r\u2028\u2029]/g);
+	const blockEnd = endOf(/\*\//g);
+	const afterSpace = (index: number) => {
+		space.lastIndex = index;
+		space.test(text);
+
+		return space.lastIndex;
+	};
+
+	return (index: number) => {
+		const passed: Array<number> = [];
+		let at = afterSpace(index);
+
+		while (!ends.has(at) && text[at] === "/" && /[/*]/.test(text[at + 1] ?? "")) {
+			passed.push(at);
+			at = afterSpace(text[at + 1] === "/" ? lineEnd(at) : blockEnd(at + 2) + 2);
+		}
+
+		const end = ends.get(at) ?? at;
+
+		for (const start of passed) ends.set(start, end);
+
+		return end;
+	};
+};
+
+/** What a parenthesis calls, if it is a call. After a comment, it is taken for one. */
+const calleeOf = (text: string, parenthesis: number) => {
+	let end = parenthesis;
+
+	while (/\s/.test(text[end - 1] ?? "")) end--;
+
+	if (text.slice(end - 2, end) === "*/") return "";
+
+	if (text.slice(end - 2, end) === "?.") end -= 2;
+
+	let start = end;
+
+	while (/[.\w$]/.test(text[start - 1] ?? "")) start--;
+
+	if (start < end) return text.slice(start, end);
+
+	return /[)\]>]/.test(text[end - 1] ?? "") ? "" : undefined;
+};
+
+/** Whether a position seems to be in a comment. A string before it can look like one. */
+const isInComment = (text: string, index: number) =>
+	text.slice(text.lastIndexOf("\n", index) + 1, index).includes("//") ||
+	text.lastIndexOf("/*", index) > text.lastIndexOf("*/", index);
+
+/**
  * The strings of a module, and the paths in those that are commands. It does not parse the
  * text, so it also finds strings in comments and the text between two strings.
  */
@@ -238,30 +304,44 @@ export const literalsOf = (text: string): ReadonlyArray<Literal> => {
 	const uncertain = new Map<number, Literal["position"]>();
 	const isRequireUnproven = passesLoader(text);
 
-	for (const match of text.matchAll(callPattern)) {
-		const [, callee = "", , literal = ""] = match;
+	const skip = makeSkip(text);
+	/** The string that starts at a position. */
+	const stringAt = (index: number) => {
+		stringPattern.lastIndex = index;
+
+		return stringPattern.exec(text)?.[2];
+	};
+
+	for (const { index } of text.matchAll(/\(/g)) {
+		const start = skip(index + 1);
+		const literal = stringAt(start);
+		const callee = literal === undefined ? undefined : calleeOf(text, index);
+
+		if (literal === undefined || callee === undefined) continue;
+
 		// Methods such as `split(".")` take the shortest strings, which are no paths there.
 		const isMethod = callee.includes(".") && !/[^./]/.test(literal);
-		positions.set(startOf(match, literal), isMethod ? "other" : "call");
+		positions.set(start, isMethod ? "other" : "call");
 
-		if (searchPattern.test(callee)) searched.add(startOf(match, literal));
+		if (searchPattern.test(callee)) searched.add(start);
 	}
 
-	for (const match of text.matchAll(staticPattern)) {
-		const [call, , literal = ""] = match;
-		closingPattern.lastIndex = match.index + call.length;
+	for (const { 0: name, index } of text.matchAll(loadPattern)) {
+		const next = skip(index + name.length);
+		const isCall = text[next] === "(";
+
+		// A loader can have the name `from`, and then its string is the argument of a call.
+		if (name === "from" ? isCall : name !== "import" && !isCall) continue;
+
+		const start = isCall ? skip(next + 1) : next;
+		const literal = stringAt(start);
+
+		if (literal === undefined || (name.startsWith("require") && isRequireUnproven)) continue;
 
 		// The string can be only a part of the argument, such as one side of a comparison.
-		if (/^(?:require|import)[^"'`]*\(/.test(call) && !closingPattern.test(text)) continue;
+		if (isCall && !/[,)]/.test(text[skip(start + literal.length + 2)] ?? "")) continue;
 
-		if (call.startsWith("require") && isRequireUnproven) continue;
-
-		const start = startOf(match, literal);
-
-		if (
-			call.slice(0, start - match.index).includes("\n") &&
-			text.slice(text.lastIndexOf("\n", match.index) + 1, match.index).includes("//")
-		)
+		if (/\n|\/[/*]/.test(text.slice(index, start)) && isInComment(text, index))
 			uncertain.set(start, positions.get(start) ?? "other");
 
 		positions.set(start, "static");

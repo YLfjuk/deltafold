@@ -531,7 +531,8 @@ must also lead to one file:
 - For a name in the `paths` of a project, its pattern must have one target, which gives the
   file with its extension. The target can also be the path of a link to the file. This applies
   when any target of the pattern exists. An installed package with that name must lead to the
-  same file.
+  same file. Targets start at the config that has the `paths`, which can be a base of the
+  project's own config, and they can be absolute.
 - For a relative path, no other file can fit it. With `tools.ts` and `tools.js`, the
   compiler can read one and Node can load the other. For a module behind a link, that
   includes a file beside the link that is not in the workspace.
@@ -613,7 +614,9 @@ find:
   analysis does not report that name.
 - An import can add a query or a fragment to a path, such as `./a.ts?rev=1`. When no file has
   the whole name, analysis looks for the file without them. That also applies to a target in
-  `exports` or `imports`, and to an import that only a `declare module` describes.
+  `exports` or `imports`, and to an import that only a `declare module` describes. A manifest
+  can have a rule for the name with its query. Node then uses no other rule, so every file of
+  that rule must exist, also when the name without the query leads to a file.
 - A name with `#` follows the `imports` of the nearest manifest above the module. When that
   names a package, analysis looks for it from the manifest, as Node does.
 - Analysis does not know which condition of `exports` or `imports` applies, and Node does
@@ -624,9 +627,7 @@ find:
   blocks the name. Analysis does not report a rule that has no target for the way the
   module loads it, such as `import` alone for a `require`. When a project maps the name
   with `paths`, the manifest decides unless the compiler found the file where its selected
-  pattern puts it. Analysis reads the pattern from the directory of the project's own
-  config, so it can report a copied declaration without need when `paths` comes from an
-  extended config in another directory.
+  pattern puts it.
 - A string in JSON that a module loads counts as a string of that module, because the
   module can give it to a loader. That includes keys, and JSON that other JSON names. The
   JSON counts also when the compiler reads declarations in its place. A path can have
@@ -678,6 +679,9 @@ any directory ends with the same names, so `load("./changes/a.ts")` could name
 `mentioned`, and the reason names the file that contains the string. When it is the draft
 that something else uses, the reason is `draft-in-use` for each pending file. Remove that use
 before the release.
+
+Analysis fails when it cannot list a directory that can hold a draft, a pending file, or a
+version index, because the only draft could be there. `changedPaths` fails then too.
 
 The search follows these rules:
 

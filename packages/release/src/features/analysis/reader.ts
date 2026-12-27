@@ -39,7 +39,6 @@ import type { ModuleMap } from "./module-map.ts";
 import {
 	packageNameOf,
 	pathTargetsOf,
-	putsAt,
 	readableFrom,
 	readModuleMap,
 	withDeclarations,
@@ -513,19 +512,10 @@ export const makeReader = (
 			if (path === undefined) return emptyRoute(false);
 
 			const { project } = source;
-			const config = project.configFileName;
-			const targets = pathTargetsOf(
-				project,
-				config === undefined ? undefined : pathOf(config),
-				specifier,
-			);
+			const targets = pathTargetsOf(project, readableOf, specifier);
 			const [target, ...others] = targets;
 			const real = (yield* originsOf(path)).at(-1) ?? path;
-			// The compiler gives the path of a link or the real one, and a target can be either.
 			const isMapped =
-				targets.some((candidate) =>
-					[path, real].some((file) => putsAt(candidate, readableOf(file))),
-				) ||
 				(yield* Effect.filter(targets.flatMap(readableFrom), runtime.exists)).length > 0;
 			const written = yield* Effect.forEach(
 				target === undefined ? [] : withDeclarations(target),

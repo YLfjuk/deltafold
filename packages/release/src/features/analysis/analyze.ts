@@ -153,7 +153,8 @@ export const analyze = Effect.fn("deltafold.release.analyze")(function* (options
 		Effect.gen(function* () {
 			const patterns = names.map((name) => ReleaseSource.join(name, files));
 
-			return { patterns, paths: yield* workspace.match(patterns) };
+			// A directory that cannot be listed can hold the only draft.
+			return { patterns, paths: yield* workspace.match(patterns, { complete: true }) };
 		});
 	const pendingMatch = yield* discover(areas.directories.pending, modules);
 	const draftMatch = yield* discover(areas.directories.draft, draftModules);

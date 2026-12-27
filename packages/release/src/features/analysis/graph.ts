@@ -497,7 +497,7 @@ export const makeGraph = (
 							(module === undefined ||
 								!resolvesByPaths(
 									module.project,
-									reader.pathOf(module.project.configFileName ?? ""),
+									reader.readableOf,
 									name,
 									pathsIn(paths) ?? [],
 								))) ||

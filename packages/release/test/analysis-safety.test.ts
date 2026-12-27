@@ -6434,6 +6434,7 @@ export const widgets = Package.make(name, {});
 			["the link", [linkTarget], "consume"],
 			["the real file", [realTarget], "consume"],
 			["no file", ["./tools/missing.ts", "./tools/other.ts"], "consume"],
+			["a missing file with the name of a directory", ["./packages/names.ts"], "consume"],
 		] as const) {
 			it.effect(`gives ${expected} for a name that paths maps to ${name}`, () =>
 				Effect.gen(function* () {
@@ -6470,6 +6471,139 @@ export const widgets = Package.make(name, {});
 					});
 				}),
 			);
+		}
+
+		for (const [form, write, config] of [
+			["an absolute", (path: string) => `${root}/${path}`, "tsconfig.json"],
+			["a templated", (path: string) => `\${configDir}/${path}`, "tsconfig.json"],
+			[
+				"a backslashed",
+				(path: string) => `.\\${path.replaceAll("/", "\\")}`,
+				"tsconfig.json",
+			],
+			["an inherited", (path: string) => `../${path}`, "config/base.json"],
+			["an inherited absolute", (path: string) => `${root}/${path}`, "config/base.json"],
+		] as const) {
+			const link = "tools/node_modules/names/index.ts";
+
+			for (const [name, targets, expected] of [
+				["a link", [link], "consume"],
+				["a link and another file", [link, "tools/wrapper.ts"], "retain"],
+				["a link without its extension", [link.replace(".ts", "")], "retain"],
+			] as const) {
+				it.effect(`gives ${expected} for ${form} path to ${name}`, () =>
+					Effect.gen(function* () {
+						const compilerOptions = {
+							module: "preserve",
+							allowImportingTsExtensions: true,
+							noEmit: true,
+							preserveSymlinks: true,
+							paths: { names: targets.map(write) },
+						};
+						const result = yield* outcome({
+							"tsconfig.json": JSON.stringify({
+								include: [".deltafold/**/*", "packages/*/.deltafold/**/*"],
+								...(config === "tsconfig.json"
+									? { compilerOptions }
+									: { extends: `./${config}` }),
+							}),
+							...(config === "tsconfig.json"
+								? {}
+								: { [config]: JSON.stringify({ compilerOptions }) }),
+							"packages/names/package.json":
+								'{ "name": "names", "exports": "./index.ts" }',
+							"packages/names/index.ts": 'export const name = "@acme/widgets";\n',
+							"tools/node_modules/names/package.json": linkTo(
+								"packages/names/package.json",
+							),
+							[link]: linkTo("packages/names/index.ts"),
+							"tools/use.ts": 'export { name } from "names";\n',
+							"tools/wrapper.ts": 'export const name = "@acme/react";\n',
+							"packages/widgets/.deltafold/package.ts": `import { Package } from "deltafold";
+import { name } from "../../../tools/use.ts";
+export const widgets = Package.make(name, {});
+`,
+							[a]: pending("a"),
+							[next]: select(importItem),
+						});
+
+						expect(result.files).toEqual({
+							[a]: expected === "consume" ? expected : "unverified",
+						});
+					}),
+				);
+			}
+		}
+
+		for (const [name, paths, reasons] of [
+			["the file", ["../packages/names/index.js"], []],
+			["a missing file", ["../packages/names/other.js"], ["UnresolvedBinding"]],
+		] as const) {
+			it.effect(`checks a manifest when an inherited paths maps the name to ${name}`, () =>
+				Effect.gen(function* () {
+					const result = yield* outcome({
+						"tsconfig.json":
+							'{ "extends": "./config/base.json", "include": [".deltafold/**/*"] }',
+						"config/base.json": JSON.stringify({
+							compilerOptions: {
+								module: "preserve",
+								allowJs: true,
+								paths: { names: paths },
+							},
+						}),
+						"packages/names/package.json": JSON.stringify({
+							name: "names",
+							exports: { import: "./index.js", default: "./gone.js" },
+						}),
+						"packages/names/index.js": 'export const guide = "text";\n',
+						"node_modules/names/package.json": linkTo("packages/names/package.json"),
+						"node_modules/names/index.js": linkTo("packages/names/index.js"),
+						"docs/helper.ts": 'export { guide } from "names";\n',
+						[a]: `import { guide } from "../../docs/helper.ts";\n${pending("a").replace("`Text.`", "`${guide}`")}`,
+						[next]: select(importItem),
+					});
+
+					expect(
+						result.reasons.filter((reason) => reason !== "UnsupportedDraft"),
+					).toEqual(reasons);
+				}),
+			);
+		}
+
+		for (const [name, area, path] of [
+			["a root draft", ".deltafold/drafts/team", "more.ts"],
+			["a package draft", "packages/react/.deltafold/drafts/team", "more.ts"],
+			["a pending change", ".deltafold/changes/team", "more.ts"],
+			["a nested directory", ".deltafold/drafts/team", "one/more.ts"],
+		] as const) {
+			it.effect(`does not take a workspace for empty when it cannot list ${name}`, () => {
+				const unlisted = new Set<string>();
+				const memory = memoryWorkspace({}, unlisted);
+				const file = `${area}/${path}`;
+
+				return Effect.gen(function* () {
+					const workspace = yield* TypeScript.Workspace;
+					const { evidence } = yield* analyze({ packages });
+					expect(yield* changedPaths(workspace, evidence)).toEqual([]);
+
+					memory.files.set(
+						`${root}/${file}`,
+						area.includes("changes") ? pending("a") : select("", ""),
+					);
+					unlisted.add(`${root}/${area}`);
+					const failure = { _tag: "@deltafold/typescript/ReadFailed", path: area };
+					expect(yield* Effect.flip(changedPaths(workspace, evidence))).toMatchObject(
+						failure,
+					);
+					expect(yield* Effect.flip(analyze({ packages }))).toMatchObject(failure);
+
+					unlisted.clear();
+					expect(yield* changedPaths(workspace, evidence)).toEqual([file]);
+				}).pipe(
+					// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
+					Effect.provide(memory.layer),
+				);
+			});
 		}
 
 		for (const [name, specifier, manifests] of [
@@ -6588,6 +6722,83 @@ export const widgets = Package.make(name, {});
 			}
 		}
 
+		const both = { import: "./one.js", default: "./two.js" };
+
+		for (const [name, exports, gone, isMissing] of [
+			["a rule for the query", { "./entry?raw": both }, ["one.js"], true],
+			["another file of that rule", { "./entry?raw": both }, ["two.js"], true],
+			["every file of that rule", { "./entry?raw": both }, ["one.js", "two.js"], true],
+			[
+				"a pattern with the query",
+				{ "./*?raw": { import: "./*.js", default: "./two.js" } },
+				["two.js"],
+				true,
+			],
+			["a pattern that takes the query", { "./*": "./*.js" }, ["one.js"], false],
+			["no rule for the query", {}, ["one.js"], false],
+		] as const) {
+			for (const types of ["", 'declare module "*?raw" {}\n']) {
+				it.effect(
+					`${isMissing ? "reports" : "accepts"} ${name} without ${gone.join(" and ")}${types && ", with a declared module"}`,
+					() => {
+						const memory = memoryWorkspace({
+							"docs/helper.ts":
+								'import "lib/entry?raw";\nexport const guide = "text";\n',
+							"docs/types.d.ts": types,
+							"tsconfig.json": JSON.stringify({
+								...JSON.parse(linkedConfig),
+								include: [".deltafold/**/*", "docs/types.d.ts"],
+							}),
+							"packages/lib/package.json": JSON.stringify({
+								name: "lib",
+								exports: { "./entry": "./fallback.js", ...exports },
+							}),
+							...Object.fromEntries(
+								["one.js", "two.js", "entry.js", "fallback.js"].map((file) => [
+									`packages/lib/${file}`,
+									"export {};\n",
+								]),
+							),
+							...Object.fromEntries(
+								["package.json", "one.js", "two.js", "entry.js", "fallback.js"].map(
+									(file) => [
+										`node_modules/lib/${file}`,
+										linkTo(`packages/lib/${file}`),
+									],
+								),
+							),
+							[a]: `import { guide } from "../../docs/helper.ts";\n${pending("a").replace("`Text.`", "`${guide}`")}`,
+							[next]: select(importItem),
+						});
+
+						return Effect.gen(function* () {
+							const workspace = yield* TypeScript.Workspace;
+							const before = yield* analyze({ packages });
+							expect(before.issues).toEqual([]);
+
+							for (const file of gone) {
+								memory.files.delete(`${root}/packages/lib/${file}`);
+								memory.files.delete(`${root}/node_modules/lib/${file}`);
+							}
+
+							if (isMissing)
+								expect(yield* changedPaths(workspace, before.evidence)).not.toEqual(
+									[],
+								);
+
+							const { issues } = yield* analyze({ packages });
+							expect(issues.map(({ reason }) => reason).slice(0, 1)).toEqual(
+								isMissing ? ["UnresolvedBinding"] : [],
+							);
+						}).pipe(
+							// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
+							Effect.provide(memory.layer),
+						);
+					},
+				);
+			}
+		}
+
 		for (const [name, code, isUse] of [
 			["--import", 'spawn("node", ["--import=./.deltafold/changes/payment fix.ts"]);', true],
 			[
@@ -6653,6 +6864,18 @@ export const widgets = Package.make(name, {});
 			["a type import", 'import type { State } from "jobs";', jobs, "consume"],
 			["a type import of one name", 'import type State from "jobs";', jobs, "consume"],
 			["an import with a comment", 'import // first\n  "jobs";', jobs, "retain"],
+			["a parenthesis in a comment", 'import // first (one)\n  "jobs";', jobs, "retain"],
+			["a parenthesis in a block", 'import /* first (one) */ "jobs";', jobs, "retain"],
+			["quotes in a comment", `import { run } from // don't "stop"\n"jobs";`, jobs, "retain"],
+			["a long comment", `import // ${"long ".repeat(200)}\n"jobs";`, jobs, "retain"],
+			["a long block", `require(/* ${"long ".repeat(200)} */ "jobs");`, jobs, "retain"],
+			["many comments", `import ${"// line\n".repeat(40)}"jobs";`, jobs, "retain"],
+			[
+				"a type import with a parenthesis in a comment",
+				'import type { A } from // first (one)\n"jobs";',
+				jobs,
+				"consume",
+			],
 			["a from with a comment", 'import { run } from // first\n"jobs";', jobs, "retain"],
 			["a re-export with a comment", 'export * from // first\n"jobs";', jobs, "retain"],
 			[

@@ -124,7 +124,7 @@ export const changedFiles = (
 		const changed = new Set<string>();
 
 		for (const { patterns, paths } of evidence.matches) {
-			const matched = yield* workspace.match(patterns);
+			const matched = yield* workspace.match(patterns, { complete: true });
 
 			for (const path of Arr.difference(matched, paths)) changed.add(path);
 

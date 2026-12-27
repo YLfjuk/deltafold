@@ -15,6 +15,15 @@ describe("literalsOf", () => {
 		['export * from // first\n"./a.ts";', "static"],
 		['require( // first\n"./a.ts");', "static"],
 		['load( // first\n"./a.ts");', "call"],
+		['load /* first */ ("./a.ts");', "call"],
+		['load // first\n("./a.ts");', "call"],
+		['import // first (one)\n"./a.ts";', "static"],
+		[`import // ${"long ".repeat(200)}\n"./a.ts";`, "static"],
+		[`import /* ${"long ".repeat(200)} */ "./a.ts";`, "static"],
+		[`import(${"/* a */ // b (c)\n".repeat(40)}"./a.ts" /* d */);`, "static"],
+		['require("./a.ts" /* first */ + name);', "call"],
+		['const path = ("./a.ts");', "other"],
+		['const important = "./a.ts";', "other"],
 		['module.require("./a.ts");', "call"],
 		['const load = require; require("./a.ts");', "call"],
 		['from("./a.ts");', "call"],
@@ -67,8 +76,18 @@ describe("literalsOf", () => {
 	it.each([
 		['// The path comes from\n"./a.ts";', "other"],
 		['load(// The path comes from\n// the root\n"./a.ts");', "call"],
+		['/* The path comes from // the root */\n"./a.ts";', "other"],
 	])("also reads the string after the comment in %s as %s", (text, position) => {
 		expect(literalsOf(text).map((literal) => literal.position)).toEqual(["static", position]);
+	});
+
+	it("reads an import after a comment with a quote", () => {
+		expect(literalsOf(`import /* first (one), don't */ './a.ts';`)).toContainEqual({
+			text: "./a.ts",
+			position: "static",
+			isErased: false,
+			isPart: false,
+		});
 	});
 
 	it("reads no path in a type import", () => {
@@ -89,6 +108,13 @@ describe("literalsOf", () => {
 		"import type A ",
 		"import //",
 		"import //\n",
+		"import //\nfrom /*",
+		"// word\n",
+		"// import\n",
+		"// require\n",
+		"/* from */",
+		"( // word\n",
+		"import type // word\n",
 		"import type {",
 		"import type A = require",
 		"import type * as ",

@@ -7,6 +7,7 @@ import { spellingsOf } from "./mentions.ts";
 import type { ModuleMap } from "./module-map.ts";
 import {
 	isBlocked,
+	mapsWhole,
 	packageNameOf,
 	readModuleMap,
 	rulesOf,
@@ -42,6 +43,8 @@ export type Resolved = {
 	 * source either.
 	 */
 	readonly isIncomplete?: boolean;
+	/** Whether a manifest has a rule for the name with its query, so no other rule applies. */
+	readonly isMapped?: boolean;
 	/** Whether it can also load a file that is not in the workspace. */
 	readonly isMixed?: boolean;
 };
@@ -75,7 +78,7 @@ const builtins: ReadonlySet<string> = new Set(
 export const isBuiltin = (specifier: string) =>
 	specifier.startsWith("node:") || builtins.has(specifier);
 
-const nothing = { files: [], inputs: [], isIncomplete: false } as const;
+const nothing = { files: [], inputs: [], isIncomplete: false, isMapped: false } as const;
 
 /** Whether a real path is in the workspace, and not in an installed package. */
 export const isWorkspacePath = (path: string) =>
@@ -186,7 +189,8 @@ export const makeRuntimeFiles = (
 			if (!ignoresCase || !isWorkspacePath(path) || !/\.d\.[cm]?ts$/i.test(name)) return path;
 
 			const pattern = `${patternOf(path.slice(0, -name.length), false)}${patternOf(name.toLowerCase(), true)}`;
-			const found = (yield* orUndefined(path, workspace.match([pattern]))) ?? [];
+			const found =
+				(yield* orUndefined(path, workspace.match([pattern], { complete: true }))) ?? [];
 
 			return (
 				found.find(
@@ -508,6 +512,7 @@ export const makeRuntimeFiles = (
 				const files: Array<string> = [];
 				const inputs: Array<Input> = [];
 				let isIncomplete = false;
+				let isMapped = false;
 				let owners: ReadonlyArray<Package>;
 				let status: Resolved["status"] = "absent";
 
@@ -515,6 +520,7 @@ export const makeRuntimeFiles = (
 					Effect.map(readPackage(owner, specifier), (found) => {
 						inputs.push(...found.inputs);
 						isIncomplete ||= found.isIncomplete;
+						isMapped ||= mapsWhole(owner.manifest, specifier);
 
 						return found.files;
 					});
@@ -587,6 +593,7 @@ export const makeRuntimeFiles = (
 					inputs,
 					status: files.length > 0 ? "found" : status,
 					isIncomplete,
+					isMapped,
 				} as const;
 			});
 
@@ -611,6 +618,7 @@ export const makeRuntimeFiles = (
 				const isDirectory = isRelative(specifier) && /(?:^|[\\/])\.{0,2}$/.test(specifier);
 				let status: Resolved["status"] = "absent";
 				let isIncomplete = false;
+				let isMapped = false;
 
 				if (resolved?.length === 0) status = "outside";
 				else if (resolved === undefined && !isRelative(specifier)) status = "unknown";
@@ -638,6 +646,7 @@ export const makeRuntimeFiles = (
 								...(yield* Effect.forEach(known, packagesAround)).flat(),
 							];
 					const next = new Set(visited).add(specifier);
+					isMapped = packages.some(({ manifest }) => mapsWhole(manifest, specifier));
 
 					// Node starts at the real path, so a private name beside only the link does not help.
 					if (specifier.startsWith("#") && origins.length > 1) {
@@ -727,6 +736,7 @@ export const makeRuntimeFiles = (
 						const found = yield* resolvePackage(origin, specifier);
 						inputs.push(...found.inputs);
 						isIncomplete ||= found.isIncomplete;
+						isMapped ||= found.isMapped;
 
 						// The compiler can give the path of a link instead of its target.
 						if (
@@ -766,6 +776,7 @@ export const makeRuntimeFiles = (
 					inputs,
 					status,
 					isIncomplete,
+					isMapped,
 					isMixed: local.length < targets.length,
 				};
 			});
@@ -785,6 +796,8 @@ export const makeRuntimeFiles = (
 				if (exact.status === "found" && resolved === undefined) return exact;
 
 				let isIncomplete = exact.isIncomplete === true;
+				// Node takes a rule for the whole name first, also when its file is missing.
+				const isBroken = isIncomplete && exact.isMapped === true;
 
 				for (const spelling of spellingsOf(specifier).slice(1)) {
 					const found = yield* resolveExact(from, spelling, undefined);
@@ -795,7 +808,7 @@ export const makeRuntimeFiles = (
 							files: [...exact.files, ...found.files],
 							inputs: [...exact.inputs, ...found.inputs],
 							status: "found",
-							isIncomplete: found.isIncomplete === true,
+							isIncomplete: isBroken || found.isIncomplete === true,
 							isMixed: exact.isMixed === true || found.isMixed === true,
 						} satisfies Resolved;
 
@@ -803,7 +816,7 @@ export const makeRuntimeFiles = (
 						isIncomplete ||= found.isIncomplete === true;
 
 					if (resolved === undefined && ["found", "outside"].includes(found.status))
-						return found;
+						return { ...found, isIncomplete: isBroken || found.isIncomplete === true };
 				}
 
 				return { ...exact, isIncomplete };

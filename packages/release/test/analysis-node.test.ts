@@ -1052,20 +1052,19 @@ export const widgets = Package.make(name, {});
 	}
 
 	for (const preserveSymlinks of [true, false]) {
-		for (const others of [[], ["./tools/wrapper.ts"]]) {
+		for (const [others, isAbsolute] of [
+			[[], false],
+			[[], true],
+			[["tools/wrapper.ts"], false],
+			[["tools/wrapper.ts"], true],
+		] as const) {
 			const expected = others.length === 0 ? "consume" : "retain";
 
 			it.effect(
-				`gives ${expected} for paths with a link and ${others.length} other targets with preserveSymlinks ${preserveSymlinks}`,
+				`gives ${expected} for ${isAbsolute ? "absolute" : "relative"} paths with a link and ${others.length} other targets with preserveSymlinks ${preserveSymlinks}`,
 				() =>
 					Effect.gen(function* () {
 						const root = yield* fixture({
-							"tsconfig.json": linkedConfig({
-								preserveSymlinks,
-								paths: {
-									names: ["./tools/node_modules/names/index.ts", ...others],
-								},
-							}),
 							"packages/names/package.json": names("./index.ts"),
 							"packages/names/index.ts": 'export const name = "@acme/widgets";\n',
 							"tools/node_modules/keep.txt": "",
@@ -1079,6 +1078,17 @@ export const widgets = Package.make(name, {});
 							[draftPath]: draft(`../../${pendingPath}`),
 						});
 						yield* link(root, ["packages/names", "tools/node_modules/names"]);
+						yield* write(root, {
+							"tsconfig.json": linkedConfig({
+								preserveSymlinks,
+								paths: {
+									names: ["tools/node_modules/names/index.ts", ...others].map(
+										(path) =>
+											`${isAbsolute ? root.replaceAll("\\", "/") : "."}/${path}`,
+									),
+								},
+							}),
+						});
 						const analysis = yield* analyze({ packages }).pipe(
 							// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
 							Effect.provide(TypeScriptNode.layer({ root })),

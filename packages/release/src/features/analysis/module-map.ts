@@ -153,6 +153,13 @@ const selectedRuleOf = (manifest: ModuleMap, specifier: string) => {
 	return selected;
 };
 
+/** Whether a manifest maps a specifier with its query, and not by a wildcard that takes it. */
+export const mapsWhole = (manifest: ModuleMap, specifier: string) => {
+	const rule = selectedRuleOf(manifest, specifier);
+
+	return rule !== undefined && !rule.isLoose && spellingsOf(rule.captured ?? "").length === 1;
+};
+
 /**
  * The targets of the rule that decides where a specifier leads, for every condition. Each
  * target has the ways to read it.
@@ -410,32 +417,49 @@ const compiledFrom = (path: string) =>
 		.concat(path, path.replace(/\.([cm]?)js(x?)$/, ".$1ts$2"), path.replace(/\.js$/, ".tsx"));
 
 /**
- * The targets that the selected pattern in the `paths` of a project gives a specifier.
- * `config` is the path of the project's config.
+ * The targets that the selected pattern in the `paths` of a project gives a specifier, as
+ * `readableOf` gives them. They start at the config that has the `paths`, which can be a base
+ * of the project's own config. A target can also be absolute, as with `${configDir}`.
  */
 export const pathTargetsOf = (
-	{ program }: Project,
-	config: string | undefined,
+	{ configFileName, program }: Project,
+	readableOf: (absolutePath: string) => string,
 	specifier: string,
 ): ReadonlyArray<string> => {
-	const paths = program.getCompilerOptions().paths ?? {};
+	const options = program.getCompilerOptions();
+	const paths = options.paths ?? {};
 	const selected = selectedPatternOf(Object.keys(paths), specifier);
+	const base =
+		Predicate.hasProperty(options, "pathsBasePath") && typeof options.pathsBasePath === "string"
+			? options.pathsBasePath
+			: configFileName?.replace(/\/[^/]*$/, "");
 
-	if (config === undefined || selected === undefined) return [];
+	if (base === undefined || selected === undefined) return [];
 
 	return (paths[selected.pattern] ?? []).map((target) =>
-		ReleaseSource.join(
-			ReleaseSource.dirname(config),
-			target.replace("*", () => selected.captured),
+		readableOf(
+			ReleaseSource.join(
+				base,
+				target.replace("*", () => selected.captured),
+			),
 		),
 	);
 };
 
 /** The files and the directory that the compiler can read for a target of `paths`. */
 export const readableFrom = (target: string) => {
-	const stem = moduleNameOf(target);
+	const [, stem = target, format = "", extension = ""] =
+		/^(.*)\.([cm]?)([jt]sx?|[^./]+)$/.exec(target) ?? [];
 
-	return [...new Set([...compiledFrom(target), `${stem}.d.ts`, `${target}.d.ts`])];
+	return [
+		...new Set([
+			...compiledFrom(target),
+			`${target}.d.ts`,
+			`${target}/index.d.ts`,
+			`${stem}.d.${format}ts`,
+			`${stem}.d.${format}${extension}.ts`,
+		]),
+	];
 };
 
 /**
@@ -445,19 +469,13 @@ export const readableFrom = (target: string) => {
  */
 export const resolvesByPaths = (
 	project: Project,
-	config: string | undefined,
+	readableOf: (absolutePath: string) => string,
 	specifier: string,
 	resolved: ReadonlyArray<string>,
 ) =>
 	!isRelative(specifier) &&
-	pathTargetsOf(project, config, specifier).some((target) =>
+	pathTargetsOf(project, readableOf, specifier).some((target) =>
 		compiledFrom(target).some((file) => !isDeclarationFile(file) && resolved.includes(file)),
-	);
-
-/** Whether a target of `paths` can put a file at a path, also a declaration file. */
-export const putsAt = (target: string, path: string) =>
-	[target, moduleNameOf(target)].some((name) =>
-		[name, moduleNameOf(name), `${name}/index`].includes(moduleNameOf(path)),
 	);
 
 /** Whether a specifier looks like an alias from `paths` or a package's `imports`. */
