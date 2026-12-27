@@ -39,6 +39,9 @@ const dataPattern =
  */
 export const isModule = (path: string) => !dataPattern.test(path) && !isDeclarationFile(path);
 
+/** Whether a file can hold neither code nor a path that a loader takes. */
+export const isAsset = (path: string) => dataPattern.test(path) && !/\.json[5c]?$/i.test(path);
+
 /** A command can put quotes and escapes inside a name, and a name can have a quote. */
 const withoutQuotes = (text: string) => text.replace(/\\\r?\n|[\\"']/g, "");
 

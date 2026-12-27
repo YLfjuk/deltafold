@@ -597,7 +597,10 @@ find:
   of a call, and two scopes that use one name can mislead it.
 - A path such as `./file.js` can name a compiled file whose source is `file.ts`, and also a
   directory. When the exact file does not exist, analysis follows both. A path that ends in a
-  slash, such as `./dist/`, leads only to the directory, also when `dist.js` exists.
+  slash, such as `./dist/`, leads only to the directory, also when `dist.js` exists. A
+  string outside an import can lead to both, because `join` and `resolve` can change the
+  slash. On Windows, `join(root, "dist/")` ends in a backslash, and then Node also looks for
+  `dist.js`.
 - A helper that names a draft or a pending file in such a string is reported too.
 - It compares real paths, so a link to a pending file or a draft counts as that file. A
   linked module can load relative to its own path or to its real path. For a package in
@@ -642,10 +645,13 @@ find:
   JSON counts also when the compiler reads declarations in its place. A path can have
   backslashes, as on Windows. The values that are patterns, declaration files, or the name
   of the package itself do not have to lead to a file. A path in a key of a `package.json`
-  or in a longer string, such as a command, is followed when it leads to a file. When code
-  computes the path of the JSON, as in `join(root, "config", "settings.json")`, the path can
-  start at each place that the search for references below uses. The path needs its `.json`
-  only when analysis can read everything that the module's loader gets.
+  or in a longer string, such as a command, is followed when it leads to a file.
+- JSON also counts when a string of the module leads to it from one of the places that the
+  search for references below uses, as in `join(root, "config", "settings.json")`. The string
+  can have a space, and it can leave out `.json`. A single word such as `"settings"` counts
+  without `.json` only when code adds it to a path, or when analysis cannot read everything
+  that the module's loader gets. When a helper names JSON this way, the copied declaration
+  depends on it, also when the loader comes from another module.
 
 A `require` can name another package. Analysis looks for it in this order:
 
@@ -770,9 +776,10 @@ The search follows these rules:
   wildcard such as `changes/*` keeps the name, so it does not count.
 - A missing file is normal, because most strings are not paths. If a file or a directory
   exists but cannot be read, a directory cannot be listed, or a matched file is a link,
-  the search is incomplete. The same is true when more than 16 paths through links lead to
-  one file, as a circular link does, and when the search would look for hidden
-  directories, or for paths from them, more than 100,000 times. Analysis reports
+  the search is incomplete. An asset such as an image has no code, so it can be unreadable. The
+  search is also incomplete when more than 16 paths through links lead to one file, as a
+  circular link does, and when it would look for hidden directories, or for paths from
+  them, more than 100,000 times. Analysis reports
   `UnreadWorkspace` and keeps every pending file. For the last case, the message names the
   limit and the path where the search stopped.
 

@@ -385,8 +385,8 @@ const joinedPath = (path: string) => {
 	return namesFile(short) ? short : path;
 };
 
-/** The start of a call to `resolve`, which takes the last slash off a path. */
-const resolvePattern = /(?<!require\.)\bresolve\s*\((?:[^()"'`]|\([^()]*\))*$/;
+/** A method that gives a path for its arguments, unlike `require.resolve`. */
+const joinPattern = /(?<!\b(?:require|meta)\.)\b(?:join|normalize|resolve)$/;
 
 const readLiterals = (text: string): ReadonlyArray<Literal> => {
 	const positions = new Map<number, Literal["position"]>();
@@ -409,6 +409,13 @@ const readLiterals = (text: string): ReadonlyArray<Literal> => {
 
 		return stringPattern.exec(text)?.[2];
 	};
+
+	/** Where the last argument of a call can start, and the only argument of a join. */
+	const lasts = new Set<number>();
+
+	for (const { 0: mark, index } of text.matchAll(/[(,]/g))
+		if (mark === "," || joinPattern.test(calleeOf(text, index) ?? ""))
+			lasts.add(skip(index + 1));
 
 	/** The paths that a call joins from its last strings, such as `join(root, "bin", "run")`. */
 	const joined: Array<Pick<Literal, "position" | "text">> = [];
@@ -435,19 +442,12 @@ const readLiterals = (text: string): ReadonlyArray<Literal> => {
 			at = skip(at + 1);
 		}
 
-		const before = text.slice(Math.max(0, index - 200), index);
+		if (text[at] !== ")" || (parts.length < 2 && !lasts.has(index))) continue;
 
-		if (text[at] !== ")" || (parts.length < 2 && !/,\s*$/.test(before))) continue;
-
-		const isResolved = resolvePattern.test(before);
 		const written = parts.filter((part) => part !== "").join("/");
 
 		for (const spelling of new Set([written, written.replaceAll("\\", "/")])) {
-			const short = joinedPath(spelling);
-			const path = isResolved ? short.replace(/(?<=[^/])\/+$/, "") : short;
-
-			// The string itself is a path too.
-			if (parts.length < 2 && path === written) continue;
+			const path = joinedPath(spelling);
 
 			joined.push({
 				text: isAbsolute(path) || path.startsWith("${") ? path : `\${}/${path}`,

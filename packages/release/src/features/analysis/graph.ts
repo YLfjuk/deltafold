@@ -402,7 +402,8 @@ export const makeGraph = (
 
 					return spellingsOf(name).flatMap((spelling) => {
 						const local = runtime.localOf(spelling);
-						const end = spelling.replaceAll("\\", "/").replace(/^\/+/, "");
+						// A join on Windows ends in a backslash, after which Node also looks for a file.
+						const end = ReleaseSource.join(spelling.replace(/^[\\/]+/, ""));
 
 						return local === undefined
 							? Array.from(starts, (start) => ({ text, start, end }))
@@ -465,9 +466,9 @@ export const makeGraph = (
 		const data = new Map<Scanned | string, ReadonlyArray<string>>();
 
 		/**
-		 * The JSON files that a module can load, also through a path in another of them. A name
-		 * in a string counts when it ends in `.json`, or when analysis cannot read what the
-		 * module's loader gets.
+		 * The JSON files that a module can load, also through a path in another of them. Any
+		 * path in a string counts. A single word counts when it ends in `.json`, when the module
+		 * computes the rest of the path, or when analysis cannot read what the loader gets.
 		 */
 		const jsonOf = (path: string, module: Scanned | undefined, text: string) =>
 			Effect.gen(function* () {
@@ -485,9 +486,14 @@ export const makeGraph = (
 				const addNamed = (literals: ReadonlyArray<Literal>) =>
 					Effect.gen(function* () {
 						const named = literals.filter(
-							(literal) =>
-								(couldLoad(literal) || literal.text.includes("${")) &&
-								(own.isPartial || spellingsOf(literal.text).some(isJson)),
+							({ isPart, position, text: name }) =>
+								(position === "static"
+									? name.includes("${")
+									: position !== "word") &&
+								(own.isPartial ||
+									isPart ||
+									/[\\/]/.test(name) ||
+									spellingsOf(name).some(isJson)),
 						);
 
 						for (const literal of named)
@@ -746,9 +752,12 @@ export const makeGraph = (
 
 				for (const place of yield* placesOf({ path, real }, fileNamesIn(text, literals))) {
 					const found = yield* computes ? loadedAt(place) : unlistedAt(place);
-					const files = found.files.filter(
-						(file) => isModule(file.real) || isJson(file.real),
-					);
+					const files = [
+						...found.files.filter((file) => isModule(file.real)),
+						...(yield* computes
+							? Effect.succeed(found.files)
+							: jsonFilesAt(place)).filter((file) => isJson(file.real)),
+					];
 
 					if (files.length > 0)
 						loads.push({

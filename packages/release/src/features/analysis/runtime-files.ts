@@ -16,6 +16,7 @@ import {
 	sourcesFor,
 	targetsOf,
 } from "./module-map.ts";
+import { isAsset } from "./references.ts";
 import { isAbsolute, isDeclarationFile, isRelative, withoutByteOrderMark } from "./syntax.ts";
 import { anyCase, canonicalPath, patternOf } from "./workspace-scan.ts";
 
@@ -159,12 +160,17 @@ export const makeRuntimeFiles = (
 	let unreadable: string | undefined;
 
 	/** Most paths are guesses, so a missing file is normal. Any other failure hides code. */
-	const orUndefined = <A>(path: string, read: Effect.Effect<A, TypeScript.ReadFailed>) =>
+	const orUndefined = <A>(
+		path: string,
+		read: Effect.Effect<A, TypeScript.ReadFailed>,
+		hidesCode: Effect.Effect<boolean> = Effect.succeed(true),
+	) =>
 		read.pipe(
 			Effect.catchTag("@deltafold/typescript/ReadFailed", (failure) =>
-				Effect.sync((): A | undefined => {
+				Effect.gen(function* () {
 					// No file has this character in its name, but a string can.
-					if (!isAbsent(failure) && !path.includes("\0")) unreadable ??= path;
+					if (!isAbsent(failure) && !path.includes("\0") && (yield* hidesCode))
+						unreadable ??= path;
 
 					return undefined;
 				}),
@@ -194,7 +200,14 @@ export const makeRuntimeFiles = (
 			const text =
 				path.startsWith("../") || absent.has(path) || (yield* isInMissing(path))
 					? undefined
-					: yield* orUndefined(path, workspace.read(path));
+					: yield* orUndefined(
+							path,
+							workspace.read(path),
+							Effect.map(
+								realPath(path),
+								(real) => real === undefined || !isAsset(real),
+							),
+						);
 			texts.set(path, text);
 
 			return text;

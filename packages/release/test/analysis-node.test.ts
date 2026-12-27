@@ -1700,7 +1700,13 @@ export const load = createRequire;
 		['require(path.join(__dirname, "bin", "worker", "."));', "worker.js"],
 		['require(path.join(__dirname, "bin", "worker", "sub", ".."));', "worker.js"],
 		['require(path.join(__dirname, "bin", "worker/"));', "worker/index.js"],
-		['require(path.join(__dirname, "bin", "worker/"));', "worker.js", false],
+		['require(path.join(__dirname, "bin", "worker/"));', "worker.js"],
+		['require(path.join(__dirname, /* worker */ "bin/worker/."));', "worker.js"],
+		['require(path.resolve("tools/bin/worker/"));', "worker.js"],
+		['require("./bin/worker/");', "worker/index.js"],
+		['require("./bin/worker/");', "worker.js", false],
+		['require(path.join(__dirname, "bin", "user settings.json"));', "user settings.json"],
+		["require(require(`${__dirname}/bin/settings`).run);", "settings.json"],
 		['require(require(path.join(__dirname, "bin", "settings")).run);', "settings.json"],
 	] as const) {
 		it.effect(
