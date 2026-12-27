@@ -304,9 +304,8 @@ const makeLast = (text: string, mark: string) => {
 };
 
 /**
- * Gives a function that tells whether a word seems to be in a comment, when only space and
- * comments follow it up to `end`. A string before the word can look like a comment. Positions
- * must not go back.
+ * Gives a function that tells whether a word seems to be in a comment that ends before `end`.
+ * A string before the word can look like a comment. Positions must not go back.
  */
 const makeIsInComment = (text: string) => {
 	const line = makeLast(text, "\n");
@@ -317,11 +316,12 @@ const makeIsInComment = (text: string) => {
 	return (index: number, end: number) => {
 		const between = text.slice(index, end);
 
-		// Code after a comment is on another line, or the comment has the start of another one.
+		// Code after a comment is on another line or after the end of a block. When only space and
+		// comments follow the word, that block has the start of another comment.
 		return (
 			(/[\n\r\u2028\u2029]/.test(between) && lineComment(index) > line(index)) ||
 			// The text `/*/` only starts a comment.
-			(/\/[/*]/.test(between) &&
+			(/\/[/*]|\*\//.test(between) &&
 				blockStart(index) !== -1 &&
 				blockEnd(index) <= blockStart(index) + 1)
 		);

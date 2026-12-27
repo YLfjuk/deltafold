@@ -20,6 +20,7 @@ import {
 	passesLoader,
 	pathsInJson,
 	spellingsOf,
+	tailOf,
 	tokensOf,
 } from "./mentions.ts";
 import {
@@ -33,7 +34,7 @@ import type { OwnLoads } from "./own-loads.ts";
 import { ownLoadsOf } from "./own-loads.ts";
 import type { Reader } from "./reader.ts";
 import { ask } from "./reader.ts";
-import { hasCodeExtension, isCode, makeReferences } from "./references.ts";
+import { hasCodeExtension, isModule, makeReferences } from "./references.ts";
 import type { Loadable, Resolved, RuntimeFiles } from "./runtime-files.ts";
 import { isBuiltin, isWorkspacePath } from "./runtime-files.ts";
 import { isDeclarationFile, isErasedImport, isRelative } from "./syntax.ts";
@@ -436,7 +437,7 @@ export const makeGraph = (
 		/** The JSON files that a file can load. `path` can go through a link to `real`. */
 		const jsonAt = (project: Project | undefined, { path, real }: Loadable) =>
 			Effect.gen(function* () {
-				return isCode(real)
+				return isModule(real)
 					? yield* jsonOf(
 							path,
 							moduleAt(project, real),
@@ -468,7 +469,7 @@ export const makeGraph = (
 
 				if (known !== undefined) return known;
 
-				const text = isCode(real) ? ((yield* runtime.textOf(real)) ?? "") : "";
+				const text = isModule(real) ? ((yield* runtime.textOf(real)) ?? "") : "";
 				const holdsLoader = passesLoader(text);
 				const mayLoad = loadsValues(text);
 				const own = module?.own ?? ownLoadsOf(text);
@@ -711,7 +712,7 @@ export const makeGraph = (
 				const follow = (files: ReadonlyArray<Loadable>) => {
 					for (const { path, real } of files) {
 						// A module can take paths from the JSON that it imports.
-						if (!(isCode(real) || isJson(real)) || pending.has(path)) continue;
+						if (!(isModule(real) || isJson(real)) || pending.has(path)) continue;
 
 						const count = (routes.get(real) ?? 0) + 1;
 						routes.set(real, count);
@@ -726,6 +727,42 @@ export const makeGraph = (
 					}
 				};
 
+				/**
+				 * Follows a string to a module that the search of the workspace does not know,
+				 * because its name does not end like code. A path starts at the file or at the root.
+				 */
+				const followUnlisted = (origin: string, texts: Iterable<string>) =>
+					Effect.gen(function* () {
+						for (const text of new Set(texts)) {
+							const name = text.includes("${") ? tailOf(text) : text;
+
+							if (
+								!name.includes("/") ||
+								name.includes("*") ||
+								!namesFile(name) ||
+								hasCodeExtension(name) ||
+								!isModule(name)
+							)
+								continue;
+
+							for (const directory of new Set([ReleaseSource.dirname(origin), "."]))
+								for (const spelling of spellingsOf(name)) {
+									const path = ReleaseSource.join(directory, spelling);
+
+									// Most strings are not paths, so ask only once for each directory.
+									if (
+										!(yield* runtime.exists(ReleaseSource.dirname(path))) ||
+										(yield* runtime.textOf(path)) === undefined
+									)
+										continue;
+
+									const real = yield* runtime.identify(path);
+
+									if (isWorkspacePath(real)) follow([{ path, real }]);
+								}
+						}
+					});
+
 				/** A directory such as `"."` shows only here, because many other strings look like it. */
 				const followOwn = (
 					{ path, real }: Loadable,
@@ -737,6 +774,12 @@ export const makeGraph = (
 							...literalsOf(text),
 							...(yield* literalsFrom(yield* jsonOf(path, module, text))),
 						];
+						yield* followUnlisted(
+							path,
+							literals.flatMap((literal) =>
+								literal.position === "static" ? [] : literal.text,
+							),
+						);
 
 						for (const name of yield* ownNamesOf(
 							path,
@@ -810,7 +853,11 @@ export const makeGraph = (
 						);
 						follow(named);
 
-						if (!isCode(real)) return;
+						if (!isModule(real)) {
+							yield* followUnlisted(path, tokensOf(text));
+
+							return;
+						}
 
 						// The loop above has read this module.
 						if (path === real && included.has(real)) return;
@@ -998,7 +1045,7 @@ export const makeGraph = (
 					const targets = new Map<string, Map<string, Target>>();
 					const compiled = new Set<string>();
 
-					for (const path of paths) if (isCode(path)) targets.set(path, new Map());
+					for (const path of paths) if (isModule(path)) targets.set(path, new Map());
 
 					const add = (path: string, specifier: string, target: string, rule?: string) =>
 						targets.get(path)?.set(JSON.stringify([specifier, target, rule]), {

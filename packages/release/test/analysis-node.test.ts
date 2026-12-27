@@ -1618,6 +1618,41 @@ export const load = createRequire;
 		}),
 	);
 
+	for (const file of ["entry", "run.task"]) {
+		it.effect(`reads ${file} as code, as Node does`, () =>
+			Effect.gen(function* () {
+				const path = `packages/lib/${file}`;
+				const root = yield* fixture({
+					// No disk can have the path in the constant.
+					"tools/use.cjs": `require("../${path}");\nconst name = "./\\u0000name";\n`,
+					[path]: 'exports.name = "lib";\n',
+					"packages/lib/entry.js": 'exports.name = "other";\n',
+					[pendingPath]: timeout,
+					[draftPath]: draft(`../../${pendingPath}`),
+				});
+				const loaded: unknown = yield* Effect.sync(() =>
+					createRequire(`${root}/tools/use.cjs`)(`../${path}`),
+				);
+				expect(loaded).toEqual({ name: "lib" });
+
+				yield* Effect.gen(function* () {
+					const workspace = yield* TypeScript.Workspace;
+					const before = yield* analyze({ packages });
+					expect(consumption(before, draftPath)).toMatchObject([{ action: "consume" }]);
+
+					yield* write(root, { [path]: `require("../../${pendingPath}");\n` });
+					expect(yield* changedPaths(workspace, before.evidence)).toEqual([path]);
+					expect(consumption(yield* analyze({ packages }), draftPath)).toMatchObject([
+						{ action: "retain", reason: "imported" },
+					]);
+				}).pipe(
+					// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
+					Effect.provide(TypeScriptNode.layer({ root })),
+				);
+			}),
+		);
+	}
+
 	it.effect("misses each file that Node needs for a name with a query or an escape", () =>
 		Effect.gen(function* () {
 			const existing = ["a.cjs", "b.cjs", "lib/a.cjs", "lib/b.cjs"];
@@ -1631,7 +1666,7 @@ export const load = createRequire;
 				{ "*": "./lib/*.cjs", "a*": "./lib/a*", "a.cjs": "./b.cjs", b: "./a.cjs" },
 			];
 			const queried =
-				"a b a.cjs b.cjs %61 %62 %61.cjs a?x a?x=1 a?x=a%20b a#x b?x a.cjs?x b.cjs#x %61.cjs?x".split(
+				"a b a.cjs b.cjs %61 %62 %61.cjs a?x a?x=1 a?x=a%20b a#x b?x a.cjs?x b.cjs#x %61.cjs?x a%2Ecjs a%2Ecjs?x %62%2Ecjs?x".split(
 					" ",
 				);
 			const root = yield* fixture(

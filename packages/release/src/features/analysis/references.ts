@@ -29,7 +29,15 @@ const extensionPattern = /\.[cm]?[jt]sx?$/i;
 /** Whether a path ends like code. A directory can have the name of a declaration file. */
 export const hasCodeExtension = (path: string) => extensionPattern.test(path);
 
-export const isCode = (path: string) => hasCodeExtension(path) && !isDeclarationFile(path);
+/** Formats that are not JavaScript. Their text can have an example of an import. */
+const dataPattern =
+	/\.(?:json[5c]?|map|css|s[ac]ss|less|styl|html?|xml|svg|md|markdown|ya?ml|toml|png|jpe?g|gif|webp|avif|ico|bmp|pdf|woff2?|ttf|otf|eot|mp[34]|webm|wav|ogg|zip|t?gz|wasm|node)$/i;
+
+/**
+ * Whether a file that something leads to can hold code. Node also runs a file without an
+ * extension, or with one that it does not know, such as `bin/run`.
+ */
+export const isModule = (path: string) => !dataPattern.test(path) && !isDeclarationFile(path);
 
 /** A command can put quotes and escapes inside a name, and a name can have a quote. */
 const withoutQuotes = (text: string) => text.replace(/\\\r?\n|[\\"']/g, "");
@@ -172,7 +180,7 @@ export const makeReferences = (
 					const mayLoad = loadsValues(text);
 					const isNamed = isRelevant(text);
 
-					if (!isCode(path)) {
+					if (!isModule(path)) {
 						for (const file of text.includes("*") || isNamed ? files : [])
 							if (
 								manifestNames(

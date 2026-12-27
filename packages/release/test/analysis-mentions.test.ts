@@ -66,6 +66,8 @@ describe("literalsOf", () => {
 		['import type from from "./a.ts";', true],
 		['import type{ A } from "./a.ts";', true],
 		['import type { A } // first\nfrom // second\n"./a.ts";', true],
+		['import type { /* import */ A } from "./a.ts";', true],
+		['/* import { */ import type { A } from "./a.ts";', true],
 		['export type State = number\nimport "./a.ts";', false],
 		['export type State = number\nexport * from "./a.ts";', false],
 		['export type State = number\nrequire("./a.ts");', false],
@@ -90,6 +92,10 @@ describe("literalsOf", () => {
 		['const paths = [ // text.split(\n"./a.ts"];', "call"],
 		['load( // path.join(\n".");', "call"],
 		['import a // import type b\nfrom "./a.ts";', "static"],
+		['import { /* import type { */ a } from "./a.ts";', "static"],
+		['export { /* b, export type { */ a } from "./a.ts";', "static"],
+		['import { /* b */ /* import type {\n*/ a } from "./a.ts";', "static"],
+		['import { // import type {\na } from "./a.ts";', "static"],
 		['createRequire(url); load( // import type A = require(\n"./a.ts");', "call"],
 	])("keeps the string in %s as a whole path that loads", (text, position) => {
 		expect(literalsOf(text)).toContainEqual({

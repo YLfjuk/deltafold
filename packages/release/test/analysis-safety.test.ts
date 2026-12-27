@@ -6764,6 +6764,128 @@ export const widgets = Package.make(name, {});
 			});
 		}
 
+		for (const [name, path, uses, action] of [
+			["a require", "packages/lib/entry", 'require("../packages/lib/entry");', "retain"],
+			["an import", "packages/lib/entry", 'import("../packages/lib/entry");', "retain"],
+			["a loader", "packages/lib/entry", 'load("../packages/lib/entry");', "retain"],
+			["a root path", "packages/lib/entry", 'load("packages/lib/entry");', "retain"],
+			["a template", "packages/lib/entry", "load(`${root}/packages/lib/entry`);", "retain"],
+			["a command", "packages/lib/entry", 'exec("node packages/lib/entry");', "retain"],
+			["a manifest", "packages/app/bin/run", "", "retain"],
+			["a package export", "packages/lib/entry", 'require("lib/direct");', "retain"],
+			["a name with a query", "packages/lib/entry", 'require("lib/entry?raw");', "retain"],
+			["another extension", "packages/lib/run.task", 'require("lib/run.task");', "retain"],
+			["a hidden file", "tools/.private/run", 'require("./.private/run");', "retain"],
+			["a document", "packages/lib/guide.md", 'read("../packages/lib/guide.md");', "consume"],
+			["nothing", "packages/other/entry", "", "consume"],
+		] as const) {
+			for (const [target, reason] of [
+				[a, "imported"],
+				[next, "draft-in-use"],
+			] as const) {
+				it.effect(`gives ${action} when ${name} leads to ${path} with ${target}`, () => {
+					const memory = memoryWorkspace({
+						"packages/lib/package.json": JSON.stringify({
+							name: "lib",
+							exports: {
+								"./direct": "./entry",
+								"./run.task": "./run.task",
+								"./*": "./*.js",
+							},
+						}),
+						"packages/app/package.json": '{ "bin": "./bin/run" }',
+						"packages/lib/entry.js": "exports.a = 1;\n",
+						"tools/use.cjs": `${uses}\n`,
+						[path]: "exports.a = 1;\n",
+						[a]: pending("a"),
+						[next]: select(importItem),
+					});
+
+					return Effect.gen(function* () {
+						const workspace = yield* TypeScript.Workspace;
+						const before = yield* analyze({ packages });
+						expect(consumption(before, next)).toMatchObject([{ action: "consume" }]);
+
+						memory.files.set(`${root}/${path}`, "exports.a = 2;\n");
+						expect(yield* changedPaths(workspace, before.evidence)).toEqual([]);
+
+						const up = "../".repeat(path.split("/").length - 1);
+						memory.files.set(`${root}/${path}`, `require("${up}${target}");\n`);
+						expect(yield* changedPaths(workspace, before.evidence)).toEqual(
+							action === "retain" ? [path] : [],
+						);
+						expect(consumption(yield* analyze({ packages }), next)).toMatchObject([
+							action === "retain" ? { action, reason } : { action },
+						]);
+					}).pipe(
+						// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
+						Effect.provide(memory.layer),
+					);
+				});
+			}
+		}
+
+		it.effect("follows a copied helper through a module without an extension", () => {
+			const memory = memoryWorkspace({
+				"docs/helper.cts": 'require("./entry");\nexport const guide = "text";\n',
+				"docs/entry": 'require("./more");\n',
+				"docs/more": "exports.a = 1;\n",
+				[a]: `import { guide } from "../../docs/helper.cts";\n${pending("a").replace("`Text.`", "`${guide}`")}`,
+				[next]: select(importItem),
+			});
+
+			return Effect.gen(function* () {
+				const workspace = yield* TypeScript.Workspace;
+				const before = yield* analyze({ packages });
+				expect(before.issues).toEqual([]);
+
+				memory.files.set(`${root}/docs/more`, `require("../${a}");\n`);
+				expect(yield* changedPaths(workspace, before.evidence)).toContain("docs/more");
+				const { issues } = yield* analyze({ packages });
+				expect(issues.map(({ reason }) => reason)).toContain("ConsumedImport");
+			}).pipe(
+				// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
+				Effect.provide(memory.layer),
+			);
+		});
+
+		for (const [text, action] of [
+			['import { /* import type { */ run } from "./.private/use.mjs";', "retain"],
+			['export { /* export type { */ run } from "./.private/use.mjs";', "retain"],
+			['import { // import type {\nrun } from "./.private/use.mjs";', "retain"],
+			['import type { /* import */ run } from "./.private/use.mjs";', "consume"],
+		] as const) {
+			it.effect(`gives ${action} for a hidden module behind ${text}`, () => {
+				const path = "scripts/.private/use.mjs";
+				const memory = memoryWorkspace({
+					"scripts/use.mjs": `${text}\n`,
+					[path]: "export function run() {}\n",
+					[a]: pending("a"),
+					[next]: select(importItem),
+				});
+
+				return Effect.gen(function* () {
+					const workspace = yield* TypeScript.Workspace;
+					const before = yield* analyze({ packages });
+					expect(consumption(before, next)).toMatchObject([{ action: "consume" }]);
+
+					memory.files.set(
+						`${root}/${path}`,
+						`import "../../${a}";\nexport function run() {}\n`,
+					);
+					expect(yield* changedPaths(workspace, before.evidence)).toEqual(
+						action === "retain" ? [path] : [],
+					);
+					expect(consumption(yield* analyze({ packages }), next)).toMatchObject([
+						{ action },
+					]);
+				}).pipe(
+					// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
+					Effect.provide(memory.layer),
+				);
+			});
+		}
+
 		const both = { import: "./one.js", default: "./two.js" };
 
 		for (const [name, exports, gone, isMissing, specifier = "lib/entry?raw"] of [
@@ -6815,6 +6937,27 @@ export const widgets = Package.make(name, {});
 				true,
 				"#lib/entry?raw",
 			],
+			[
+				"a pattern for a name with an escaped dot",
+				{ "./*": "./*.js", "./entry.js": "./fallback.js" },
+				["entry.js"],
+				true,
+				"lib/entry%2Ejs?raw",
+			],
+			[
+				"a private pattern for the value of the query",
+				{ "./*": "./two.js" },
+				["package.json"],
+				true,
+				"#entry?fmt=a%20b",
+			],
+			[
+				"a private pattern that takes the query",
+				{ "./*": "./two.js" },
+				["package.json", "entry.js"],
+				true,
+				"#lib/entry?raw",
+			],
 		] as const) {
 			for (const types of ["", 'declare module "*?raw" {}\n']) {
 				it.effect(
@@ -6822,7 +6965,17 @@ export const widgets = Package.make(name, {});
 					() => {
 						const memory = memoryWorkspace({
 							"docs/helper.ts": `import "${specifier}";\nexport const guide = "text";\n`,
-							"docs/package.json": '{ "imports": { "#lib/*": "lib/*" } }',
+							"docs/package.json": JSON.stringify({
+								imports: {
+									"#lib/*": "lib/*",
+									"#lib/entry": gone.some((file) => file === "package.json")
+										? "./fallback.js"
+										: "lib/entry",
+									"#entry?fmt=*": "lib/*.js",
+									"#entry": "./fallback.js",
+								},
+							}),
+							"docs/fallback.js": "export {};\n",
 							"docs/types.d.ts": types,
 							"tsconfig.json": JSON.stringify({
 								...JSON.parse(linkedConfig),

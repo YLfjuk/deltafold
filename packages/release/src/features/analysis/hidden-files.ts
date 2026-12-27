@@ -13,7 +13,7 @@ import {
 	tailOf,
 	tokensOf,
 } from "./mentions.ts";
-import { isCode } from "./references.ts";
+import { hasCodeExtension, isModule } from "./references.ts";
 import type { Loadable, Resolved, RuntimeFiles } from "./runtime-files.ts";
 import { isRelative } from "./syntax.ts";
 import { anyCase, canonicalPath, patternOf } from "./workspace-scan.ts";
@@ -168,7 +168,7 @@ export const makeHiddenFiles = (
 			Effect.gen(function* () {
 				visited.push(path);
 
-				if (!isCode(path)) {
+				if (!isModule(real)) {
 					for (const token of tokensOf(text)) {
 						const tail = token.includes("*") ? undefined : keyOf(token, true);
 
@@ -276,7 +276,7 @@ export const makeHiddenFiles = (
 				)) {
 					const isManifest = isPackageManifest(path);
 
-					if (!isManifest && !isCode(path)) continue;
+					if (!isManifest && !(hasCodeExtension(path) && isModule(path))) continue;
 
 					const loaded = isManifest
 						? yield* runtime.resolve(path, ".", undefined)
@@ -339,7 +339,7 @@ export const makeHiddenFiles = (
 				const path = visited[readModules] ?? "";
 				const text = (yield* runtime.textOf(path)) ?? "";
 
-				for (const name of isCode(path)
+				for (const name of isModule(path)
 					? literalsOf(text).flatMap((literal) =>
 							couldLoad(literal) ? literal.text : [],
 						)

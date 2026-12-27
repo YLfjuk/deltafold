@@ -102,10 +102,26 @@ export const rulesOf = (
 	return key === "." ? [{ key, value: exports, captured: undefined, isLoose: false }] : [];
 };
 
+/**
+ * Whether a missing target is missing for each loader. A wildcard can put a query before the
+ * end of the target, as in `./entry?raw.js`. Node then loads `./entry`, and only a bundler,
+ * which drops the query first, can load a file by that rule.
+ */
+const isExact = (target: string, captured = "") => {
+	const path = spellingsOf(target.replaceAll("*", () => captured)).at(-1) ?? "";
+
+	return (
+		!target.includes("*") ||
+		!/[?#]/.test(captured) ||
+		target.endsWith("*") ||
+		/\.[^./]+$/.test(path)
+	);
+};
+
 const pathsOf = ({ captured, isLoose, value }: Rule) =>
 	leavesOf(value).flatMap((target) =>
 		spellingsOf(captured === undefined ? target : target.replaceAll("*", () => captured)).map(
-			(path) => ({ path, isLoose }),
+			(path) => ({ path, isLoose, isExact: isExact(target, captured) }),
 		),
 	);
 
@@ -216,9 +232,7 @@ export const isBlocked = (manifest: ModuleMap, specifier: string) => {
 
 /**
  * Whether the rule for a specifier with its query decides alone where it leads. Node takes no
- * other rule when the file is missing. But a wildcard can put the query before the end of the
- * target, as in `./entry?raw.js`. Node then loads `./entry`, and only a bundler, which drops
- * the query first, can load a file by that rule.
+ * other rule when the file is missing. A name in another package can depend on a rule there.
  */
 export const mapsWhole = (manifest: ModuleMap, specifier: string) => {
 	const rule = selectedRuleOf(manifest, specifier);
@@ -229,17 +243,14 @@ export const mapsWhole = (manifest: ModuleMap, specifier: string) => {
 
 	if (captured === undefined || isBlocked(manifest, specifier)) return true;
 
-	return leavesOf(value).some((target) => {
-		if (!target.includes("*")) return true;
-
-		// The other package has its own rule for the name.
-		if (specifier.startsWith("#") && !isRelative(target))
-			return spellingsOf(captured).length === 1;
-
-		const path = target.replaceAll("*", () => captured).replace(/[?#].*$/, "");
-
-		return !/[?#]/.test(captured) || target.endsWith("*") || /\.[^./]+$/.test(path);
-	});
+	return leavesOf(value).some(
+		(target) =>
+			isExact(target, captured) &&
+			(!specifier.startsWith("#") ||
+				isRelative(target) ||
+				!target.includes("*") ||
+				!/[?#]/.test(captured)),
+	);
 };
 
 /** The conditions that a runtime or a bundler sets for the code that it runs. */

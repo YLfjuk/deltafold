@@ -695,6 +695,10 @@ The search follows these rules:
 - It then follows the imports, and the fixed paths that a loader could get, to code in the
   skipped directories. That code can require a pending file too. Code that nothing leads to
   stays unread.
+- Node also runs a file such as `bin/run`, whose name does not end like code. Analysis reads
+  such a file when an import, a string, or a manifest leads to it from its own directory or
+  from the root. It does not read other formats, such as CSS, Markdown, and images, because
+  their text can have an example of an import.
 - A loader is a `require` that code passes on, a `createRequire`, or an `import()` of a
   value. It can start in another directory than the module that calls it. When code or a
   manifest names a path with a hidden directory, such as `./.private/use.cjs`, analysis
@@ -750,7 +754,8 @@ The search follows these rules:
 
 An analysis reads each file once for the search, and so does `changedPaths`. In this
 repository, that is about 540 files. Reading them and following their imports takes about
-six seconds.
+25 seconds. The tests of this package hold thousands of paths. Without them, it takes about
+seven seconds.
 
 It keeps some files without need. A string counts even if no loader gets it, such as a
 path in a test, in a comment, or in a link such as `"./next"`. A built file can repeat a
@@ -767,13 +772,14 @@ Discovery has limits:
   constant from another module.
 - A path that a program computes goes unnoticed, such as a directory listing, a glob, or a
   name inside a template. So does a path in a file that is not code or a manifest, such as a
-  workflow or a shell script.
+  workflow, or a shell script that nothing names.
 - A command can go unnoticed when it changes to a hidden directory first, such as
   `cd .private && node ./use.js`.
 - A loader from another module goes unnoticed when it gets only `./index` or `.`, or a path
-  through a link that hides the name. The same is true when it reaches code in a hidden
-  directory through a link, by the name of a package, or by a name that only the `imports`
-  of the loader's package maps.
+  through a link that hides the name. The same is true for a file such as `bin/run` that
+  the path names only from the directory of the loader. It is also true when it reaches
+  code in a hidden directory through a link, by the name of a package, or by a name that
+  only the `imports` of the loader's package maps.
 - When a helper needs a package that is installed above the workspace root, an edit of that
   package's manifest goes unnoticed.
 - The code of an installed package is not read. Analysis trusts that a published declaration

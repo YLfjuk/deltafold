@@ -157,7 +157,8 @@ export const makeRuntimeFiles = (
 		read.pipe(
 			Effect.catchTag("@deltafold/typescript/ReadFailed", (failure) =>
 				Effect.sync((): A | undefined => {
-					if (!isAbsent(failure)) unreadable ??= path;
+					// No file has this character in its name, but a string can.
+					if (!isAbsent(failure) && !path.includes("\0")) unreadable ??= path;
 
 					return undefined;
 				}),
@@ -665,7 +666,10 @@ export const makeRuntimeFiles = (
 						if (specifier.startsWith("#"))
 							isIncomplete ||= yield* missesFile(owner, specifier);
 
-						for (const { isLoose, path: target } of targetsOf(manifest, specifier)) {
+						for (const { isExact, isLoose, path: target } of targetsOf(
+							manifest,
+							specifier,
+						)) {
 							// Only `imports` can lead to another package.
 							if (!specifier.startsWith("#") || isRelative(target)) {
 								const path = ReleaseSource.join(directory, target);
@@ -683,11 +687,15 @@ export const makeRuntimeFiles = (
 									next,
 								);
 								inputs.push(...found.inputs);
-								isIncomplete ||=
+								const isMissing =
 									found.isIncomplete === true ||
 									found.status === "absent" ||
 									found.status === "unknown";
-								isMapped ||= found.isIncomplete === true && found.isMapped === true;
+								isIncomplete ||= isMissing;
+								// Without its query, a name that leads nowhere fails for a bundler too.
+								isMapped ||=
+									isMissing &&
+									(found.isMapped === true || (isExact && !/[?#]/.test(target)));
 
 								for (const { path } of found.files) files.add(path);
 
