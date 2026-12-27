@@ -46,6 +46,9 @@ const direct = (specifier: string) => (id: string) =>
 const version = (id: string) =>
 	`import { Version } from "deltafold";\nexport const version = Version.make("${id}", { changes: [] });\n`;
 
+const linkedConfig =
+	'{ "compilerOptions": { "module": "preserve", "allowImportingTsExtensions": true, "noEmit": true, "preserveSymlinks": true } }';
+
 /** What happens to each pending file when the root draft is released. */
 const outcome = (files: Files) =>
 	Effect.map(analyzeFiles(files), (analysis) => ({
@@ -3044,6 +3047,13 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 					['exec("node .private(ci)/run");', ".private(ci)"],
 					['exec("node --file=.private,ci/run");', ".private,ci"],
 					[`exec("sh -c 'node .private=ci/run'");`, ".private=ci"],
+					[String.raw`exec("node\t.private/run");`, ".private"],
+					[String.raw`exec("node\t.private,ci/run");`, ".private,ci"],
+					['exec("cd tools&&.private/run");', ".private"],
+					['exec("true;.private/run");', ".private"],
+					['exec("node<.private/run");', ".private"],
+					['spawn("node", ["--import=.private/run"]);', ".private"],
+					['spawn("node", [".private"]);', ".private"],
 				] as const
 			).map(
 				([command, directory]) =>
@@ -6293,6 +6303,125 @@ export const widgets = Package.make(name, {});
 			);
 		}
 
+		for (const [name, more, reasons] of [
+			["only beside the link", { "setup.ts": "export {};\n" }, ["UnresolvedBinding"]],
+			[
+				"beside both paths",
+				{ "setup.ts": "export {};\n", "vendor/setup.ts": "export {};\n" },
+				[],
+			],
+			["only beside the real path", { "vendor/setup.ts": "export {};\n" }, []],
+		] as const) {
+			it.effect(`checks a linked helper with a relative import ${name}`, () =>
+				Effect.gen(function* () {
+					const result = yield* outcome({
+						"tsconfig.json": linkedConfig,
+						"vendor/deep/names/package.json":
+							'{ "name": "names", "exports": "./index.ts" }',
+						"vendor/deep/names/index.ts":
+							'import "../../setup.ts";\nexport const guide = "text";\n',
+						"node_modules/names/package.json": linkTo("vendor/deep/names/package.json"),
+						"node_modules/names/index.ts": linkTo("vendor/deep/names/index.ts"),
+						[a]: `import { guide } from "names";\n${pending("a").replace("`Text.`", "`${guide}`")}`,
+						[next]: select(importItem),
+						...more,
+					});
+
+					expect(
+						result.reasons.filter((reason) => reason !== "UnsupportedDraft"),
+					).toEqual(reasons);
+				}),
+			);
+		}
+
+		for (const [name, directory] of [
+			["beside the link", "node_modules/names"],
+			["beside the real path", "packages/names"],
+		] as const) {
+			it.effect(`finds new JavaScript ${name} of a module`, () => {
+				const memory = memoryWorkspace({
+					"tsconfig.json": linkedConfig,
+					"packages/names/package.json": '{ "name": "names", "exports": "./index.ts" }',
+					"packages/names/index.ts": 'export { name } from "./other.js";\n',
+					"packages/names/other.ts": 'export const name = "@acme/widgets";\n',
+					...Object.fromEntries(
+						["package.json", "index.ts", "other.ts"].map((file) => [
+							`node_modules/names/${file}`,
+							linkTo(`packages/names/${file}`),
+						]),
+					),
+					"packages/widgets/.deltafold/package.ts": `import { Package } from "deltafold";
+import { name } from "names";
+export const widgets = Package.make(name, {});
+`,
+					[a]: pending("a"),
+					[next]: select(importItem),
+				});
+
+				return Effect.gen(function* () {
+					const workspace = yield* TypeScript.Workspace;
+					const before = yield* analyze({ packages });
+					expect(consumption(before, next)).toEqual([{ path: a, action: "consume" }]);
+
+					memory.files.set(`${root}/${directory}/unrelated.js`, "export {};\n");
+					expect(yield* changedPaths(workspace, before.evidence)).toEqual([]);
+
+					memory.files.set(
+						`${root}/${directory}/other.js`,
+						'export const name = "@acme/react";\n',
+					);
+					expect(yield* changedPaths(workspace, before.evidence)).not.toEqual([]);
+					expect(consumption(yield* analyze({ packages }), next)).toMatchObject([
+						{ action: "retain", reason: "unverified" },
+					]);
+				}).pipe(
+					// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
+					Effect.provide(memory.layer),
+				);
+			});
+		}
+
+		for (const [name, types] of [
+			["with separate types", { "index.d.ts": "export {};\n" }],
+			[
+				"with a separate declared module",
+				{ "index.d.ts": 'declare module "missing-runtime" {}\n' },
+			],
+			["without types", {}],
+		] as const) {
+			it.effect(`finds that the code of a package ${name} is gone`, () => {
+				const code = "node_modules/missing-runtime/index.js";
+				const memory = memoryWorkspace({
+					"docs/helper.ts": 'import "missing-runtime";\nexport const guide = "text";\n',
+					[code]: "exports.run = 1;\n",
+					"node_modules/missing-runtime/readme.md": "Text.\n",
+					...Object.fromEntries(
+						Object.entries(types).map(([file, text]) => [
+							`node_modules/@types/missing-runtime/${file}`,
+							text,
+						]),
+					),
+					[a]: `import { guide } from "../../docs/helper.ts";\n${pending("a").replace("`Text.`", "`${guide}`")}`,
+					[next]: select(importItem),
+				});
+
+				return Effect.gen(function* () {
+					const workspace = yield* TypeScript.Workspace;
+					const before = yield* analyze({ packages });
+					expect(before.issues).toEqual([]);
+					expect(yield* changedPaths(workspace, before.evidence)).toEqual([]);
+
+					memory.files.delete(`${root}/${code}`);
+					expect(yield* changedPaths(workspace, before.evidence)).not.toEqual([]);
+					const { issues } = yield* analyze({ packages });
+					expect(issues.map(({ reason }) => reason)).toContain("UnresolvedBinding");
+				}).pipe(
+					// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
+					Effect.provide(memory.layer),
+				);
+			});
+		}
+
 		const jobs = {
 			"node_modules/jobs/package.json": '{ "name": "jobs", "main": "./run.cjs" }',
 			"node_modules/jobs/run.cjs": linkTo(".hidden/jobs/run.cjs"),
@@ -6317,6 +6446,9 @@ export const widgets = Package.make(name, {});
 				"retain",
 			],
 			["a type import", 'import type { State } from "jobs";', jobs, "consume"],
+			["a type import of one name", 'import type State from "jobs";', jobs, "consume"],
+			["an import named type$", 'import type$ from "jobs";', jobs, "retain"],
+			["an import named type\u0394", 'import type\u0394 from "jobs";', jobs, "retain"],
 			["an unrelated edit in a command", 'exec("node .hidden,jobs/run");', {}, "consume"],
 			[
 				"a package with exports that Node ignores",

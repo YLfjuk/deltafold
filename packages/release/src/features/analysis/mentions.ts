@@ -50,12 +50,14 @@ const searchPattern =
 const plusPattern = /\s*\+/y;
 const closingPattern = new RegExp(String.raw`${gap}[,)]`, "y");
 const identifier = String.raw`[^\s"'\`(){}[\]*,;:=<>/]+`;
+/** The whole word `type`. A name such as `type$` only starts with it. */
+const typeWord = String.raw`\btype(?![\w$\\]|[^\x00-\x7F])`;
 /**
  * A whole type import or re-export up to its specifier. An alias such as `type A = B` can end
  * without a semicolon, and then the next string belongs to other code.
  */
 const erasedPattern = new RegExp(
-	String.raw`\b(?:import|export)${gap}\btype\b${gap}(?:(?:\{[^{}"'\`;]{0,5000}\}|\*(?:${gap}as\s${gap}${identifier})?|${identifier})${gap}\bfrom|${identifier}${gap}=${gap}require${gap}\()${gap}${stringOf(String.raw`\1`)}`,
+	String.raw`\b(?:import|export)${gap}${typeWord}${gap}(?:(?:\{[^{}"'\`;]{0,5000}\}|\*(?:${gap}as\s${gap}${identifier})?|${identifier})${gap}\bfrom|${identifier}${gap}=${gap}require${gap}\()${gap}${stringOf(String.raw`\1`)}`,
 	"g",
 );
 /**
@@ -169,9 +171,12 @@ const argumentsOf = (command: string): ReadonlySet<string> => {
 			);
 
 			// A flag or a list can hold a path, and a path can also have these characters.
+			const values = Array.from(plain.matchAll(/=/g), ({ index }) => plain.slice(index + 1));
+
 			for (const part of [
 				plain,
-				plain.slice(plain.indexOf("=") + 1),
+				...values,
+				...values.flatMap((value) => value.split(",", 1)),
 				...plain.split(","),
 				...plain.split(/[=,]/),
 				...quoted,
@@ -180,8 +185,8 @@ const argumentsOf = (command: string): ReadonlySet<string> => {
 
 				found.add(part);
 
-				// A word that does not get shorter has nothing left to read.
-				if (part.length < text.length) pending.push(part);
+				// Only a shorter part that is a command itself has more to read.
+				if (part.length < text.length && /[\s"'\\;&|<>()]/.test(part)) pending.push(part);
 			}
 		}
 	}
@@ -268,9 +273,9 @@ export const literalsOf = (text: string): ReadonlyArray<Literal> => {
 		if (positions.get(index) !== "static" || !literal.includes("\\"))
 			addAt(index, literal, literal);
 
-	// A string can be a command that holds a path between other words.
+	// A string can be a command or a flag that holds a path beside other words.
 	const commands = Array.from(found.values()).flatMap((literal) =>
-		/\s/.test(literal.text) && !literal.isErased ? literal.text : [],
+		/[\s=,;&|<>]/.test(literal.text) && !literal.isErased ? literal.text : [],
 	);
 
 	for (const { index, text: written } of longStringsOf(text)) {

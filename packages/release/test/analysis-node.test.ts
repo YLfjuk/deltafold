@@ -1070,6 +1070,64 @@ export const widgets = Package.make(name, {});
 		);
 	}
 
+	for (const specifier of ["entry", "names", undefined]) {
+		it.effect(
+			`starts a loader at the link of a module from ${specifier ?? "the files of a project"}`,
+			() =>
+				Effect.gen(function* () {
+					const run = ".hidden/jobs/run.cjs";
+					const root = yield* fixture({
+						"tsconfig.json": JSON.stringify({
+							...JSON.parse(
+								linkedConfig({
+									preserveSymlinks: true,
+									paths: { entry: ["./tools/node_modules/names/index.cts"] },
+								}),
+							),
+							files: [
+								specifier === undefined
+									? "tools/node_modules/names/index.cts"
+									: "tools/start.ts",
+							],
+						}),
+						"tools/start.ts": `import "${specifier ?? "node:fs"}";\n`,
+						"tools/node_modules/keep.txt": "",
+						"packages/names/package.json":
+							'{ "name": "names", "exports": "./index.cts" }',
+						"packages/names/index.cts": 'const load = require;\nload("jobs");\n',
+						"node_modules/jobs/package.json": '{ "name": "jobs", "main": "./run.cjs" }',
+						"node_modules/jobs/run.cjs": "exports.run = 1;\n",
+						".hidden/jobs/package.json": '{ "name": "jobs", "main": "./run.cjs" }',
+						".hidden/jobs/other.cjs": "exports.other = 1;\n",
+						[run]: "exports.run = 1;\n",
+						[pendingPath]: timeout,
+						[draftPath]: draft(`../../${pendingPath}`),
+					});
+					yield* link(root, ["packages/names", "tools/node_modules/names"]);
+					yield* link(root, [".hidden/jobs", "tools/node_modules/jobs"]);
+					yield* Effect.gen(function* () {
+						const workspace = yield* TypeScript.Workspace;
+						const before = yield* analyze({ packages });
+						expect(consumption(before, draftPath)).toMatchObject([
+							{ action: "consume" },
+						]);
+
+						yield* write(root, { ".hidden/jobs/other.cjs": "exports.other = 2;\n" });
+						expect(yield* changedPaths(workspace, before.evidence)).toEqual([]);
+
+						yield* write(root, { [run]: `require("../../${pendingPath}");\n` });
+						expect(yield* changedPaths(workspace, before.evidence)).toEqual([run]);
+						expect(consumption(yield* analyze({ packages }), draftPath)).toMatchObject([
+							{ reason: "imported", subjects: [run] },
+						]);
+					}).pipe(
+						// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
+						Effect.provide(TypeScriptNode.layer({ root })),
+					);
+				}),
+		);
+	}
+
 	for (const specifier of ["values", "#values"]) {
 		for (const isBesideBoth of [true, false]) {
 			it.effect(

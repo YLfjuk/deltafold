@@ -531,7 +531,8 @@ must also lead to one file:
 - For a name in the `paths` of a project, its pattern must have one target, which gives the
   file with its extension. An installed package with that name must lead to the same file.
 - For a relative path, no other file can fit it. With `tools.ts` and `tools.js`, the
-  compiler can read one and Node can load the other.
+  compiler can read one and Node can load the other. For a module behind a link, that
+  includes a file beside the link that is not in the workspace.
 - The draft must show the name of a package in its source. A name that only the type shows
   proves nothing.
 
@@ -599,8 +600,14 @@ find:
   linked module can load relative to its own path or to its real path. For a package in
   `node_modules`, its own path counts only when a project sets `preserveSymlinks`. The
   evidence has the text of the workspace file, whichever path the compiler reads it by.
-  The checks of its values and of its names also treat it as a workspace file. A linked
-  helper is reported when its real path does not find a package that the link does.
+  The checks of its values and of its names also treat it as a workspace file. When the
+  compiler keeps the path of a link, a loader in the module starts there too, also when an
+  alias or the config leads to the module. A linked helper is reported when its real path
+  does not find a package or a relative import that the link does.
+- Declarations in another package, such as `@types/names`, show nothing about the code. When
+  the compiler finds only those, the package itself must be installed. A `declare module` in
+  any other package than its own `@types` can describe a module of another runtime, so
+  analysis does not report that name.
 - An import can add a query or a fragment to a path, such as `./a.ts?rev=1`. When no file has
   the whole name, analysis looks for the file without them. That also applies to a target in
   `exports` or `imports`, and to an import that only a `declare module` describes.
@@ -706,10 +713,11 @@ The search follows these rules:
   argument then counts by its last name.
 - In a command, a quoted or escaped argument is one path, also with a space and inside
   another command. A name can have a comma or an equals sign, as in `node .private,ci/run`,
-  so the whole word counts beside its parts. Variables and globs are not expanded. In a string of a code file, a
-  command counts only for a path that has a separator or names a hidden directory. Without
-  an extension, any other path must also have a directory, because `./a` in a sentence is
-  often no path.
+  so the whole word counts beside its parts. A string without a space can be a command or a
+  flag too, such as `--import=./a.ts`. Variables and globs are not expanded. In a string of
+  a code file, a command counts only for a path that has a separator or names a hidden
+  directory. Without an extension, any other path must also have a directory, because `./a`
+  in a sentence is often no path.
 - A string can have escapes, and a template can have several lines. Analysis decodes the
   escapes and reads each line. A backslash at the end of a line continues the string, also
   in the argument of a `require`. Analysis does not know which backtick opens a template,

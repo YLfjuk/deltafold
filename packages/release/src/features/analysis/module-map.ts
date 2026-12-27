@@ -442,6 +442,7 @@ export const resolvesByPaths = (
 	specifier: string,
 	resolved: ReadonlyArray<string>,
 ) =>
+	!isRelative(specifier) &&
 	pathTargetsOf(project, config, specifier).some((target) =>
 		compiledFrom(target).some((file) => !isDeclarationFile(file) && resolved.includes(file)),
 	);

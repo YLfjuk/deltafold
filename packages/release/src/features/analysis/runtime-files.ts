@@ -42,6 +42,8 @@ export type Resolved = {
 	 * source either.
 	 */
 	readonly isIncomplete?: boolean;
+	/** Whether it can also load a file that is not in the workspace. */
+	readonly isMixed?: boolean;
 };
 
 type Located = {
@@ -606,6 +608,7 @@ export const makeRuntimeFiles = (
 					(origin) =>
 						Effect.map(packagesAround(origin), (around) => ({ around, origin })),
 				);
+				const isDirectory = isRelative(specifier) && /(?:^|[\\/])\.{0,2}$/.test(specifier);
 				let status: Resolved["status"] = "absent";
 				let isIncomplete = false;
 
@@ -614,8 +617,17 @@ export const makeRuntimeFiles = (
 
 				if (isRelative(specifier)) {
 					// The compiler can prefer a source or an index to the file that Node loads.
-					for (const { origin } of origins)
-						names.push(ReleaseSource.join(ReleaseSource.dirname(origin), specifier));
+					for (const [index, { origin }] of origins.entries()) {
+						const name = ReleaseSource.join(ReleaseSource.dirname(origin), specifier);
+						names.push(name);
+
+						// Node starts at the real path, so a file beside only the link does not help.
+						if (
+							index > 0 &&
+							(yield* locate(name, new Set(), isDirectory)).files.length === 0
+						)
+							isIncomplete = true;
+					}
 				} else {
 					// A name with `#` is private to the package around the module.
 					const packages = specifier.startsWith("#")
@@ -717,11 +729,7 @@ export const makeRuntimeFiles = (
 				}
 
 				for (const name of names) {
-					const found = yield* locate(
-						name,
-						new Set(),
-						isRelative(specifier) && /(?:^|[\\/])\.{0,2}$/.test(specifier),
-					);
+					const found = yield* locate(name, new Set(), isDirectory);
 					inputs.push(...found.inputs);
 
 					for (const file of found.files) files.add(file);
@@ -742,7 +750,13 @@ export const makeRuntimeFiles = (
 				if (local.length > 0) status = "found";
 				else if (targets.length > 0) status = "outside";
 
-				return { files: local, inputs, status, isIncomplete };
+				return {
+					files: local,
+					inputs,
+					status,
+					isIncomplete,
+					isMixed: local.length < targets.length,
+				};
 			});
 
 		/**
@@ -768,6 +782,7 @@ export const makeRuntimeFiles = (
 							files: [...exact.files, ...found.files],
 							inputs: [...exact.inputs, ...found.inputs],
 							status: "found",
+							isMixed: exact.isMixed === true || found.isMixed === true,
 						} satisfies Resolved;
 
 					if (resolved === undefined && ["found", "outside"].includes(found.status))

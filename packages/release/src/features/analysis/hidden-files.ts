@@ -24,9 +24,13 @@ const endings = `{${code},/${anyCase("index")}${code},/${anyCase("package.json")
 const extensionPattern = /\.[cm]?[jt]sx?$/i;
 /** Whether a name starts with a dot and is not `.` or `..`. */
 const isHidden = (segment: string) => /^\.(?!\.?$)/.test(segment) && segment !== ".deltafold";
+/** What can stand before a word of a command, also as an escape such as `\t`. */
+const separator = String.raw`(?:[\s=,(;&|<>]|\\[bfnrtv])`;
 /** Where a name with a dot can start in a string or a command. An escape can hide the dot. */
-const hiddenPattern =
-	/[/\\"'`}]\.(?!\.?[/\\"'`])|[\s=,(]\.["'`\\]|[\s=,(]\.[^\s./\\"'`(][^\s/\\"'`(]*(?:[\s/\\"'`]|$)|\s\.[^\s/\\"'`]*\)[^\s/\\"'`]*[/\\]|%2e|\\[ux\d]/i;
+const hiddenPattern = new RegExp(
+	String.raw`[/\\"'\`}]\.(?!\.?[/\\"'\`])|${separator}\.["'\`\\]|${separator}\.[^\s./\\"'\`(][^\s/\\"'\`(]*(?:[\s/\\"'\`]|$)|(?:\s|\\[bfnrtv])\.[^\s/\\"'\`]*\)[^\s/\\"'\`]*[/\\]|%2e|\\[ux\d]`,
+	"i",
+);
 /** Where a name from the `imports` of a manifest can start. */
 const privatePattern = /["'`]#[^"'`\s]/;
 /** Limits for one pattern. The walker takes a pattern with too many alternatives literally. */
@@ -52,7 +56,7 @@ const isInHidden = (path: string) => path.split("/").slice(0, -1).some(isHidden)
 
 /** The end of a path from its first hidden directory. */
 const hiddenTailOf = (text: string, isWord = false) => {
-	// A string such as `.ts` is an extension, and not a path. A command can have either.
+	// A loader does not start at a string such as `.ts`. A command can have such a name.
 	if (!isWord && !/[/\\]/.test(text)) return undefined;
 
 	const segments = tailOf(text).split("/");
@@ -212,7 +216,8 @@ export const makeHiddenFiles = (
 						continue;
 
 					for (const spelling of spellingsOf(name)) {
-						const tail = keyOf(spelling);
+						// The name of a directory can be a whole argument of a command.
+						const tail = keyOf(spelling, true);
 						addStart(spelling);
 
 						if (tail !== undefined) tails.add(tail);

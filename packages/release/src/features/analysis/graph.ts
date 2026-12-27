@@ -22,7 +22,13 @@ import {
 	spellingsOf,
 	tokensOf,
 } from "./mentions.ts";
-import { hasAliasPrefix, isAliasLike, matchesPaths, resolvesByPaths } from "./module-map.ts";
+import {
+	hasAliasPrefix,
+	isAliasLike,
+	matchesPaths,
+	packageNameOf,
+	resolvesByPaths,
+} from "./module-map.ts";
 import type { OwnLoads } from "./own-loads.ts";
 import { ownLoadsOf } from "./own-loads.ts";
 import type { Reader } from "./reader.ts";
@@ -47,6 +53,8 @@ type Specifier = {
 	 * compiler did not resolve the specifier.
 	 */
 	readonly paths: ReadonlyArray<string> | undefined;
+	/** The paths of links by which the compiler reads workspace files among them. */
+	readonly links: ReadonlyArray<string>;
 	/** Whether only a `declare module` describes it, which shows no file. */
 	readonly isDeclared: boolean;
 	/** Whether it only imports types, so it loads nothing. */
@@ -77,6 +85,8 @@ type Scanned = {
 	readonly file: SourceFile;
 	/** Root-relative. A file that the compiler reads through `node_modules` has its real path. */
 	readonly from: string;
+	/** The paths of links by which the compiler reads it. A loader can start there too. */
+	readonly links: ReadonlyArray<string>;
 	/** The specifiers that load relative to this file. */
 	readonly specifiers: ReadonlyArray<Specifier>;
 	/** Other strings that it gives to a loader that starts at this file. */
@@ -89,12 +99,33 @@ const sorted = (paths: Iterable<string>) => Arr.sort(new Set(paths), Order.Strin
 
 const pathsIn = (paths: Specifier["paths"]) => paths?.filter(isWorkspacePath);
 
+/** The path of the link by which the compiler reads a workspace file, if it uses one. */
+const linksOf = (reader: Reader, fileName: string) =>
+	reader.pathOf(fileName) === undefined ? [reader.readableOf(fileName)] : [];
+
+/**
+ * Whether a path is a declaration file that the package of a name does not have itself, such as
+ * one in `@types`. It shows nothing about the code that loads. A `declare module` can also name
+ * a module that only some runtimes have, so that counts only in the types of the same package.
+ */
+const isForeignType = (path: string, name: string, isDeclared: boolean) => {
+	if (isRelative(name) || isWorkspacePath(path) || !isDeclarationFile(path)) return false;
+
+	const [, inside = ""] = /^.*\/node_modules\/(.*)$/.exec(path) ?? [];
+	const owner = packageNameOf(inside);
+
+	return isDeclared
+		? owner === `@types/${name.replace(/^@/, "").replace("/", "__")}`
+		: owner !== name;
+};
+
 /**
  * One file that the compiler reads by two paths. The same specifier can lead elsewhere from
  * each path, so the result has both.
  */
 const merge = (first: Scanned, second: Scanned): Scanned => ({
 	...first,
+	links: [...first.links, ...second.links],
 	specifiers: [...first.specifiers, ...second.specifiers],
 	own: {
 		names: new Set([...first.own.names, ...second.own.names]),
@@ -106,7 +137,7 @@ const merge = (first: Scanned, second: Scanned): Scanned => ({
 const specifiersIn = (text: string): ReadonlyArray<Specifier> =>
 	literalsOf(text).flatMap(({ isErased, position, text: specifier }) =>
 		position === "static"
-			? { text: specifier, paths: undefined, isDeclared: false, isErased }
+			? { text: specifier, paths: undefined, links: [], isDeclared: false, isErased }
 			: [],
 	);
 
@@ -136,6 +167,20 @@ export const makeGraph = (
 		const isListed = new Set(removable);
 		/** The first path that analysis could not follow to every file. */
 		let unfollowed: string | undefined;
+
+		/**
+		 * The files that the compiler shows for a specifier, by each path that can lead to them.
+		 * It is `undefined` when the compiler shows nothing about the code that loads.
+		 */
+		const knownOf = ({ isDeclared, links, paths, text }: Specifier) => {
+			const name = workspace.canonical(packageNameOf(text));
+
+			return paths !== undefined &&
+				paths.length > 0 &&
+				paths.every((path) => isForeignType(path, name, isDeclared))
+				? undefined
+				: pathsIn(paths)?.concat(links);
+		};
 
 		const scan = (project: Project, fileName: string) =>
 			Effect.gen(function* () {
@@ -167,16 +212,16 @@ export const makeGraph = (
 						(yield* ask(() =>
 							program.getResolvedModuleFromModuleSpecifier(node, fileName),
 						).pipe(Effect.map((module) => module && [module.resolvedFileName])));
+					const locals = yield* Effect.forEach(names ?? [], (name) =>
+						Effect.map(reader.localPathOf(name), (path) => ({
+							path: path ?? workspace.canonical(name),
+							links: path === undefined ? [] : linksOf(reader, name),
+						})),
+					);
 					specifiers.push({
 						text: node.text,
-						paths:
-							names &&
-							(yield* Effect.forEach(names, (name) =>
-								Effect.map(
-									reader.localPathOf(name),
-									(path) => path ?? workspace.canonical(name),
-								),
-							)),
+						paths: names && locals.map(({ path }) => path),
+						links: locals.flatMap(({ links }) => links),
 						isDeclared:
 							declarations !== undefined &&
 							declarations.length > 0 &&
@@ -187,7 +232,14 @@ export const makeGraph = (
 
 				const own = yield* boundLoadsOf(reader, source);
 
-				return { project, file, from, specifiers, own } satisfies Scanned;
+				return {
+					project,
+					file,
+					from,
+					links: linksOf(reader, fileName),
+					specifiers,
+					own,
+				} satisfies Scanned;
 			});
 
 		/** The workspace modules of each project, by canonical path. */
@@ -244,6 +296,7 @@ export const makeGraph = (
 			Effect.gen(function* () {
 				const { isDeclared, isErased, text } = specifier;
 				const paths = isDeclared ? undefined : specifier.paths;
+				const known = isDeclared ? undefined : knownOf(specifier);
 
 				// Most relative paths lead to a file that analysis already knows, and not to a link.
 				if (paths === undefined && origin.path === origin.real && isRelative(text)) {
@@ -253,11 +306,7 @@ export const makeGraph = (
 						return { loaded: [], possible: [], next: [] };
 				}
 
-				const { files, inputs, status } = yield* runtime.resolve(
-					origin.path,
-					text,
-					pathsIn(paths),
-				);
+				const { files, inputs, status } = yield* runtime.resolve(origin.path, text, known);
 				// An import can lead to a file that the search skips, such as one in a hidden
 				// directory, or to a known file through a link.
 				const next = isErased ? [] : files;
@@ -266,7 +315,11 @@ export const makeGraph = (
 					isListed.has(path),
 				);
 
-				if (paths !== undefined || isBuiltin(text)) return { loaded, possible: [], next };
+				if (
+					(paths !== undefined && (known !== undefined || status !== "unknown")) ||
+					isBuiltin(text)
+				)
+					return { loaded, possible: [], next };
 
 				if (
 					module !== undefined &&
@@ -354,11 +407,11 @@ export const makeGraph = (
 					});
 
 				for (const specifier of module?.specifiers ?? specifiersIn(text)) {
-					const { isErased, paths, text: name } = specifier;
+					const { isErased, text: name } = specifier;
 
 					// The compiler can find declarations or a source where Node loads JSON.
 					if (!isErased && !(isRelative(name) && hasCodeExtension(name)))
-						add((yield* runtime.resolve(path, name, pathsIn(paths))).files);
+						add((yield* runtime.resolve(path, name, knownOf(specifier))).files);
 				}
 
 				for (const name of own.names)
@@ -462,7 +515,7 @@ export const makeGraph = (
 					if (specifier.isErased) continue;
 
 					const { paths, text: name } = specifier;
-					const resolved = yield* runtime.resolve(path, name, pathsIn(paths));
+					const resolved = yield* runtime.resolve(path, name, knownOf(specifier));
 					loads.push({
 						specifier: name,
 						files: resolved.files,
@@ -645,6 +698,10 @@ export const makeGraph = (
 				// The compiler can know a module by a path through a link.
 				for (const path of included)
 					queue.push({ path, real: yield* runtime.identify(path) });
+
+				// The compiler can also keep a link that no import shows, such as one in a config.
+				for (const { from, links } of modules)
+					for (const path of links) queue.push({ path, real: from });
 
 				for (const path of references.scan?.paths ?? [])
 					if (!included.has(path)) queue.push({ path, real: path });
@@ -972,6 +1029,9 @@ export const makeGraph = (
 
 						for (const { module, project } of modules) {
 							compiled.add(real);
+
+							for (const link of module.links) pending.add(link);
+
 							yield* reader.accept(project, module.file);
 
 							for (const { paths: resolved = [], text } of module.specifiers) {

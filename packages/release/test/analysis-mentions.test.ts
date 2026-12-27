@@ -45,6 +45,12 @@ describe("literalsOf", () => {
 		['import type A = require("./a.ts");', true],
 		['import type { A /* first */, B as C } from "./a.ts";', true],
 		['import { type A } from "./a.ts";', false],
+		['import type$ from "./a.ts";', false],
+		['import type\u0394 from "./a.ts";', false],
+		['import type\\u0061 from "./a.ts";', false],
+		['import type from "./a.ts";', false],
+		['import type from from "./a.ts";', true],
+		['import type{ A } from "./a.ts";', true],
 		['export type State = number\nimport "./a.ts";', false],
 		['export type State = number\nexport * from "./a.ts";', false],
 		['export type State = number\nrequire("./a.ts");', false],
@@ -85,11 +91,23 @@ describe("literalsOf", () => {
 		},
 	);
 
+	it("reads a long line of equals signs in time", () => {
+		expect(
+			literalsOf(`print("section ${"=".repeat(4000)}");`).filter(({ text }) =>
+				text.includes("/"),
+			),
+		).toEqual([]);
+	});
+
 	it.each([
 		['exec("node ./a.ts");', "./a.ts"],
 		['exec("node \\"./a b.ts\\" --run");', "./a b.ts"],
 		[`exec("node ./a' b'.ts");`, "./a b.ts"],
 		['exec("node ./a\\\\ b.ts");', "./a b.ts"],
+		['exec("node\\t./a.ts");', "./a.ts"],
+		['exec("true;./a.ts");', "./a.ts"],
+		['spawn("node", ["--import=./a.ts"]);', "./a.ts"],
+		['spawn("node", ["--env=FILE=./a=b,c.ts"]);', "./a=b,c.ts"],
 	])("reads the path in the command of %s", (code, path) => {
 		expect(literalsOf(code)).toContainEqual({
 			text: path,

@@ -432,27 +432,41 @@ export const makeReader = (
 	/** Whether a relative path can load only the module that the compiler read for it. */
 	const isSoleFile = (from: string, specifier: string, module: string) =>
 		Effect.gen(function* () {
-			const base = yield* localPathOf(from);
 			const local = yield* localPathOf(module);
 
-			if (base === undefined || local === undefined) {
-				const written = workspace.absolute(
-					`${readableOf(from.slice(0, from.lastIndexOf("/") + 1))}${specifier}`,
-				);
+			if ((yield* localPathOf(from)) === undefined || local === undefined) {
+				if (isDeclarationFile(module)) return true;
 
-				return (
-					isDeclarationFile(module) ||
-					workspace.canonical(written) === workspace.canonical(module) ||
-					!(yield* Effect.isSuccess(workspace.realPath(readableOf(written))))
-				);
+				const [expected] = (yield* originsOf(module)).slice(-1);
+
+				for (const origin of yield* originsOf(from)) {
+					const written = workspace.absolute(
+						`${readableOf(origin.slice(0, origin.lastIndexOf("/") + 1))}${specifier}`,
+					);
+					const [target] = (yield* originsOf(written)).slice(-1);
+
+					if (
+						(yield* Effect.isSuccess(workspace.realPath(readableOf(written)))) &&
+						(target === undefined ||
+							expected === undefined ||
+							workspace.canonical(target) !== workspace.canonical(expected))
+					)
+						return false;
+				}
+
+				return true;
 			}
 
-			const { files: found } = yield* runtime.resolve(base, specifier, [local]);
+			// Another file can be beside the link, and also beside the real path.
+			const { files: found, isMixed } = yield* runtime.resolve(readableOf(from), specifier, [
+				local,
+			]);
 			const [loaded] = found;
 			const key = workspace.canonical(workspace.absolute(local));
 
 			return (
 				loaded !== undefined &&
+				isMixed !== true &&
 				found.every(({ real }) => real === loaded.real) &&
 				[loaded.path, loaded.real]
 					.flatMap(withDeclarations)
@@ -1325,6 +1339,7 @@ export const makeReader = (
 
 	return {
 		pathOf,
+		readableOf,
 		localPathOf,
 		accept,
 		load,
