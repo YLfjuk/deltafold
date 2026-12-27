@@ -4,7 +4,7 @@ import { Effect } from "effect";
 import { TypeScript } from "@deltafold/typescript";
 import { analyze, changedPaths, consumption } from "../src/features/analysis/index.ts";
 import { CompilerProcess, memoryWorkspace, root } from "./__fixtures__/analysis.ts";
-import { a, beside, importItem, next, pending, select } from "./__fixtures__/consumption.ts";
+import { a, beside, importItem, next, pending, select, tool } from "./__fixtures__/consumption.ts";
 import { linkTo, packages } from "./__fixtures__/release-workspace.ts";
 
 /** The parts of a path without its extension, as arguments. */
@@ -15,6 +15,100 @@ const scriptWith = (file: string) =>
 
 layer(CompilerProcess.layer)("consumption safety", (it) => {
 	describe("freshness", () => {
+		for (const [load, file] of [
+			['path.join(__dirname, "config", "settings.json")', "tools/config/settings.json"],
+			['path.join(__dirname, "config", "settings")', "tools/config/settings.json"],
+			['path.join(__dirname, "config/settings.json")', "tools/config/settings.json"],
+			['path.join(__dirname, "config", "settings.json", ".")', "tools/config/settings.json"],
+			['path.join(process.cwd(), "config", "settings.json")', "config/settings.json"],
+			['path.join(process.cwd(), "config/settings")', "config/settings.json"],
+			['path.join(process.cwd(), "settings.json")', "settings.json"],
+			['path.join(__dirname, "config")', "tools/config/index.json"],
+			["`${__dirname}/config/settings.json`", "tools/config/settings.json"],
+			["`${__dirname}/config/settings`", "tools/config/settings.json"],
+			['__dirname + "/config/settings.json"', "tools/config/settings.json"],
+			['path.join(__dirname, ".private", "settings.json")', "tools/.private/settings.json"],
+			['path.join(__dirname, "config", "other.json")', "tools/config/settings.json"],
+		] as const) {
+			const isUsed = !load.includes("other");
+
+			for (const target of [a, next])
+				it.effect(
+					`${isUsed ? "follows" : "skips"} ${file} for ${load} when it names ${target}`,
+					() => {
+						const memory = memoryWorkspace({
+							...tool(`const cfg = require(${load});\nrequire(cfg.run);`),
+							"tools/child.cjs": "exports.a = 1;\n",
+							"tools/other.cjs": "exports.a = 1;\n",
+							[file]: '{ "run": "./child.cjs" }\n',
+							[a]: pending("a"),
+							[next]: select(importItem),
+						});
+
+						return Effect.gen(function* () {
+							const workspace = yield* TypeScript.Workspace;
+							const before = yield* analyze({ packages });
+							expect(consumption(before, next)).toMatchObject([
+								{ action: "consume" },
+							]);
+
+							memory.files.set(`${root}/${file}`, '{ "run": "./other.cjs" }\n');
+							expect(consumption(yield* analyze({ packages }), next)).toMatchObject([
+								{ action: "consume" },
+							]);
+
+							memory.files.set(`${root}/${file}`, `{ "run": "../${target}" }\n`);
+							expect(yield* changedPaths(workspace, before.evidence)).toEqual(
+								isUsed ? expect.arrayContaining([file]) : [],
+							);
+							expect(consumption(yield* analyze({ packages }), next)).toMatchObject([
+								{ action: isUsed ? "retain" : "consume" },
+							]);
+						}).pipe(
+							// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
+							Effect.provide(memory.layer),
+						);
+					},
+				);
+		}
+
+		for (const [load, file] of [
+			['path.join(process.cwd(), "config/guide.json")', "config/guide.json"],
+			['path.join(process.cwd(), "config", "guide.json")', "config/guide.json"],
+			['path.join(process.cwd(), "config/guide")', "config/guide.json"],
+			['path.join(__dirname, "guide.json")', "docs/guide.json"],
+			["`${__dirname}/../config/guide.json`", "config/guide.json"],
+			['"../config/guide.json"', "config/guide.json"],
+		] as const) {
+			it.effect(`checks ${file} for a helper that requires ${load}`, () => {
+				const memory = memoryWorkspace({
+					"docs/helper.cts": `const path = require("node:path");\nexport const guide = require(${load}).text;\n`,
+					[file]: '{ "text": "one" }\n',
+					"config/unused.json": '{ "text": "one" }\n',
+					[a]: `import { guide } from "../../docs/helper.cts";\n${pending("a").replace("`Text.`", "`${guide}`")}`,
+					[next]: select(importItem),
+				});
+
+				return Effect.gen(function* () {
+					const workspace = yield* TypeScript.Workspace;
+					const { evidence, issues } = yield* analyze({ packages });
+					expect(issues).toEqual([]);
+
+					memory.files.set(`${root}/config/unused.json`, '{ "text": "two" }\n');
+					expect(yield* changedPaths(workspace, evidence)).toEqual([]);
+
+					memory.files.set(`${root}/${file}`, '{ "text": "two" }\n');
+					expect(yield* changedPaths(workspace, evidence)).toEqual([file]);
+
+					memory.files.delete(`${root}/${file}`);
+					expect(yield* changedPaths(workspace, evidence)).not.toEqual([]);
+				}).pipe(
+					// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
+					Effect.provide(memory.layer),
+				);
+			});
+		}
+
 		for (const [target, reason] of [
 			[a, "mentioned"],
 			[next, "draft-in-use"],

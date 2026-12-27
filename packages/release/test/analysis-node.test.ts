@@ -1690,48 +1690,69 @@ export const load = createRequire;
 		);
 	}
 
-	for (const [load, file] of [
+	for (const [load, file, isUsed = true] of [
 		['require(path.join(__dirname, "bin", "worker"));', "worker.js"],
 		['require(path.join(__dirname, "bin", "worker"));', "worker/index.js"],
 		["require(`${__dirname}/bin/worker`);", "worker.js"],
 		['exec("node tools/bin/worker");', "worker.js"],
 		['require(path.join(__dirname, "bin"));', "index.js"],
+		['require(path.join(__dirname, "bin", "plugin.d.ts"));', "plugin.d.ts/index.js"],
+		['require(path.join(__dirname, "bin", "worker", "."));', "worker.js"],
+		['require(path.join(__dirname, "bin", "worker", "sub", ".."));', "worker.js"],
+		['require(path.join(__dirname, "bin", "worker/"));', "worker/index.js"],
+		['require(path.join(__dirname, "bin", "worker/"));', "worker.js", false],
+		['require(require(path.join(__dirname, "bin", "settings")).run);', "settings.json"],
 	] as const) {
-		it.effect(`follows ${load} to ${file} in a hidden directory behind a link`, () =>
-			Effect.gen(function* () {
-				const worker = `.private/${file}`;
-				const root = yield* fixture({
-					"tools/use.cjs": `${load}\n`,
-					[worker]: "exports.name = 1;\n",
-					[pendingPath]: timeout,
-					[draftPath]: draft(`../../${pendingPath}`),
-				});
-				yield* Effect.promise(() =>
-					symlink(join(root, ".private"), join(root, "tools/bin"), "junction"),
-				);
+		it.effect(
+			`${isUsed ? "follows" : "skips"} ${load} to ${file} in a hidden directory behind a link`,
+			() =>
+				Effect.gen(function* () {
+					const worker = `.private/${file}`;
+					const isJson = file.endsWith(".json");
+					// The strings of JSON count as strings of the module that loads it.
+					const users = isJson ? ["tools/use.cjs"] : [];
+					const root = yield* fixture({
+						"tools/use.cjs": `${load}\n`,
+						[worker]: isJson ? "{}\n" : "exports.name = 1;\n",
+						[pendingPath]: timeout,
+						[draftPath]: draft(`../../${pendingPath}`),
+					});
+					yield* Effect.promise(() =>
+						symlink(join(root, ".private"), join(root, "tools/bin"), "junction"),
+					);
 
-				yield* Effect.gen(function* () {
-					const workspace = yield* TypeScript.Workspace;
-					const before = yield* analyze({ packages });
-					expect(consumption(before, draftPath)).toMatchObject([{ action: "consume" }]);
-
-					const up = "../".repeat(worker.split("/").length - 1);
-
-					for (const [target, reason] of [
-						[pendingPath, "imported"],
-						[draftPath, "draft-in-use"],
-					] as const) {
-						yield* write(root, { [worker]: `require("${up}${target}");\n` });
-						expect(yield* changedPaths(workspace, before.evidence)).toEqual([worker]);
-						expect(consumption(yield* analyze({ packages }), draftPath)).toMatchObject([
-							{ action: "retain", reason },
+					yield* Effect.gen(function* () {
+						const workspace = yield* TypeScript.Workspace;
+						const before = yield* analyze({ packages });
+						expect(consumption(before, draftPath)).toMatchObject([
+							{ action: "consume" },
 						]);
-					}
-				}).pipe(
-					// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
-					Effect.provide(TypeScriptNode.layer({ root })),
-				);
-			}),
+
+						const up = "../".repeat(worker.split("/").length - 1);
+
+						for (const [target, reason] of [
+							[pendingPath, isJson ? "mentioned" : "imported"],
+							[draftPath, "draft-in-use"],
+						] as const) {
+							yield* write(root, {
+								[worker]: isJson
+									? `{ "run": "../${target}" }\n`
+									: `require("${up}${target}");\n`,
+							});
+							expect(yield* changedPaths(workspace, before.evidence)).toEqual(
+								isUsed ? [worker, ...users] : [],
+							);
+							expect(
+								consumption(yield* analyze({ packages }), draftPath),
+							).toMatchObject([
+								isUsed ? { action: "retain", reason } : { action: "consume" },
+							]);
+						}
+					}).pipe(
+						// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
+						Effect.provide(TypeScriptNode.layer({ root })),
+					);
+				}),
 		);
 	}
 

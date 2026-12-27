@@ -1286,6 +1286,11 @@ export const widgets = Package.make(name, {});
 			["the name without its query", { "./entry": "./entry.js" }, []],
 			["both names", { "./entry?raw": "./entry.js", "./entry": "./entry.js" }, []],
 			["only the whole name", { "./entry?raw": "./entry.js" }, ["UnresolvedBinding"]],
+			[
+				"only the whole name and blocks the other",
+				{ "./entry?raw": "./entry.js", "./entry": null },
+				["UnresolvedBinding"],
+			],
 			["another name", { "./other": "./entry.js" }, ["UnresolvedBinding"]],
 			[
 				"nothing for the whole name",
@@ -1323,7 +1328,8 @@ export const widgets = Package.make(name, {});
 								reasons.filter((reason) => reason !== "UnsupportedDraft"),
 							).toEqual(
 								// With installed types, analysis knows the file that Node loads.
-								name === "only the whole name" && types.startsWith("node_modules/")
+								name.startsWith("only the whole name") &&
+									types.startsWith("node_modules/")
 									? []
 									: issues,
 							);

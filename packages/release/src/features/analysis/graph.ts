@@ -398,7 +398,7 @@ export const makeGraph = (
 					// The rest of a path starts at the directory that the module computes before it.
 					const name = text.includes("${") ? text.slice(text.lastIndexOf("}") + 1) : text;
 
-					if (/[*\n]/.test(name) || !namesFile(name) || !isModule(name)) return [];
+					if (/[*\n]/.test(name) || !namesFile(name)) return [];
 
 					return spellingsOf(name).flatMap((spelling) => {
 						const local = runtime.localOf(spelling);
@@ -438,7 +438,7 @@ export const makeGraph = (
 				const real = isFound ? yield* runtime.identify(path) : path;
 
 				if (isFound && (yield* runtime.textOf(path)) !== undefined)
-					return isWorkspacePath(real)
+					return isWorkspacePath(real) && isModule(real)
 						? { files: [{ path, real }], inputs: [] }
 						: nothing;
 
@@ -447,6 +447,19 @@ export const makeGraph = (
 					(yield* runtime.identify(directory)) !== directory
 					? yield* loadedAt(place)
 					: nothing;
+			});
+
+		/** What a loader finds at a place where it can find JSON. */
+		const jsonFilesAt = (place: Place) =>
+			Effect.gen(function* () {
+				const path = ReleaseSource.join(place.start, place.end);
+
+				return !isAbsolute(path) &&
+					!path.startsWith("../") &&
+					(yield* runtime.exists(ReleaseSource.dirname(path) || ".")) &&
+					((yield* runtime.exists(path)) || (yield* runtime.exists(`${path}.json`)))
+					? (yield* loadedAt(place)).files
+					: [];
 			});
 
 		const data = new Map<Scanned | string, ReadonlyArray<string>>();
@@ -464,18 +477,28 @@ export const makeGraph = (
 				if (known !== undefined) return known;
 
 				const own = module?.own ?? ownLoadsOf(text);
+				const target = yield* runtime.identify(path);
 				const found = new Set<string>();
 				const add = (files: Resolved["files"]) => {
 					for (const { real } of files) if (isJson(real)) found.add(real);
 				};
 				const addNamed = (literals: ReadonlyArray<Literal>) =>
 					Effect.gen(function* () {
-						for (const literal of literals)
-							if (
-								couldLoad(literal) &&
-								(own.isPartial || spellingsOf(literal.text).some(isJson))
-							)
+						const named = literals.filter(
+							(literal) =>
+								(couldLoad(literal) || literal.text.includes("${")) &&
+								(own.isPartial || spellingsOf(literal.text).some(isJson)),
+						);
+
+						for (const literal of named)
+							if (couldLoad(literal))
 								add((yield* runtime.resolve(path, literal.text, undefined)).files);
+
+						for (const place of yield* placesOf(
+							{ path, real: target },
+							named.map((literal) => literal.text),
+						))
+							add(yield* jsonFilesAt(place));
 					});
 
 				for (const specifier of module?.specifiers ?? specifiersIn(text)) {
@@ -722,13 +745,16 @@ export const makeGraph = (
 					);
 
 				for (const place of yield* placesOf({ path, real }, fileNamesIn(text, literals))) {
-					const { files, inputs } = yield* computes ? loadedAt(place) : unlistedAt(place);
+					const found = yield* computes ? loadedAt(place) : unlistedAt(place);
+					const files = found.files.filter(
+						(file) => isModule(file.real) || isJson(file.real),
+					);
 
 					if (files.length > 0)
 						loads.push({
 							specifier: place.text,
 							files,
-							inputs,
+							inputs: found.inputs,
 							isMissing: false,
 							isCertain: computes,
 						});

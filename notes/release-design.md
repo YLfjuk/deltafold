@@ -622,8 +622,10 @@ find:
   files: with `"./*": "./*.js"`, `lib/entry?raw` is `entry` in Node and `entry.js` in a
   bundler. A declaration then depends on both, but analysis does not report `entry` when it
   is missing. A `declare module` for the name does not change that for an installed package,
-  also when the declaration is in another installed package. An edit of either rule in a
-  manifest makes the evidence stale, also when the package is installed.
+  also when the declaration is in another installed package. In that case, analysis does
+  not report a rule that blocks only the name without the query, because Node loads the
+  whole name. An edit of either rule in a manifest makes the evidence stale, also when the
+  package is installed.
 - A name with `#` follows the `imports` of the nearest manifest above the module. When that
   names a package, analysis looks for it from the manifest, as Node does.
 - Analysis does not know which condition of `exports` or `imports` applies, and Node does
@@ -640,9 +642,10 @@ find:
   JSON counts also when the compiler reads declarations in its place. A path can have
   backslashes, as on Windows. The values that are patterns, declaration files, or the name
   of the package itself do not have to lead to a file. A path in a key of a `package.json`
-  or in a longer string, such as a command, is followed when it leads to a file. JSON that
-  a program reads in another way counts only when a relative path that ends in `.json`
-  names it.
+  or in a longer string, such as a command, is followed when it leads to a file. When code
+  computes the path of the JSON, as in `join(root, "config", "settings.json")`, the path can
+  start at each place that the search for references below uses. The path needs its `.json`
+  only when analysis can read everything that the module's loader gets.
 
 A `require` can name another package. Analysis looks for it in this order:
 
@@ -704,14 +707,16 @@ The search follows these rules:
   something loads that file through a link, the path can start at either place. It can be one
   name, such as `"bin": "run"`, and can have backslashes. When the path is a link to a pending
   file or a draft, that file stays. A path through a link or a hidden directory can also
-  leave out an extension or name a directory. Analysis does not read other formats, such as
-  CSS, Markdown, and images, because their text can have an example of an import.
+  leave out an extension or name a directory, and a directory can have a name such as
+  `plugin.d.ts`. Analysis does not read other formats, such as CSS, Markdown, and images,
+  because their text can have an example of an import.
 - In a command, a name such as `run` counts as such a file only beside a program that runs
   code, as in `node run`. A name with a slash always counts. Analysis also joins the strings
-  at the end of a call, as in `join(root, "bin", "run")`. When code computes the start of a
-  path, as in `${root}/../run`, the rest can start at any of these directories. When more
-  than one of the strings starts like `./a`, they can be separate paths. The search below
-  every directory, described below, then leaves out the joined path.
+  at the end of a call, as in `join(root, "bin", "run")`, and leaves out `.` and `name/..`
+  as Node does. When code computes the start of a path, as in `${root}/../run`, the rest can
+  start at any of these directories. When more than one of the strings starts like `./a`,
+  they can be separate paths. The search below every directory, described below, then leaves
+  out the joined path.
 - A copied declaration also depends on the files that the strings of its helpers name in
   these ways. When a helper computes a path for a loader, such a file must be able to load.
   The path can then leave out an extension or name a directory at each of these places, as

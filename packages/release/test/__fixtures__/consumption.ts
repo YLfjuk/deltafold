@@ -62,6 +62,8 @@ export const libPackage = (exports: unknown): Files => ({
 	"packages/lib/entry.js": "exports.a = 1;\n",
 });
 
+export const tool = (text: string): Files => ({ "tools/use.cjs": `${text}\n` });
+
 export const siblingPackage = (target: string, name = "@acme/react") =>
 	JSON.stringify({ name, exports: { "./guide": target } });
 

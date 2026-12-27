@@ -364,6 +364,30 @@ const makeIsInComment = (text: string) => {
 	};
 };
 
+/** A path as a join gives it, without `.` and `name/..`. */
+const joinedPath = (path: string) => {
+	const segments: Array<string> = [];
+	const written = path.split("/");
+
+	for (const [index, segment] of written.entries()) {
+		const last = segments.at(-1);
+
+		if (segment === "." || (segment === "" && index > 0 && index < written.length - 1))
+			continue;
+
+		if (segment === ".." && last !== undefined && !/^(?:\.\.)?$|[${}]/.test(last))
+			segments.pop();
+		else segments.push(segment);
+	}
+
+	const short = segments.join("/");
+
+	return namesFile(short) ? short : path;
+};
+
+/** The start of a call to `resolve`, which takes the last slash off a path. */
+const resolvePattern = /(?<!require\.)\bresolve\s*\((?:[^()"'`]|\([^()]*\))*$/;
+
 const readLiterals = (text: string): ReadonlyArray<Literal> => {
 	const positions = new Map<number, Literal["position"]>();
 	const erased = new Set<number>();
@@ -411,16 +435,28 @@ const readLiterals = (text: string): ReadonlyArray<Literal> => {
 			at = skip(at + 1);
 		}
 
-		if (parts.length < 2 || text[at] !== ")") continue;
+		const before = text.slice(Math.max(0, index - 200), index);
 
-		const path = parts.filter((part) => part !== "").join("/");
-		joined.push({
-			text: isAbsolute(path) || path.startsWith("${") ? path : `\${}/${path}`,
-			position:
-				parts.filter((part) => /^\.{1,2}[\\/].*[^./\\]/.test(part)).length > 1
-					? "list"
-					: "other",
-		});
+		if (text[at] !== ")" || (parts.length < 2 && !/,\s*$/.test(before))) continue;
+
+		const isResolved = resolvePattern.test(before);
+		const written = parts.filter((part) => part !== "").join("/");
+
+		for (const spelling of new Set([written, written.replaceAll("\\", "/")])) {
+			const short = joinedPath(spelling);
+			const path = isResolved ? short.replace(/(?<=[^/])\/+$/, "") : short;
+
+			// The string itself is a path too.
+			if (parts.length < 2 && path === written) continue;
+
+			joined.push({
+				text: isAbsolute(path) || path.startsWith("${") ? path : `\${}/${path}`,
+				position:
+					parts.filter((part) => /^\.{1,2}[\\/].*[^./\\]/.test(part)).length > 1
+						? "list"
+						: "other",
+			});
+		}
 	}
 
 	const isCallInComment = makeIsInComment(text);

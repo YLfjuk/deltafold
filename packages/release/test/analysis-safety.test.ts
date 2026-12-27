@@ -18,6 +18,7 @@ import {
 	pending,
 	select,
 	siblingPackage,
+	tool,
 	version,
 } from "./__fixtures__/consumption.ts";
 import type { Files } from "./__fixtures__/release-workspace.ts";
@@ -35,8 +36,6 @@ const b = ".deltafold/changes/b.ts";
 const appPackage = (fields: object): Files => ({
 	"packages/app/package.json": JSON.stringify({ name: "app", ...fields }),
 });
-
-const tool = (text: string): Files => ({ "tools/use.cjs": `${text}\n` });
 
 const appTest = (text: string): Files => ({
 	...appPackage({}),
@@ -4912,6 +4911,32 @@ export const ProjectChange = Base;
 							tool(text.replace("bin", ".private")),
 						] as const,
 				),
+			),
+			...(
+				[
+					['join(__dirname, ".private", "worker", ".")', "worker.js"],
+					['join(__dirname, ".private", "worker", "sub", "..")', "worker.js"],
+					['join(__dirname, ".private", "worker", "sub", "..", ".")', "worker/index.js"],
+					['join(__dirname, ".private/worker/.")', "worker.js"],
+					['join(__dirname, ".private/worker/sub/..")', "worker.js"],
+					[String.raw`join(__dirname, ".private\\worker\\.")`, "worker.js"],
+					['resolve(__dirname, ".private", "worker/")', "worker.js"],
+					['resolve(__dirname, ".private/worker/")', "worker.js"],
+					['join(__dirname, ".private", "worker/")', "worker/index.js"],
+					['join(__dirname, ".private", "other", ".")', "worker.js", "consume"],
+					['join(__dirname, ".private", "plugin.d.ts")', "plugin.d.ts/index.js"],
+					['join(__dirname, ".private/plugin.css")', "plugin.css/index.js"],
+					['join(__dirname, ".private", "types.d.ts")', "types.d.ts", "consume"],
+					['join(__dirname, ".private", "notes.md")', "notes.md", "consume"],
+				] as const
+			).map(
+				([call, file, expected]) =>
+					[
+						call,
+						`tools/.private/${file}`,
+						tool(`require(path.${call});`),
+						expected,
+					] as const,
 			),
 			["a URL with one slash", entry, tool(`import("file:${root}/${entry}");`)],
 			["a path after a plus sign", "tools/bin/run", tool('require(__dirname + "/bin/run");')],
