@@ -1,5 +1,7 @@
 import { symlink } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
 import { beforeEach, expect, layer } from "@effect/vitest";
@@ -1652,31 +1654,41 @@ export const load = createRequire;
 		);
 	}
 
-	it.effect("follows a path with a backslash to a file without an extension", () =>
-		Effect.gen(function* () {
-			const root = yield* fixture({
-				"tools/use.cjs": 'spawn("node", ["bin\\\\run"]);\n',
-				"bin/run": "exports.name = 1;\n",
-				[pendingPath]: timeout,
-				[draftPath]: draft(`../../${pendingPath}`),
-			});
+	for (const [name, load] of [
+		["with a backslash", () => 'spawn("node", ["bin\\\\run"]);\n'],
+		["from the root of the disk", (path: string) => `require(${JSON.stringify(path)});\n`],
+		["in a URL", (path: string) => `import("${pathToFileURL(path).href}");\n`],
+		[
+			"in a command with more lines",
+			(path: string) => `exec(\`set -e\nnode "${path.replaceAll("\\", "/")}"\n\`);\n`,
+		],
+	] as const) {
+		it.effect(`follows a path ${name} to a file without an extension`, () =>
+			Effect.gen(function* () {
+				const root = yield* fixture({
+					"bin/run": "exports.name = 1;\n",
+					[pendingPath]: timeout,
+					[draftPath]: draft(`../../${pendingPath}`),
+				});
+				yield* write(root, { "tools/use.cjs": load(join(root, "bin/run")) });
 
-			yield* Effect.gen(function* () {
-				const workspace = yield* TypeScript.Workspace;
-				const before = yield* analyze({ packages });
-				expect(consumption(before, draftPath)).toMatchObject([{ action: "consume" }]);
+				yield* Effect.gen(function* () {
+					const workspace = yield* TypeScript.Workspace;
+					const before = yield* analyze({ packages });
+					expect(consumption(before, draftPath)).toMatchObject([{ action: "consume" }]);
 
-				yield* write(root, { "bin/run": `require("../${pendingPath}");\n` });
-				expect(yield* changedPaths(workspace, before.evidence)).toEqual(["bin/run"]);
-				expect(consumption(yield* analyze({ packages }), draftPath)).toMatchObject([
-					{ action: "retain", reason: "imported" },
-				]);
-			}).pipe(
-				// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
-				Effect.provide(TypeScriptNode.layer({ root })),
-			);
-		}),
-	);
+					yield* write(root, { "bin/run": `require("../${pendingPath}");\n` });
+					expect(yield* changedPaths(workspace, before.evidence)).toEqual(["bin/run"]);
+					expect(consumption(yield* analyze({ packages }), draftPath)).toMatchObject([
+						{ action: "retain", reason: "imported" },
+					]);
+				}).pipe(
+					// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
+					Effect.provide(TypeScriptNode.layer({ root })),
+				);
+			}),
+		);
+	}
 
 	it.effect("misses each file that Node needs for a name with a query or an escape", () =>
 		Effect.gen(function* () {

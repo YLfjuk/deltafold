@@ -621,7 +621,8 @@ find:
   without it, and can report a file that Node does not need. The two can load different
   files: with `"./*": "./*.js"`, `lib/entry?raw` is `entry` in Node and `entry.js` in a
   bundler. A declaration then depends on both, but analysis does not report `entry` when it
-  is missing.
+  is missing. An edit of either rule in a manifest makes the evidence stale, also when the
+  package is installed.
 - A name with `#` follows the `imports` of the nearest manifest above the module. When that
   names a package, analysis looks for it from the manifest, as Node does.
 - Analysis does not know which condition of `exports` or `imports` applies, and Node does
@@ -698,10 +699,16 @@ The search follows these rules:
   stays unread.
 - Node also runs a file such as `bin/run`, whose name does not end like code. Analysis reads
   such a file when an import, a string, or a manifest leads to it. The path can start at the
-  directory of the file that names it, at a package around that file, or at the root. It can
-  be one name, such as `"bin": "run"`, and can have backslashes. When the path is a link to a
-  pending file or a draft, that file stays. Analysis does not read other formats, such as
-  CSS, Markdown, and images, because their text can have an example of an import.
+  directory of the file that names it, at a package around that file, or at the root. When
+  something loads that file through a link, the path can start at either place. It can be one
+  name, such as `"bin": "run"`, and can have backslashes. When the path is a link to a pending
+  file or a draft, that file stays. Analysis does not read other formats, such as CSS,
+  Markdown, and images, because their text can have an example of an import.
+- In a command, a name such as `run` counts as such a file only beside a program that runs
+  code, as in `node run`. A name with a slash always counts. Analysis also joins the strings
+  at the end of a call, as in `join(root, "bin", "run")`.
+- An absolute path or a `file:` URL to a place in the workspace counts as the path from the
+  root. It must start with the real path of the root.
 - A loader is a `require` that code passes on, a `createRequire`, or an `import()` of a
   value. It can start in another directory than the module that calls it. When code or a
   manifest names a path with a hidden directory, such as `./.private/use.cjs`, analysis
@@ -734,9 +741,9 @@ The search follows these rules:
   so the whole word counts beside its parts. A string without a space can be a command or a
   flag too, such as `--import=./a.ts`. Without a shell, a string is one argument, so in
   `--import=./a b.ts` the path also counts with its space. Variables and globs are not
-  expanded. In a string of a code file, a command counts only for a path that has a separator
-  or names a hidden directory. Without an extension, any other path must also have a
-  directory, because `./a` in a sentence is often no path.
+  expanded. In a string of a code file, a command names a pending file or a draft only with a
+  path that has a separator or a hidden directory. Without an extension, any other path must
+  also have a directory, because `./a` in a sentence is often no path.
 - A string can have escapes, and a template can have several lines. Analysis decodes the
   escapes and reads each line. A backslash at the end of a line continues the string, also
   in the argument of a `require`. Analysis does not know which backtick opens a template,
@@ -757,8 +764,7 @@ The search follows these rules:
 
 An analysis reads each file once for the search, and so does `changedPaths`. In this
 repository, that is about 540 files. Reading them and following their imports takes about
-30 seconds. The tests of this package hold thousands of paths. Without them, it takes about
-seven seconds.
+30 seconds. The tests of this package hold thousands of paths, which take most of that time.
 
 It keeps some files without need. A string counts even if no loader gets it, such as a
 path in a test, in a comment, or in a link such as `"./next"`. A built file can repeat a
@@ -777,12 +783,13 @@ Discovery has limits:
   name inside a template. So does a path in a file that is not code or a manifest, such as a
   workflow, or a shell script that nothing names.
 - A command can go unnoticed when it changes to a hidden directory first, such as
-  `cd .private && node ./use.js`.
+  `cd .private && node ./use.js`. The same is true when it changes to any other directory and
+  then names a file such as `run` from there.
 - A loader from another module goes unnoticed when it gets only `./index` or `.`, or a path
   through a link that hides the name. The same is true for a file such as `bin/run` that
-  the path names only from the directory of the loader. It is also true when it reaches
-  code in a hidden directory through a link, by the name of a package, or by a name that
-  only the `imports` of the loader's package maps.
+  the path names only from the directory of the loader, or from one that code computes. It is
+  also true when it reaches code in a hidden directory through a link, by the name of a
+  package, or by a name that only the `imports` of the loader's package maps.
 - When a helper needs a package that is installed above the workspace root, an edit of that
   package's manifest goes unnoticed.
 - The code of an installed package is not read. Analysis trusts that a published declaration

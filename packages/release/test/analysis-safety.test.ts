@@ -80,6 +80,14 @@ const appTest = (text: string): Files => ({
 	"packages/app/test/use.cjs": `${text}\n`,
 });
 
+/** A command that leads through a link to a module in another directory. */
+const linkedTool = (text: string, path = "cli/start"): Files => ({
+	...tool('exec("node bin/run");'),
+	"bin/run": linkTo(path),
+	[path]: `${text}\n`,
+	"packages/cli/package.json": '{ "name": "cli" }',
+});
+
 const genuine =
 	"export declare const make: (id: string) => (strings: TemplateStringsArray) => { readonly _tag: 'Change'; readonly id: string };\n";
 
@@ -6791,6 +6799,42 @@ export const widgets = Package.make(name, {});
 			["a command with a bare name", "start", tool('exec("node --test start");')],
 			["a bare name", "start", tool('spawn("node", ["start"]);')],
 			["a joined path", "tools/run", tool('fork(path.join(__dirname, "run"));')],
+			[
+				"a path that a call joins",
+				"tools/bin/run",
+				tool('fork(path.join(__dirname, "bin", `run`));'),
+			],
+			["a path after a plus sign", "tools/bin/run", tool('require(__dirname + "/bin/run");')],
+			["a command after another line", "start", tool("exec(`set -e\nnode start\n`);")],
+			["a command before an empty line", "start", tool("exec(`node start\n`);")],
+			["a relative command on a line", "start", tool("exec(`set -e\nnode ./start\n`);")],
+			["a command with an escape", "start", tool(String.raw`exec("set -e\nnode start\n");`)],
+			["a program from a value", "start", tool("exec(`${process.execPath} start`);")],
+			[
+				"a command with values",
+				"tools/bin/run",
+				tool('exec(`node ${quiet ? "-q" : ""} "${join(a, { b })}/bin/run"\n`);'),
+			],
+			["a script that runs itself", "tools/run", tool('exec("./run --quiet");')],
+			["a flag", "start", tool('spawn("node", ["--import=./start"]);')],
+			["an absolute require", entry, tool(`require("${root}/${entry}");`)],
+			["an absolute import", entry, tool(`import("file://${root}/packages/../${entry}");`)],
+			["an absolute loader", entry, tool(`load("${root}/${entry}");`)],
+			["an absolute argument", entry, tool(`spawn("node", ["${root}/${entry}"]);`)],
+			["an absolute command", entry, tool(`exec("node ${root}/${entry}");`)],
+			["an absolute script", bin, appPackage({ scripts: { x: `node ${root}/${bin}` } })],
+			["a linked module", "cli/worker", linkedTool('fork(path.join(__dirname, "worker"));')],
+			["a linked template", "cli/worker", linkedTool("fork(`${__dirname}/worker`);")],
+			["a linked command", "cli/worker", linkedTool('exec("node worker");')],
+			[
+				"a package around a linked module",
+				"packages/cli/worker",
+				linkedTool('fork("worker");', "packages/cli/src/start"),
+			],
+			["a linked module's own path", "bin/worker", linkedTool('fork("./worker");')],
+			["text with more lines", "start", tool("log(`Then\nstart\n`);"), "consume"],
+			["an absolute path outside", entry, tool(`load("/other/${entry}");`), "consume"],
+			["another linked module", "cli/worker", linkedTool('fork("other");'), "consume"],
 			["a backslash", entry, tool(String.raw`spawn("node", ["packages\\lib\\entry"]);`)],
 			["a path from its package", bin, appTest('spawn("node", ["bin/run"]);')],
 			["a bare name in its package", "packages/app/run", appTest('fork("run");')],
@@ -6978,19 +7022,32 @@ export const widgets = Package.make(name, {});
 				{ "#a/*": "gone/*.js", "#a/entry": "./fallback.js" },
 				["UnresolvedBinding"],
 			],
-			[
-				"an unused pattern for a missing package",
-				"#entry",
-				{ "#entry": "./fallback.js", "#*": "gone/*" },
-				[],
-			],
+			...(["./fallback.js", "formatter"] as const).flatMap((target) =>
+				(["gone/*", "./gone/*"] as const).flatMap((unused) =>
+					[
+						{ "#entry": target, "#*": unused },
+						{ "#*": unused, "#entry": target },
+					].map(
+						(mapped, index) =>
+							[
+								`${target} ${index === 0 ? "before" : "after"} an unused ${unused}`,
+								"#entry",
+								mapped,
+								[],
+							] as const,
+					),
+				),
+			),
 		] as const) {
 			it.effect(`checks only the selected rule of a private name for ${name}`, () =>
 				Effect.gen(function* () {
 					const { reasons } = yield* outcome({
 						"docs/package.json": JSON.stringify({ imports }),
 						"docs/fallback.js": "export {};\n",
-						"docs/helper.ts": `import "${specifier}";\nexport const guide = "text";\n`,
+						"node_modules/formatter/package.json":
+							'{ "name": "formatter", "exports": "./run.js" }',
+						"node_modules/formatter/run.js": "export {};\n",
+						"docs/helper.ts": `const key = "${specifier}";\nrequire(key);\nexport const guide = "text";\n`,
 						[a]: `import { guide } from "../../docs/helper.ts";\n${pending("a").replace("`Text.`", "`${guide}`")}`,
 						[next]: select(importItem),
 					});
@@ -7000,6 +7057,63 @@ export const widgets = Package.make(name, {});
 					);
 				}),
 			);
+		}
+
+		for (const [name, load] of [
+			["an import", (specifier: string) => `import "${specifier}";`],
+			["a require", (specifier: string) => `require("${specifier}");`],
+			["a constant", (specifier: string) => `const name = "${specifier}";\nrequire(name);`],
+		] as const) {
+			for (const [field, specifier, prefix] of [
+				["exports", "lib/entry", "."],
+				["imports", "#lib/entry", "#lib"],
+			] as const) {
+				it.effect(`keeps each rule in ${field} for ${name} with a query`, () => {
+					const manifest =
+						field === "exports" ? "node_modules/lib/package.json" : "docs/package.json";
+					const at = field === "exports" ? "./" : "lib/";
+					const rules = {
+						[`${prefix}/entry?raw`]: `${at}one.cjs`,
+						[`${prefix}/entry`]: `${at}fallback.cjs`,
+						[`${prefix}/other`]: `${at}one.cjs`,
+					};
+					const textOf = (changes: object) =>
+						JSON.stringify({ name: "lib", [field]: { ...rules, ...changes } });
+					const memory = memoryWorkspace({
+						"node_modules/lib/package.json": '{ "name": "lib" }',
+						"node_modules/lib/one.cjs": "exports.a = 1;\n",
+						"node_modules/lib/two.cjs": "exports.a = 1;\n",
+						"node_modules/lib/fallback.cjs": "exports.a = 1;\n",
+						[manifest]: textOf({}),
+						"docs/helper.ts": `${load(`${specifier}?raw`)}\nexport const guide = "text";\n`,
+						[a]: `import { guide } from "../../docs/helper.ts";\n${pending("a").replace("`Text.`", "`${guide}`")}`,
+						[next]: select(importItem),
+					});
+
+					return Effect.gen(function* () {
+						const workspace = yield* TypeScript.Workspace;
+						const { evidence, issues } = yield* analyze({ packages });
+						expect(issues).toEqual([]);
+
+						for (const [key, isUsed] of [
+							["entry?raw", true],
+							["entry", true],
+							["other", false],
+						] as const) {
+							memory.files.set(
+								`${root}/${manifest}`,
+								textOf({ [`${prefix}/${key}`]: `${at}two.cjs` }),
+							);
+							const changed = yield* changedPaths(workspace, evidence);
+							expect(changed.includes(manifest)).toBe(isUsed);
+							expect(changed.length > 0).toBe(isUsed);
+						}
+					}).pipe(
+						// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
+						Effect.provide(memory.layer),
+					);
+				});
+			}
 		}
 
 		it.effect("follows a copied helper through a module without an extension", () => {

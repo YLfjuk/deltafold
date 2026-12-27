@@ -13,13 +13,14 @@ import { loadsOf } from "./loads.ts";
 import type { Literal } from "./mentions.ts";
 import {
 	couldLoad,
+	filesInCommand,
+	filesInParts,
 	literalsInJson,
 	literalsOf,
 	loadsValues,
 	namesFile,
 	passesLoader,
 	pathsInJson,
-	programsIn,
 	spellingsOf,
 	tailOf,
 	tokensOf,
@@ -326,6 +327,7 @@ export const makeGraph = (
 				if (
 					module !== undefined &&
 					!isRelative(text) &&
+					runtime.localOf(text) === undefined &&
 					// A `declare module` can hide a name whose target the manifest gives.
 					!isMapped(module, text, { inputs, status }) &&
 					(isAliasLike(module.project, text) ||
@@ -731,33 +733,36 @@ export const makeGraph = (
 				/**
 				 * Follows the strings of a file to what the search of the workspace does not know: a
 				 * module whose name does not end like code, or a link. A path starts at the file, at
-				 * a package around it, or at the root.
+				 * a package around it, or at the root. A linked file has its own path and its real
+				 * path.
 				 */
 				const followStrings = (
-					{ path: origin, real: from }: Loadable,
+					{ path: own, real: from }: Loadable,
 					texts: Iterable<string>,
 				) =>
 					Effect.gen(function* () {
-						const starts = new Set([
-							ReleaseSource.dirname(origin),
-							...(yield* runtime.packagesAround(origin)).map(
-								({ directory }) => directory,
-							),
-							".",
-						]);
+						const starts = new Set(["."]);
+
+						for (const origin of new Set([own, from])) {
+							starts.add(ReleaseSource.dirname(origin));
+
+							for (const { directory } of yield* runtime.packagesAround(origin))
+								starts.add(directory);
+						}
 
 						for (const text of new Set(texts)) {
-							const name = (text.includes("${") ? tailOf(text) : text).replaceAll(
-								"\\",
-								"/",
-							);
+							const name = text.includes("${") ? tailOf(text) : text;
 
 							if (/[*\n]/.test(name) || !namesFile(name) || !isModule(name)) continue;
 
-							for (const directory of starts)
-								for (const spelling of spellingsOf(name)) {
-									const path = ReleaseSource.join(directory, spelling);
+							for (const spelling of spellingsOf(name)) {
+								const local = runtime.localOf(spelling);
+								// Code can put a directory before a path that starts with a slash.
+								const end = spelling.replaceAll("\\", "/").replace(/^\/+/, "");
 
+								for (const path of local === undefined
+									? Array.from(starts, (start) => ReleaseSource.join(start, end))
+									: [local]) {
 									// Most strings are not paths, so ask only once for each directory.
 									if (
 										references.scan?.paths.has(path) === true ||
@@ -773,6 +778,7 @@ export const makeGraph = (
 									note(mentions, from, [real]);
 									follow([{ path, real }]);
 								}
+							}
 						}
 					});
 
@@ -787,15 +793,15 @@ export const makeGraph = (
 							...literalsOf(text),
 							...(yield* literalsFrom(yield* jsonOf(path, module, text))),
 						];
-						yield* followStrings(
-							{ path, real },
-							literals.flatMap(({ position, text: string }) =>
+						yield* followStrings({ path, real }, [
+							...literals.flatMap(({ position, text: string }) =>
 								// An import gives one file, unless the module computes a part of the path.
 								position === "static" && !string.includes("${")
 									? []
-									: [string, ...programsIn(string)],
+									: [string, ...filesInCommand(string)],
 							),
-						);
+							...filesInParts(text),
+						]);
 
 						for (const name of yield* ownNamesOf(
 							path,

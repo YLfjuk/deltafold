@@ -178,6 +178,22 @@ export const makeRuntimeFiles = (
 		});
 
 	const ignoresCase = workspace.canonical("A") !== "A";
+	const inside = `${workspace.canonical(workspace.absolute("."))}/`.replace(/\/+$/, "/");
+
+	/** The path from the root for an absolute path or a URL of a file in the workspace. */
+	const localOf = (specifier: string) => {
+		if (!/^(?:[\\/]|[A-Za-z]:|file:)/i.test(specifier)) return undefined;
+
+		const path = ReleaseSource.join(
+			specifier
+				.replace(/^file:\/\/(?:localhost)?(?:\/(?=[A-Za-z]:))?/i, "")
+				.replace(/[\\/]+/g, "/"),
+		);
+
+		return `${workspace.canonical(path)}/`.startsWith(inside)
+			? path.slice(inside.length) || "."
+			: undefined;
+	};
 
 	/**
 	 * The path as the disk spells its last name. When the disk ignores case, an import of
@@ -616,15 +632,18 @@ export const makeRuntimeFiles = (
 					(origin) =>
 						Effect.map(packagesAround(origin), (around) => ({ around, origin })),
 				);
-				const isDirectory = isRelative(specifier) && /(?:^|[\\/])\.{0,2}$/.test(specifier);
+				const fixed = localOf(specifier);
+				const isPath = fixed !== undefined || isRelative(specifier);
+				const isDirectory = isPath && /(?:^|[\\/])\.{0,2}$/.test(specifier);
 				let status: Resolved["status"] = "absent";
 				let isIncomplete = false;
 				let isMapped = false;
 
 				if (resolved?.length === 0) status = "outside";
-				else if (resolved === undefined && !isRelative(specifier)) status = "unknown";
+				else if (resolved === undefined && !isPath) status = "unknown";
 
-				if (isRelative(specifier)) {
+				if (fixed !== undefined) names.push(fixed);
+				else if (isPath) {
 					// The compiler can prefer a source or an index to the file that Node loads.
 					for (const [index, { origin }] of origins.entries()) {
 						const name = ReleaseSource.join(ReleaseSource.dirname(origin), specifier);
@@ -675,6 +694,9 @@ export const makeRuntimeFiles = (
 							manifest,
 							specifier,
 						)) {
+							// Node takes one rule, so a target of another one can be missing.
+							const isSelected = selected.has(target);
+
 							// Only `imports` can lead to another package.
 							if (!specifier.startsWith("#") || isRelative(target)) {
 								const path = ReleaseSource.join(directory, target);
@@ -682,7 +704,11 @@ export const makeRuntimeFiles = (
 								if (isLoose) names.push(path);
 								else for (const file of yield* locateExact(path)) files.add(file);
 
-								if (resolved === undefined) status = "absent";
+								if (
+									resolved === undefined &&
+									(isSelected || !specifier.startsWith("#"))
+								)
+									status = "absent";
 							} else if (!next.has(target)) {
 								// Node looks for it from the manifest and not from the module.
 								const found = yield* resolveExact(
@@ -692,9 +718,8 @@ export const makeRuntimeFiles = (
 									next,
 								);
 								inputs.push(...found.inputs);
-								// Node takes one rule, so a target of another one can be missing.
 								const isMissing =
-									selected.has(target) &&
+									isSelected &&
 									(found.isIncomplete === true ||
 										found.status === "absent" ||
 										found.status === "unknown");
@@ -707,7 +732,7 @@ export const makeRuntimeFiles = (
 
 								for (const { path } of found.files) files.add(path);
 
-								if (resolved === undefined && status !== "absent")
+								if (isSelected && resolved === undefined && status !== "absent")
 									({ status } = found);
 							}
 						}
@@ -809,44 +834,50 @@ export const makeRuntimeFiles = (
 		) =>
 			Effect.gen(function* () {
 				const exact = yield* resolveExact(from, specifier, resolved);
-				let isIncomplete = exact.isIncomplete === true;
-				// Node takes a rule for the whole name first, also when its file is missing.
-				const isBroken = isIncomplete && exact.isMapped === true;
+				const others = yield* Effect.forEach(spellingsOf(specifier).slice(1), (spelling) =>
+					resolveExact(from, spelling, undefined),
+				);
+				// Each rule that applies is evidence, also when it leads out of the workspace.
+				const inputs = [exact, ...others].flatMap((found) => found.inputs);
+				// The compiler can find only a declaration such as `declare module "*?raw"`. And a
+				// bundler can load another file than Node, because it drops the query first.
+				const used = others.filter(
+					({ status }) =>
+						status === "found" ||
+						(status === "outside" &&
+							resolved === undefined &&
+							exact.status !== "found"),
+				);
+				const isIncomplete = exact.isIncomplete === true;
 
-				for (const spelling of spellingsOf(specifier).slice(1)) {
-					const found = yield* resolveExact(from, spelling, undefined);
+				if (used.length === 0)
+					return {
+						...exact,
+						inputs,
+						isIncomplete:
+							isIncomplete ||
+							(["absent", "unknown"].includes(exact.status) &&
+								others.some((found) => found.isIncomplete === true)),
+					};
 
-					// The compiler can find only a declaration such as `declare module "*?raw"`. And a
-					// bundler can load another file than Node, because it drops the query first.
-					if (
-						found.status === "found" &&
-						(resolved !== undefined || exact.status === "found")
-					)
-						return {
-							files: [...exact.files, ...found.files],
-							inputs: [...exact.inputs, ...found.inputs],
-							status: "found",
-							isIncomplete: isBroken || found.isIncomplete === true,
-							isMixed: exact.isMixed === true || found.isMixed === true,
-						} satisfies Resolved;
+				const all = [exact, ...used];
 
-					if (exact.status === "absent" || exact.status === "unknown")
-						isIncomplete ||= found.isIncomplete === true;
-
-					if (
-						resolved === undefined &&
-						exact.status !== "found" &&
-						["found", "outside"].includes(found.status)
-					)
-						return { ...found, isIncomplete: isBroken || found.isIncomplete === true };
-				}
-
-				return { ...exact, isIncomplete };
+				return {
+					files: all.flatMap((found) => found.files),
+					inputs,
+					status: all.some(({ status }) => status === "found") ? "found" : "outside",
+					isIncomplete:
+						// Node takes a rule for the whole name first, also when its file is missing.
+						(isIncomplete && exact.isMapped === true) ||
+						used.some((found) => found.isIncomplete === true),
+					isMixed: all.some((found) => found.isMixed === true),
+				} satisfies Resolved;
 			});
 
 		return {
 			unreadable: () => unreadable,
 			exists,
+			localOf,
 			textOf,
 			identify,
 			resolve,

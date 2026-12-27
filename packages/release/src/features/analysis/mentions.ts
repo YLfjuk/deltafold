@@ -205,9 +205,45 @@ const wordsOf = (command: string) => [
 	...(/^[^\s=]+=/.test(command) ? partsOf(command) : []),
 ];
 
-/** The words of a command that runs code. One can be a file, such as `run` in `node run`. */
-export const programsIn = (command: string) =>
-	/\b(?:node|bun|deno|tsx)\b\S*\s/.test(command) ? wordsOf(command) : [];
+/** A value in a template. It can have a quote, a space, or an object. */
+const valuePattern = /\$\{(?:[^{}]|\{[^{}]*\})*\}/g;
+const runnerPattern = /\b(?:node(?:js)?|bun|deno|tsx|ts-node|jiti|execPath|argv)\b\S*\s/;
+
+/**
+ * The words of a command or a flag that can be files. A name without a slash is one only
+ * beside a program that runs code, such as `run` in `node run`.
+ */
+export const filesInCommand = (command: string) => {
+	if (!/[\s=,;&|<>(]/.test(command)) return [];
+
+	const isRunner = runnerPattern.test(command);
+
+	return wordsOf(command.replace(valuePattern, "${}")).filter(
+		(word) => isRunner || /[\\/]/.test(word),
+	);
+};
+
+const plainString = String.raw`(?:"[^"\n]*"|'[^'\n]*'|\`[^\`\n]*\`)`;
+/** The strings at the end of a call, such as `join(root, "bin", "run")`. */
+const argumentsPattern = new RegExp(
+	String.raw`(?:${plainString}\s*,\s*){1,8}${plainString}(?=\s*,?\s*\))`,
+	"g",
+);
+
+/**
+ * The names of files in a module that no whole string shows: in a command with more than one
+ * line or with escapes, and in the parts of a path that a call joins.
+ */
+export const filesInParts = (text: string) => [
+	...longStringsOf(text).flatMap(({ text: written }) =>
+		[written, unescaped(written)].flatMap(filesInCommand),
+	),
+	...Array.from(text.matchAll(argumentsPattern), ([list]) =>
+		Array.from(list.matchAll(new RegExp(plainString, "g")), ([part]) => part.slice(1, -1)).join(
+			"/",
+		),
+	),
+];
 
 const isCodePath = (word: string) => /[\\/].*\.[cm]?[jt]sx?$/i.test(word);
 
@@ -332,11 +368,7 @@ const makeIsInComment = (text: string) => {
 	};
 };
 
-/**
- * The strings of a module, and the paths in those that are commands. It does not parse the
- * text, so it also finds strings in comments and the text between two strings.
- */
-export const literalsOf = (text: string): ReadonlyArray<Literal> => {
+const readLiterals = (text: string): ReadonlyArray<Literal> => {
 	const positions = new Map<number, Literal["position"]>();
 	const erased = new Set<number>();
 	const searched = new Set<number>();
@@ -460,6 +492,19 @@ export const literalsOf = (text: string): ReadonlyArray<Literal> => {
 		});
 
 	return [...found.values()];
+};
+
+let latest: { readonly text: string; readonly literals: ReadonlyArray<Literal> } | undefined;
+
+/**
+ * The strings of a module, and the paths in those that are commands. It does not parse the
+ * text, so it also finds strings in comments and the text between two strings. It keeps the
+ * last result, because each step of an analysis asks for the same module again.
+ */
+export const literalsOf = (text: string) => {
+	if (latest?.text !== text) latest = { text, literals: readLiterals(text) };
+
+	return latest.literals;
 };
 
 export const nameOf = (path: string, absolute: string): Named => {
