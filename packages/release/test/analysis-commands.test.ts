@@ -151,6 +151,28 @@ layer(CompilerProcess.layer)("consumption safety", (it) => {
 			});
 		}
 
+		const names = {
+			"tools/load.cjs": "exports.load = require;\n",
+			"tools/package.json": JSON.stringify({
+				imports: {
+					"#settings": "./settings.json",
+					"#my settings": "./settings.json",
+					"#config/settings": "./settings.json",
+					"#other": "./missing.json",
+				},
+			}),
+			"packages/settings/package.json":
+				'{ "name": "settings", "main": "../../tools/settings.json" }',
+			"node_modules/settings/package.json": linkTo("packages/settings/package.json"),
+			"tools/settings.json": '{ "next": "./more.json" }\n',
+			"tools/other.cjs": "exports.a = 1;\n",
+		};
+		const forms = [
+			["an argument", (name: string) => `load("${name}")`],
+			["an argument in parentheses", (name: string) => `load(("${name}"))`],
+			["a constant", () => "load(key)"],
+		] as const;
+
 		for (const [name, isUsed = true] of [
 			["#settings"],
 			["#my settings"],
@@ -159,58 +181,78 @@ layer(CompilerProcess.layer)("consumption safety", (it) => {
 			["./settings.json"],
 			["#other", false],
 		] as const) {
-			for (const target of [a, next])
+			for (const [form, codeOf] of forms) {
+				for (const target of [a, next])
+					it.effect(
+						`${isUsed ? "follows" : "skips"} JSON that a loader gets for ${name} in ${form} to ${target}`,
+						() => {
+							const memory = memoryWorkspace({
+								...tool(
+									`const { load } = require("./load.cjs");\nconst key = "${name}";\nload(load(${codeOf(name)}.next).run);`,
+								),
+								...names,
+								"tools/more.json": '{ "run": "./other.cjs" }\n',
+								[a]: pending("a"),
+								[next]: select(importItem),
+							});
+
+							return Effect.gen(function* () {
+								const workspace = yield* TypeScript.Workspace;
+								const before = yield* analyze({ packages });
+								expect(consumption(before, next)).toMatchObject([
+									{ action: "consume" },
+								]);
+
+								memory.files.set(
+									`${root}/tools/more.json`,
+									`{ "run": "../${target}" }\n`,
+								);
+								expect(yield* changedPaths(workspace, before.evidence)).toEqual(
+									isUsed ? expect.arrayContaining(["tools/more.json"]) : [],
+								);
+								expect(
+									consumption(yield* analyze({ packages }), next),
+								).toMatchObject([{ action: isUsed ? "retain" : "consume" }]);
+							}).pipe(
+								// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
+								Effect.provide(memory.layer),
+							);
+						},
+					);
+
 				it.effect(
-					`${isUsed ? "follows" : "skips"} JSON that a loader gets for ${name} to ${target}`,
+					`${isUsed ? "checks" : "skips"} JSON that a helper loads for ${name} in ${form}`,
 					() => {
 						const memory = memoryWorkspace({
-							...tool(
-								`const { load } = require("./load.cjs");\nload(load(load("${name}").next).run);`,
-							),
-							"tools/load.cjs": "exports.load = require;\n",
-							"tools/package.json": JSON.stringify({
-								imports: {
-									"#settings": "./settings.json",
-									"#my settings": "./settings.json",
-									"#config/settings": "./settings.json",
-									"#other": "./missing.json",
-								},
-							}),
-							"packages/settings/package.json":
-								'{ "name": "settings", "main": "../../tools/settings.json" }',
-							"node_modules/settings/package.json": linkTo(
-								"packages/settings/package.json",
-							),
-							"tools/settings.json": '{ "next": "./more.json" }\n',
-							"tools/more.json": '{ "run": "./other.cjs" }\n',
-							"tools/other.cjs": "exports.a = 1;\n",
-							[a]: pending("a"),
+							...names,
+							"tools/helper.cts": `import { load } from "./load.cjs";\nconst key = "${name}";\nexport const guide = load(${codeOf(name)}.next).text;\n`,
+							"tools/load.d.cts": "export declare const load: NodeJS.Require;\n",
+							"tools/more.json": '{ "text": "one" }\n',
+							[a]: `import { guide } from "../../tools/helper.cts";\n${pending("a").replace("`Text.`", "`${guide}`")}`,
 							[next]: select(importItem),
 						});
 
 						return Effect.gen(function* () {
 							const workspace = yield* TypeScript.Workspace;
-							const before = yield* analyze({ packages });
-							expect(consumption(before, next)).toMatchObject([
-								{ action: "consume" },
-							]);
+							const { evidence } = yield* analyze({ packages });
+							expect(yield* changedPaths(workspace, evidence)).toEqual([]);
 
-							memory.files.set(
-								`${root}/tools/more.json`,
-								`{ "run": "../${target}" }\n`,
+							memory.files.set(`${root}/tools/more.json`, '{ "text": "two" }\n');
+							expect(yield* changedPaths(workspace, evidence)).toEqual(
+								isUsed ? ["tools/more.json"] : [],
 							);
-							expect(yield* changedPaths(workspace, before.evidence)).toEqual(
-								isUsed ? expect.arrayContaining(["tools/more.json"]) : [],
+
+							memory.files.delete(`${root}/tools/more.json`);
+							expect((yield* changedPaths(workspace, evidence)).length > 0).toBe(
+								isUsed,
 							);
-							expect(consumption(yield* analyze({ packages }), next)).toMatchObject([
-								{ action: isUsed ? "retain" : "consume" },
-							]);
 						}).pipe(
 							// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
 							Effect.provide(memory.layer),
 						);
 					},
 				);
+			}
 		}
 
 		for (const loader of ["require", "load"] as const) {

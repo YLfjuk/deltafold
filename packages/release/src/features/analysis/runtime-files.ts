@@ -338,6 +338,15 @@ export const makeRuntimeFiles = (
 			return files.length > 0 ? files : yield* existing(sourcesOf(path));
 		});
 
+	/** The files beside a path and in it that Node tries when it adds an extension or an index. */
+	const locateAround = (path: string, isDirectory: boolean) =>
+		existing(
+			extensions.flatMap((extension) => [
+				...(isDirectory ? [] : [`${path}.${extension}`]),
+				ReleaseSource.join(path, `index.${extension}`),
+			]),
+		);
+
 	/** The files that a path without a certain extension can name. */
 	const locate = (
 		path: string,
@@ -346,8 +355,9 @@ export const makeRuntimeFiles = (
 		isDirectory = false,
 	): Effect.Effect<Located> =>
 		Effect.gen(function* () {
-			// A manifest can point back to its own directory.
-			if (visited.has(path)) return { files: [], inputs: [] };
+			// A manifest can point back to its own directory. Node does not read it again, but it
+			// takes the entry for a path without a last slash.
+			if (visited.has(path)) return { files: yield* locateAround(path, false), inputs: [] };
 
 			// A directory can also have a name such as `plugin.d.ts`.
 			if ((yield* isDeclaration(path)) && (yield* textOf(path)) !== undefined)
@@ -375,12 +385,7 @@ export const makeRuntimeFiles = (
 				files = [
 					...files,
 					...(entry?.files ?? []),
-					...(yield* existing(
-						extensions.flatMap((extension) => [
-							...(isDirectory ? [] : [`${path}.${extension}`]),
-							ReleaseSource.join(path, `index.${extension}`),
-						]),
-					)),
+					...(yield* locateAround(path, isDirectory)),
 				];
 				inputs = [
 					...(directory === undefined

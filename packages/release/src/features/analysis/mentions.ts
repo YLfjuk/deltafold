@@ -610,14 +610,15 @@ export const namesFile = (text: string) => /[^./]/.test(text);
 
 /**
  * Whether a string outside an import could be what a loader gets: a path, a directory such as
- * `.`, or a name that a manifest maps.
+ * `.`, or a name that a manifest maps. Only the last two can be in a constant without a slash,
+ * and only a name with `#` can then have a space.
  */
 export const couldLoad = ({ position, text }: Literal) =>
 	position !== "static" &&
 	position !== "word" &&
 	position !== "list" &&
 	(namesFile(text) || isRelative(text)) &&
-	(position === "call" || text.includes("/") || isRelative(text) || !/\s/.test(text));
+	(position === "call" || /^#|\//.test(text) || isRelative(text) || !/\s/.test(text));
 
 const isExternal = (text: string) => /^(?!file:)[a-z][a-z\d+.-]+:/i.test(text);
 

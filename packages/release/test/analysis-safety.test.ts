@@ -4187,6 +4187,19 @@ router.push("next");
 				},
 				[],
 			],
+			...["/tools/bridge.cjs", "/tools/bridge"].map(
+				(route) =>
+					[
+						`names a file in the route ${route} that needs a missing file`,
+						helper,
+						{
+							"docs/helper.cts": `export const guide = "${route}";\n`,
+							"tools/bridge.cjs": 'require("./missing.cjs");\n',
+							"tools/bridge.js": 'require("./missing.cjs");\n',
+						},
+						[],
+					] as const,
+			),
 			[
 				"imports only types from a draft",
 				helper,
@@ -4965,16 +4978,21 @@ export const ProjectChange = Base;
 					["./worker/", "worker/index.js"],
 					["./worker/", "worker.js", "consume"],
 					["./worker/.", "worker.js", "consume"],
+					["./worker/", "worker.js", undefined, '{ "main": "." }'],
+					["./worker/", "worker.js", undefined, '{ "main": "./" }'],
+					["./worker/", "worker.js", undefined, '{ "main": "../worker" }'],
+					["./worker/", "worker/index.js", undefined, '{ "main": "." }'],
+					["./worker/", "worker.js", "consume", '{ "main": "./index.js" }'],
 				] as const
 			).map(
-				([specifier, file, expected]) =>
+				([specifier, file, expected, manifest = "{}"]) =>
 					[
-						`${specifier} in a hidden directory`,
+						`${specifier} with the manifest ${manifest} in a hidden directory`,
 						`tools/.private/${file}`,
 						{
 							...tool('require("./.private/start.cjs");'),
 							"tools/.private/start.cjs": `require("${specifier}");\n`,
-							"tools/.private/worker/package.json": "{}",
+							"tools/.private/worker/package.json": manifest,
 							"tools/.private/worker/index.js": "exports.a = 1;\n",
 						},
 						expected,

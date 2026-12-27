@@ -1619,40 +1619,61 @@ export const load = createRequire;
 		}),
 	);
 
-	it.effect("follows a require with a last backslash as Node does on this system", () =>
-		Effect.gen(function* () {
-			const worker = "tools/.private/worker.js";
-			const start = "tools/.private/start.cjs";
-			const root = yield* fixture({
-				"tools/use.cjs": 'require("./.private/start.cjs");\n',
-				[start]: String.raw`require("./worker\\");`,
-				[worker]: "exports.name = 1;\n",
-				"tools/.private/worker/index.js": "exports.name = 2;\n",
-				[pendingPath]: timeout,
-				[draftPath]: draft(`../../${pendingPath}`),
-			});
+	for (const [specifier, manifest, isUsed] of [
+		[String.raw`./worker\\`, "{}", true],
+		["./worker/", '{ "main": "." }', true],
+		["./worker/", '{ "main": "./" }', true],
+		["./worker/", '{ "main": "../worker" }', true],
+		["./worker/", '{ "main": "./index.js" }', false],
+		["./worker/", "{}", false],
+	] as const) {
+		it.effect(
+			`${isUsed ? "follows" : "skips"} the file beside a directory for ${specifier} with ${manifest}`,
+			() =>
+				Effect.gen(function* () {
+					const worker = "tools/.private/worker.js";
+					const start = "tools/.private/start.cjs";
+					const root = yield* fixture({
+						"tools/use.cjs": 'require("./.private/start.cjs");\n',
+						[start]: `require("${specifier}");\n`,
+						[worker]: "exports.name = 1;\n",
+						"tools/.private/worker/package.json": manifest,
+						"tools/.private/worker/index.js": "exports.name = 2;\n",
+						[pendingPath]: timeout,
+						[draftPath]: draft(`../../${pendingPath}`),
+					});
 
-			if (process.platform === "win32")
-				expect(createRequire(join(root, start)).resolve("./worker\\")).toBe(
-					join(root, worker),
-				);
+					// Only Windows takes a backslash for the end of a directory.
+					if (process.platform === "win32" || !specifier.includes("\\"))
+						expect(
+							createRequire(join(root, start)).resolve(
+								specifier.replace("\\\\", "\\"),
+							),
+						).toBe(join(root, isUsed ? worker : "tools/.private/worker/index.js"));
 
-			yield* Effect.gen(function* () {
-				const workspace = yield* TypeScript.Workspace;
-				const before = yield* analyze({ packages });
-				expect(consumption(before, draftPath)).toMatchObject([{ action: "consume" }]);
+					yield* Effect.gen(function* () {
+						const workspace = yield* TypeScript.Workspace;
+						const before = yield* analyze({ packages });
+						expect(consumption(before, draftPath)).toMatchObject([
+							{ action: "consume" },
+						]);
 
-				yield* write(root, { [worker]: `require("../../${pendingPath}");\n` });
-				expect(yield* changedPaths(workspace, before.evidence)).toEqual([worker]);
-				expect(consumption(yield* analyze({ packages }), draftPath)).toMatchObject([
-					{ action: "retain", reason: "imported" },
-				]);
-			}).pipe(
-				// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
-				Effect.provide(TypeScriptNode.layer({ root })),
-			);
-		}),
-	);
+						yield* write(root, { [worker]: `require("../../${pendingPath}");\n` });
+						expect(yield* changedPaths(workspace, before.evidence)).toEqual(
+							isUsed ? [worker] : [],
+						);
+						expect(consumption(yield* analyze({ packages }), draftPath)).toMatchObject([
+							isUsed
+								? { action: "retain", reason: "imported" }
+								: { action: "consume" },
+						]);
+					}).pipe(
+						// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
+						Effect.provide(TypeScriptNode.layer({ root })),
+					);
+				}),
+		);
+	}
 
 	for (const file of ["entry", "run.task"]) {
 		it.effect(`reads ${file} as code, as Node does`, () =>

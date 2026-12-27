@@ -600,7 +600,7 @@ find:
   slash, such as `./dist/`, leads only to the directory, also when `dist.js` exists. After a
   last backslash, Node on Windows also looks for `dist.js`, so analysis then follows both. It
   does so for any string outside an import, because `join(root, "dist/")` ends in a backslash
-  there.
+  there. A `main` that points back to its own directory, such as `"."`, leads to both too.
 - A helper that names a draft or a pending file in such a string is reported too.
 - It compares real paths, so a link to a pending file or a draft counts as that file. A
   linked module can load relative to its own path or to its real path. For a package in
@@ -650,8 +650,8 @@ find:
   search for references below uses, as in `join(root, "config", "settings.json")`. The string
   can have a space, and it can leave out `.json`. A single word such as `"settings"` counts
   without `.json` only when code adds it to a path, or when analysis cannot read everything
-  that the module's loader gets. The argument of a call, or an alias such as `"#settings"`,
-  counts when a manifest leads it to JSON.
+  that the module's loader gets. Any fixed name, such as `"#my settings"`, counts when a
+  manifest leads it to JSON.
 
 A `require` can name another package. Analysis looks for it in this order:
 

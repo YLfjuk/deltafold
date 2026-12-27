@@ -472,7 +472,7 @@ export const makeGraph = (
 		 * The JSON files that a module can load, also through a path in another of them. Any
 		 * path in a string counts. A single word counts when it ends in `.json`, when the module
 		 * computes the rest of the path, or when analysis cannot read what the loader gets. A
-		 * manifest can also lead an alias or an argument to JSON.
+		 * manifest can also lead any name to JSON.
 		 */
 		const jsonOf = (path: string, module: Scanned | undefined, text: string) =>
 			Effect.gen(function* () {
@@ -501,12 +501,7 @@ export const makeGraph = (
 
 							if (isPath) paths.push(name);
 
-							if (
-								couldLoad(literal) &&
-								(isPath ||
-									hasAliasPrefix(name) ||
-									(position === "call" && !/\s/.test(name)))
-							)
+							if (couldLoad(literal))
 								add((yield* runtime.resolve(path, name, undefined)).files);
 						}
 
@@ -688,14 +683,7 @@ export const makeGraph = (
 						(name.includes("/") && spellingsOf(name).some(hasCodeExtension));
 
 					// A manifest can map a name to a file, also when the name is in a constant.
-					if (
-						position !== "call" &&
-						!name.includes("/") &&
-						!isRelative(name) &&
-						!hasAliasPrefix(name) &&
-						!(mayLoad && couldLoad(literal))
-					)
-						continue;
+					if (position !== "call" && !name.includes("/") && !couldLoad(literal)) continue;
 
 					const { files, inputs, status } = yield* runtime.resolve(path, name, undefined);
 					const isLoaded = holdsLoader && position === "call";
@@ -757,6 +745,11 @@ export const makeGraph = (
 						({ position, text: name }) => position === "static" && name.includes("${"),
 					);
 
+				/** The strings that the module adds to a path that it computes. */
+				const parts = new Set(
+					literals.flatMap(({ isPart, text: name }) => (isPart ? name : [])),
+				);
+
 				for (const place of yield* placesOf({ path, real }, fileNamesIn(text, literals))) {
 					const { text: name } = place;
 					// Another module's loader can take any path, but most words are not paths.
@@ -773,7 +766,10 @@ export const makeGraph = (
 							inputs: found.inputs,
 							isMissing: false,
 							// A path from a place that the module computes does not depend on the loader.
-							isCertain: computes || /^[\\/]|\$\{/.test(name),
+							isCertain:
+								computes ||
+								name.includes("${") ||
+								(/^[\\/]/.test(name) && parts.has(name)),
 						});
 				}
 
