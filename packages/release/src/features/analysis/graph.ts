@@ -8,7 +8,7 @@ import { ReleaseSource } from "../workspace/index.ts";
 import { boundLoadsOf, localOf } from "./bound-loads.ts";
 import type { References } from "./contract.ts";
 import type { Target } from "./evidence.ts";
-import { HiddenSearchLimit, makeHiddenFiles } from "./hidden-files.ts";
+import { HiddenSearchLimit, isInHidden, makeHiddenFiles } from "./hidden-files.ts";
 import { loadsOf } from "./loads.ts";
 import type { Literal } from "./mentions.ts";
 import {
@@ -93,6 +93,8 @@ type Scanned = {
 	/** Other strings that it gives to a loader that starts at this file. */
 	readonly own: OwnLoads;
 };
+
+const nothing = { files: [], inputs: [] } as const;
 
 const isJson = (path: string) => /\.json$/i.test(path);
 
@@ -398,41 +400,53 @@ export const makeGraph = (
 
 					if (/[*\n]/.test(name) || !namesFile(name) || !isModule(name)) return [];
 
-					const isComputed = name !== text || /^[\\/]/.test(name);
-
 					return spellingsOf(name).flatMap((spelling) => {
 						const local = runtime.localOf(spelling);
 						const end = spelling.replaceAll("\\", "/").replace(/^\/+/, "");
 
 						return local === undefined
-							? Array.from(starts, (start) => ({
-									text,
-									start,
-									end,
-									isLikely: isComputed || own.has(start),
-								}))
-							: [{ text, start: ".", end: local, isLikely: true }];
+							? Array.from(starts, (start) => ({ text, start, end }))
+							: [{ text, start: ".", end: local }];
 					});
 				});
 			});
 
-		/** The file at one of these places, if the name is exact. */
-		const fileAt = ({ end, start }: { readonly start: string; readonly end: string }) =>
+		type Place = { readonly start: string; readonly end: string };
+
+		/** What a loader finds at a place, also without an extension and in a directory. */
+		const loadedAt = ({ end, start }: Place) =>
+			runtime.resolve(ReleaseSource.join(start, "_"), `./${end}`, undefined);
+
+		/**
+		 * What is at a place and could be unknown to the search of the workspace. That knows
+		 * every file that ends like code, unless a link or a hidden directory leads there.
+		 */
+		const unlistedAt = (place: Place) =>
 			Effect.gen(function* () {
-				const path = ReleaseSource.join(start, end);
+				const path = ReleaseSource.join(place.start, place.end);
+				const directory = ReleaseSource.dirname(path) || ".";
 
 				// Most strings are not paths, so ask only once for each directory.
 				if (
 					isAbsolute(path) ||
 					path.startsWith("../") ||
-					!(yield* runtime.exists(ReleaseSource.dirname(path))) ||
-					(yield* runtime.textOf(path)) === undefined
+					!(yield* runtime.exists(directory))
 				)
-					return [];
+					return nothing;
 
-				const real = yield* runtime.identify(path);
+				const isFound = yield* runtime.exists(path);
+				const real = isFound ? yield* runtime.identify(path) : path;
 
-				return isWorkspacePath(real) ? [{ path, real }] : [];
+				if (isFound && (yield* runtime.textOf(path)) !== undefined)
+					return isWorkspacePath(real)
+						? { files: [{ path, real }], inputs: [] }
+						: nothing;
+
+				return isInHidden(path) ||
+					real !== path ||
+					(yield* runtime.identify(directory)) !== directory
+					? yield* loadedAt(place)
+					: nothing;
 			});
 
 		const data = new Map<Scanned | string, ReadonlyArray<string>>();
@@ -708,14 +722,7 @@ export const makeGraph = (
 					);
 
 				for (const place of yield* placesOf({ path, real }, fileNamesIn(text, literals))) {
-					const { files, inputs } =
-						computes && place.isLikely
-							? yield* runtime.resolve(
-									ReleaseSource.join(place.start, "_"),
-									`./${place.end}`,
-									undefined,
-								)
-							: { files: yield* fileAt(place), inputs: [] };
+					const { files, inputs } = yield* computes ? loadedAt(place) : unlistedAt(place);
 
 					if (files.length > 0)
 						loads.push({
@@ -818,7 +825,7 @@ export const makeGraph = (
 				const followStrings = (file: Loadable, texts: Iterable<string>) =>
 					Effect.gen(function* () {
 						for (const place of yield* placesOf(file, texts)) {
-							const files = yield* fileAt(place);
+							const { files } = yield* unlistedAt(place);
 							note(
 								mentions,
 								file.real,

@@ -621,9 +621,9 @@ find:
   without it, and can report a file that Node does not need. The two can load different
   files: with `"./*": "./*.js"`, `lib/entry?raw` is `entry` in Node and `entry.js` in a
   bundler. A declaration then depends on both, but analysis does not report `entry` when it
-  is missing. A `declare module` for the name does not change that for an installed package.
-  An edit of either rule in a manifest makes the evidence stale, also when the
-  package is installed.
+  is missing. A `declare module` for the name does not change that for an installed package,
+  also when the declaration is in another installed package. An edit of either rule in a
+  manifest makes the evidence stale, also when the package is installed.
 - A name with `#` follows the `imports` of the nearest manifest above the module. When that
   names a package, analysis looks for it from the manifest, as Node does.
 - Analysis does not know which condition of `exports` or `imports` applies, and Node does
@@ -703,14 +703,19 @@ The search follows these rules:
   directory of the file that names it, at a package around that file, or at the root. When
   something loads that file through a link, the path can start at either place. It can be one
   name, such as `"bin": "run"`, and can have backslashes. When the path is a link to a pending
-  file or a draft, that file stays. Analysis does not read other formats, such as CSS,
-  Markdown, and images, because their text can have an example of an import.
+  file or a draft, that file stays. A path through a link or a hidden directory can also
+  leave out an extension or name a directory. Analysis does not read other formats, such as
+  CSS, Markdown, and images, because their text can have an example of an import.
 - In a command, a name such as `run` counts as such a file only beside a program that runs
   code, as in `node run`. A name with a slash always counts. Analysis also joins the strings
   at the end of a call, as in `join(root, "bin", "run")`. When code computes the start of a
-  path, as in `${root}/../run`, the rest can start at any of these directories.
+  path, as in `${root}/../run`, the rest can start at any of these directories. When more
+  than one of the strings starts like `./a`, they can be separate paths. The search below
+  every directory, described below, then leaves out the joined path.
 - A copied declaration also depends on the files that the strings of its helpers name in
   these ways. When a helper computes a path for a loader, such a file must be able to load.
+  The path can then leave out an extension or name a directory at each of these places, as
+  in `join(process.cwd(), "bin/worker")`.
 - An absolute path or a `file:` URL to a place in the workspace counts as the path from the
   root. It must start with the real path of the root.
 - A loader is a `require` that code passes on, a `createRequire`, or an `import()` of a

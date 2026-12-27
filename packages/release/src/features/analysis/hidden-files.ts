@@ -52,7 +52,7 @@ type Found = {
 };
 
 /** Whether a file is in a directory that the search of the workspace skips. */
-const isInHidden = (path: string) => path.split("/").slice(0, -1).some(isHidden);
+export const isInHidden = (path: string) => path.split("/").slice(0, -1).some(isHidden);
 
 /** The end of a path from its first hidden directory. */
 const hiddenTailOf = (text: string, isWord = false) => {
@@ -211,6 +211,7 @@ export const makeHiddenFiles = (
 
 					if (
 						position === "static" ||
+						position === "list" ||
 						!(namesFile(name) || (mayLoad && isRelative(name)))
 					)
 						continue;

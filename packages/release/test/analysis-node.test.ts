@@ -1690,6 +1690,51 @@ export const load = createRequire;
 		);
 	}
 
+	for (const [load, file] of [
+		['require(path.join(__dirname, "bin", "worker"));', "worker.js"],
+		['require(path.join(__dirname, "bin", "worker"));', "worker/index.js"],
+		["require(`${__dirname}/bin/worker`);", "worker.js"],
+		['exec("node tools/bin/worker");', "worker.js"],
+		['require(path.join(__dirname, "bin"));', "index.js"],
+	] as const) {
+		it.effect(`follows ${load} to ${file} in a hidden directory behind a link`, () =>
+			Effect.gen(function* () {
+				const worker = `.private/${file}`;
+				const root = yield* fixture({
+					"tools/use.cjs": `${load}\n`,
+					[worker]: "exports.name = 1;\n",
+					[pendingPath]: timeout,
+					[draftPath]: draft(`../../${pendingPath}`),
+				});
+				yield* Effect.promise(() =>
+					symlink(join(root, ".private"), join(root, "tools/bin"), "junction"),
+				);
+
+				yield* Effect.gen(function* () {
+					const workspace = yield* TypeScript.Workspace;
+					const before = yield* analyze({ packages });
+					expect(consumption(before, draftPath)).toMatchObject([{ action: "consume" }]);
+
+					const up = "../".repeat(worker.split("/").length - 1);
+
+					for (const [target, reason] of [
+						[pendingPath, "imported"],
+						[draftPath, "draft-in-use"],
+					] as const) {
+						yield* write(root, { [worker]: `require("${up}${target}");\n` });
+						expect(yield* changedPaths(workspace, before.evidence)).toEqual([worker]);
+						expect(consumption(yield* analyze({ packages }), draftPath)).toMatchObject([
+							{ action: "retain", reason },
+						]);
+					}
+				}).pipe(
+					// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
+					Effect.provide(TypeScriptNode.layer({ root })),
+				);
+			}),
+		);
+	}
+
 	it.effect("follows an absolute path from the real root of a workspace behind a link", () =>
 		Effect.gen(function* () {
 			const root = yield* fixture({

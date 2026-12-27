@@ -846,9 +846,10 @@ export const makeRuntimeFiles = (
 					({ status }) =>
 						status === "found" ||
 						(status === "outside" &&
-							(resolved === undefined
-								? exact.status !== "found"
-								: exact.status === "absent")),
+							exact.status !== "found" &&
+							(resolved === undefined ||
+								exact.status === "absent" ||
+								exact.isMapped !== true)),
 				);
 				const isIncomplete = exact.isIncomplete === true;
 

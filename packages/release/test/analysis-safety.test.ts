@@ -6816,6 +6816,8 @@ export const widgets = Package.make(name, {});
 					['"bin", "r\\u0075n"', "an escape"],
 					['"sub", "..", "bin", "run",', "a parent"],
 					['"./bin", "./run"', "relative parts"],
+					['"bin", "", "run"', "an empty part"],
+					['"", "bin", "run", ""', "empty parts around it"],
 				] as const
 			).map(
 				([parts, detail]) =>
@@ -6849,6 +6851,38 @@ export const widgets = Package.make(name, {});
 							linkedTool(text, "cli/sub/start"),
 						],
 					] as const,
+			),
+			...(["", "./"] as const).map(
+				(prefix) =>
+					[
+						`a joined path with parents and ${prefix}.private`,
+						".private/bin/run",
+						{
+							...tool('exec("node tools/cli/use.cjs");'),
+							"tools/cli/use.cjs": `require(path.join(__dirname, "..", "..", "${prefix}.private", "${prefix}bin", "run"));\n`,
+						},
+					] as const,
+			),
+			...(
+				[
+					["a joined path", 'require(path.join(__dirname, "bin", "worker"));'],
+					["a sum", 'require(__dirname + "/bin/worker");'],
+					["a template", "require(`${__dirname}/bin/worker`);"],
+					["a command", 'exec("node tools/bin/worker");'],
+					[
+						"a joined path from the root",
+						'fork(path.join(root, "tools", "bin", "worker"));',
+					],
+				] as const
+			).flatMap(([detail, text]) =>
+				(["worker.js", "worker/index.js", "worker.mjs"] as const).map(
+					(file) =>
+						[
+							`${detail} to ${file} in a hidden directory`,
+							`tools/.private/${file}`,
+							tool(text.replace("bin", ".private")),
+						] as const,
+				),
 			),
 			["a URL with one slash", entry, tool(`import("file:${root}/${entry}");`)],
 			["a path after a plus sign", "tools/bin/run", tool('require(__dirname + "/bin/run");')],
@@ -7237,6 +7271,13 @@ export const widgets = Package.make(name, {});
 			['require(path.join(__dirname, "worker"));', "docs/worker"],
 			['require(path.join(__dirname, "worker"));', "docs/worker.js"],
 			['require(path.join(process.cwd(), "docs", "worker"));', "docs/worker"],
+			['require(path.join(process.cwd(), "docs", "worker"));', "docs/worker.js"],
+			['require(path.join(process.cwd(), "tools/worker"));', "tools/worker"],
+			['require(path.join(process.cwd(), "tools/worker"));', "tools/worker.js"],
+			['require(path.join(process.cwd(), "tools/worker"));', "tools/worker/index.js"],
+			['require(path.join(process.cwd(), "worker"));', "worker.js"],
+			['require(process.cwd() + "/worker");', "worker.js"],
+			["require(`${__dirname}/../.private/worker`);", ".private/worker.js"],
 			["require(`${__dirname}/bin/worker`);", "docs/bin/worker"],
 			["require(`${__dirname}/../tools/worker`);", "tools/worker.js"],
 			['require(__dirname + "/bin/worker");', "docs/bin/worker"],
@@ -7259,7 +7300,7 @@ export const widgets = Package.make(name, {});
 						["exports.a = 2;\n", undefined],
 						['require("./missing.cjs");\n', "UnresolvedBinding"],
 						[
-							`require("${"../".repeat(file.split("/").length - 1)}${a}");\n`,
+							`require("./${"../".repeat(file.split("/").length - 1)}${a}");\n`,
 							"ConsumedImport",
 						],
 					] as const) {
@@ -7291,26 +7332,42 @@ export const widgets = Package.make(name, {});
 				["UnresolvedBinding"],
 			],
 		] as const) {
-			it.effect(`reads an installed package with declared types that exports ${name}`, () =>
-				Effect.gen(function* () {
-					const { reasons } = yield* outcome({
-						"tsconfig.json": JSON.stringify({
-							...JSON.parse(linkedConfig),
-							include: [".deltafold/**/*", "docs/types.d.ts"],
-						}),
-						"docs/types.d.ts": 'declare module "*?raw" {}\n',
-						"node_modules/lib/package.json": JSON.stringify({ name: "lib", exports }),
-						"node_modules/lib/entry.js": "export {};\n",
-						"docs/helper.ts": 'import "lib/entry?raw";\nexport const guide = "text";\n',
-						[a]: `import { guide } from "../../docs/helper.ts";\n${pending("a").replace("`Text.`", "`${guide}`")}`,
-						[next]: select(importItem),
-					});
+			for (const types of [
+				"docs/types.d.ts",
+				"node_modules/asset-types/index.d.ts",
+				"node_modules/@types/asset-types/index.d.ts",
+			])
+				it.effect(
+					`reads an installed package with types in ${types} that exports ${name}`,
+					() =>
+						Effect.gen(function* () {
+							const { reasons } = yield* outcome({
+								"tsconfig.json": JSON.stringify({
+									...JSON.parse(linkedConfig),
+									include: [".deltafold/**/*", types],
+								}),
+								[types]: 'declare module "*?raw" {}\n',
+								"node_modules/lib/package.json": JSON.stringify({
+									name: "lib",
+									exports,
+								}),
+								"node_modules/lib/entry.js": "export {};\n",
+								"docs/helper.ts":
+									'import "lib/entry?raw";\nexport const guide = "text";\n',
+								[a]: `import { guide } from "../../docs/helper.ts";\n${pending("a").replace("`Text.`", "`${guide}`")}`,
+								[next]: select(importItem),
+							});
 
-					expect(reasons.filter((reason) => reason !== "UnsupportedDraft")).toEqual(
-						issues,
-					);
-				}),
-			);
+							expect(
+								reasons.filter((reason) => reason !== "UnsupportedDraft"),
+							).toEqual(
+								// With installed types, analysis knows the file that Node loads.
+								name === "only the whole name" && types.startsWith("node_modules/")
+									? []
+									: issues,
+							);
+						}),
+				);
 		}
 
 		it.effect("follows a copied helper through a module without an extension", () => {

@@ -11,8 +11,10 @@ export type Literal = {
 	 * module. A `call` can pass its first argument to a loader with another base. A `word` is
 	 * a path without an extension in a command. Many words look like one, so it counts only
 	 * when it ends like a file that a release can remove, or like one in a hidden directory.
+	 * A `list` is a path from arguments that are more likely separate paths, so the search for
+	 * hidden directories leaves it out.
 	 */
-	readonly position: "static" | "call" | "word" | "other";
+	readonly position: "static" | "call" | "word" | "list" | "other";
 	/** Whether it is the specifier of an `import type` or an `export type`. */
 	readonly isErased: boolean;
 	/** Whether the code uses it to build or to test another string, and not as a whole path. */
@@ -385,7 +387,10 @@ const readLiterals = (text: string): ReadonlyArray<Literal> => {
 	};
 
 	/** The paths that a call joins from its last strings, such as `join(root, "bin", "run")`. */
-	const joined: Array<string> = [];
+	const joined: Array<Pick<Literal, "position" | "text">> = [];
+	/** The string at a position, which can be empty. */
+	const partAt = (index: number) =>
+		/^(?:""|''|``)$/.test(text.slice(index, index + 2)) ? "" : stringAt(index);
 	let end = 0;
 
 	for (const { index } of text.matchAll(/["'`]/g)) {
@@ -394,7 +399,7 @@ const readLiterals = (text: string): ReadonlyArray<Literal> => {
 		const parts: Array<string> = [];
 		let at = index;
 
-		for (let part = stringAt(at); part !== undefined; part = stringAt(at)) {
+		for (let part = partAt(at); part !== undefined; part = partAt(at)) {
 			parts.push(unescaped(part));
 			const last = at + part.length + 2;
 			at = skip(last);
@@ -406,13 +411,16 @@ const readLiterals = (text: string): ReadonlyArray<Literal> => {
 			at = skip(at + 1);
 		}
 
-		const path = parts.join("/");
-		// Two relative paths are mostly not joined. With a hidden directory, each one takes from
-		// the limit of the hidden search.
-		const isList = parts.filter(isRelative).length > 1 && /(?:^|\/)\.[^./]/.test(path);
+		if (parts.length < 2 || text[at] !== ")") continue;
 
-		if (parts.length > 1 && text[at] === ")" && !isList)
-			joined.push(isAbsolute(path) || path.startsWith("${") ? path : `\${}/${path}`);
+		const path = parts.filter((part) => part !== "").join("/");
+		joined.push({
+			text: isAbsolute(path) || path.startsWith("${") ? path : `\${}/${path}`,
+			position:
+				parts.filter((part) => /^\.{1,2}[\\/].*[^./\\]/.test(part)).length > 1
+					? "list"
+					: "other",
+		});
 	}
 
 	const isCallInComment = makeIsInComment(text);
@@ -508,8 +516,7 @@ const readLiterals = (text: string): ReadonlyArray<Literal> => {
 		if (plain !== written && !plain.includes("\n")) addAt(index, written, plain);
 	}
 
-	for (const path of joined)
-		add({ text: path, position: "other", isErased: false, isPart: true });
+	for (const path of joined) add({ ...path, isErased: false, isPart: true });
 
 	for (const path of new Set(commands.flatMap(pathsInCommand)))
 		add({
@@ -572,6 +579,7 @@ export const namesFile = (text: string) => /[^./]/.test(text);
 export const couldLoad = ({ position, text }: Literal) =>
 	position !== "static" &&
 	position !== "word" &&
+	position !== "list" &&
 	(namesFile(text) || isRelative(text)) &&
 	(position === "call" || text.includes("/") || isRelative(text) || !/\s/.test(text));
 
