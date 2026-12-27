@@ -1,7 +1,7 @@
 import { Predicate } from "effect";
 
 import { ReleaseSource } from "../workspace/index.ts";
-import { isDeclarationFile, isRelative, withoutByteOrderMark } from "./syntax.ts";
+import { isAbsolute, isDeclarationFile, isRelative, withoutByteOrderMark } from "./syntax.ts";
 
 /** A string in the text of a module. */
 export type Literal = {
@@ -213,7 +213,10 @@ const runnerPattern = /\b(?:node(?:js)?|bun|deno|tsx|ts-node|jiti|execPath|argv)
  * The words of a command or a flag that can be files. A name without a slash is one only
  * beside a program that runs code, such as `run` in `node run`.
  */
-export const filesInCommand = (command: string) => {
+const filesInCommand = (source: string) => {
+	// A string can continue on the next line.
+	const command = source.replace(/\\\r?\n/g, "");
+
 	if (!/[\s=,;&|<>(]/.test(command)) return [];
 
 	const isRunner = runnerPattern.test(command);
@@ -223,25 +226,16 @@ export const filesInCommand = (command: string) => {
 	);
 };
 
-const plainString = String.raw`(?:"[^"\n]*"|'[^'\n]*'|\`[^\`\n]*\`)`;
-/** The strings at the end of a call, such as `join(root, "bin", "run")`. */
-const argumentsPattern = new RegExp(
-	String.raw`(?:${plainString}\s*,\s*){1,8}${plainString}(?=\s*,?\s*\))`,
-	"g",
-);
-
 /**
- * The names of files in a module that no whole string shows: in a command with more than one
- * line or with escapes, and in the parts of a path that a call joins.
+ * The strings of a module that can name a file, also inside a command. An import gives one
+ * file, unless the module computes a part of the path.
  */
-export const filesInParts = (text: string) => [
+export const fileNamesIn = (text: string, literals: ReadonlyArray<Literal>) => [
+	...literals.flatMap(({ position, text: string }) =>
+		position === "static" && !string.includes("${") ? [] : [string, ...filesInCommand(string)],
+	),
 	...longStringsOf(text).flatMap(({ text: written }) =>
 		[written, unescaped(written)].flatMap(filesInCommand),
-	),
-	...Array.from(text.matchAll(argumentsPattern), ([list]) =>
-		Array.from(list.matchAll(new RegExp(plainString, "g")), ([part]) => part.slice(1, -1)).join(
-			"/",
-		),
 	),
 ];
 
@@ -390,6 +384,37 @@ const readLiterals = (text: string): ReadonlyArray<Literal> => {
 		return stringPattern.exec(text)?.[2];
 	};
 
+	/** The paths that a call joins from its last strings, such as `join(root, "bin", "run")`. */
+	const joined: Array<string> = [];
+	let end = 0;
+
+	for (const { index } of text.matchAll(/["'`]/g)) {
+		if (index < end) continue;
+
+		const parts: Array<string> = [];
+		let at = index;
+
+		for (let part = stringAt(at); part !== undefined; part = stringAt(at)) {
+			parts.push(unescaped(part));
+			const last = at + part.length + 2;
+			at = skip(last);
+
+			if (parts.length > 1) end = last;
+
+			if (text[at] !== ",") break;
+
+			at = skip(at + 1);
+		}
+
+		const path = parts.join("/");
+		// Two relative paths are mostly not joined. With a hidden directory, each one takes from
+		// the limit of the hidden search.
+		const isList = parts.filter(isRelative).length > 1 && /(?:^|\/)\.[^./]/.test(path);
+
+		if (parts.length > 1 && text[at] === ")" && !isList)
+			joined.push(isAbsolute(path) || path.startsWith("${") ? path : `\${}/${path}`);
+	}
+
 	const isCallInComment = makeIsInComment(text);
 
 	for (const { index } of text.matchAll(/\(/g)) {
@@ -483,6 +508,9 @@ const readLiterals = (text: string): ReadonlyArray<Literal> => {
 		if (plain !== written && !plain.includes("\n")) addAt(index, written, plain);
 	}
 
+	for (const path of joined)
+		add({ text: path, position: "other", isErased: false, isPart: true });
+
 	for (const path of new Set(commands.flatMap(pathsInCommand)))
 		add({
 			text: path,
@@ -524,7 +552,7 @@ export const tailOf = (text: string) => {
 	const segments: Array<string> = [];
 
 	for (const segment of fixed
-		.replace(/^file:\/\//, "")
+		.replace(/^file:/i, "")
 		.replace(/\\+/g, "/")
 		.split("/")) {
 		if (segment === "..") segments.pop();
@@ -699,7 +727,13 @@ export const manifestNames = (
 	{
 		absolute,
 		canonical,
-	}: { readonly [key in "absolute" | "canonical"]: (path: string) => string },
+		localOf,
+	}: {
+		readonly absolute: (path: string) => string;
+		readonly canonical: (path: string) => string;
+		/** The path from the root for an absolute path in the workspace. */
+		readonly localOf: (path: string) => string | undefined;
+	},
 	file: Named,
 ) => {
 	const directory = ReleaseSource.dirname(path);
@@ -710,16 +744,16 @@ export const manifestNames = (
 		.some((token) => {
 			if (isExternal(token)) return false;
 
+			const target = absolute(localOf(token) ?? ReleaseSource.join(directory, token));
+
 			// In a config, a wildcard with more text beside it can give a file another name. For
 			// a package, analysis knows the names.
 			if (token.includes("*"))
 				return (
 					!isPackageManifest(path) &&
 					/^[^*]*(?:[^*/]\*|\*[^*./])[^*/]*$/.test(token) &&
-					captureOf(absolute(ReleaseSource.join(directory, token)), file) !== undefined
+					captureOf(target, file) !== undefined
 				);
-
-			const target = absolute(ReleaseSource.join(directory, token));
 
 			return (
 				(namesFile(token) &&

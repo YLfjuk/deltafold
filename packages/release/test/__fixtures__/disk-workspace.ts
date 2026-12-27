@@ -18,9 +18,12 @@ export const write = (root: string, files: Files) =>
 export const fixture = (files: Files) =>
 	Effect.gen(function* () {
 		const fs = yield* FileSystem.FileSystem;
-		const root = yield* fs
-			.makeTempDirectoryScoped({ prefix: "deltafold-release-" })
-			.pipe(Effect.orDie);
+		const root = yield* (
+			fs
+				.makeTempDirectoryScoped({ prefix: "deltafold-release-" })
+				// The path can be an alias, such as a short name on Windows.
+				.pipe(Effect.flatMap(fs.realPath), Effect.orDie)
+		);
 		yield* write(root, workspaceFiles(files));
 
 		return root;

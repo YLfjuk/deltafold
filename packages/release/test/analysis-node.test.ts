@@ -1690,6 +1690,86 @@ export const load = createRequire;
 		);
 	}
 
+	it.effect("follows an absolute path from the real root of a workspace behind a link", () =>
+		Effect.gen(function* () {
+			const root = yield* fixture({
+				"bin/run": "exports.name = 1;\n",
+				[pendingPath]: timeout,
+				[draftPath]: draft(`../../${pendingPath}`),
+			});
+			const parent = yield* fixture({});
+			const alias = join(parent, "alias");
+			yield* Effect.promise(() => symlink(root, alias, "junction"));
+			yield* write(root, {
+				"tools/use.cjs": `require(${JSON.stringify(join(root, "bin/run"))});\n`,
+			});
+
+			yield* Effect.gen(function* () {
+				const workspace = yield* TypeScript.Workspace;
+				const before = yield* analyze({ packages });
+				expect(consumption(before, draftPath)).toMatchObject([{ action: "consume" }]);
+
+				yield* write(root, { "bin/run": `require("../${pendingPath}");\n` });
+				expect(yield* changedPaths(workspace, before.evidence)).toEqual(["bin/run"]);
+				expect(consumption(yield* analyze({ packages }), draftPath)).toMatchObject([
+					{ action: "retain", reason: "imported" },
+				]);
+			}).pipe(
+				// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
+				Effect.provide(TypeScriptNode.layer({ root: alias })),
+			);
+		}),
+	);
+
+	for (const target of [pendingPath, draftPath]) {
+		for (const [name, spell] of [
+			["a path", (path: string) => path],
+			["a URL", (path: string) => pathToFileURL(path).href],
+			[
+				"a URL with one slash",
+				(path: string) => pathToFileURL(path).href.replace("///", "/"),
+			],
+		] as const) {
+			it.effect(`keeps ${target} that ${name} in a manifest names`, () =>
+				Effect.gen(function* () {
+					const manifest = "packages/app/package.json";
+					const root = yield* fixture({
+						[manifest]: '{ "name": "app", "scripts": {} }',
+						[pendingPath]: timeout,
+						[draftPath]: draft(`../../${pendingPath}`),
+					});
+					const script = (path: string) =>
+						JSON.stringify({
+							name: "app",
+							scripts: {
+								check: `node --import="${spell(join(root, path))}" w.cjs`,
+							},
+						});
+
+					yield* Effect.gen(function* () {
+						const workspace = yield* TypeScript.Workspace;
+						const { evidence } = yield* analyze({ packages });
+
+						yield* write(root, { [manifest]: script("tools/other.ts") });
+						expect(yield* changedPaths(workspace, evidence)).toEqual([]);
+
+						yield* write(root, { [manifest]: script(target) });
+						expect(yield* changedPaths(workspace, evidence)).toEqual([manifest]);
+						expect(consumption(yield* analyze({ packages }), draftPath)).toMatchObject([
+							{
+								action: "retain",
+								reason: target === draftPath ? "draft-in-use" : "mentioned",
+							},
+						]);
+					}).pipe(
+						// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
+						Effect.provide(TypeScriptNode.layer({ root })),
+					);
+				}),
+			);
+		}
+	}
+
 	it.effect("misses each file that Node needs for a name with a query or an escape", () =>
 		Effect.gen(function* () {
 			const existing = ["a.cjs", "b.cjs", "lib/a.cjs", "lib/b.cjs"];

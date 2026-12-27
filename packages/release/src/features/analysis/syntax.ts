@@ -62,6 +62,9 @@ export const isRelative = (specifier: string) => /^\.{1,2}(?:[\\/]|$)/.test(spec
 export const withoutByteOrderMark = (text: string) =>
 	text.startsWith("\uFEFF") ? text.slice(1) : text;
 
+/** Whether it starts at the root of a disk, as a path or as a URL. */
+export const isAbsolute = (specifier: string) => /^(?:[\\/]|[A-Za-z]:[\\/]|file:)/i.test(specifier);
+
 /** Capital letters make it a source file, also for the compiler. */
 export const isDeclarationFile = (path: string) => /\.d\.[cm]?ts$/.test(path);
 

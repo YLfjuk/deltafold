@@ -16,7 +16,7 @@ import {
 	sourcesFor,
 	targetsOf,
 } from "./module-map.ts";
-import { isDeclarationFile, isRelative, withoutByteOrderMark } from "./syntax.ts";
+import { isAbsolute, isDeclarationFile, isRelative, withoutByteOrderMark } from "./syntax.ts";
 import { anyCase, canonicalPath, patternOf } from "./workspace-scan.ts";
 
 /** A file that can load. A module behind a link can load relative to either path. */
@@ -182,12 +182,13 @@ export const makeRuntimeFiles = (
 
 	/** The path from the root for an absolute path or a URL of a file in the workspace. */
 	const localOf = (specifier: string) => {
-		if (!/^(?:[\\/]|[A-Za-z]:|file:)/i.test(specifier)) return undefined;
+		if (!isAbsolute(specifier)) return undefined;
 
 		const path = ReleaseSource.join(
 			specifier
-				.replace(/^file:\/\/(?:localhost)?(?:\/(?=[A-Za-z]:))?/i, "")
-				.replace(/[\\/]+/g, "/"),
+				.replace(/^file:(?:\/\/localhost(?=\/))?/i, "")
+				.replace(/[\\/]+/g, "/")
+				.replace(/^\/(?=[A-Za-z]:)/, ""),
 		);
 
 		return `${workspace.canonical(path)}/`.startsWith(inside)
@@ -845,8 +846,9 @@ export const makeRuntimeFiles = (
 					({ status }) =>
 						status === "found" ||
 						(status === "outside" &&
-							resolved === undefined &&
-							exact.status !== "found"),
+							(resolved === undefined
+								? exact.status !== "found"
+								: exact.status === "absent")),
 				);
 				const isIncomplete = exact.isIncomplete === true;
 

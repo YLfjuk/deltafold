@@ -189,6 +189,7 @@ export const makeReferences = (
 									{
 										absolute: (target) => canonicalPath(workspace, target),
 										canonical: workspace.canonical,
+										localOf: runtime.localOf,
 									},
 									file,
 								)

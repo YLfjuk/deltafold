@@ -80,6 +80,11 @@ const appTest = (text: string): Files => ({
 	"packages/app/test/use.cjs": `${text}\n`,
 });
 
+/** The parts of a path without its extension, as arguments. */
+const partsOf = (file: string) => file.replace(/\.ts$/, "").split("/").join('", "');
+const scriptWith = (file: string) =>
+	JSON.stringify({ name: "app", scripts: { x: `node --import="${file}" w.cjs` } });
+
 /** A command that leads through a link to a module in another directory. */
 const linkedTool = (text: string, path = "cli/start"): Files => ({
 	...tool('exec("node bin/run");'),
@@ -6804,6 +6809,48 @@ export const widgets = Package.make(name, {});
 				"tools/bin/run",
 				tool('fork(path.join(__dirname, "bin", `run`));'),
 			],
+			...(
+				[
+					['"bin", /* worker */ "run"', "a comment"],
+					['"bin", // worker\n"run" /* worker */', "a comment after it"],
+					['"bin", "r\\u0075n"', "an escape"],
+					['"sub", "..", "bin", "run",', "a parent"],
+					['"./bin", "./run"', "relative parts"],
+				] as const
+			).map(
+				([parts, detail]) =>
+					[
+						`a joined path with ${detail}`,
+						"tools/bin/run",
+						tool(`require(path.join(__dirname, ${parts}));`),
+					] as const,
+			),
+			...(
+				[
+					["a template", "fork(`${__dirname}/../worker`);"],
+					["a joined path", 'fork(path.join(__dirname, "..", "worker"));'],
+					["a sum", 'fork(__dirname + "/../worker");'],
+					["a command", "exec(`node ${__dirname}/../worker\n`);"],
+				] as const
+			).flatMap(
+				([detail, text]) =>
+					[
+						[
+							`${detail} with a parent directory`,
+							"cli/worker",
+							{
+								...tool('exec("node cli/sub/start");'),
+								"cli/sub/start": `${text}\n`,
+							},
+						],
+						[
+							`${detail} with the parent of a linked module`,
+							"cli/worker",
+							linkedTool(text, "cli/sub/start"),
+						],
+					] as const,
+			),
+			["a URL with one slash", entry, tool(`import("file:${root}/${entry}");`)],
 			["a path after a plus sign", "tools/bin/run", tool('require(__dirname + "/bin/run");')],
 			["a command after another line", "start", tool("exec(`set -e\nnode start\n`);")],
 			["a command before an empty line", "start", tool("exec(`node start\n`);")],
@@ -6832,6 +6879,12 @@ export const widgets = Package.make(name, {});
 				linkedTool('fork("worker");', "packages/cli/src/start"),
 			],
 			["a linked module's own path", "bin/worker", linkedTool('fork("./worker");')],
+			[
+				"an array with these strings",
+				"tools/bin/run",
+				tool('log(["bin", "run"]);'),
+				"consume",
+			],
 			["text with more lines", "start", tool("log(`Then\nstart\n`);"), "consume"],
 			["an absolute path outside", entry, tool(`load("/other/${entry}");`), "consume"],
 			["another linked module", "cli/worker", linkedTool('fork("other");'), "consume"],
@@ -7114,6 +7167,150 @@ export const widgets = Package.make(name, {});
 					);
 				});
 			}
+		}
+
+		for (const [target, reason] of [
+			[a, "mentioned"],
+			[next, "draft-in-use"],
+		] as const) {
+			for (const [name, path, textOf] of [
+				[
+					"a joined path",
+					"tools/use.cjs",
+					(file: string) => `require(path.join(root, "${partsOf(file)}"));`,
+				],
+				["an absolute path", "tools/use.cjs", (file: string) => `load("${root}/${file}");`],
+				[
+					"a URL with one slash",
+					"tools/use.cjs",
+					(file: string) => `load("file:${root}/${file}");`,
+				],
+				[
+					"an absolute path",
+					"packages/app/package.json",
+					(file: string) => scriptWith(`${root}/${file}`),
+				],
+				[
+					"an absolute path without its extension",
+					"packages/app/package.json",
+					(file: string) => scriptWith(`${root}/${file.replace(/\.ts$/, "")}`),
+				],
+				[
+					"a URL",
+					"packages/app/package.json",
+					(file: string) => scriptWith(`file://${root}/${file}`),
+				],
+			] as const) {
+				it.effect(`keeps ${target} that ${name} in ${path} names`, () => {
+					const start = path.endsWith(".json") ? '{ "name": "app", "scripts": {} }' : "";
+					const memory = memoryWorkspace({
+						[path]: start,
+						[a]: pending("a"),
+						[next]: select(importItem),
+					});
+
+					return Effect.gen(function* () {
+						const workspace = yield* TypeScript.Workspace;
+						const before = yield* analyze({ packages });
+						expect(consumption(before, next)).toMatchObject([{ action: "consume" }]);
+
+						memory.files.set(`${root}/${path}`, textOf("tools/other.ts"));
+						expect(yield* changedPaths(workspace, before.evidence)).toEqual([]);
+
+						memory.files.set(`${root}/${path}`, textOf(target));
+						expect(yield* changedPaths(workspace, before.evidence)).toEqual([path]);
+						expect(consumption(yield* analyze({ packages }), next)).toMatchObject([
+							{ action: "retain", reason },
+						]);
+					}).pipe(
+						// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
+						Effect.provide(memory.layer),
+					);
+				});
+			}
+		}
+
+		for (const [load, file, isUsed = true] of [
+			['require(path.join(__dirname, "bin", "worker"));', "docs/bin/worker"],
+			['require(path.join(__dirname, "bin", "worker"));', "docs/bin/worker.js"],
+			['require(path.join(__dirname, "bin", "worker.js"));', "docs/bin/worker.js"],
+			['require(path.join(__dirname, "worker"));', "docs/worker"],
+			['require(path.join(__dirname, "worker"));', "docs/worker.js"],
+			['require(path.join(process.cwd(), "docs", "worker"));', "docs/worker"],
+			["require(`${__dirname}/bin/worker`);", "docs/bin/worker"],
+			["require(`${__dirname}/../tools/worker`);", "tools/worker.js"],
+			['require(__dirname + "/bin/worker");', "docs/bin/worker"],
+			['require(path.join(__dirname, "bin", "other"));', "docs/bin/worker", false],
+		] as const) {
+			it.effect(`${isUsed ? "checks" : "skips"} ${file} for a helper with ${load}`, () => {
+				const memory = memoryWorkspace({
+					"docs/helper.cts": `const path = require("node:path");\n${load}\nexport const guide = "text";\n`,
+					[file]: "exports.a = 1;\n",
+					[a]: `import { guide } from "../../docs/helper.cts";\n${pending("a").replace("`Text.`", "`${guide}`")}`,
+					[next]: select(importItem),
+				});
+
+				return Effect.gen(function* () {
+					const workspace = yield* TypeScript.Workspace;
+					const { evidence, issues } = yield* analyze({ packages });
+					expect(issues).toEqual([]);
+
+					for (const [text, reason] of [
+						["exports.a = 2;\n", undefined],
+						['require("./missing.cjs");\n', "UnresolvedBinding"],
+						[
+							`require("${"../".repeat(file.split("/").length - 1)}${a}");\n`,
+							"ConsumedImport",
+						],
+					] as const) {
+						memory.files.set(`${root}/${file}`, text);
+						const changed = yield* changedPaths(workspace, evidence);
+						expect(changed.includes(file)).toBe(isUsed);
+						const reasons = (yield* analyze({ packages })).issues.map(
+							(issue) => issue.reason,
+						);
+						expect(reasons.slice(0, 1)).toEqual(
+							isUsed && reason !== undefined ? [reason] : [],
+						);
+					}
+				}).pipe(
+					// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
+					Effect.provide(memory.layer),
+				);
+			});
+		}
+
+		for (const [name, exports, issues] of [
+			["the name without its query", { "./entry": "./entry.js" }, []],
+			["both names", { "./entry?raw": "./entry.js", "./entry": "./entry.js" }, []],
+			["only the whole name", { "./entry?raw": "./entry.js" }, ["UnresolvedBinding"]],
+			["another name", { "./other": "./entry.js" }, ["UnresolvedBinding"]],
+			[
+				"nothing for the whole name",
+				{ "./entry?raw": null, "./entry": "./entry.js" },
+				["UnresolvedBinding"],
+			],
+		] as const) {
+			it.effect(`reads an installed package with declared types that exports ${name}`, () =>
+				Effect.gen(function* () {
+					const { reasons } = yield* outcome({
+						"tsconfig.json": JSON.stringify({
+							...JSON.parse(linkedConfig),
+							include: [".deltafold/**/*", "docs/types.d.ts"],
+						}),
+						"docs/types.d.ts": 'declare module "*?raw" {}\n',
+						"node_modules/lib/package.json": JSON.stringify({ name: "lib", exports }),
+						"node_modules/lib/entry.js": "export {};\n",
+						"docs/helper.ts": 'import "lib/entry?raw";\nexport const guide = "text";\n',
+						[a]: `import { guide } from "../../docs/helper.ts";\n${pending("a").replace("`Text.`", "`${guide}`")}`,
+						[next]: select(importItem),
+					});
+
+					expect(reasons.filter((reason) => reason !== "UnsupportedDraft")).toEqual(
+						issues,
+					);
+				}),
+			);
 		}
 
 		it.effect("follows a copied helper through a module without an extension", () => {
