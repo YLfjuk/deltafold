@@ -27,6 +27,7 @@ import type { Local, Value } from "./bindings.ts";
 import { isRead, makeBindings } from "./bindings.ts";
 import { createdLoadersOf, isCreatorExport } from "./created-loaders.ts";
 import { calleeOf } from "./loads.ts";
+import { namesNodeModule, opensNodeModule } from "./node-module.ts";
 import type { OwnLoads } from "./own-loads.ts";
 import { ownPaths } from "./own-loads.ts";
 import type { Failure, Reader, Source } from "./reader.ts";
@@ -129,17 +130,26 @@ export const boundLoadsOf = (reader: Reader, source: Source) =>
 		let isPartial = false;
 
 		// The syntax decides this, because no search of the text knows every form of a call.
-		if (uses === 0)
+		if (uses === 0 && !namesNodeModule(written))
 			return { names, isPartial, startsElsewhere: exportsCreator } satisfies OwnLoads;
 
 		const bindings = makeBindings(reader, source);
+		const opensNode = yield* opensNodeModule(calls, bindings, written, uses > 0);
+
+		if (uses === 0)
+			return {
+				names,
+				isPartial,
+				startsElsewhere: exportsCreator || opensNode,
+			} satisfies OwnLoads;
+
 		const { find, valuesOf } = bindings;
 		const { isOwn, startsElsewhere } = yield* createdLoadersOf(
 			reader,
 			source,
 			bindings,
 			written,
-			exportsCreator,
+			exportsCreator || opensNode,
 		);
 
 		/** Whether a node, or what a name in it stands for, meets a condition. */

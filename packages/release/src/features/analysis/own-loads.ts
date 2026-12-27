@@ -1,12 +1,15 @@
 import {
+	cast,
 	escaped,
 	gap,
+	isAmbiguous,
 	name,
-	ownCreationsIn,
 	readable,
 	skippedPattern,
 	type,
-} from "./created-in-text.ts";
+} from "./code-text.ts";
+import { ownCreationsIn } from "./created-in-text.ts";
+import { loadsValues } from "./mentions.ts";
 
 /** What a module gives to a loader that starts at the module. */
 export type OwnLoads = {
@@ -21,7 +24,7 @@ export type OwnLoads = {
 const quoted = String.raw`"[^"\n]*"|'[^'\n]*'|\`[^\`$\n]*\``;
 const partPattern = new RegExp(String.raw`${quoted}|\?\?|\?\.|&&|\|\||[?:]|[\w$]+`, "g");
 const constantPattern = new RegExp(
-	`${name}${type}${gap}=${gap}(${quoted})(?=${gap}(?:[;,)]|as\\b|satisfies\\b|$)|[ \\t]*\\n)`,
+	`${name}${type}${gap}=${gap}(${quoted})${cast}(?=${gap}(?:[;,)]|$)|[ \\t]*\\n)`,
 	"g",
 );
 /** Where a name gets a value, also in a loop or as one of several names. */
@@ -98,7 +101,7 @@ const argumentAt = (text: string, masked: string, start: number) => {
 		else if (/[)\]}]/.test(character)) depth--;
 	}
 
-	const argument = text.slice(start, end).replace(/\s(?:as|satisfies)\s[^"'`]*$/, "");
+	const argument = text.slice(start, end).replace(new RegExp(`${cast}\\s*$`), "");
 
 	return argument.trim() === "" || masked.slice(start, end).includes("+") ? undefined : argument;
 };
@@ -170,9 +173,11 @@ export const ownLoadsOf = (source: string): OwnLoads => {
 	const end = String.raw`(?!${gap}(?:\?\.|\(|\.(?!(?:apply|bind|call)\b)))`;
 	// `paths.map(require)` and `{ load: require }` hide what the loader gets. So does a value from
 	// a condition, a function, or a pattern.
-	let isPartial = new RegExp(
-		String.raw`(?:[(,:[{?|&}]|=>|\breturn\b|\}${gap}=)${gap}${loader}${end}|${loader}${gap}(?:\.(?:apply|bind|call)\b|\|\||&&|\?(?![.?]))`,
-	).test(text);
+	let isPartial =
+		(loadsValues(source) && isAmbiguous(source)) ||
+		new RegExp(
+			String.raw`(?:[(,:[{?|&}]|=>|\breturn\b|\}${gap}=)${gap}${loader}${end}|${loader}${gap}(?:\.(?:apply|bind|call)\b|\|\||&&|\?(?![.?]))`,
+		).test(text);
 
 	for (const { 0: creation, index } of text.matchAll(new RegExp(created, "g"))) {
 		const before = text.slice(0, index);

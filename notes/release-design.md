@@ -659,7 +659,13 @@ find:
   nothing but the `createRequire` of Node uses it. Reading `base.href` or a call of
   `fileURLToPath(base)` is already another use. `import.meta` counts when the module only reads
   its members.
-  Analysis reports any other use with
+- The same holds for the whole module `node:module`, because code can compute the name
+  `createRequire`. Such code may read only fixed members of the module, also through a
+  constant, a pattern with fixed names, or `default`. Analysis reports `tools[key]`, a rest
+  pattern, `import("node:module").then(...)`, an export of the module, and code that passes
+  the module to a function. A module from `process.getBuiltinModule` counts only when the file
+  does nothing else with that function and reads only members of `process`.
+- Analysis reports any other use with
   `UnresolvedBinding` and names the module. Examples are a call with
   `new URL("../config/", import.meta.url)` or `process.cwd()`, `createRequire.bind(null)`, and
   an export of the function. Such a loader finds paths, `#` names, and packages from another
@@ -672,7 +678,11 @@ find:
   the text and accepts only the plain forms above. It reports any other spelling, such as
   `tools["createRequire"](import.meta.url)`, and can report a function of the module that only
   has the same name. A name counts only when a call of `require` or `import()` for
-  `node:module` is its whole value, and not one side of `??` or `&&`.
+  `node:module` is its whole value, and not one side of `??` or `&&`. A type after a value can
+  be a name, such as `as string`, but not a longer type. When a regular expression has a quote
+  or a comment sign, as in `/\//`, the reading could miss code after it. Analysis then reports
+  a file that names `createRequire` or `node:module`, and treats what the file's own loaders
+  get as unknown.
 - JSON also counts when a string of the module leads to it from one of the places that the
   search for references below uses, as in `join(root, "config", "settings.json")`. The string
   can have a space, and it can leave out `.json`. A single word such as `"settings"` counts
@@ -755,7 +765,8 @@ The search follows these rules:
   `acme/tools/a?raw` leads to `bin/tool-a` through `./bin/tool-*.js`. The part after the name
   of the package can have a space. Analysis looks for the name from the directory of the file,
   from each package around it, and from the root, because a command can run in any of them. The
-  name of a package alone counts too, as in `node -r setup`. In a string with other words, it
+  name of a package alone counts too, as in `node -r setup`, also when only a file beside the
+  packages has it, such as `node_modules/setup.js`. In a string with other words, it
   needs a program that runs code or a flag that loads a package, such as `--import`. A copied
   declaration also depends on the files that the commands of its helpers lead to in this way.
   The bare name of an installed package makes it depend on the manifest of the package only
@@ -841,7 +852,7 @@ The search follows these rules:
   the last case, the message names the limit and the path where the search stopped.
 
 An analysis reads each file once for the search, and so does `changedPaths`. In this
-repository, that is about 570 files, and this search alone takes about a minute and a half in
+repository, that is about 570 files, and this search alone takes a little under two minutes in
 local runs.
 That does not include the rest of an analysis, and `changedPaths` runs another whole analysis.
 The tests of this package hold thousands of paths, which take most of that time.

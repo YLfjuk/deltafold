@@ -1,42 +1,17 @@
-import { namesCreator, unescaped } from "./mentions.ts";
+import {
+	cast,
+	end,
+	escaped,
+	gap,
+	isAmbiguous,
+	parenthesesOf,
+	placesIn,
+	skippedPattern,
+	type,
+} from "./code-text.ts";
+import { namesCreator } from "./mentions.ts";
+import { opensNodeModuleIn } from "./node-module-in-text.ts";
 
-export const gap = String.raw`\s*`;
-export const name = String.raw`(?<![.\w$])([\w$]+)`;
-export const type = String.raw`(?:${gap}:[^;=\n]+)?`;
-export const skippedPattern =
-	/"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'|`(?:\\[\s\S]|[^`\\])*`|\/\/[^\n]*|\/\*[\s\S]*?\*\//g;
-const ambientPattern = /\bdeclare\s+(?:const|let|var|function)\s[^;\n]*/g;
-
-/** A regular expression with a quote, after which this reading could take code for a string. */
-const quotedRegexPattern = /(?:[=(,:;!&|?{}\n]|\breturn)\s*\/(?![/*])(?:[^\n/\\]|\\.)*["'`]/;
-
-/** A string with the characters that its escapes stand for. A tag gets the escapes themselves. */
-const plainString = (part: string, start: number, source: string) => {
-	const plain = part.includes("\\") ? unescaped(part.slice(1, -1)) : "";
-
-	return plain === "" ||
-		/["'`\n]|\\$|\$\{/.test(plain) ||
-		(part.startsWith("`") && /[\w$)\]]/.test(source[start - 1] ?? ""))
-		? part
-		: `${part.slice(0, 1)}${plain}${part.slice(-1)}`;
-};
-
-export const escaped = (names: Iterable<string>) =>
-	[...names].map((entry) => entry.replaceAll("$", String.raw`\$`)).join("|");
-
-/** The text of a module without comments, and with the characters that escapes stand for. */
-export const readable = (source: string) =>
-	source
-		.replaceAll("\r\n", "\n")
-		.replace(skippedPattern, (part, start: number, whole: string) =>
-			part.startsWith("/") ? " " : plainString(part, start, whole),
-		)
-		.replace(ambientPattern, " ")
-		// `load((path))` gives the same as `load(path)`.
-		.replace(/\((\s*\([^()]*\)\s*)\)/g, (_, inner: string) => inner);
-
-/** The end of a statement. A line that starts like one of these continues the value. */
-const end = String.raw`[ \t]*(?:;|$|\n\s*(?!(?:in|instanceof)\b|[\s.?+*/%&|^!<=>,([\x60-]))`;
 const isNodeModule = (specifier: string) => /^(?:node:)?module$/.test(specifier);
 
 /** The names in a list of an import or a pattern, with the names that the module gives them. */
@@ -46,49 +21,13 @@ const entriesOf = (list: string) =>
 		({ 1: key = "", 2: renamed = key, index }) => ({ index, key, renamed }),
 	);
 
-/** Reads the parentheses of a text whose strings have no contents. */
-const parenthesesOf = (masked: string) => {
-	const pairs = new Map<number, number>();
-	const around = new Map<number, number>();
-	const open: Array<number> = [];
+const oneOf = (words: Iterable<string>) => `(?<![.\\w$])(?:${escaped(words) || "(?!)"})(?![\\w$])`;
 
-	for (const { 0: mark, index } of masked.matchAll(/[()[\]{},]/g))
-		if (mark === ",") around.set(index, open.at(-1) ?? -1);
-		else if (/[([{]/.test(mark)) open.push(index);
-		else {
-			const start = open.pop() ?? -1;
-			pairs.set(start, index);
-			around.set(index, start);
-		}
-
-	/** Whether what follows a parenthesis shows that it has parameters or a condition. */
-	const opensBlock = (start: number) =>
-		/^\s*(?:\{|=>|:)/.test(masked.slice((pairs.get(start) ?? masked.length) + 1)) ||
-		/(?:\bfunction\b\s*\*?\s*[\w$]*|\bcatch|\bfor)\s*$/.test(masked.slice(0, start));
-
-	return {
-		opensBlock,
-		/** Whether the value that ends at a comma or a parenthesis is an argument. */
-		isArgument: (at: number) => {
-			const start = around.get(at) ?? -1;
-			const callee = masked.slice(Math.max(0, start - 200), Math.max(0, start));
-
-			return (
-				masked[start] === "(" &&
-				/[\w$)\]]\s*(?:\?\.\s*)?$/.test(callee) &&
-				// After a condition, as in `if (a) (b) = c`, a parenthesis only groups what is in it.
-				!/^\s*(?:[^\s\w;,)\]}=]{0,3}=(?![=>])|\+\+|--)/.test(
-					masked.slice((pairs.get(start) ?? masked.length) + 1),
-				) &&
-				// So does one after these words.
-				!/(?<![\w$.])(?:await|case|delete|do|else|extends|in|instanceof|of|return|throw|typeof|void|yield)\s*$/.test(
-					callee,
-				) &&
-				!opensBlock(start)
-			);
-		},
-	};
-};
+/** A pattern for what follows a constant that is another name for the function. */
+const isAliasOf = (words: Iterable<string>) =>
+	new RegExp(
+		String.raw`^${type}${gap}=${gap}(?:[\w$]+${gap}\.${gap})*(?:${escaped(new Set(["createRequire", ...words]))})${end}`,
+	);
 
 /**
  * Finds the loaders that a module makes with the `createRequire` of Node, for a module that no
@@ -101,15 +40,7 @@ export const ownCreationsIn = (source: string, text: string) => {
 		part.includes("${") ? part : `"${"_".repeat(part.length - 2)}"`,
 	);
 	const { isArgument, opensBlock } = parenthesesOf(masked);
-	const placesOf = (word: string) =>
-		Array.from(
-			masked.matchAll(new RegExp(String.raw`(?<![\w$])${escaped([word])}(?![\w$])`, "g")),
-			({ index }) => ({
-				index,
-				before: masked.slice(Math.max(0, index - 200), index),
-				after: masked.slice(index + word.length),
-			}),
-		);
+	const placesOf = (word: string) => placesIn(masked, word);
 
 	/** Whether a use of a name only reads it. */
 	const isReadAt = (
@@ -123,7 +54,8 @@ export const ownCreationsIn = (source: string, text: string) => {
 		return (
 			(/\$\{\s*$/.test(before) && after.startsWith("}")) ||
 			/^\s*(?:\.(?!\.)|\?\.|\+(?![+=])|[!=]==?)/.test(after) ||
-			(/(?:[^=!<>+|&?]=|\breturn)\s*$/.test(before) && new RegExp(`^${end}`).test(after))
+			(/(?:[^=!<>+|&?]=|\breturn)\s*$/.test(before) &&
+				new RegExp(`^${cast}${end}`).test(after))
 		);
 	};
 
@@ -150,32 +82,65 @@ export const ownCreationsIn = (source: string, text: string) => {
 			? /\}\s*=\s*$/.test(before) && new RegExp(`^${end}`).test(after)
 			: !["filename", "url"].includes(member) || isReadAt(whole, { after, before, index });
 	});
+
+	/** Whether each use of `require` calls it, so that nothing gives the name another value. */
+	const isRequireKept = placesOf("require").every((place) => {
+		const { after, before, index } = place;
+		const start = index + "require".length + after.search(/\S|$/);
+
+		return (
+			/(?:^|[^.])\.\s*$|\btypeof\s+$/.test(before) ||
+			(masked[start] === "("
+				? !opensBlock(start) && !/\bfunction\s*\*?\s*$/.test(before)
+				: isReadAt("require", place) ||
+					(/\bconst\s+$/.test(before) &&
+						/^\s*=\s*(?:[\w$]+\s*\.\s*)*createRequire\s*\(/.test(after)))
+		);
+	});
+	/** Whether each `process.getBuiltinModule` is a call of the function of Node. */
+	const isGetterKept =
+		!/getBuiltinModule/.test(text) ||
+		(placesOf("getBuiltinModule").every(
+			({ after, before }) =>
+				/(?<![.\w$])process\s*\.\s*$/.test(before) &&
+				(/^\s*\(/.test(after) || /\btypeof\s+process\s*\.\s*$/.test(before)),
+		) &&
+			placesOf("process").every(
+				(place) =>
+					/(?:^|[^.])\.\s*$|\btypeof\s+$|\bimport\s+$/.test(place.before) ||
+					isReadAt("process", place),
+			) &&
+			!/(["'`])getBuiltinModule\1/.test(text) &&
+			!/\bimport\s+process\s+from(?!\s*["'](?:node:)?process["'])/.test(text));
 	/** The end of a call that gives a pattern its whole value, and not only a part of it. */
-	const callEnd = new RegExp(String.raw`^\s*,?\s*\)(?:\s+(?:as|satisfies)\s[^;\n]*)?(?=${end})`);
+	const callEnd = new RegExp(String.raw`^\s*,?\s*\)${cast}(?=${end})`);
 	const lists = Array.from(
 		text.matchAll(
-			/(\bexport\s*)?(\bimport\s*(?:[\w$]+\s*,\s*)?|\bconst\s*)(\{[^{}]*\})\s*(?:from\s*|=\s*(?:await\s+)?(?:import|require|(?:[\w$]+\.)*getBuiltinModule)\s*\(\s*)(["'`])([^"'`\n]*)\4(?=\s*(?:[;),]|with\b|$)|[ \t]*\n)|(\bexport\s*)?(\bconst\s*)(\{[^{}]*\})\s*=\s*[\w$.]+(?=[ \t]*(?:;|\n|$))/g,
+			/(\bexport\s*)?(\bimport\s*(?:[\w$]+\s*,\s*)?|\bconst\s*)(\{[^{}]*\})\s*(?:from\s*|=\s*(?:await\s+)?(import|require|process\s*\.\s*getBuiltinModule)\s*\(\s*)(["'`])([^"'`\n]*)\5(?=\s*(?:[;),]|with\b|$)|[ \t]*\n)|(\bexport\s*)?(\bconst\s*)(\{[^{}]*\})\s*=\s*[\w$.]+(?=[ \t]*(?:;|\n|$))/g,
 		),
 		({
 			0: whole,
 			1: exported,
 			2: first,
 			3: from,
-			5: specifier,
-			6: alsoExported,
-			7: second,
-			8: other,
+			4: loader,
+			6: specifier,
+			7: alsoExported,
+			8: second,
+			9: other,
 			index,
 		}) => {
 			const start = `${exported ?? alsoExported ?? ""}${first ?? second ?? ""}`;
 			const list = from ?? other ?? "";
-			const isCall = specifier !== undefined && first?.startsWith("const") === true;
-			const isWhole = !isCall || callEnd.test(text.slice(index + whole.length));
+			const isKnown =
+				loader === undefined ||
+				((loader === "import" || (loader === "require" ? isRequireKept : isGetterKept)) &&
+					callEnd.test(text.slice(index + whole.length)));
 
 			return {
 				isExported: (exported ?? alsoExported) !== undefined,
 				specifier,
-				entries: isWhole
+				entries: isKnown
 					? entriesOf(list).map((entry) => ({
 							...entry,
 							index: index + whole.indexOf(list, start.length) + entry.index,
@@ -210,8 +175,6 @@ export const ownCreationsIn = (source: string, text: string) => {
 	/** Names of `URL` objects, which other code could change. */
 	const objects = new Set<string>();
 	const paths = new Set(isOnlyRead("__filename") ? ["__filename"] : []);
-	const oneOf = (words: Iterable<string>) =>
-		`(?<![.\\w$])(?:${escaped(words) || "(?!)"})(?![\\w$])`;
 	const converted = (word: string, location: string) =>
 		isConverter(word)
 			? String.raw`(?<![.\w$])${word}${gap}\(${gap}${location}${gap},?${gap}\)`
@@ -254,7 +217,7 @@ export const ownCreationsIn = (source: string, text: string) => {
 		] as const)
 			for (const { 0: start, 1: word = "", index } of masked.matchAll(
 				new RegExp(
-					String.raw`\b(?:const|let|var)\s+([\w$]+)${type}${gap}=${gap}${pattern}(?:\s+(?:as|satisfies)\s[^;\n]*)?(?=${end})`,
+					String.raw`\b(?:const|let|var)\s+([\w$]+)${type}${gap}=${gap}${pattern}${cast}(?=${end})`,
 					"g",
 				),
 			))
@@ -299,18 +262,12 @@ export const ownCreationsIn = (source: string, text: string) => {
 		) ||
 		// The name of a member can be a string.
 		/(["'`])createRequire\1/.test(text) ||
-		(/createRequire/.test(source) && quotedRegexPattern.test(source)) ||
-		// A name in the code can have escapes, which this reading does not follow.
-		(/\\u/.test(masked) && namesCreator(source));
+		// This reading does not follow escapes in names, and can miss code in what looks like text.
+		(namesCreator(source) && (/\\u/.test(masked) || isAmbiguous(source))) ||
+		opensNodeModuleIn(source, text, masked, { isGetterKept, isRequireKept });
 	const alias = new RegExp(
 		String.raw`(?<!\bexport\s+)\bconst\s+([\w$]+)${type}${gap}=${gap}(?:[\w$]+${gap}\.${gap})*$`,
 	);
-
-	/** A pattern for what follows a constant that is another name for the function. */
-	const isAliasOf = (words: Iterable<string>) =>
-		new RegExp(
-			String.raw`^${type}${gap}=${gap}(?:[\w$]+${gap}\.${gap})*(?:${escaped(new Set(["createRequire", ...words]))})${end}`,
-		);
 
 	for (let known = -1; known !== creators.size;) {
 		known = creators.size;

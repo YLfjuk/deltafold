@@ -776,6 +776,13 @@ layer(CompilerProcess.layer)("consumption safety", (it) => {
 					),
 				),
 				["docs/use.mjs", 'run("setup-more");\n', false],
+				...["@scope/setup", "@-scope/setup", "-setup", "beside"].flatMap((name) =>
+					[
+						["package.json", `{ "scripts": { "start": "node -r ${name} index.js" } }`],
+						["docs/use.mjs", `run("node", ["--import", "${name}"]);\n`],
+					].map(([at = "", value = ""]) => [at, value] as const),
+				),
+				["docs/use.mjs", 'run("node -r @scope/other -r @-scope/other index.js");\n', false],
 			] as const) {
 				it.effect(
 					`${isUsed ? "follows" : "skips"} a package that a command loads to ${target} for ${content} in ${path}`,
@@ -792,6 +799,18 @@ layer(CompilerProcess.layer)("consumption safety", (it) => {
 										linkTo(`.internal/setup/${file}`),
 									]),
 								),
+							),
+							// Node also takes a file beside the packages.
+							...Object.fromEntries(
+								[
+									"@scope/setup.js",
+									"@-scope/setup.js",
+									"-setup.js",
+									"beside.js",
+								].map((file) => [
+									`node_modules/${file}`,
+									linkTo(".internal/setup/run.cjs"),
+								]),
 							),
 							[path]: content,
 							[a]: pending("a"),

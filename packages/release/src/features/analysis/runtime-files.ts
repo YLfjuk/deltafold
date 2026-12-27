@@ -326,6 +326,20 @@ export const makeRuntimeFiles = (
 
 	const exists = (path: string) => Effect.map(realPath(path), (real) => real !== undefined);
 
+	/** Whether a directory of packages has anything that the name of a package leads to. */
+	const holdsPackage = (home: string, name: string) =>
+		Effect.gen(function* () {
+			const path = ReleaseSource.join(home, name);
+
+			return (
+				(yield* exists(ReleaseSource.dirname(path))) &&
+				((yield* exists(path)) ||
+					// Node also takes a file beside the packages.
+					(yield* exists(`${path}.js`)) ||
+					(yield* exists(`${path}.json`)))
+			);
+		});
+
 	const existing = (paths: ReadonlyArray<string>) =>
 		Effect.filter(paths, (path) => Effect.map(textOf(path), (text) => text !== undefined));
 
@@ -455,12 +469,7 @@ export const makeRuntimeFiles = (
 					if (text !== undefined) return { directory: path, text };
 
 					// Most words are not packages, so look for the files only beside something.
-					if (
-						!(yield* exists(path)) &&
-						!(yield* exists(`${path}.js`)) &&
-						!(yield* exists(`${path}.json`))
-					)
-						continue;
+					if (!(yield* holdsPackage(home, packageNameOf(specifier)))) continue;
 
 					const { files } = yield* locate(ReleaseSource.join(home, specifier));
 
@@ -937,6 +946,7 @@ export const makeRuntimeFiles = (
 		return {
 			unreadable: () => unreadable,
 			exists,
+			holdsPackage,
 			localOf,
 			textOf,
 			identify,

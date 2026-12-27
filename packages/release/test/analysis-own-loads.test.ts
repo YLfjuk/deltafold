@@ -50,6 +50,12 @@ describe("ownLoadsOf", () => {
 		['require(paths["child"]);', true],
 		['["./child"].map(require);', true],
 		['for (const path of ["./child"]) require(path);', true],
+		// A reading of the text alone can take the rest of these lines for a comment.
+		["if (/\\//.test(path)) require(path);", true],
+		["if (/['\"]/.test(path)) require(path);", true],
+		['const half = (4 + 2) / 2 / 3; const load = require; load("./child"); // it\'s', false],
+		['const target = "./child" as string || path; require(target);', true],
+		['require("./child" as string || path);', true],
 	])("tells whether a loader gets a value that it cannot read: %j", (text, isPartial) => {
 		expect(ownLoadsOf(text).isPartial).toBe(isPartial);
 	});

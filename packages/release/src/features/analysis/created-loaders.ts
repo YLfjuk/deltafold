@@ -14,11 +14,9 @@ import {
 	isExportDeclaration,
 	isExportSpecifier,
 	isExpressionStatement,
-	isExternalModuleReference,
 	isForInStatement,
 	isForOfStatement,
 	isIdentifier,
-	isImportDeclaration,
 	isImportEqualsDeclaration,
 	isImportSpecifier,
 	isMetaProperty,
@@ -39,26 +37,28 @@ import {
 	isTypeQueryNode,
 	isVariableDeclaration,
 	isVariableDeclarationList,
-	isVariableStatement,
 	NodeFlags,
 	SyntaxKind,
 } from "typescript/ast";
 
 import type { Bindings, Local, Value } from "./bindings.ts";
 import { isRead } from "./bindings.ts";
+import { isBuiltinLoad, isNodeSpecifier, nodeModules } from "./node-module.ts";
 import type { Failure, Reader, Source } from "./reader.ts";
 import {
+	importOf,
 	isDeclarationFile,
-	isExported,
+	isExportedDeclaration,
+	isReexport,
 	isTypeOnlyAlias,
 	literalText,
 	memberOfAccess,
+	outermost,
 	unwrap,
 	wrapped,
 } from "./syntax.ts";
 
 const creator = "createRequire";
-const nodeModules: ReadonlySet<string> = new Set(["module", "node:module"]);
 const urlModules: ReadonlySet<string> = new Set(["url", "node:url"]);
 /** How a value gives the location of a file. Code can change a `URL` object. */
 type Location = "path" | "url" | "object";
@@ -71,9 +71,6 @@ const converters: ReadonlyMap<
 	["pathToFileURL", { from: ["path"], to: "object" }],
 ]);
 
-const isNodeSpecifier = (node: Node | undefined) =>
-	node !== undefined && isStringLiteral(node) && nodeModules.has(node.text);
-
 /** Whether a statement exports everything of `node:module`, with `createRequire`. */
 export const isCreatorExport = (node: Node) =>
 	isExportDeclaration(node) &&
@@ -84,29 +81,6 @@ export const isCreatorExport = (node: Node) =>
 		node.exportClause.elements.some((element) =>
 			[creator, "default", "Module"].includes((element.propertyName ?? element.name).text),
 		));
-
-/** Whether an export takes its name from another module, and not from this file. */
-const isReexport = (node: Node) => {
-	const declaration = node.parent.parent;
-
-	return isExportDeclaration(declaration) && declaration.moduleSpecifier !== undefined;
-};
-
-/** The specifier of the import that a declaration belongs to. */
-const importOf = (node: Node) => {
-	for (let current = node; current.kind !== SyntaxKind.SourceFile; current = current.parent) {
-		const specifier = isImportDeclaration(current)
-			? current.moduleSpecifier
-			: isImportEqualsDeclaration(current) &&
-				  isExternalModuleReference(current.moduleReference)
-				? current.moduleReference.expression
-				: undefined;
-
-		if (specifier !== undefined) return isStringLiteral(specifier) ? specifier.text : undefined;
-	}
-
-	return undefined;
-};
 
 /**
  * The values that a destructuring pattern can read, with the defaults around a name. It is
@@ -191,20 +165,6 @@ const changesMeta = (written: ReadonlyMap<string, ReadonlyArray<Node>>) =>
 			: !(isVariableDeclaration(parent) && isObjectBindingPattern(parent.name));
 	});
 
-/** The outermost expression that still gives `node`, as in `(0, node)`. */
-const outermost = (node: Node) => {
-	let current = wrapped(node);
-
-	while (
-		isBinaryExpression(current.parent) &&
-		current.parent.operatorToken.kind === SyntaxKind.CommaToken &&
-		current.parent.right === current
-	)
-		current = wrapped(current.parent);
-
-	return current;
-};
-
 /** The value of a constant, also of one in a pattern without a default. */
 const constantSource = (node: Node) => {
 	let current = node;
@@ -222,17 +182,6 @@ const constantSource = (node: Node) => {
 		: undefined;
 };
 
-/** Whether an `export` statement declares a name, also in a pattern. */
-const isExportedDeclaration = (node: Node) => {
-	let current = node;
-
-	while (isBindingElement(current)) current = current.parent.parent;
-
-	const statement = isVariableDeclaration(current) ? current.parent.parent : undefined;
-
-	return statement !== undefined && isVariableStatement(statement) && isExported(statement);
-};
-
 /** The compiler can give two objects for one call. */
 const keyOf = ({ end, pos }: Node) => `${pos}:${end}`;
 
@@ -245,10 +194,11 @@ const keyOf = ({ end, pos }: Node) => `${pos}:${end}`;
 export const createdLoadersOf = (
 	reader: Reader,
 	source: Source,
-	{ find, isJoined, valuesOf }: Bindings,
+	bindings: Bindings,
 	written: ReadonlyMap<string, ReadonlyArray<Node>>,
 	exportsCreator: boolean,
 ) => {
+	const { find, isJoined, valuesOf } = bindings;
 	/** Whether the file names the module, so that any value in it could be the module. */
 	const namesNode = [...nodeModules].some((name) => written.has(name));
 
@@ -271,7 +221,7 @@ export const createdLoadersOf = (
 				const callee = unwrap(node.expression);
 				const isLoad =
 					callee.kind === SyntaxKind.ImportKeyword ||
-					memberOfAccess(callee)?.name === "getBuiltinModule" ||
+					(yield* isBuiltinLoad(callee, bindings, written)) ||
 					(isIdentifier(callee) &&
 						callee.text === "require" &&
 						(yield* find(callee)) === undefined);

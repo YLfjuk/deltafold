@@ -621,8 +621,9 @@ export const makeGraph = (
 				let isFound = false;
 
 				for (let at = start; !isFound; at = ReleaseSource.dirname(at) || ".") {
-					isFound = yield* runtime.exists(
-						ReleaseSource.join(at, "node_modules", packageName),
+					isFound = yield* runtime.holdsPackage(
+						ReleaseSource.join(at, "node_modules"),
+						packageName,
 					);
 
 					if (at === ".") break;
@@ -658,8 +659,8 @@ export const makeGraph = (
 							: isRelative(name) ||
 								isAbsolute(name) ||
 								name.includes("*") ||
-								// Only the path in a package can have a space.
-								!/^@?\w\S*$/.test(packageNameOf(name))
+								// Only the path in a package can have a space. Node takes any other name.
+								/^\.|[\s\\%"<>|]/.test(packageNameOf(name))
 					)
 						continue;
 

@@ -485,6 +485,165 @@ const cases: ReadonlyArray<readonly [code: string, isReported: boolean, inText?:
 		'import * as tools from "node:module";\nexport const { builtinModules } = tools;\nconst { createRequire: make } = tools;\nconst load = make(import.meta.url);',
 		false,
 	],
+	// Text that a reading without a parser can take for a comment or a string.
+	...["/\\//", "/[^/*]/", "/[//]/", "/['\"]/", "/`/"].flatMap((regex) =>
+		[
+			`if (${regex}.test(import.meta.url)) (import.meta.url) = ${elsewhere[0]}.href;`,
+			`if (isLocal) ${regex}.test(import.meta.url), (import.meta.url = ${elsewhere[0]}.href);`,
+		].map(
+			(change) =>
+				[`${makes}${change}\nconst load = createRequire(import.meta.url);`, true] as const,
+		),
+	),
+	[
+		`${makes}const name = \`\${isLocal ? \`"\` : ""}\`;\nimport.meta.url = ${elsewhere[0]}.href; // "\nconst load = createRequire(import.meta.url);`,
+		true,
+	],
+	[
+		`${makes}const isLocal = /[/]\\w+$/.test("a/b");\nconst half = (4 + 2) / 2 / 3; // it's\nconst name = \`\${half ? "a" : "b"}\`;\nconst load = createRequire(import.meta.url);`,
+		false,
+	],
+	// More of the expression can follow a type.
+	...[
+		'require("./own.ts") as object && require("node:module")',
+		'require("./own.ts") satisfies object && require("node:module")',
+		'require("./own.ts") as { a: string } && require("node:module")',
+		'require("./own.ts") as Map<string, string> && require("node:module")',
+	].map(
+		(value) =>
+			[
+				`const { createRequire: make } = ${value};\nconst load = make(${elsewhere[0]});`,
+				true,
+			] as const,
+	),
+	...["as string && BASE", "satisfies string && BASE", "as string\n\t&& BASE"].map(
+		(cast) =>
+			[
+				`${makes}const base = import.meta.url ${cast.replace("BASE", `${elsewhere[0]}.href`)};\nconst load = createRequire(base);`,
+				true,
+			] as const,
+	),
+	...["as string", "as any", "satisfies string", "as unknown as string"].map(
+		(cast) =>
+			[
+				`${makes}const base = import.meta.url ${cast};\nconst load = createRequire(base);`,
+				false,
+			] as const,
+	),
+	// Only `process` of Node gives its modules.
+	...[
+		'const shim = { getBuiltinModule: (name: string) => own };\nshim.getBuiltinModule("module")',
+		'import * as shim from "./own.ts";\nshim.getBuiltinModule("module")',
+		'const process = own;\nprocess.getBuiltinModule("module")',
+		'import process from "./own.ts";\nprocess.getBuiltinModule("module")',
+		'process.getBuiltinModule = own;\nprocess.getBuiltinModule("module")',
+	].map((code) => {
+		const [start = "", load = ""] = code.split(/\n(?=.*$)/);
+
+		return [
+			`${start}\nconst base = pathToFileURL(import.meta.filename);\n${load}.createRequire(base);\nconst load = process.getBuiltinModule("module").createRequire(base);`,
+			true,
+		] as const;
+	}),
+	...["", "globalThis.", 'import process from "node:process";\n'].map(
+		(start) =>
+			[
+				start.includes("import")
+					? `${start}const load = process.getBuiltinModule("module").createRequire(import.meta.url);`
+					: `const load = ${start}process.getBuiltinModule("module").createRequire(import.meta.url);`,
+				false,
+				start === "globalThis.",
+			] as const,
+	),
+	// A member of the module that the code computes.
+	...[
+		'import * as M from "node:module";\n',
+		'import M from "module";\n',
+		'import { Module as M } from "node:module";\n',
+		'import { default as M } from "node:module";\n',
+		'import * as tools from "node:module";\nconst M = tools;\n',
+		'import * as tools from "node:module";\nconst { default: M } = tools;\n',
+		'import * as tools from "node:module";\nconst M = tools.default.Module;\n',
+		'const M = await import("node:module");\n',
+		'const M = (await import("node:module")).default;\n',
+		'const M = require("node:module");\n',
+		'const M = __toESM(require("node:module"), 1);\n',
+		'const M = process.getBuiltinModule("module");\n',
+		'const { getBuiltinModule } = process;\nconst M = getBuiltinModule("module");\n',
+		'const { getBuiltinModule: get } = process;\nconst M = get("module");\n',
+		'import { getBuiltinModule } from "node:process";\nconst M = getBuiltinModule("module");\n',
+		'const name = "node:module";\nconst M = await import(name);\n',
+		'const M = await import(isLocal ? "node:module" : "./own.ts");\n',
+	].map(
+		(start) =>
+			[`${start}const load = M["create" + "Require"](${elsewhere[0]});`, true] as const,
+	),
+	...[
+		'M["create" + "Require"]',
+		"M[key]",
+		"M.default[key]",
+		"M.Module[key]",
+		"Reflect.get(M, key)",
+		"Object.entries(M)[0]",
+		"({ ...M })[key]",
+		"[M][0][key]",
+		"{ M }",
+		"pick(M)",
+		"(isLocal ? M : own)[key]",
+		"M?.[key]",
+		"M![key]",
+		"(0, M)[key]",
+		"pick(\n\tM\n)[key]",
+		"[\n\tM\n][0][key]",
+		"Object.values({\n\tM\n})[0][key]",
+		"(() =>\n\tM)()[key]",
+		"`${M[key]}`",
+	].map((use) => [`import * as M from "node:module";\nconst value = ${use};`, true] as const),
+	...[
+		"const { [key]: make } = M;",
+		"const { builtinModules, ...others } = M;",
+		"const { default: { [key]: make } } = M;",
+		"export { M };",
+		"export default M;",
+		"export const tools = M;",
+		"export const { default: tools } = M;",
+		"class Tools extends M.Module {}",
+		"function pick() {\n\treturn M;\n}",
+		"let tools;\ntools = M;",
+	].map((use) => [`import * as M from "node:module";\n${use}`, true] as const),
+	...[
+		'require("node:module")',
+		'module.require("module")',
+		'require.call(null, "module")',
+		'process["getBuiltinModule"]("module")',
+		'process["getBuiltin" + "Module"]("module")',
+		'createRequire(import.meta.url)("module")',
+		'pick(\n\trequire("module")\n)',
+	].map((load) => [`${makes}const make = ${load}[key];`, true] as const),
+	['const load = require("node:module")[key];', true],
+	['const load = (await import("node:module"))[key];', true],
+	['import("node:module").then((tools) => tools[key]);', true],
+	['export const tools = await import("node:module");', true],
+	['const value = `${require("node:module")[key]}`;', true],
+	// Code that only reads fixed members of the module, or uses the same word.
+	...[
+		'import * as M from "node:module";\nconst names = M.builtinModules;\nconst own = new M.Module("own");',
+		'import M from "node:module";\nif (M.isBuiltin(name) && M.default.isBuiltin(name)) use(M.builtinModules);',
+		'import M, { builtinModules } from "node:module";\nconst { isBuiltin, builtinModules: names } = M;',
+		'import * as M from "node:module";\nconst tools = M;\nconst names = tools.builtinModules;',
+		'import { Module } from "node:module";\nconst own = new Module("own");\nconst load = Module.createRequire(import.meta.url);',
+		'const M = require("node:module");\nconst names = M.builtinModules;',
+		'const M = __importStar(require("node:module"));\nconst names = M.default.builtinModules;',
+		'const names = require("node:module").builtinModules;\nuse(require("node:module").builtinModules);',
+		'const { builtinModules } = await import("node:module");',
+		'const names = (await import("node:module")).builtinModules;',
+		'await import("node:module");\nimport "node:module";',
+		'const isNode = typeof process.getBuiltinModule === "function" && process.getBuiltinModule("node:module").isBuiltin(name);',
+		'import * as M from "node:module";\nif ("arch" in process) use(M.builtinModules);',
+		'const manifest = { type: "module" };\nconst isModule = manifest.type === "module";',
+		'const kinds = ["module", "commonjs"];\nconst kind = isLocal ? "module" : "commonjs";\nuse("module");',
+		`${makes}const load = createRequire(import.meta.url);\nconst isModule = kind === "module";`,
+	].map((code) => [code, false] as const),
 	// Code that only uses the same name.
 	[
 		'import { createRequire } from "./own.ts";\nconst load = createRequire(process.cwd());',

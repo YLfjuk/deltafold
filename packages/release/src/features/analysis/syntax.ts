@@ -15,6 +15,7 @@ import type {
 import {
 	isArrayLiteralExpression,
 	isAsExpression,
+	isBinaryExpression,
 	isBindingElement,
 	isClassDeclaration,
 	isComputedPropertyName,
@@ -24,13 +25,13 @@ import {
 	isExportDeclaration,
 	isExportSpecifier,
 	isExternalModuleReference,
+	isFunctionDeclaration,
+	isIdentifier,
 	isImportClause,
+	isImportDeclaration,
 	isImportEqualsDeclaration,
 	isImportSpecifier,
 	isLiteralTypeNode,
-	isFunctionDeclaration,
-	isIdentifier,
-	isImportDeclaration,
 	isModuleDeclaration,
 	isNamespaceExport,
 	isNamespaceImport,
@@ -46,6 +47,7 @@ import {
 	isSpreadElement,
 	isStringLiteral,
 	isTypeAssertion,
+	isVariableDeclaration,
 	isVariableStatement,
 	NodeFlags,
 	SyntaxKind,
@@ -316,4 +318,52 @@ export const spanOf = (
 	};
 
 	return { start: at(start), end: at(end) };
+};
+
+/** Whether an export takes its name from another module, and not from this file. */
+export const isReexport = (node: Node) => {
+	const declaration = node.parent.parent;
+
+	return isExportDeclaration(declaration) && declaration.moduleSpecifier !== undefined;
+};
+
+/** The specifier of the import that a declaration belongs to. */
+export const importOf = (node: Node) => {
+	for (let current = node; current.kind !== SyntaxKind.SourceFile; current = current.parent) {
+		const specifier = isImportDeclaration(current)
+			? current.moduleSpecifier
+			: isImportEqualsDeclaration(current) &&
+				  isExternalModuleReference(current.moduleReference)
+				? current.moduleReference.expression
+				: undefined;
+
+		if (specifier !== undefined) return isStringLiteral(specifier) ? specifier.text : undefined;
+	}
+
+	return undefined;
+};
+
+/** The outermost expression that still gives `node`, as in `(0, node)`. */
+export const outermost = (node: Node) => {
+	let current = wrapped(node);
+
+	while (
+		isBinaryExpression(current.parent) &&
+		current.parent.operatorToken.kind === SyntaxKind.CommaToken &&
+		current.parent.right === current
+	)
+		current = wrapped(current.parent);
+
+	return current;
+};
+
+/** Whether an `export` statement declares a name, also in a pattern. */
+export const isExportedDeclaration = (node: Node) => {
+	let current = node;
+
+	while (isBindingElement(current)) current = current.parent.parent;
+
+	const statement = isVariableDeclaration(current) ? current.parent.parent : undefined;
+
+	return statement !== undefined && isVariableStatement(statement) && isExported(statement);
 };
