@@ -98,6 +98,9 @@ const nothing = { files: [], inputs: [] } as const;
 
 const isJson = (path: string) => /\.json$/i.test(path);
 
+/** Whether a string looks like a path, and not only like a word. */
+const isPathLike = (text: string) => /[\\/]/.test(text) || spellingsOf(text).some(isJson);
+
 const sorted = (paths: Iterable<string>) => Arr.sort(new Set(paths), Order.String);
 
 const pathsIn = (paths: Specifier["paths"]) => paths?.filter(isWorkspacePath);
@@ -468,7 +471,8 @@ export const makeGraph = (
 		/**
 		 * The JSON files that a module can load, also through a path in another of them. Any
 		 * path in a string counts. A single word counts when it ends in `.json`, when the module
-		 * computes the rest of the path, or when analysis cannot read what the loader gets.
+		 * computes the rest of the path, or when analysis cannot read what the loader gets. A
+		 * manifest can also lead an alias or an argument to JSON.
 		 */
 		const jsonOf = (path: string, module: Scanned | undefined, text: string) =>
 			Effect.gen(function* () {
@@ -485,25 +489,28 @@ export const makeGraph = (
 				};
 				const addNamed = (literals: ReadonlyArray<Literal>) =>
 					Effect.gen(function* () {
-						const named = literals.filter(
-							({ isPart, position, text: name }) =>
-								(position === "static"
-									? name.includes("${")
-									: position !== "word") &&
-								(own.isPartial ||
-									isPart ||
-									/[\\/]/.test(name) ||
-									spellingsOf(name).some(isJson)),
-						);
+						const paths: Array<string> = [];
 
-						for (const literal of named)
-							if (couldLoad(literal))
-								add((yield* runtime.resolve(path, literal.text, undefined)).files);
+						for (const literal of literals) {
+							const { isPart, position, text: name } = literal;
 
-						for (const place of yield* placesOf(
-							{ path, real: target },
-							named.map((literal) => literal.text),
-						))
+							if (position === "static" ? !name.includes("${") : position === "word")
+								continue;
+
+							const isPath = own.isPartial || isPart || isPathLike(name);
+
+							if (isPath) paths.push(name);
+
+							if (
+								couldLoad(literal) &&
+								(isPath ||
+									hasAliasPrefix(name) ||
+									(position === "call" && !/\s/.test(name)))
+							)
+								add((yield* runtime.resolve(path, name, undefined)).files);
+						}
+
+						for (const place of yield* placesOf({ path, real: target }, paths))
 							add(yield* jsonFilesAt(place));
 					});
 
@@ -751,13 +758,13 @@ export const makeGraph = (
 					);
 
 				for (const place of yield* placesOf({ path, real }, fileNamesIn(text, literals))) {
-					const found = yield* computes ? loadedAt(place) : unlistedAt(place);
-					const files = [
-						...found.files.filter((file) => isModule(file.real)),
-						...(yield* computes
-							? Effect.succeed(found.files)
-							: jsonFilesAt(place)).filter((file) => isJson(file.real)),
-					];
+					const { text: name } = place;
+					// Another module's loader can take any path, but most words are not paths.
+					const isPath = computes || isPathLike(name);
+					const found = yield* isPath ? loadedAt(place) : unlistedAt(place);
+					const files = found.files.filter(
+						(file) => isModule(file.real) || isJson(file.real),
+					);
 
 					if (files.length > 0)
 						loads.push({
@@ -765,7 +772,8 @@ export const makeGraph = (
 							files,
 							inputs: found.inputs,
 							isMissing: false,
-							isCertain: computes,
+							// A path from a place that the module computes does not depend on the loader.
+							isCertain: computes || /^[\\/]|\$\{/.test(name),
 						});
 				}
 

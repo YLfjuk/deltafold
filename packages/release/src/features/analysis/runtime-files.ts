@@ -205,7 +205,8 @@ export const makeRuntimeFiles = (
 							workspace.read(path),
 							Effect.map(
 								realPath(path),
-								(real) => real === undefined || !isAsset(real),
+								// A link can give an asset the name of a manifest.
+								(real) => real === undefined || !isAsset(path) || !isAsset(real),
 							),
 						);
 			texts.set(path, text);
@@ -684,7 +685,8 @@ export const makeRuntimeFiles = (
 				);
 				const fixed = localOf(specifier);
 				const isPath = fixed !== undefined || isRelative(specifier);
-				const isDirectory = isPath && /(?:^|[\\/])\.{0,2}$/.test(specifier);
+				// After a backslash, Node on Windows also looks for a file.
+				const isDirectory = isPath && /(?:^|\/)\.{0,2}$/.test(specifier);
 				let status: Resolved["status"] = "absent";
 				let isIncomplete = false;
 				let isMapped = false;

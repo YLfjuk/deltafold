@@ -4957,6 +4957,29 @@ export const ProjectChange = Base;
 				tool('require("./.private/worker/");'),
 				"consume",
 			],
+			...(
+				[
+					[String.raw`./worker\\`, "worker.js"],
+					[String.raw`./worker\\`, "worker/index.js"],
+					[String.raw`.\\worker\\.`, "worker.js"],
+					["./worker/", "worker/index.js"],
+					["./worker/", "worker.js", "consume"],
+					["./worker/.", "worker.js", "consume"],
+				] as const
+			).map(
+				([specifier, file, expected]) =>
+					[
+						`${specifier} in a hidden directory`,
+						`tools/.private/${file}`,
+						{
+							...tool('require("./.private/start.cjs");'),
+							"tools/.private/start.cjs": `require("${specifier}");\n`,
+							"tools/.private/worker/package.json": "{}",
+							"tools/.private/worker/index.js": "exports.a = 1;\n",
+						},
+						expected,
+					] as const,
+			),
 			["a URL with one slash", entry, tool(`import("file:${root}/${entry}");`)],
 			["a path after a plus sign", "tools/bin/run", tool('require(__dirname + "/bin/run");')],
 			["a command after another line", "start", tool("exec(`set -e\nnode start\n`);")],
