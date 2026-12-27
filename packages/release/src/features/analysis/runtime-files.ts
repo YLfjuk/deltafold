@@ -107,11 +107,15 @@ const absentCodes: ReadonlySet<unknown> = new Set([
 	"ENOTDIR",
 ]);
 
+const isNotFound = ({ cause }: TypeScript.ReadFailed) =>
+	cause instanceof PlatformError.PlatformError && cause.reason._tag === "NotFound";
+
 /** Whether a read failed because there is no such file, and not because of the file. */
-const isAbsent = ({ cause }: TypeScript.ReadFailed) =>
-	cause instanceof PlatformError.PlatformError &&
-	(cause.reason._tag === "NotFound" ||
-		(Predicate.hasProperty(cause.cause, "code") && absentCodes.has(cause.cause.code)));
+const isAbsent = (failure: TypeScript.ReadFailed) =>
+	isNotFound(failure) ||
+	(failure.cause instanceof PlatformError.PlatformError &&
+		Predicate.hasProperty(failure.cause.cause, "code") &&
+		absentCodes.has(failure.cause.cause.code));
 
 /** The sources that a compiled path can stand for. */
 const sourcesOf = (path: string) => {
@@ -145,6 +149,8 @@ export const makeRuntimeFiles = (
 ) => {
 	const texts = new Map<string, string | undefined>();
 	const reals = new Map<string, string | undefined>();
+	/** Paths that lead to nothing, so nothing can be in them either. */
+	const absent = new Set<string>();
 	const spellings = new Map(
 		removable.map((path) => [workspace.canonical(workspace.absolute(path)), path]),
 	);
@@ -165,13 +171,30 @@ export const makeRuntimeFiles = (
 			),
 		);
 
+	/**
+	 * Whether the directory of a path is missing. A failed look costs more than a found file,
+	 * and most guesses share a directory.
+	 */
+	const isInMissing = (path: string): Effect.Effect<boolean> =>
+		Effect.gen(function* () {
+			const directory = ReleaseSource.dirname(path);
+
+			// A server is not a directory, although its shares can have files.
+			if (directory === "" || directory === path || directory.startsWith("//")) return false;
+
+			yield* realPath(directory);
+
+			return absent.has(directory);
+		});
+
 	const textOf = (path: string) =>
 		Effect.gen(function* () {
 			if (texts.has(path)) return texts.get(path);
 
-			const text = path.startsWith("../")
-				? undefined
-				: yield* orUndefined(path, workspace.read(path));
+			const text =
+				path.startsWith("../") || absent.has(path) || (yield* isInMissing(path))
+					? undefined
+					: yield* orUndefined(path, workspace.read(path));
 			texts.set(path, text);
 
 			return text;
@@ -221,11 +244,24 @@ export const makeRuntimeFiles = (
 	 * Follows links. A listed removable file keeps its spelling when the disk ignores case. It
 	 * gives `undefined` when the target is uncertain.
 	 */
-	const realPath = (path: string) =>
+	const realPath = (path: string): Effect.Effect<string | undefined> =>
 		Effect.gen(function* () {
 			if (reals.has(path)) return reals.get(path);
 
-			const found = yield* orUndefined(path, workspace.realPath(path));
+			if (yield* isInMissing(path)) absent.add(path);
+
+			const found = absent.has(path)
+				? undefined
+				: yield* orUndefined(
+						path,
+						workspace.realPath(path).pipe(
+							Effect.tapError((failure) =>
+								Effect.sync(() => {
+									if (isNotFound(failure)) absent.add(path);
+								}),
+							),
+						),
+					);
 			const real =
 				found === undefined
 					? undefined

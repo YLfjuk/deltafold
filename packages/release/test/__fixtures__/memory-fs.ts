@@ -1,13 +1,23 @@
 import { ByteSize, Effect, FileSystem, Layer, Option, PlatformError } from "effect";
 
-const notFound = (method: string, path: string) =>
-	PlatformError.systemError({
-		_tag: "NotFound",
-		module: "FileSystem",
-		method,
-		description: "No such file",
-		pathOrDescriptor: path,
-	});
+const failures = new Map<string, PlatformError.PlatformError>();
+
+/** One error for each path, because analysis looks for many files that do not exist. */
+const notFound = (method: string, path: string) => {
+	const key = `${method} ${path}`;
+	const failure =
+		failures.get(key) ??
+		PlatformError.systemError({
+			_tag: "NotFound",
+			module: "FileSystem",
+			method,
+			description: "No such file",
+			pathOrDescriptor: path,
+		});
+	failures.set(key, failure);
+
+	return failure;
+};
 
 const info = (type: FileSystem.File.Type): FileSystem.File.Info => ({
 	type,
