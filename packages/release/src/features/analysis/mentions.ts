@@ -215,9 +215,13 @@ const wordsOf = (command: string) => [
 const valuePattern = /\$\{(?:[^{}]|\{[^{}]*\})*\}/g;
 const runnerPattern = /\b(?:node(?:js)?|bun|deno|tsx|ts-node|jiti|execPath|argv)\b\S*\s/;
 
+/** Whether a module or a command can load a package before it runs a file. */
+export const preloads = (text: string) =>
+	/(?:^|[\s"'`])(?:-r|--(?:require|import|loader|experimental-loader))(?=[\s"'`=])/.test(text);
+
 /**
  * The words of a command or a flag that can be files. A name without a slash is one only
- * beside a program that runs code, such as `run` in `node run`.
+ * beside a program that runs code, such as `run` in `node run`, or in a flag that loads it.
  */
 const filesInCommand = (source: string) => {
 	// A string can continue on the next line.
@@ -225,10 +229,10 @@ const filesInCommand = (source: string) => {
 
 	if (!/[\s=,;&|<>(]/.test(command)) return [];
 
-	const isRunner = runnerPattern.test(command);
+	const isRunner = runnerPattern.test(command) || preloads(command);
 
 	return wordsOf(command.replace(valuePattern, "${}")).filter(
-		(word) => isRunner || /[\\/]/.test(word),
+		(word) => isRunner || /[\\/]|^#./.test(word),
 	);
 };
 

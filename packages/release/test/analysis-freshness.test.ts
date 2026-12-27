@@ -1225,6 +1225,76 @@ export const widgets = Package.make(name, {});
 			);
 		}
 
+		for (const [command, file, isUsed = true] of [
+			["node --import=acme/tools/a -e 0", ".private/tool-a.cjs"],
+			["node -r acme/tools/a -e 0", ".private/tool-a.cjs"],
+			["sh -c 'node --require acme/tools/a -e 0'", ".private/tool-a.cjs"],
+			["node --require=#tool-a -e 0", ".private/tool-a.cjs"],
+			["node --require=#again-a -e 0", ".private/tool-a.cjs"],
+			["node --import=acme/tools/a -e 0", ".private/tool-b.cjs", false],
+			["node --import=setup -e 0", "tools/setup/run.cjs"],
+			["node -r setup/more -e 0", "tools/setup/run.cjs"],
+			["echo a setup", "tools/setup/run.cjs", false],
+			["node --import=other -e 0", "tools/setup/run.cjs", false],
+		] as const) {
+			for (const code of [
+				`execSync("${command}");`,
+				`const command = "${command}";\nexecSync(command);`,
+				// A string that is only the name of a package counts without a flag too.
+				...(command.startsWith("echo")
+					? []
+					: [
+							`execFileSync("${command.split(" ")[0]}", ${JSON.stringify(command.split(" ").slice(1))});`,
+						]),
+			])
+				it.effect(`${isUsed ? "records" : "ignores"} ${file} for ${code}`, () => {
+					const text = "exports.a = 1;\n";
+					const memory = memoryWorkspace({
+						"package.json": JSON.stringify({
+							name: "acme",
+							imports: {
+								"#tool-*": "./.private/tool-*.cjs",
+								"#again-*": "acme/tools/*",
+							},
+							exports: { "./tools/*": "./.private/tool-*.cjs" },
+						}),
+						".private/tool-a.cjs": text,
+						".private/tool-b.cjs": text,
+						"node_modules/setup/package.json": linkTo("tools/setup/package.json"),
+						"node_modules/setup/run.cjs": linkTo("tools/setup/run.cjs"),
+						"tools/setup/package.json":
+							'{ "name": "setup", "exports": { ".": "./run.cjs", "./more": "./run.cjs" } }',
+						"tools/setup/run.cjs": text,
+						"docs/helper.ts": `import { execFileSync, execSync } from "node:child_process";\n${code}\nexport const guide = "text";\n`,
+						[a]: `import { guide } from "../../docs/helper.ts";\n${pending("a").replace("`Text.`", "`${guide}`")}`,
+						[next]: select(importItem),
+					});
+
+					return Effect.gen(function* () {
+						const workspace = yield* TypeScript.Workspace;
+						const { evidence, issues } = yield* analyze({ packages });
+						expect(issues).toEqual([]);
+						expect(yield* changedPaths(workspace, evidence)).toEqual([]);
+
+						memory.files.set(`${root}/${file}`, "exports.a = 2;\n");
+						expect(yield* changedPaths(workspace, evidence)).toEqual(
+							isUsed ? [file] : [],
+						);
+
+						memory.files.delete(`${root}/${file}`);
+						expect((yield* changedPaths(workspace, evidence)).includes(file)).toBe(
+							isUsed,
+						);
+
+						memory.files.set(`${root}/${file}`, text);
+						expect(yield* changedPaths(workspace, evidence)).toEqual([]);
+					}).pipe(
+						// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
+						Effect.provide(memory.layer),
+					);
+				});
+		}
+
 		for (const [name, load] of [
 			["an import", (specifier: string) => `import "${specifier}";`],
 			["a require", (specifier: string) => `require("${specifier}");`],

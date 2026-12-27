@@ -764,6 +764,9 @@ export const makeRuntimeFiles = (
 									(isSelected || !specifier.startsWith("#"))
 								)
 									status = "absent";
+							} else if (target.startsWith("#")) {
+								// Node does not lead a private name to another one.
+								isIncomplete ||= isSelected;
 							} else if (!next.has(target)) {
 								// Node looks for it from the manifest and not from the module.
 								const found = yield* resolveExact(

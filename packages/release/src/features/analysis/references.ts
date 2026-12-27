@@ -75,8 +75,13 @@ export const makeReferences = (
 		let unread: string | undefined;
 		/** The removable files that a specifier leads to through a manifest. */
 		const aliases = new Map<string, Set<string>>();
-		/** The names with a wildcard that manifests lead to a path from the root. */
-		const wildcards: Array<{ readonly name: string; readonly target: string }> = [];
+		/** The names with a wildcard that manifests lead to a path from the root or to a name. */
+		const wildcards: Array<{
+			readonly name: string;
+			readonly target: string;
+			readonly directory: string | undefined;
+		}> = [];
+		const packageNames = new Set<string>();
 		const addAlias = (alias: string, path: string) =>
 			aliases.set(alias, (aliases.get(alias) ?? new Set()).add(path));
 
@@ -103,18 +108,28 @@ export const makeReferences = (
 							? readModuleMap(withoutByteOrderMark(text))
 							: undefined;
 
+					if (typeof manifest?.name === "string") packageNames.add(manifest.name);
+
 					for (const { specifier, target } of manifest === undefined
 						? []
 						: mappingsOf(manifest)) {
-						const local = ReleaseSource.join(ReleaseSource.dirname(path), target);
-						const absolute = canonicalPath(workspace, local);
+						const absolute = canonicalPath(
+							workspace,
+							ReleaseSource.join(ReleaseSource.dirname(path), target),
+						);
 
 						if (specifier.includes("*") && target.includes("*")) {
 							const subpath = specifier.slice(packageNameOf(specifier).length);
-							wildcards.push({ name: specifier, target: local });
+							// Only a private name can lead to the name of a package.
+							const directory =
+								specifier.startsWith("#") && !isRelative(target)
+									? undefined
+									: ReleaseSource.dirname(path);
+							wildcards.push({ name: specifier, target, directory });
 
 							// An install can give the package another name.
-							if (subpath !== "") wildcards.push({ name: subpath, target: local });
+							if (subpath !== "" && !specifier.startsWith("#"))
+								wildcards.push({ name: subpath, target, directory });
 						}
 
 						for (const file of files) {
@@ -143,6 +158,13 @@ export const makeReferences = (
 
 		const plainNames = [...names, ...aliases.keys()].map(withoutQuotes);
 
+		/** How a private name starts that a manifest leads to another name. */
+		const forwards = wildcards.flatMap(({ directory, name }) =>
+			directory === undefined
+				? workspace.canonical(withoutQuotes(name.slice(0, name.indexOf("*"))))
+				: [],
+		);
+
 		/** Most files mention no name of a removable file, so they need no closer look. */
 		const isRelevant = (text: string) => {
 			// Folding a path also changes each backslash, so first remove those.
@@ -152,6 +174,7 @@ export const makeReferences = (
 				// A URL and a string can escape any character of a name.
 				/%[\da-f]{2}|\\[ux\d]/i.test(text) ||
 				plainNames.some((name) => plain.includes(name)) ||
+				forwards.some((name) => plain.includes(name)) ||
 				(hasIndex && /["'`]\.{1,2}\/?["'`]/.test(text))
 			);
 		};
@@ -179,12 +202,67 @@ export const makeReferences = (
 			});
 		};
 
+		/** What a name leads to through the wildcards of manifests. */
+		const leadsTo = (name: string) =>
+			[name, name.slice(packageNameOf(name).length)].flatMap((spelling) =>
+				wildcards.flatMap(({ directory, name: pattern, target }) => {
+					const [start = "", end = ""] = pattern.split("*");
+
+					if (
+						spelling.length <= start.length + end.length ||
+						!spelling.startsWith(start) ||
+						!spelling.endsWith(end)
+					)
+						return [];
+
+					// Like Node, put the whole name into the target before a query is dropped.
+					const part = spelling.slice(start.length, spelling.length - end.length);
+
+					return spellingsOf(target.replaceAll("*", () => part)).map((found) => ({
+						directory,
+						found,
+					}));
+				}),
+			);
+
+		/**
+		 * The names that a string stands for, and the paths from the root that it leads to through
+		 * a wildcard of a manifest. Other entries of a manifest name the whole path.
+		 */
+		const mappedBy = (text: string) => {
+			// A string with a wildcard is a pattern, such as a key of the manifest itself.
+			const stands = new Set(text.includes("*") ? [] : spellingsOf(text));
+			const paths = new Set<string>();
+
+			// A private name can lead to the name of a package, but not to another private name.
+			// So a name that this adds leads only to paths.
+			for (const name of stands)
+				for (const { directory, found } of leadsTo(name))
+					if (directory !== undefined) paths.add(ReleaseSource.join(directory, found));
+					else if (!found.startsWith("#")) stands.add(found);
+
+			return { names: [...stands], paths: [...paths] };
+		};
+
 		/** The removable files that a string leads to through a manifest. */
-		const aliasedBy = (text: string) =>
-			spellingsOf(text)
-				.map(workspace.canonical)
-				.flatMap((name) => [name, name.slice(packageNameOf(name).length)])
-				.flatMap((name) => [...(aliases.get(name) ?? [])]);
+		const aliasedBy = (text: string) => {
+			const { names: mapped, paths } = mappedBy(text);
+			const known = mapped.length > 0 ? mapped : spellingsOf(text);
+
+			return [
+				...known
+					.map(workspace.canonical)
+					.flatMap((name) => [name, name.slice(packageNameOf(name).length)])
+					.flatMap((name) => [...(aliases.get(name) ?? [])]),
+				...paths.flatMap((path) => {
+					const absolute = canonicalPath(workspace, path);
+
+					return files.flatMap((file) =>
+						captureOf(absolute, file) === undefined ? [] : file.path,
+					);
+				}),
+			];
+		};
 
 		return {
 			unread,
@@ -258,27 +336,11 @@ export const makeReferences = (
 					return found;
 				}),
 
-			/**
-			 * The paths from the root that a string leads to through a wildcard of a manifest.
-			 * Other entries of a manifest name the whole path.
-			 */
-			mappedPaths: (text: string) => {
-				const spellings = [text, text.slice(packageNameOf(text).length)];
+			/** Whether a package of the workspace has this name. */
+			isPackage: (name: string) => packageNames.has(name),
 
-				return wildcards.flatMap(({ name, target }) => {
-					const [start = "", end = ""] = name.split("*");
-
-					return spellings.flatMap((spelling) =>
-						spelling.length > start.length + end.length &&
-						spelling.startsWith(start) &&
-						spelling.endsWith(end)
-							? target.replaceAll("*", () =>
-									spelling.slice(start.length, spelling.length - end.length),
-								)
-							: [],
-					);
-				});
-			},
+			/** The paths from the root that a string leads to through a wildcard of a manifest. */
+			mappedPaths: (text: string) => mappedBy(text).paths,
 
 			/** The removable files that an import could mean when nothing resolves it. */
 			similarTo: (specifier: string) =>

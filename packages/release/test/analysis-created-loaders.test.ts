@@ -277,6 +277,14 @@ const cases: ReadonlyArray<readonly [code: string, isReported: boolean, inText?:
 		`({ href: base.href = "" } = ${elsewhere[0]});`,
 		`for (base.href of [${elsewhere[0]}.href]) {}`,
 		"move(base);",
+		`const history = [base.href = ${elsewhere[0]}.href];`,
+		`const history = { moved: base.href = ${elsewhere[0]}.href };`,
+		`(base.href) = ${elsewhere[0]}.href;`,
+		'class URL {\n\tconstructor(name: string, b: { pathname: string }) {\n\t\tb.pathname += "/../../config/_.js";\n\t}\n}\nnew URL("data", base);',
+		'{\n\tconst fileURLToPath = (b: { pathname: string }) => (b.pathname += "/../../config/_.js");\n\tfileURLToPath(base);\n}',
+		'{\n\tconst createRequire = (b: { pathname: string }) => (b.pathname += "/../../config/_.js");\n\tcreateRequire(base);\n}',
+		'{\n\tfunction createRequire(b: { pathname: string }) {\n\t\tb.pathname += "/../../config/_.js";\n\t}\n\tcreateRequire(base);\n}',
+		"const { searchParams } = base;",
 		'const other = base;\nother.pathname = "/config/_.js";',
 		"const tools = { base };",
 		"export { base };",
@@ -301,12 +309,15 @@ const cases: ReadonlyArray<readonly [code: string, isReported: boolean, inText?:
 	],
 	[
 		`${makes}const base = pathToFileURL(import.meta.filename);\nconst here = fileURLToPath(base);\nconst load = createRequire(here);`,
-		false,
+		true,
 	],
 	[
 		`${makes}const base = pathToFileURL(import.meta.filename);\nconst data = new URL("data", base);\nexport const name = base.href;\nconst load = createRequire(base);`,
-		false,
 		true,
+	],
+	[
+		`${makes}const base = pathToFileURL(import.meta.filename);\nconst load = createRequire(base);\nconst again = createRequire(base);`,
+		false,
 	],
 	...[
 		`import.meta.url = ${elsewhere[0]}.href;`,
@@ -315,13 +326,59 @@ const cases: ReadonlyArray<readonly [code: string, isReported: boolean, inText?:
 		`({ href: import.meta.url } = ${elsewhere[0]});`,
 		`Object.assign(import.meta, { url: ${elsewhere[0]}.href });`,
 		`const meta = import.meta;\nmeta.url = ${elsewhere[0]}.href;`,
+		`for (import.meta.url of [${elsewhere[0]}.href]) {}`,
+		`for (import.meta.url in { "/config/_.js": 1 }) {}`,
+		`(import.meta.url) = ${elsewhere[0]}.href;`,
+		`((import.meta).url) = ${elsewhere[0]}.href;`,
+		`import.meta.url ??= ${elsewhere[0]}.href;`,
+		`const history = [import.meta.url = ${elsewhere[0]}.href];`,
+		`const history = { moved: import.meta.url = ${elsewhere[0]}.href };`,
+		`use(import.meta.url = ${elsewhere[0]}.href);`,
+		`({ href: [import.meta.url] } = { href: [${elsewhere[0]}.href] });`,
+		`[...import.meta.url] = [${elsewhere[0]}.href];`,
+		`({ ...import.meta.url } = ${elsewhere[0]});`,
+		"delete import.meta.url;",
+		"move(import.meta);",
 	].map(
 		(change) =>
 			[`${makes}${change}\nconst load = createRequire(import.meta.url);`, true] as const,
 	),
 	[`${makes}__filename = "/config/_.js";\nconst load = createRequire(__filename);`, true],
 	[
-		`${makes}const { dirname, url } = import.meta;\nif (!import.meta.main && import.meta.url === url) use(import.meta.dirname, [import.meta.url]);\nconst load = createRequire(import.meta.url);`,
+		`${makes}const { dirname, url } = import.meta;\nif (!import.meta.main && import.meta.url === url) use(import.meta.dirname, new URL("data", import.meta.url));\nconst load = createRequire(import.meta.url);`,
+		false,
+	],
+	[
+		`${makes}const all = [import.meta.url, { url: import.meta.url }];\nconst load = createRequire(import.meta.url);`,
+		false,
+		true,
+	],
+	[
+		`${makes}class Start {\n\tstatic url = ${elsewhere[0]};\n\tload;\n\tconstructor() {\n\t\tthis.load = createRequire(new.target.url);\n\t}\n}\nconst { load } = new Start();`,
+		true,
+	],
+	[
+		`${makes}function Start() {\n\treturn createRequire(new.target.filename);\n}\nconst load = new Start();`,
+		true,
+	],
+	// A pattern whose value is only partly the first call.
+	...[
+		'require("./own.ts") ?? require("node:module")',
+		'(await import("./own.ts")) && (await import("node:module"))',
+		'await import("./own.ts") && await import("node:module")',
+		'isLocal ? require("./own.ts") : require("node:module")',
+		'require("./own.ts").tools',
+		'(require("./own.ts"), require("node:module"))',
+	].map(
+		(value, index) =>
+			[
+				`const { createRequire: make } = ${value};\nconst load = make(${index === 4 ? "process.cwd()" : elsewhere[0]});`,
+				index !== 4,
+				true,
+			] as const,
+	),
+	[
+		'const { createRequire: make } = await import("./own.ts");\nconst load = make(process.cwd());',
 		false,
 	],
 	// Values that a default, an argument, or a loop can replace.

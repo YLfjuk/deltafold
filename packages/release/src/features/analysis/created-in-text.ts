@@ -66,24 +66,22 @@ const parenthesesOf = (masked: string) => {
 		/^\s*(?:\{|=>|:)/.test(masked.slice((pairs.get(start) ?? masked.length) + 1)) ||
 		/(?:\bfunction\b\s*\*?\s*[\w$]*|\bcatch|\bfor)\s*$/.test(masked.slice(0, start));
 
-	/** Whether a place is in a pattern that code gives a value, as in `[name] = values`. */
-	const isInPattern = (at: number) =>
-		Array.from(pairs).some(
-			([start, stop]) =>
-				start < at &&
-				at < stop &&
-				/[[{]/.test(masked[start] ?? "") &&
-				/^\s*(?:=(?![=>])|(?:of|in)\b)/.test(masked.slice(stop + 1)),
-		);
-
 	return {
-		isInPattern,
 		opensBlock,
 		/** Whether the value that ends at a comma or a parenthesis is an argument. */
 		isArgument: (at: number) => {
 			const start = around.get(at) ?? -1;
+			const callee = masked.slice(Math.max(0, start - 200), Math.max(0, start));
 
-			return masked[start] === "(" && !opensBlock(start);
+			return (
+				masked[start] === "(" &&
+				/[\w$)\]]\s*(?:\?\.\s*)?$/.test(callee) &&
+				// A parenthesis after one of these words only groups what is in it.
+				!/(?<![\w$.])(?:await|case|delete|do|else|extends|in|instanceof|of|return|throw|typeof|void|yield)\s*$/.test(
+					callee,
+				) &&
+				!opensBlock(start)
+			);
 		},
 	};
 };
@@ -98,7 +96,7 @@ export const ownCreationsIn = (source: string, text: string) => {
 	const masked = text.replace(skippedPattern, (part) =>
 		part.includes("${") ? part : `"${"_".repeat(part.length - 2)}"`,
 	);
-	const { isArgument, isInPattern, opensBlock } = parenthesesOf(masked);
+	const { isArgument, opensBlock } = parenthesesOf(masked);
 	const placesOf = (word: string) =>
 		Array.from(
 			masked.matchAll(new RegExp(String.raw`(?<![\w$])${escaped([word])}(?![\w$])`, "g")),
@@ -134,21 +132,22 @@ export const ownCreationsIn = (source: string, text: string) => {
 				isReadAt(word, place),
 		);
 
-	/** Whether nothing can change `import.meta`, as far as the text shows. */
+	/**
+	 * Whether every use of `import.meta` only reads it. Another member than these cannot change
+	 * the location.
+	 */
 	const isMetaKept = Array.from(
-		masked.matchAll(/\bimport\s*\.\s*meta(?![\w$])(\s*\??\.\s*[\w$]+)*/g),
+		masked.matchAll(/\bimport\s*\.\s*meta(?![\w$])(?:\s*\??\.\s*([\w$]+))?/g),
 	).every(({ 0: whole, 1: member, index }) => {
-		const before = masked.slice(Math.max(0, index - 40), index);
+		const before = masked.slice(Math.max(0, index - 200), index);
 		const after = masked.slice(index + whole.length);
 
 		return member === undefined
-			? /\}\s*=\s*$/.test(before) && !/^\s*(?:\[|\?\.)/.test(after)
-			: !/(?:\+\+|--|\bdelete)\s*$/.test(before) &&
-					!/^\s*(?:\[[^\]]*\]\s*)*(?:\+\+|--|(?:[-+*/%&|^]|\*\*|&&|\|\||\?\?|<<|>>>?)?=(?![=>]))/.test(
-						after,
-					) &&
-					!isInPattern(index);
+			? /\}\s*=\s*$/.test(before) && new RegExp(`^${end}`).test(after)
+			: !["filename", "url"].includes(member) || isReadAt(whole, { after, before, index });
 	});
+	/** The end of a call that gives a pattern its whole value, and not only a part of it. */
+	const callEnd = new RegExp(String.raw`^\s*,?\s*\)(?:\s+(?:as|satisfies)\s[^;\n]*)?(?=${end})`);
 	const lists = Array.from(
 		text.matchAll(
 			/(\bexport\s*)?(\bimport\s*(?:[\w$]+\s*,\s*)?|\bconst\s*)(\{[^{}]*\})\s*(?:from\s*|=\s*(?:await\s+)?(?:import|require|(?:[\w$]+\.)*getBuiltinModule)\s*\(\s*)(["'`])([^"'`\n]*)\4(?=\s*(?:[;),]|with\b|$)|[ \t]*\n)|(\bexport\s*)?(\bconst\s*)(\{[^{}]*\})\s*=\s*[\w$.]+(?=[ \t]*(?:;|\n|$))/g,
@@ -166,14 +165,18 @@ export const ownCreationsIn = (source: string, text: string) => {
 		}) => {
 			const start = `${exported ?? alsoExported ?? ""}${first ?? second ?? ""}`;
 			const list = from ?? other ?? "";
+			const isCall = specifier !== undefined && first?.startsWith("const") === true;
+			const isWhole = !isCall || callEnd.test(text.slice(index + whole.length));
 
 			return {
 				isExported: (exported ?? alsoExported) !== undefined,
 				specifier,
-				entries: entriesOf(list).map((entry) => ({
-					...entry,
-					index: index + whole.indexOf(list, start.length) + entry.index,
-				})),
+				entries: isWhole
+					? entriesOf(list).map((entry) => ({
+							...entry,
+							index: index + whole.indexOf(list, start.length) + entry.index,
+						}))
+					: [],
 			};
 		},
 	);
@@ -217,18 +220,23 @@ export const ownCreationsIn = (source: string, text: string) => {
 		return `(?:${oneOf(objects)}|${converted("pathToFileURL", path)})`;
 	};
 	const pathOf = () => {
-		const url = `(?:${urlOf()}|${oneOf(objects)})`;
-
-		return `(?:${metaOf("filename")}|${oneOf(paths)}|${converted("fileURLToPath", url)})`;
+		return `(?:${metaOf("filename")}|${oneOf(paths)}|${converted("fileURLToPath", urlOf())})`;
 	};
-	/** Whether a name is only what these functions get, so that no code can change its value. */
+	/** Whether the name `createRequire` can stand for the function of another module. */
+	const hasOtherCreator = lists.some(
+		({ entries, specifier }) =>
+			specifier !== undefined &&
+			!isNodeModule(specifier) &&
+			entries.some(({ renamed }) => renamed === "createRequire"),
+	);
+	/** Whether nothing but `createRequire` gets a name, so that no code can change its value. */
 	const isOnlyPassed = (word: string, declaration: number) =>
+		!hasOtherCreator &&
 		!/\bexport\s+(?:const|let|var)\s+$/.test(masked.slice(0, declaration)) &&
 		placesOf(word).every(
 			({ after, before, index }) =>
 				index === declaration ||
-				(/(?<![.\w$])(?:createRequire|fileURLToPath)\s*\(\s*$/.test(before) &&
-					/^\s*,?\s*\)/.test(after)),
+				(/(?<![.\w$])createRequire\s*\(\s*$/.test(before) && /^\s*,?\s*\)/.test(after)),
 		);
 	const countOf = () => urls.size + objects.size + paths.size;
 
@@ -292,6 +300,12 @@ export const ownCreationsIn = (source: string, text: string) => {
 		String.raw`(?<!\bexport\s+)\bconst\s+([\w$]+)${type}${gap}=${gap}(?:[\w$]+${gap}\.${gap})*$`,
 	);
 
+	/** A pattern for what follows a constant that is another name for the function. */
+	const isAliasOf = (words: Iterable<string>) =>
+		new RegExp(
+			String.raw`^${type}${gap}=${gap}(?:[\w$]+${gap}\.${gap})*(?:${escaped(new Set(["createRequire", ...words]))})${end}`,
+		);
+
 	for (let known = -1; known !== creators.size;) {
 		known = creators.size;
 
@@ -313,8 +327,8 @@ export const ownCreationsIn = (source: string, text: string) => {
 									? !opensBlock(index + word.length + after.search(/\S/))
 									: /\bexport\s*\{[^{}]*$/.test(before) ||
 										isReadAt(word, place))))) ||
-					/\bconst\s+$/.test(before) ||
-					ownCall.test(after)
+					(/\bconst\s+$/.test(before) && isAliasOf(creators).test(after)) ||
+					(ownCall.test(after) && !/\bfunction\b\s*\*?\s*$/.test(before))
 				)
 					continue;
 

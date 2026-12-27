@@ -3318,6 +3318,66 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 					}),
 				),
 			),
+			// A private name can lead to the name of a package, which its manifest maps again.
+			...(
+				[
+					["#change-*", "./changes/*", "./.deltafold/changes/fix-*.cts", "#change-http"],
+					["#change-*", "./changes/*", "./.deltafold/changes/fix-*.cts", "#change-other"],
+					["#t-*", "./tools/*", "./.private/tool-*.js", "#t-a", ".private/tool-a.js"],
+					["#t-*", "./tools/*", "./.private/tool-*.js", "#t-b"],
+					["#t-*", "./tools/*", "./bin/tool-*", "#t-a", "bin/tool-a"],
+					["#t-*", "./tools/*", "./bin/tool-*", "#t-b"],
+					["#t-*", "./tools/*", "./bin/tool-*.js", "#t-a?raw", "bin/tool-a"],
+					["#t-*", "./tools/*", "./bin/tool-*.js", "acme/tools/a?raw", "bin/tool-a"],
+					["#t-*", "./tools/*", "./bin/tool-*.js", "renamed/tools/a#x", "bin/tool-a"],
+					["#t-*", "./tools/*", "./bin/tool-*.js", "acme/tools/a"],
+				] as const
+			).flatMap(([name, key, target, used, script]) => {
+				const manifest = {
+					name: "acme",
+					imports: { [name]: `acme${key.slice(1)}` },
+					exports: { [key]: target },
+				};
+
+				return (
+					[
+						["src/use.ts", `run("node --require=${used} index.js");\n`],
+						["src/use.ts", `run(["-r", "${used}"]);\n`],
+						["data/run.json", JSON.stringify({ run: `node -r ${used} index.js` })],
+						["data/run.json", JSON.stringify({ run: used })],
+						[
+							"package.json",
+							JSON.stringify({
+								...manifest,
+								scripts: { start: `node --import=${used} index.js` },
+							}),
+						],
+					] as const
+				).map(([path, content]) => {
+					const subject = used.endsWith("http") ? path : script;
+
+					return [
+						`${used} through ${name} and ${target} in ${path} with ${content}`,
+						{
+							"package.json": JSON.stringify(manifest),
+							[path]: content,
+							[script ?? "bin/tool-a"]:
+								'load("../.deltafold/changes/fix-http.cts");\n',
+						},
+						subject,
+					] as const;
+				});
+			}),
+			// Neither pattern leads to a file, and each matches what it gives.
+			[
+				"private names that lead to each other",
+				{
+					"package.json":
+						'{ "imports": { "#a/*": "gone/*.js", "#b*": "#b*x", "#c/*": "acme/c/*/c" } }',
+					"src/use.ts": 'load("#a/x");\nload("#bx");\nload("#c/x/y");\n',
+				},
+				undefined,
+			],
 			...["acme/changes/http", "acme/changes/http?raw", "renamed/changes/http"].map(
 				(specifier) =>
 					[

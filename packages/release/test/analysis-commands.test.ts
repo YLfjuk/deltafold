@@ -621,10 +621,84 @@ layer(CompilerProcess.layer)("consumption safety", (it) => {
 					},
 				],
 				[
-					"a base beside a circular link",
+					"the entry of a directory that a loader finds",
 					"tools/deep/run",
-					'const base = new URL("../tools/", import.meta.url);\nconst others = ["./again/", "./more/"];\ncreateRequire(new URL("./deep/", base))("./run");',
-					{ "tools/again": linkTo("tools"), "tools/more": linkTo(".") },
+					'const load = createRequire(import.meta.url);\ncreateRequire(load.resolve("../tools/deep"))("./run");',
+					{
+						"tools/deep/package.json": '{ "main": "x.js" }',
+						"tools/deep/x.js": "exports.a = 1;\n",
+					},
+				],
+				[
+					"the entry of a directory below another",
+					"tools/deep/lib/run",
+					'const load = createRequire(import.meta.url);\ncreateRequire(load.resolve("../tools/deep"))("./run");',
+					{
+						"tools/deep/package.json": '{ "main": "./lib/x.js" }',
+						"tools/deep/lib/x.js": "exports.a = 1;\n",
+					},
+				],
+				[
+					"the entry of a joined directory",
+					"tools/deep/lib/run",
+					'const load = createRequire(import.meta.url);\ncreateRequire(load.resolve(join(process.cwd(), "tools", "deep")))("./run");',
+					{
+						"tools/deep/package.json": '{ "main": "./lib/x.js" }',
+						"tools/deep/lib/x.js": "exports.a = 1;\n",
+					},
+				],
+				[
+					"the entry of a directory from another base",
+					"tools/deep/lib/run",
+					'const load = createRequire(new URL("../tools/", import.meta.url));\ncreateRequire(load.resolve("./deep"))("./run");',
+					{
+						"tools/deep/package.json": '{ "main": "./lib/x.js" }',
+						"tools/deep/lib/x.js": "exports.a = 1;\n",
+					},
+				],
+				[
+					"a file that a private name leads to",
+					"tools/deep/run",
+					'const load = createRequire(import.meta.url);\ncreateRequire(load.resolve("#deep"))("./run");',
+					{
+						"package.json": '{ "imports": { "#deep": "./tools/deep/x.js" } }',
+						"tools/deep/x.js": "exports.a = 1;\n",
+					},
+				],
+				[
+					"a file that a package exports",
+					"tools/deep/run",
+					'const load = createRequire(import.meta.url);\ncreateRequire(load.resolve("acme/deep"))("./run");',
+					{
+						"package.json":
+							'{ "name": "acme", "exports": { "./deep": "./tools/deep/x.js" } }',
+						"tools/deep/x.js": "exports.a = 1;\n",
+					},
+				],
+				[
+					"a link with another parent",
+					"tools/launch-tool",
+					'const base = new URL("../tools/", import.meta.url);\ncreateRequire(new URL("./bridge/", base))("../launch-tool");',
+					{ "tools/bridge": linkTo("docs") },
+				],
+				[
+					"a link with another parent in one path",
+					"tools/launch-tool",
+					'createRequire(new URL("../tools/bridge/", import.meta.url))("../launch-tool");',
+					{ "tools/bridge": linkTo("docs") },
+				],
+				[
+					"a link to a link",
+					"tools/launch-tool",
+					'const base = new URL("../tools/", import.meta.url);\ncreateRequire(new URL("./bridge/", base))("../launch-tool");',
+					{ "tools/bridge": linkTo("tools/other"), "tools/other": linkTo("docs") },
+				],
+				[
+					"the parent of a link",
+					"docs/launch-tool",
+					'const base = new URL("../tools/", import.meta.url);\ncreateRequire(new URL("./bridge/", base))("../launch-tool");',
+					{ "tools/bridge": linkTo("lib/deep"), "lib/deep/x.js": "exports.a = 1;\n" },
+					false,
 				],
 				[
 					"another directory",

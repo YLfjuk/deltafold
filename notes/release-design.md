@@ -655,9 +655,10 @@ find:
   `import.meta.url`, `import.meta.filename`, or `__filename`, or with `fileURLToPath` of the
   URL or `pathToFileURL` of a path. `pathToFileURL(import.meta.url)` gives another file, so it
   is reported. The location and the function can each be in a constant, and an import can
-  rename the function. A `URL` object can change, so a constant with one proves nothing when
-  the module writes to it, exports it, or gives it to another function. The same is true for
-  `import.meta`. Analysis reports any other use with
+  rename the function. A `URL` object can change, so a constant with one counts only when
+  nothing but `createRequire` uses it. Reading `base.href` or a call of `fileURLToPath(base)`
+  is already another use. `import.meta` counts when the module only reads its members.
+  Analysis reports any other use with
   `UnresolvedBinding` and names the module. Examples are a call with
   `new URL("../config/", import.meta.url)` or `process.cwd()`, `createRequire.bind(null)`, and
   an export of the function. Such a loader finds paths, `#` names, and packages from another
@@ -669,7 +670,8 @@ find:
   import from another module with that name does not count. In any other file, analysis reads
   the text and accepts only the plain forms above. It reports any other spelling, such as
   `tools["createRequire"](import.meta.url)`, and can report a function of the module that only
-  has the same name.
+  has the same name. A name counts only when a call of `require` or `import()` for
+  `node:module` is its whole value, and not one side of `??` or `&&`.
 - JSON also counts when a string of the module leads to it from one of the places that the
   search for references below uses, as in `join(root, "config", "settings.json")`. The string
   can have a space, and it can leave out `.json`. A single word such as `"settings"` counts
@@ -739,11 +741,20 @@ The search follows these rules:
   `createRequire(new URL("../config/", import.meta.url))`. So in a module that uses
   `createRequire`, each name can also load from every directory in the workspace that a fixed
   path leads to. The path can be in the module or in JSON that it loads, and can start at the
-  module or at another of these directories.
+  module or at another of these directories. A name can also lead to a file, such as the
+  `main` of a directory or the target of a package name. The directory of that file then
+  counts too. A linked directory counts with its own path and its real path, because `..`
+  leads to another place from each. When more than 16 links lead to one directory, as a
+  circular link does, the search is incomplete.
 - A name that a manifest maps can be an argument of a command in code, in JSON, in a script of
   a `package.json`, or in a config, as in `node --require=#tools/run index.js`. Analysis then
   follows the file, also when a wildcard leads to a hidden directory or to a name without an
-  extension.
+  extension. A private name can lead to the name of a package, whose manifest maps it again,
+  but not to another private name. As in Node, a wildcard takes the name with its query, so
+  `acme/tools/a?raw` leads to `bin/tool-a` through `./bin/tool-*.js`. A copied declaration also
+  depends on such a file when a command in one of its helpers names it. The name of a package
+  alone counts there only when the helper has a flag that loads a package first, such as
+  `--import` or `-r`.
 - It then follows the imports, and the fixed paths that a loader could get, to code in the
   skipped directories. That code can require a pending file too. Code that nothing leads to
   stays unread.
@@ -825,7 +836,8 @@ The search follows these rules:
   the last case, the message names the limit and the path where the search stopped.
 
 An analysis reads each file once for the search, and so does `changedPaths`. In this
-repository, that is about 570 files, and this search alone takes about a minute in local runs.
+repository, that is about 570 files, and this search alone takes about a minute and a half in
+local runs.
 That does not include the rest of an analysis, and `changedPaths` runs another whole analysis.
 The tests of this package hold thousands of paths, which take most of that time.
 A large JSON file adds to each analysis: about four seconds for a `package-lock.json` of 2 MB,

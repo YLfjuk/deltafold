@@ -2142,6 +2142,66 @@ export const load = createRequire;
 		);
 	}
 
+	for (const [name, linked, code, action, issues] of [
+		[
+			"the parent of a link",
+			["docs", "tools/bridge"],
+			'createRequire(new URL("../tools/bridge/", import.meta.url))("../launch-tool");',
+			"retain",
+			[],
+		],
+		[
+			"the parent of a link and another base",
+			["docs", "tools/bridge"],
+			'const base = new URL("../tools/", import.meta.url);\ncreateRequire(new URL("./bridge/", base))("../launch-tool");',
+			"retain",
+			[],
+		],
+		[
+			"a link to other files",
+			["config", "tools/bridge"],
+			'const base = new URL("../tools/", import.meta.url);\ncreateRequire(new URL("./bridge/", base))("../run.cjs");',
+			"consume",
+			[],
+		],
+		[
+			"a circular link",
+			["tools", "tools/again"],
+			'const base = new URL("../tools/", import.meta.url);\ncreateRequire(new URL("./again/", base))("./run.cjs");',
+			"retain",
+			["UnreadWorkspace"],
+		],
+		[
+			"a circular link that the module does not name",
+			["tools", "tools/again"],
+			'createRequire(new URL("../tools/", import.meta.url))("./run.cjs");',
+			"consume",
+			[],
+		],
+	] as const) {
+		it.effect(`gives ${action} for a loader that starts at ${name}`, () =>
+			Effect.gen(function* () {
+				const root = yield* fixture({
+					[pendingPath]: timeout,
+					[draftPath]: draft(`../../${pendingPath}`),
+					"tools/launch-tool": `require("../${pendingPath}");\n`,
+					"tools/run.cjs": "exports.a = 1;\n",
+					"config/run.cjs": "exports.a = 1;\n",
+					"docs/use.mjs": `import { createRequire } from "node:module";\n${code}\n`,
+				});
+				yield* link(root, linked);
+
+				const analysis = yield* analyze({ packages }).pipe(
+					// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
+					Effect.provide(TypeScriptNode.layer({ root })),
+				);
+
+				expect(analysis.issues.map((issue) => issue.reason)).toEqual(issues);
+				expect(consumption(analysis, draftPath)).toMatchObject([{ action }]);
+			}),
+		);
+	}
+
 	it.effect("finds a link that moves to a package that loads a draft", () =>
 		Effect.gen(function* () {
 			const fs = yield* FileSystem.FileSystem;

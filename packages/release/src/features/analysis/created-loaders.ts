@@ -128,44 +128,35 @@ const patternSources = (node: Node): ReadonlyArray<Expression> => {
 		: [];
 };
 
-/** The outermost pattern of an assignment that can hold a node, or an ordinary literal. */
-const outermostLiteral = (node: Node) => {
-	let current = wrapped(node);
+const isAssignment = (node: Node, target: Node) =>
+	isBinaryExpression(node) &&
+	node.left === target &&
+	node.operatorToken.kind >= SyntaxKind.FirstAssignment &&
+	node.operatorToken.kind <= SyntaxKind.LastAssignment;
 
-	while (
-		isObjectLiteralExpression(current.parent) ||
-		isArrayLiteralExpression(current.parent) ||
-		isSpreadAssignment(current.parent) ||
-		isSpreadElement(current.parent) ||
-		isShorthandPropertyAssignment(current.parent) ||
-		(isPropertyAssignment(current.parent) && current.parent.initializer === current) ||
-		// A default inside a pattern.
-		(isBinaryExpression(current.parent) &&
-			current.parent.operatorToken.kind === SyntaxKind.EqualsToken &&
-			current.parent.left === current &&
-			(isPropertyAssignment(wrapped(current.parent).parent) ||
-				isArrayLiteralExpression(wrapped(current.parent).parent)))
-	)
-		current = wrapped(current.parent);
-
-	return current;
-};
-
-/** Whether code gives a new value to an expression, also through a pattern. */
-const isWriteTarget = (node: Node) => {
-	const target = outermostLiteral(node);
+/** Whether code gives a new value to an expression, also through a pattern around it. */
+const isWriteTarget = (node: Node): boolean => {
+	const target = wrapped(node);
 	const { parent } = target;
 
-	return (
-		(isBinaryExpression(parent) &&
-			parent.left === target &&
-			parent.operatorToken.kind >= SyntaxKind.FirstAssignment &&
-			parent.operatorToken.kind <= SyntaxKind.LastAssignment) ||
+	if (
+		isAssignment(parent, target) ||
 		((isForOfStatement(parent) || isForInStatement(parent)) && parent.initializer === target) ||
 		((isPrefixUnaryExpression(parent) || isPostfixUnaryExpression(parent)) &&
 			(parent.operator === SyntaxKind.PlusPlusToken ||
 				parent.operator === SyntaxKind.MinusMinusToken)) ||
 		isDeleteExpression(parent)
+	)
+		return true;
+
+	return (
+		(isObjectLiteralExpression(parent) ||
+			isArrayLiteralExpression(parent) ||
+			isSpreadAssignment(parent) ||
+			isSpreadElement(parent) ||
+			isShorthandPropertyAssignment(parent) ||
+			(isPropertyAssignment(parent) && parent.initializer === target)) &&
+		isWriteTarget(parent)
 	);
 };
 
@@ -183,10 +174,14 @@ const assignedSources = (node: Node): ReadonlyArray<Expression> | undefined => {
 		: [];
 };
 
+/** Whether a node is `import.meta`. The compiler also has `new.target` as a meta property. */
+const isImportMeta = (node: Node) =>
+	isMetaProperty(node) && node.keywordToken === SyntaxKind.ImportKeyword;
+
 /** Whether a file can change `import.meta`. */
 const changesMeta = (written: ReadonlyMap<string, ReadonlyArray<Node>>) =>
 	(written.get("meta") ?? []).some((name) => {
-		if (!isMetaProperty(name.parent)) return false;
+		if (!isImportMeta(name.parent)) return false;
 
 		const node = wrapped(name.parent);
 		const { parent } = node;
@@ -360,7 +355,10 @@ export const createdLoadersOf = (
 	/** The calls of the function, by their place. */
 	const calls = new Map<string, CallExpression>();
 
-	/** Whether every use of a name only reads the `URL` object that it holds. */
+	/**
+	 * Whether nothing but calls of the function gets the `URL` object that a name holds. Any
+	 * other use could change it.
+	 */
 	const isKept = ({ text }: Identifier, { id, nodes }: Local) =>
 		Effect.gen(function* () {
 			if (nodes.some(isExportedDeclaration)) return false;
@@ -375,25 +373,12 @@ export const createdLoadersOf = (
 
 				const node = wrapped(other);
 				const { parent } = node;
-				const isAssigned =
-					(isVariableDeclaration(parent) && parent.name === node) ||
-					(isBinaryExpression(parent) &&
-						parent.left === node &&
-						parent.operatorToken.kind === SyntaxKind.EqualsToken);
-				const isMember =
-					(isPropertyAccessExpression(parent) || isElementAccessExpression(parent)) &&
-					parent.expression === node &&
-					!isWriteTarget(parent);
-				const isPassed =
-					(isNewExpression(parent) &&
-						isIdentifier(parent.expression) &&
-						parent.expression.text === "URL") ||
-					(isCallExpression(parent) &&
-						parent.expression !== node &&
-						(calls.has(keyOf(parent)) ||
-							(yield* converterOf(unwrap(parent.expression))) !== undefined));
 
-				if (!isAssigned && !isMember && !isPassed) return false;
+				if (
+					!(isVariableDeclaration(parent) && parent.name === node) &&
+					!(isCallExpression(parent) && calls.has(keyOf(parent)))
+				)
+					return false;
 			}
 
 			return true;
@@ -430,7 +415,7 @@ export const createdLoadersOf = (
 
 				if (
 					access === undefined ||
-					!isMetaProperty(unwrap(access.object)) ||
+					!isImportMeta(unwrap(access.object)) ||
 					changesMeta(written)
 				)
 					return undefined;

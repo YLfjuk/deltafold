@@ -22,6 +22,7 @@ import {
 	namesFile,
 	passesLoader,
 	pathsInJson,
+	preloads,
 	spellingsOf,
 	tokensOf,
 } from "./mentions.ts";
@@ -160,12 +161,6 @@ const note = (found: ReadonlyMap<string, Set<string>>, from: string, targets: It
 /** Whether a directory is the root or below it. A path could go up from the root without end. */
 const isInside = (directory: string) =>
 	isWorkspacePath(directory) && !/^\.\.(?:\/|$)/.test(directory);
-
-/** The directories that paths lead to from others. */
-const chained = (starts: Iterable<string>, ends: Iterable<string>) =>
-	Array.from(starts).flatMap((start) =>
-		Array.from(ends, (end) => ReleaseSource.join(start, end) || "."),
-	);
 
 /**
  * Finds what the workspace modules of these projects load, and what else could lead to the
@@ -483,76 +478,80 @@ export const makeGraph = (
 
 		/**
 		 * Collects the directories besides its own where a loader of a module could start. Any
-		 * fixed path in a module that uses `createRequire` counts as the start of one, from the
-		 * module and from another start. `add` takes more strings of the module and gives the
-		 * directories that these add.
+		 * fixed path in a module that uses `createRequire` counts as the start of one, and so
+		 * does each file that a name leads to.
 		 */
-		const makeStarts = (origin: Loadable, text: string) => {
+		const makeStarts = (origin: Loadable) => {
 			const own = new Set([origin.path, origin.real].map(ReleaseSource.dirname));
-			const starts = new Set<string>();
-			const parts = new Set<string>();
-			const checked = new Set<string>();
+			const starts: Array<string> = [];
+			const checked = new Set<string>(own);
+			const entered = new Set<string>();
+			const routes = new Map<string, number>();
 
-			/** Adds these directories if they exist, and gives those that are new. */
-			const include = (directories: Iterable<string>, isChained: boolean) =>
+			const include = (directory: string): Effect.Effect<void> =>
 				Effect.gen(function* () {
-					const added: Array<string> = [];
+					if (checked.has(directory)) return;
 
-					for (const directory of directories) {
-						if (checked.has(directory) || own.has(directory)) continue;
+					checked.add(directory);
 
-						checked.add(directory);
+					if (!isInside(directory) || !(yield* runtime.exists(directory))) return;
 
-						if (!isInside(directory) || !(yield* runtime.exists(directory))) continue;
+					const real = yield* runtime.identify(directory);
 
-						const real = yield* runtime.identify(directory);
+					if (real !== directory) {
+						yield* include(real);
+						const count = (routes.get(real) ?? 0) + 1;
+						routes.set(real, count);
 
-						// A circular link gives one directory any number of paths.
-						if (isChained && (own.has(real) || starts.has(real))) continue;
+						// A path can go up from the link and not from its target, so both count. A
+						// circular link gives one directory any number of paths.
+						if (count > maximumRoutes) {
+							unfollowed ??= real;
 
-						for (const start of new Set(isChained ? [directory, real] : [directory]))
-							if (!starts.has(start) && isInside(start)) {
-								starts.add(start);
-								added.push(start);
-							}
+							return;
+						}
 					}
 
-					return added;
+					starts.push(directory);
 				});
 
-			const add = (texts: ReadonlyArray<string>) =>
+			const includeFiles = (files: Resolved["files"]) =>
 				Effect.gen(function* () {
-					if (!text.includes("createRequire")) return [];
-
-					// Only the directory of the path counts, which a last slash also shows.
-					const names = texts.map((entry) =>
-						/(?:^|[\\/])\.{1,2}$/.test(entry) ? `${entry}/_` : `${entry}_`,
-					);
-					const direct = new Set<string>();
-					const fresh = new Set<string>();
-
-					for (const { end, start } of yield* placesOf(origin, names)) {
-						direct.add(ReleaseSource.dirname(ReleaseSource.join(start, end)) || ".");
-						const part = ReleaseSource.dirname(end) || ".";
-
-						if (part !== "." && !parts.has(part)) fresh.add(part);
+					for (const { path, real } of files) {
+						yield* include(ReleaseSource.dirname(path) || ".");
+						yield* include(ReleaseSource.dirname(real) || ".");
 					}
-
-					const before = [...starts];
-					const added = yield* include(direct, false);
-
-					for (const part of fresh) parts.add(part);
-
-					added.push(...(yield* include(chained(before, fresh), true)));
-
-					// Each directory that this adds can be the start of others.
-					for (const start of added)
-						added.push(...(yield* include(chained([start], parts), true)));
-
-					return added;
 				});
 
-			return { add, starts };
+			return {
+				starts,
+				includeFiles,
+				/** Adds the directory of a path, and that of the file that a directory loads. */
+				includePath: (path: string, isDirectory: boolean) =>
+					Effect.gen(function* () {
+						const directory = isDirectory ? path : ReleaseSource.dirname(path) || ".";
+						yield* include(directory);
+
+						if (
+							entered.has(path) ||
+							!isInside(path) ||
+							!(yield* runtime.exists(directory)) ||
+							!(yield* runtime.exists(path))
+						)
+							return;
+
+						entered.add(path);
+
+						if ((yield* runtime.textOf(path)) === undefined)
+							yield* includeFiles(
+								(yield* runtime.resolve(
+									ReleaseSource.join(path, "_"),
+									".",
+									undefined,
+								)).files,
+							);
+					}),
+			};
 		};
 
 		const startedAt = new Map<string, Resolved["files"]>();
@@ -601,26 +600,72 @@ export const makeGraph = (
 				return files;
 			});
 
-		/** What the strings of a module lead to from the places where its loaders could start. */
-		const loadedFromStarts = (
-			starts: ReadonlyArray<string>,
-			literals: ReadonlyArray<Literal>,
-		) =>
-			Effect.gen(function* () {
-				const names = new Set(
-					literals.flatMap((literal) => (couldLoad(literal) ? literal.text : [])),
-				);
-				const found: Array<Loadable> = [];
+		const packageHomes = new Map<string, boolean>();
 
-				for (const start of starts)
-					for (const name of names) found.push(...(yield* loadedFromStart(start, name)));
+		/** Whether a name can be one of a package, so that looking for its file is worth it. */
+		const isPackaged = (directory: string, name: string) =>
+			Effect.gen(function* () {
+				if (name.startsWith("#")) return true;
+
+				const packageName = packageNameOf(name);
+
+				if (references.isPackage(packageName)) return true;
+
+				const start = yield* scopeOf(directory);
+				const key = `${start}\0${packageName}`;
+				const known = packageHomes.get(key);
+
+				if (known !== undefined) return known;
+
+				let isFound = false;
+
+				for (let at = start; !isFound; at = ReleaseSource.dirname(at) || ".") {
+					isFound = yield* runtime.exists(
+						ReleaseSource.join(at, "node_modules", packageName),
+					);
+
+					if (at === ".") break;
+				}
+
+				packageHomes.set(key, isFound);
+
+				return isFound;
+			});
+
+		/** The strings that a manifest could map, with the directories where a command can run. */
+		const mappableIn = ({ path }: Loadable, texts: Iterable<string>, hasPreload: boolean) =>
+			Effect.gen(function* () {
+				const directories = new Set([ReleaseSource.dirname(path) || ".", "."]);
+				const found: Array<{ readonly from: string; readonly name: string }> = [];
+
+				for (const name of new Set(texts)) {
+					if (
+						name.startsWith("#")
+							? name.length < 2
+							: isRelative(name) ||
+								isAbsolute(name) ||
+								!/^@?[\w][^\s*]*$/.test(name) ||
+								(!hasPreload && name.length === packageNameOf(name).length)
+					)
+						continue;
+
+					for (const from of directories)
+						if (yield* isPackaged(from, name)) found.push({ from, name });
+				}
 
 				return found;
 			});
 
-		const data = new Map<Scanned | string, ReadonlyArray<string>>();
-		/** Like `data`, for the search that decides what a release can remove. */
-		const wideData = new Map<Scanned | string, ReadonlyArray<string>>();
+		/** What a module can lead to through JSON and from other directories. */
+		type Reach = {
+			/** The JSON files that the module can load. */
+			readonly json: ReadonlyArray<string>;
+			/** What its strings lead to from the places where its loaders could start. */
+			readonly displaced: ReadonlyArray<Loadable>;
+		};
+		const reaches = new Map<Scanned | string, Reach>();
+		/** Like `reaches`, for the search that decides what a release can remove. */
+		const wideReaches = new Map<Scanned | string, Reach>();
 
 		/**
 		 * The JSON files that a module can load, also through a path in another of them. Any
@@ -629,10 +674,15 @@ export const makeGraph = (
 		 * manifest can also lead any name to JSON. With `isWide`, a loader of the module can also
 		 * start elsewhere. A copied change cannot use such a module, so only the search needs that.
 		 */
-		const jsonOf = (path: string, module: Scanned | undefined, text: string, isWide: boolean) =>
+		const reachOf = (
+			path: string,
+			module: Scanned | undefined,
+			text: string,
+			isWide: boolean,
+		) =>
 			Effect.gen(function* () {
 				const key = module?.from === path ? module : path;
-				const cache = isWide ? wideData : data;
+				const cache = isWide ? wideReaches : reaches;
 				const cached = cache.get(key);
 
 				if (cached !== undefined) return cached;
@@ -640,12 +690,86 @@ export const makeGraph = (
 				const own = module?.own ?? ownLoadsOf(text);
 				const target = yield* runtime.identify(path);
 				const origin = { path, real: target };
-				const { add: addStarts, starts } = makeStarts(origin, text);
-				const known: Array<Literal> = [];
+				const isDisplaced = isWide && text.includes("createRequire");
+				const { includeFiles, includePath, starts } = makeStarts(origin);
+				const names = new Set<string>();
+				const ends = new Map<
+					string,
+					{ readonly end: string; readonly isDirectory: boolean }
+				>();
+				const displaced = new Map<string, Loadable>();
 				const found = new Set<string>();
-				const add = (files: Resolved["files"]) => {
-					for (const { real } of files) if (isJson(real)) found.add(real);
-				};
+				let searched = 0;
+
+				const add = (files: Resolved["files"]) =>
+					Effect.gen(function* () {
+						for (const { real } of files) if (isJson(real)) found.add(real);
+
+						if (isDisplaced) yield* includeFiles(files);
+					});
+
+				/** Looks for these strings from a place where a loader could start. */
+				const searchFrom = (
+					start: string,
+					strings: Iterable<string>,
+					paths: Iterable<{ readonly end: string; readonly isDirectory: boolean }>,
+				) =>
+					Effect.gen(function* () {
+						for (const { end, isDirectory } of paths)
+							yield* includePath(ReleaseSource.join(start, end) || ".", isDirectory);
+
+						for (const name of strings) {
+							const files = yield* loadedFromStart(start, name);
+
+							for (const file of files) displaced.set(file.path, file);
+
+							yield* add(files);
+						}
+					});
+
+				/**
+				 * JSON can also hold the place where a loader starts, and what it finds can be the
+				 * start of another. So each string counts from each start, whichever comes first.
+				 */
+				const addDisplaced = (literals: ReadonlyArray<Literal>) =>
+					Effect.gen(function* () {
+						const strings = new Set<string>();
+						const paths = new Map<
+							string,
+							{ readonly end: string; readonly isDirectory: boolean }
+						>();
+
+						for (const literal of literals)
+							if (couldLoad(literal) && !names.has(literal.text))
+								strings.add(literal.text);
+
+						// Only the directory of the path counts, which a last slash also shows.
+						const texts = literals.map(({ text: entry }) =>
+							/(?:^|[\\/])\.{1,2}$/.test(entry) ? `${entry}/_` : `${entry}_`,
+						);
+
+						for (const { end: written, start } of yield* placesOf(origin, texts)) {
+							const isDirectory = /(?:^|\/)_$/.test(written);
+							const end = isDirectory
+								? ReleaseSource.dirname(written)
+								: written.replace(/_$/, "");
+							yield* includePath(ReleaseSource.join(start, end) || ".", isDirectory);
+							const id = `${end}\0${isDirectory}`;
+
+							if (!ends.has(id)) paths.set(id, { end, isDirectory });
+						}
+
+						for (const start of starts.slice(0, searched))
+							yield* searchFrom(start, strings, paths.values());
+
+						for (const name of strings) names.add(name);
+
+						for (const [id, end] of paths) ends.set(id, end);
+
+						for (; searched < starts.length; searched++)
+							yield* searchFrom(starts[searched] ?? ".", names, ends.values());
+					});
+
 				const addNamed = (literals: ReadonlyArray<Literal>) =>
 					Effect.gen(function* () {
 						const paths: Array<string> = [];
@@ -661,21 +785,13 @@ export const makeGraph = (
 							if (isPath) paths.push(name);
 
 							if (couldLoad(literal))
-								add((yield* runtime.resolve(path, name, undefined)).files);
+								yield* add((yield* runtime.resolve(path, name, undefined)).files);
 						}
 
 						for (const place of yield* placesOf(origin, paths))
-							add(yield* jsonFilesAt(place));
+							yield* add(yield* jsonFilesAt(place));
 
-						if (!isWide) return;
-
-						// JSON can also hold the place where a loader starts, and then the strings before
-						// it can lead to more from there.
-						const before = [...starts];
-						const added = yield* addStarts(literals.map((literal) => literal.text));
-						known.push(...literals);
-						add(yield* loadedFromStarts(before, literals));
-						add(yield* loadedFromStarts(added, known));
+						if (isDisplaced) yield* addDisplaced(literals);
 					});
 
 				for (const specifier of module?.specifiers ?? specifiersIn(text)) {
@@ -693,11 +809,11 @@ export const makeGraph = (
 							)) !== undefined
 						)
 					)
-						add((yield* runtime.resolve(path, name, knownOf(specifier))).files);
+						yield* add((yield* runtime.resolve(path, name, knownOf(specifier))).files);
 				}
 
 				for (const name of own.names)
-					add((yield* runtime.resolve(path, name, undefined)).files);
+					yield* add((yield* runtime.resolve(path, name, undefined)).files);
 
 				yield* addNamed(literalsOf(text));
 
@@ -706,26 +822,23 @@ export const makeGraph = (
 					yield* addNamed(literalsInJson(json, source));
 
 					for (const name of pathsInJson(source))
-						add((yield* runtime.resolve(path, name, undefined)).files);
+						yield* add((yield* runtime.resolve(path, name, undefined)).files);
 				}
 
-				const paths = [...found];
-				cache.set(key, paths);
+				const reach: Reach = { json: [...found], displaced: [...displaced.values()] };
+				cache.set(key, reach);
 
-				return paths;
+				return reach;
 			});
 
 		/** The JSON files that a file can load. `path` can go through a link to `real`. */
 		const jsonAt = (project: Project | undefined, { path, real }: Loadable, isWide: boolean) =>
 			Effect.gen(function* () {
-				return isModule(real)
-					? yield* jsonOf(
-							path,
-							moduleAt(project, real),
-							(yield* runtime.textOf(real)) ?? "",
-							isWide,
-						)
-					: [];
+				if (!isModule(real)) return [];
+
+				const text = (yield* runtime.textOf(real)) ?? "";
+
+				return (yield* reachOf(path, moduleAt(project, real), text, isWide)).json;
 			});
 
 		/** The strings of the JSON that a module can load. */
@@ -943,7 +1056,31 @@ export const makeGraph = (
 					(module?.specifiers ?? specifiersIn(text)).some(({ isErased }) => !isErased) ||
 					buildsStrings(text);
 
-				for (const place of yield* placesOf({ path, real }, fileNamesIn(text, literals))) {
+				const strings = fileNamesIn(text, literals);
+
+				// A command finds a name that a manifest maps from the directory where it runs.
+				for (const { from, name } of yield* mappableIn(
+					{ path, real },
+					strings,
+					preloads(text) || literals.some((literal) => preloads(literal.text)),
+				)) {
+					const { files, inputs } = yield* runtime.resolve(
+						ReleaseSource.join(from, "_"),
+						name,
+						undefined,
+					);
+
+					if (!names.has(name) && files.length + inputs.length > 0)
+						loads.push({
+							specifier: name,
+							files,
+							inputs,
+							isMissing: false,
+							isCertain: false,
+						});
+				}
+
+				for (const place of yield* placesOf({ path, real }, strings)) {
 					const { text: name } = place;
 					// Another module's loader can take any path, but most words are not paths.
 					const isPath = computes || isPathLike(name);
@@ -1065,17 +1202,25 @@ export const makeGraph = (
 				 * Follows the strings of a file to what the search of the workspace does not know: a
 				 * module whose name does not end like code, or a link.
 				 */
-				const followStrings = (file: Loadable, texts: Iterable<string>) =>
+				const followStrings = (file: Loadable, texts: ReadonlyArray<string>) =>
 					Effect.gen(function* () {
-						const mapped = Array.from(texts).flatMap((text) =>
-							spellingsOf(text).flatMap(references.mappedPaths),
-						);
+						const mapped = texts.flatMap((text) => references.mappedPaths(text));
 
 						for (const place of [
 							...(yield* placesOf(file, texts)),
 							...mapped.map((end) => ({ text: end, start: ".", end })),
 						]) {
 							const { files } = yield* unlistedAt(place);
+							note(
+								mentions,
+								file.real,
+								files.map(({ real }) => real),
+							);
+							follow(files);
+						}
+
+						for (const { from, name } of yield* mappableIn(file, texts, false)) {
+							const files = yield* loadedFromStart(from, name);
 							note(
 								mentions,
 								file.real,
@@ -1092,17 +1237,10 @@ export const makeGraph = (
 					text: string,
 				) =>
 					Effect.gen(function* () {
-						const literals = [
-							...literalsOf(text),
-							...(yield* literalsFrom(yield* jsonOf(path, module, text, true))),
-						];
-						const strings = fileNamesIn(text, literals);
-						yield* followStrings({ path, real }, strings);
+						const { displaced, json } = yield* reachOf(path, module, text, true);
+						const literals = [...literalsOf(text), ...(yield* literalsFrom(json))];
+						yield* followStrings({ path, real }, fileNamesIn(text, literals));
 
-						const displaced = yield* loadedFromStarts(
-							yield* makeStarts({ path, real }, text).add(strings),
-							literals,
-						);
 						note(
 							mentions,
 							real,
