@@ -652,9 +652,10 @@ find:
   any JSON that the module can load makes the analysis stale.
 - Every use of Node's `createRequire` in a helper, or in workspace code that the helper can
   load, must show that the loader starts at the module that makes it. That is a call with
-  `import.meta.url`, `import.meta.filename`, or `__filename`, or with `fileURLToPath` or
-  `pathToFileURL` of one of these. The location and the function can each be in a constant,
-  and an import can rename the function. Analysis reports any other use with
+  `import.meta.url`, `import.meta.filename`, or `__filename`, or with `fileURLToPath` of the
+  URL or `pathToFileURL` of a path. `pathToFileURL(import.meta.url)` gives another file, so it
+  is reported. The location and the function can each be in a constant, and an import can
+  rename the function. Analysis reports any other use with
   `UnresolvedBinding` and names the module. Examples are a call with
   `new URL("../config/", import.meta.url)` or `process.cwd()`, `createRequire.bind(null)`, and
   an export of the function. Such a loader finds paths, `#` names, and packages from another
@@ -664,7 +665,9 @@ find:
   Such code can still keep a pending file, as described below.
 - The compiler tells which `createRequire` a loaded project uses, so a local function or an
   import from another module with that name does not count. In any other file, analysis reads
-  the text, and can report a function of the module that only has the same name.
+  the text and accepts only the plain forms above. It reports any other spelling, such as
+  `tools["createRequire"](import.meta.url)`, and can report a function of the module that only
+  has the same name.
 - JSON also counts when a string of the module leads to it from one of the places that the
   search for references below uses, as in `join(root, "config", "settings.json")`. The string
   can have a space, and it can leave out `.json`. A single word such as `"settings"` counts
@@ -725,10 +728,15 @@ The search follows these rules:
   runs only when there is a pending file or a draft.
 - A path in a value or a key of any `.json` file counts like a string in code, whether or not
   analysis knows what loads the file. That includes a name that a wildcard in a manifest maps,
-  and a command such as `node launch`. A word in a longer sentence does not count. So a report that nobody loads, such as
+  and a command such as `node launch`. Such a name can also be an argument of the command. A
+  word in a longer sentence does not count. So a report that nobody loads, such as
   `coverage/files.json`, keeps a pending file that it names. The result names the report. Put
   such reports in a hidden directory, or delete them before the release. A copied declaration
   still depends only on the JSON that its helpers can load.
+- A loader that `createRequire` makes can start in another directory, as in
+  `createRequire(new URL("../config/", import.meta.url))`. So in a module that uses
+  `createRequire`, each name can also load from every directory that a fixed path in the
+  module leads to.
 - It then follows the imports, and the fixed paths that a loader could get, to code in the
   skipped directories. That code can require a pending file too. Code that nothing leads to
   stays unread.
@@ -810,10 +818,11 @@ The search follows these rules:
   the last case, the message names the limit and the path where the search stopped.
 
 An analysis reads each file once for the search, and so does `changedPaths`. In this
-repository, that is about 570 files. Reading them and following their imports takes about
-30 seconds. The tests of this package hold thousands of paths, which take most of that time.
+repository, that is about 570 files. Reading them and following their imports takes from 30 to
+60 seconds. The tests of this package hold thousands of paths, which take most of that time.
 A large JSON file adds to each analysis: about four seconds for a `package-lock.json` of 2 MB,
-and about three for a report of 4.5 MB.
+and about three for a report of 4.5 MB. When a loader from `createRequire` loads that
+`package-lock.json`, analysis takes about 14 seconds.
 
 It keeps some files without need. A string counts even if no loader gets it, such as a
 path in a test, in a comment, or in a link such as `"./next"`. A built file can repeat a

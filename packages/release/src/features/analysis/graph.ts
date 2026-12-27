@@ -5,10 +5,9 @@ import type { Project } from "typescript/async";
 
 import type { TypeScript } from "@deltafold/typescript";
 import { ReleaseSource } from "../workspace/index.ts";
-import { localOf, makeBindings } from "./bindings.ts";
+import { localOf } from "./bindings.ts";
 import { boundLoadsOf } from "./bound-loads.ts";
 import type { References } from "./contract.ts";
-import { makeCreatedLoaders } from "./created-loaders.ts";
 import type { Target } from "./evidence.ts";
 import { HiddenSearchLimit, isInHidden, makeHiddenFiles } from "./hidden-files.ts";
 import { loadsOf } from "./loads.ts";
@@ -34,7 +33,7 @@ import {
 	resolvesByPaths,
 } from "./module-map.ts";
 import type { OwnLoads } from "./own-loads.ts";
-import { ownLoadsOf, startsElsewhereIn } from "./own-loads.ts";
+import { ownLoadsOf } from "./own-loads.ts";
 import type { Reader } from "./reader.ts";
 import { ask } from "./reader.ts";
 import { hasCodeExtension, isModule, makeReferences } from "./references.ts";
@@ -141,6 +140,7 @@ const merge = (first: Scanned, second: Scanned): Scanned => ({
 	own: {
 		names: new Set([...first.own.names, ...second.own.names]),
 		isPartial: first.own.isPartial || second.own.isPartial,
+		startsElsewhere: first.own.startsElsewhere || second.own.startsElsewhere,
 	},
 });
 
@@ -471,24 +471,98 @@ export const makeGraph = (
 					: [];
 			});
 
+		/**
+		 * The directories besides its own where a loader of a module could start. Any fixed path
+		 * in a module that uses `createRequire` counts as the start of one.
+		 */
+		const startsOf = (origin: Loadable, text: string, texts: ReadonlyArray<string>) =>
+			Effect.gen(function* () {
+				if (!text.includes("createRequire")) return [];
+
+				const own = new Set([origin.path, origin.real].map(ReleaseSource.dirname));
+				const found = new Set<string>();
+
+				// Only the directory of the path counts, which a last slash also shows.
+				for (const { end, start } of yield* placesOf(
+					origin,
+					texts.map((entry) =>
+						/(?:^|[\\/])\.{1,2}$/.test(entry) ? `${entry}/_` : `${entry}_`,
+					),
+				)) {
+					const directory = ReleaseSource.dirname(ReleaseSource.join(start, end)) || ".";
+
+					if (!own.has(directory) && isWorkspacePath(directory)) found.add(directory);
+				}
+
+				return yield* Effect.filter([...found], runtime.exists);
+			});
+
+		const startedAt = new Map<string, Resolved["files"]>();
+
+		/** Finds what a name loads from a directory. Modules often share both. */
+		const loadedFromStart = (start: string, name: string) =>
+			Effect.gen(function* () {
+				const key = `${start}\0${name}`;
+				const known = startedAt.get(key);
+
+				if (known !== undefined) return known;
+
+				const { files } = yield* runtime.resolve(
+					ReleaseSource.join(start, "_"),
+					name,
+					undefined,
+				);
+				startedAt.set(key, files);
+
+				return files;
+			});
+
+		/** What the strings of a module lead to from the places where its loaders could start. */
+		const loadedFromStarts = (
+			starts: ReadonlyArray<string>,
+			literals: ReadonlyArray<Literal>,
+		) =>
+			Effect.gen(function* () {
+				const names = new Set(
+					literals.flatMap((literal) => (couldLoad(literal) ? literal.text : [])),
+				);
+				const found: Array<Loadable> = [];
+
+				for (const start of starts)
+					for (const name of names) found.push(...(yield* loadedFromStart(start, name)));
+
+				return found;
+			});
+
 		const data = new Map<Scanned | string, ReadonlyArray<string>>();
+		/** Like `data`, for the search that decides what a release can remove. */
+		const wideData = new Map<Scanned | string, ReadonlyArray<string>>();
 
 		/**
 		 * The JSON files that a module can load, also through a path in another of them. Any
 		 * path in a string counts. A single word counts when it ends in `.json`, when the module
 		 * computes the rest of the path, or when analysis cannot read what the loader gets. A
-		 * manifest can also lead any name to JSON.
+		 * manifest can also lead any name to JSON. With `isWide`, a loader of the module can also
+		 * start elsewhere. A copied change cannot use such a module, so only the search needs that.
 		 */
-		const jsonOf = (path: string, module: Scanned | undefined, text: string) =>
+		const jsonOf = (path: string, module: Scanned | undefined, text: string, isWide: boolean) =>
 			Effect.gen(function* () {
 				const key = module?.from === path ? module : path;
-				const known = data.get(key);
+				const cache = isWide ? wideData : data;
+				const known = cache.get(key);
 
 				if (known !== undefined) return known;
 
 				const own = module?.own ?? ownLoadsOf(text);
 				const target = yield* runtime.identify(path);
 				const origin = { path, real: target };
+				const starts = isWide
+					? yield* startsOf(
+							origin,
+							text,
+							literalsOf(text).map((literal) => literal.text),
+						)
+					: [];
 				const found = new Set<string>();
 				const add = (files: Resolved["files"]) => {
 					for (const { real } of files) if (isJson(real)) found.add(real);
@@ -513,6 +587,8 @@ export const makeGraph = (
 
 						for (const place of yield* placesOf(origin, paths))
 							add(yield* jsonFilesAt(place));
+
+						add(yield* loadedFromStarts(starts, literals));
 					});
 
 				for (const specifier of module?.specifiers ?? specifiersIn(text)) {
@@ -547,19 +623,20 @@ export const makeGraph = (
 				}
 
 				const paths = [...found];
-				data.set(key, paths);
+				cache.set(key, paths);
 
 				return paths;
 			});
 
 		/** The JSON files that a file can load. `path` can go through a link to `real`. */
-		const jsonAt = (project: Project | undefined, { path, real }: Loadable) =>
+		const jsonAt = (project: Project | undefined, { path, real }: Loadable, isWide: boolean) =>
 			Effect.gen(function* () {
 				return isModule(real)
 					? yield* jsonOf(
 							path,
 							moduleAt(project, real),
 							(yield* runtime.textOf(real)) ?? "",
+							isWide,
 						)
 					: [];
 			});
@@ -591,7 +668,7 @@ export const makeGraph = (
 				const holdsLoader = passesLoader(text);
 				const mayLoad = loadsValues(text);
 				const own = module?.own ?? ownLoadsOf(text);
-				const json = yield* jsonAt(project, { path, real });
+				const json = yield* jsonAt(project, { path, real }, false);
 				const literals = [...literalsOf(text), ...(yield* literalsFrom(json))];
 				const names = yield* ownNamesOf(path, own, literals);
 				const loads: Array<Load> = [];
@@ -828,15 +905,10 @@ export const makeGraph = (
 			Effect.gen(function* () {
 				if (!isModule(path)) return false;
 
-				const module = moduleAt(project, path);
+				const own =
+					moduleAt(project, path)?.own ?? ownLoadsOf((yield* runtime.textOf(path)) ?? "");
 
-				if (module === undefined)
-					return startsElsewhereIn((yield* runtime.textOf(path)) ?? "");
-
-				const source = { path: module.from, file: module.file, project: module.project };
-
-				return yield* makeCreatedLoaders(reader, source, makeBindings(reader, source))
-					.startsElsewhere;
+				return own.startsElsewhere;
 			});
 
 		/** The removable files that strings in a file could lead to, except the file itself. */
@@ -928,9 +1000,21 @@ export const makeGraph = (
 					Effect.gen(function* () {
 						const literals = [
 							...literalsOf(text),
-							...(yield* literalsFrom(yield* jsonOf(path, module, text))),
+							...(yield* literalsFrom(yield* jsonOf(path, module, text, true))),
 						];
-						yield* followStrings({ path, real }, fileNamesIn(text, literals));
+						const strings = fileNamesIn(text, literals);
+						yield* followStrings({ path, real }, strings);
+
+						const displaced = yield* loadedFromStarts(
+							yield* startsOf({ path, real }, text, strings),
+							literals,
+						);
+						note(
+							mentions,
+							real,
+							displaced.map((file) => file.real),
+						);
+						follow(displaced);
 
 						for (const name of yield* ownNamesOf(
 							path,
@@ -982,7 +1066,7 @@ export const makeGraph = (
 
 						const text = (yield* runtime.textOf(real)) ?? "";
 
-						const json = yield* jsonAt(undefined, { path, real });
+						const json = yield* jsonAt(undefined, { path, real }, true);
 						follow(json.map((found) => ({ path: found, real: found })));
 
 						for (const source of json) {
@@ -1197,7 +1281,7 @@ export const makeGraph = (
 
 							const [mentioned] = yield* mentionedIn(
 								real,
-								yield* jsonAt(project, { path, real }),
+								yield* jsonAt(project, { path, real }, false),
 							);
 
 							if (mentioned !== undefined)

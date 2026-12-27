@@ -3,7 +3,7 @@ import { Effect } from "effect";
 
 import { TypeScript } from "@deltafold/typescript";
 import { analyze, changedPaths } from "../src/features/analysis/index.ts";
-import { startsElsewhereIn } from "../src/features/analysis/own-loads.ts";
+import { ownLoadsOf } from "../src/features/analysis/own-loads.ts";
 import { CompilerProcess, memoryWorkspace, root } from "./__fixtures__/analysis.ts";
 import { a, importItem, next, pending, select } from "./__fixtures__/consumption.ts";
 import type { Files } from "./__fixtures__/release-workspace.ts";
@@ -54,6 +54,8 @@ const forms = [
 	(base: string) =>
 		`import { createRequire } from "node:module";\nconst first = ${base};\nconst base = first;\nconst load = createRequire(base);`,
 ];
+/** Whether only the compiler can tell what a form does. The text alone never proves it. */
+const isOnlyBound = (code: string) => /\["createRequire"\]|\(0, /.test(code);
 const own = [
 	"import.meta.url",
 	"import.meta.filename",
@@ -80,7 +82,9 @@ const makes = 'import { createRequire } from "node:module";\n';
  */
 const cases: ReadonlyArray<readonly [code: string, isReported: boolean, inText?: boolean]> = [
 	...forms.flatMap((form, index) =>
-		(index === 0 ? own : own.slice(0, 1)).map((base) => [form(base), false] as const),
+		(index === 0 ? own : own.slice(0, 1)).map(
+			(base) => [form(base), false, isOnlyBound(form(base))] as const,
+		),
 	),
 	...forms.flatMap((form, index) =>
 		(index === 0 ? elsewhere : elsewhere.slice(0, 1)).map(
@@ -150,6 +154,7 @@ const cases: ReadonlyArray<readonly [code: string, isReported: boolean, inText?:
 	[
 		'const node_module_1 = require("node:module");\nconst load = (0, node_module_1.createRequire)(__filename);',
 		false,
+		true,
 	],
 	[
 		'const node_module_1 = require("node:module");\nconst load = (0, node_module_1.createRequire)(__dirname);',
@@ -166,6 +171,100 @@ const cases: ReadonlyArray<readonly [code: string, isReported: boolean, inText?:
 		false,
 		true,
 	],
+	// Node takes a URL in place of a path for the name of another file.
+	[`${makes}const load = createRequire(pathToFileURL(import.meta.url));`, true],
+	[`${makes}const load = createRequire(fileURLToPath(import.meta.filename));`, true],
+	[
+		`${makes}const here = import.meta.url;\nconst load = createRequire(pathToFileURL(here));`,
+		true,
+	],
+	[`${makes}const load = createRequire(pathToFileURL(import.meta.filename));`, false],
+	[
+		`${makes}const here = fileURLToPath(import.meta.url);\nconst load = createRequire(pathToFileURL(here));`,
+		false,
+	],
+	// Names that get another value somewhere.
+	[
+		`${makes}let here = ${elsewhere[0]};\nhere = fileURLToPath(here);\nconst load = createRequire(here);`,
+		true,
+	],
+	[
+		`${makes}let here = fileURLToPath(there);\nlet there = pathToFileURL(here);\nconst load = createRequire(here);`,
+		true,
+	],
+	[
+		`${makes}let base = import.meta.url;\nfor (base of [${elsewhere[0]}]) {}\nconst load = createRequire(base);`,
+		true,
+	],
+	[
+		`${makes}let base = import.meta.url;\n[base] = [${elsewhere[0]}];\nconst load = createRequire(base);`,
+		true,
+	],
+	[
+		`${makes}let base = import.meta.url;\n({ base } = { base: ${elsewhere[0]} });\nconst load = createRequire(base);`,
+		true,
+	],
+	[`${makes}const start = (__filename: string) => createRequire(__filename);`, true],
+	[`${makes}function start(__filename: string) {\n\treturn createRequire(__filename);\n}`, true],
+	[
+		`${makes}const base = import.meta.url;\nconst start = (base: string) => createRequire(base);`,
+		true,
+	],
+	[`${makes}const start = ({ base }: { base: string }) => createRequire(base);`, true],
+	[
+		'import { createRequire } from "node:module";\nconst fileURLToPath = (url: string) => `${url}/../../config/_.js`;\nconst load = createRequire(fileURLToPath(import.meta.url)); // own function',
+		true,
+	],
+	[
+		`${makes}const base = import.meta.url;\nfunction label(base: string) {\n\tbase += "!";\n\treturn base;\n}\nconst load = createRequire(base);`,
+		false,
+		true,
+	],
+	// Patterns that use or export the function.
+	[`${makes}const { make = createRequire } = {};\nconst load = make(${elsewhere[0]});`, true],
+	[`${makes}const [make = createRequire] = [];\nconst load = make(${elsewhere[0]});`, true],
+	[
+		`${makes}const { tools: { make = createRequire } = {} } = {};\nconst load = make(${elsewhere[0]});`,
+		true,
+	],
+	[`${makes}const start = (make = createRequire) => make(${elsewhere[0]});`, true],
+	['export const { createRequire: make } = await import("node:module");', true],
+	['export const { createRequire } = process.getBuiltinModule("node:module");', true],
+	[
+		`import * as tools from "node:module";\nconst { createRequire: make = tools.createRequire } = tools;\nconst load = make(${elsewhere[0]});`,
+		true,
+	],
+	// Objects that could be the module of Node.
+	[
+		`import * as mod from "node:module";\nlet m = { createRequire: (base: unknown) => base };\nm = mod;\nconst load = m.createRequire(${elsewhere[0]});`,
+		true,
+	],
+	[
+		`import * as mod from "node:module";\nconst m = { mod };\nconst load = m.mod.createRequire(${elsewhere[0]});`,
+		true,
+	],
+	[
+		`import * as mod from "node:module";\nconst m = Object.assign({ createRequire: (base: unknown) => base }, mod);\nconst load = m.createRequire(${elsewhere[0]});`,
+		true,
+	],
+	[
+		`import * as own from "./own.ts";\nimport * as mod from "node:module";\nlet m = own;\nm = mod;\nconst load = m.createRequire(${elsewhere[0]});`,
+		true,
+	],
+	// Spellings of the module.
+	[
+		`const { createRequire } = await import(\`node:module\`);\nconst load = createRequire(${elsewhere[0]});`,
+		true,
+	],
+	[
+		`const { createRequire } = await import(\`node:module\`);\nconst load = createRequire(import.meta.url);`,
+		false,
+	],
+	[
+		`const { createRequire } = await import("node:" + "module");\nconst load = createRequire(${elsewhere[0]});`,
+		true,
+	],
+	[`const quote = /'/;\n${makes}const load = createRequire(${elsewhere[0]}); // it's`, true],
 	// Code that only uses the same name.
 	[
 		'import { createRequire } from "./own.ts";\nconst load = createRequire(process.cwd());',
@@ -175,13 +274,17 @@ const cases: ReadonlyArray<readonly [code: string, isReported: boolean, inText?:
 		'import { createRequire } from "./own.ts";\nimport { builtinModules } from "node:module";\nconst load = createRequire(builtinModules);',
 		false,
 	],
-	['import * as tools from "./own.ts";\nconst load = tools.createRequire(process.cwd());', false],
+	[
+		'import * as tools from "./own.ts";\nconst load = tools.createRequire(process.cwd());',
+		false,
+		true,
+	],
 	[
 		"const createRequire = (base: string) => base;\nconst load = createRequire(process.cwd());",
 		false,
 	],
 	[
-		'const tools = { createRequire: (base: string) => base };\nconst load = tools.createRequire("module");',
+		'const tools = { createRequire: (base: string) => base };\nconst load = tools.createRequire("base");',
 		false,
 		true,
 	],
@@ -233,12 +336,51 @@ layer(CompilerProcess.layer)("created loaders", (it) => {
 					const text = /fileURLToPath|pathToFileURL/.test(code)
 						? `import { fileURLToPath, pathToFileURL } from "node:url";\n${code}`
 						: code;
-					expect(startsElsewhereIn(text)).toBe(inText);
+					expect(ownLoadsOf(text).startsElsewhere).toBe(inText);
 					expect(
 						yield* problemsIn({ "docs/helper.ts": `${text}${guide}` }),
 					).toMatchObject(isReported ? [{ message: needs("docs/helper.ts") }] : []);
 				}),
 		);
+
+	// A call that counts as proved must also show what its loader gets.
+	for (const code of forms
+		.map((form) => form("import.meta.url"))
+		.concat(
+			`${makes}const start = () => createRequire(import.meta.url);\nconst load = start();`,
+			`${makes}const { resolve: load } = createRequire(import.meta.url);`,
+			`${makes}const load = isLocal ? createRequire(import.meta.url) : other;`,
+			`${makes}let load;\nload = createRequire(import.meta.url);`,
+			`${makes}const tools = { load: createRequire(import.meta.url) };\nconst { load } = tools;`,
+			'const load = (await import("node:module")).createRequire(import.meta.url);',
+			`${makes}const loaders = new Map([["own", createRequire(import.meta.url)]]);\nconst load = loaders.get("own");`,
+			"const start = () => require;\nconst load = start();",
+			"const load = isLocal ? require : other;",
+		)) {
+		const extensions = isOnlyBound(code) ? ["ts"] : ["ts", "mjs"];
+
+		for (const extension of extensions)
+			it.effect(
+				`finds what a loader misses in ${extension} for ${JSON.stringify(code)}`,
+				() =>
+					Effect.gen(function* () {
+						const files = {
+							"docs/helper.ts": `import "./child.${extension}";${guide}`,
+							[`docs/child.${extension}`]: `${code}\nload(".");\n`,
+							"docs/package.json": '{ "main": "./dist/index.js" }',
+						};
+						expect(
+							yield* problemsIn({
+								...files,
+								"docs/dist/index.js": "exports.a = 1;\n",
+							}),
+						).toEqual([]);
+						expect(yield* problemsIn(files)).toMatchObject([
+							{ message: expect.stringContaining('needs "." in docs/child') },
+						]);
+					}),
+			);
+	}
 
 	const moved = `${makes}const load = createRequire(new URL("../config/", import.meta.url));\nload("./guide.cjs");\n`;
 

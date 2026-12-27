@@ -5,18 +5,19 @@ import {
 	isArrowFunction,
 	isBinaryExpression,
 	isBindingElement,
+	isBlock,
 	isCallExpression,
 	isConditionalExpression,
 	isFunctionDeclaration,
 	isFunctionExpression,
 	isIdentifier,
-	isImportSpecifier,
-	isMetaProperty,
 	isParameterDeclaration,
 	isPropertyAccessExpression,
 	isPropertyAssignment,
+	isPropertyDeclaration,
+	isReturnStatement,
 	isShorthandPropertyAssignment,
-	isStringLiteral,
+	isStringLiteralLikeNode,
 	isTemplateExpression,
 	isVariableDeclaration,
 	SyntaxKind,
@@ -24,7 +25,7 @@ import {
 
 import type { Local, Value } from "./bindings.ts";
 import { isRead, makeBindings } from "./bindings.ts";
-import { makeCreatedLoaders } from "./created-loaders.ts";
+import { createdLoadersOf, isCreatorExport } from "./created-loaders.ts";
 import { calleeOf } from "./loads.ts";
 import type { OwnLoads } from "./own-loads.ts";
 import { ownPaths } from "./own-loads.ts";
@@ -34,29 +35,19 @@ import { literalText, memberOfAccess, unwrap } from "./syntax.ts";
 const isFunction = (node: Node) =>
 	isArrowFunction(node) || isFunctionExpression(node) || isFunctionDeclaration(node);
 
+/** Operators that give one of their sides. */
+const choices: ReadonlySet<SyntaxKind> = new Set([
+	SyntaxKind.AmpersandAmpersandToken,
+	SyntaxKind.BarBarToken,
+	SyntaxKind.QuestionQuestionToken,
+]);
+
 /** Whether `boundLoadsOf` reads each value of a parameter at the calls of its function. */
 const isPassedOn = (node: Node) =>
 	isParameterDeclaration(node) &&
 	isFunction(node.parent) &&
 	node.parent.parameters[0] === node &&
 	(isFunctionDeclaration(node.parent) || isVariableDeclaration(node.parent.parent));
-
-const createsLoader = (value: Value, local: Local | undefined) =>
-	Effect.succeed(
-		!isIdentifier(value) && !isFunctionDeclaration(value)
-			? memberOfAccess(value)?.name === "createRequire"
-			: local?.nodes.some((node) => {
-					if (!isImportSpecifier(node) && !isBindingElement(node)) return false;
-
-					const name = node.propertyName ?? node.name;
-
-					return (
-						name !== undefined &&
-						(isIdentifier(name) || isStringLiteral(name)) &&
-						name.text === "createRequire"
-					);
-				}) === true,
-	);
 
 /**
  * Like `ownLoadsOf`, but for a file that the compiler has. It uses the binding of each name at
@@ -72,12 +63,21 @@ export const boundLoadsOf = (reader: Reader, source: Source) =>
 		/** Values that the file puts where another function can call them. */
 		const handed: Array<Expression> = [];
 
+		/** Every identifier and string, by its text. */
+		const written = new Map<string, Array<Node>>();
+		let exportsCreator = false;
+
 		const visit = (node: Node): void => {
-			if (
-				(isIdentifier(node) || isStringLiteral(node)) &&
-				(node.text === "require" || node.text === "createRequire")
-			)
-				uses++;
+			if (isIdentifier(node) || isStringLiteralLikeNode(node)) {
+				const known = written.get(node.text);
+
+				if (known === undefined) written.set(node.text, [node]);
+				else known.push(node);
+
+				if (node.text === "require" || node.text === "createRequire") uses++;
+			}
+
+			if (isCreatorExport(node)) exportsCreator = true;
 
 			if (isCallExpression(node)) {
 				const [first] = node.arguments;
@@ -101,6 +101,25 @@ export const boundLoadsOf = (reader: Reader, source: Source) =>
 			)
 				handed.push(node.expression);
 			else if (isArrayLiteralExpression(node)) handed.push(...node.elements);
+			// A value from a condition, a function, or a pattern hides it too.
+			else if (isConditionalExpression(node)) handed.push(node.whenTrue, node.whenFalse);
+			else if (isBinaryExpression(node)) {
+				const { kind } = node.operatorToken;
+
+				if (choices.has(kind)) handed.push(node.left, node.right);
+				else if (kind === SyntaxKind.EqualsToken && !isIdentifier(unwrap(node.left)))
+					handed.push(node.right);
+			} else if (isReturnStatement(node) && node.expression !== undefined)
+				handed.push(node.expression);
+			else if (isArrowFunction(node) && !isBlock(node.body)) handed.push(node.body);
+			else if (
+				(isPropertyDeclaration(node) ||
+					isBindingElement(node) ||
+					isParameterDeclaration(node) ||
+					(isVariableDeclaration(node) && !isIdentifier(node.name))) &&
+				node.initializer !== undefined
+			)
+				handed.push(node.initializer);
 
 			node.forEachChild(visit);
 		};
@@ -110,11 +129,18 @@ export const boundLoadsOf = (reader: Reader, source: Source) =>
 		let isPartial = false;
 
 		// The syntax decides this, because no search of the text knows every form of a call.
-		if (uses === 0) return { names, isPartial } satisfies OwnLoads;
+		if (uses === 0)
+			return { names, isPartial, startsElsewhere: exportsCreator } satisfies OwnLoads;
 
 		const bindings = makeBindings(reader, source);
 		const { find, valuesOf } = bindings;
-		const { converts } = makeCreatedLoaders(reader, source, bindings);
+		const { isOwn, startsElsewhere } = yield* createdLoadersOf(
+			reader,
+			source,
+			bindings,
+			written,
+			exportsCreator,
+		);
 
 		/** Whether a node, or what a name in it stands for, meets a condition. */
 		const some = (
@@ -141,30 +167,6 @@ export const boundLoadsOf = (reader: Reader, source: Source) =>
 					if (yield* some(value, next, test)) return true;
 
 				return false;
-			});
-
-		const isModulePath = (
-			value: Value,
-			local: Local | undefined,
-		): Effect.Effect<boolean, Failure> =>
-			Effect.gen(function* () {
-				if (isIdentifier(value)) return value.text === "__filename" && local === undefined;
-
-				if (isCallExpression(value)) {
-					const [first] = value.arguments;
-
-					return (
-						first !== undefined &&
-						(yield* converts(unwrap(value.expression))) &&
-						(yield* some(unwrap(first), new Set(), isModulePath))
-					);
-				}
-
-				return (
-					isPropertyAccessExpression(value) &&
-					isMetaProperty(value.expression) &&
-					(value.name.text === "url" || value.name.text === "filename")
-				);
 			});
 
 		/** Whether a function passes its first parameter to a loader of the module. */
@@ -238,15 +240,7 @@ export const boundLoadsOf = (reader: Reader, source: Source) =>
 						);
 					}
 
-					if (!isCallExpression(value)) return yield* passesOn(value, seen);
-
-					const [base] = value.arguments;
-
-					return (
-						base !== undefined &&
-						(yield* some(unwrap(value.expression), new Set(), createsLoader)) &&
-						(yield* some(unwrap(base), new Set(), isModulePath))
-					);
+					return isCallExpression(value) ? isOwn(value) : yield* passesOn(value, seen);
 				}),
 			);
 
@@ -341,5 +335,5 @@ export const boundLoadsOf = (reader: Reader, source: Source) =>
 		for (const value of handed)
 			if (!isPartial && (yield* isLoader(value, new Set()))) isPartial = true;
 
-		return { names, isPartial } satisfies OwnLoads;
+		return { names, isPartial, startsElsewhere } satisfies OwnLoads;
 	});

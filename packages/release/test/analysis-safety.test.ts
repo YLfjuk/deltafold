@@ -3217,6 +3217,12 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 					['{ "acme/changes/http": true }', "mentioned"],
 					['{ "runs": [{ "run": "renamed/changes/http" }] }', "mentioned"],
 					['{ "run": "acme/changes/other" }', undefined],
+					['{ "cmd": "node --require acme/changes/http index.js" }', "mentioned"],
+					['{ "node --require acme/changes/http index.js": 1 }', "mentioned"],
+					['{ "cmd": "node --require=acme/changes/http index.js" }', "mentioned"],
+					['{ "cmd": "sh -c \'node -r renamed/changes/http index.js\'" }', "mentioned"],
+					['{ "cmd": ["node", "-r", "acme/changes/http"] }', "mentioned"],
+					['{ "cmd": "node --require acme/changes/other index.js" }', undefined],
 				] as const
 			).map(
 				([text, reason]) =>

@@ -74,7 +74,7 @@ export const makeBindings = (reader: Reader, source: Source) => {
 	const assigned = new Map<string, Array<{ name: Identifier; value: Expression }>>();
 	const locals = new Map<Identifier, Local | undefined>();
 	/** Names that code joins more text to with `+=`. */
-	const joined = new Set<string>();
+	const joined = new Map<string, Array<Identifier>>();
 
 	const assign = (target: Node, value: Expression): void => {
 		if (isIdentifier(target)) {
@@ -92,7 +92,7 @@ export const makeBindings = (reader: Reader, source: Source) => {
 		if (isBinaryExpression(node) && node.operatorToken.kind === SyntaxKind.PlusEqualsToken) {
 			const left = unwrap(node.left);
 
-			if (isIdentifier(left)) joined.add(left.text);
+			if (isIdentifier(left)) joined.set(left.text, [...(joined.get(left.text) ?? []), left]);
 		}
 
 		if (isBinaryExpression(node) && assignments.has(node.operatorToken.kind)) {
@@ -139,7 +139,16 @@ export const makeBindings = (reader: Reader, source: Source) => {
 			return values;
 		});
 
-	return { find, isJoined: (name: Identifier) => joined.has(name.text), valuesOf };
+	/** Whether code joins more text to a name. */
+	const isJoined = (name: Identifier, { id }: Local) =>
+		Effect.gen(function* () {
+			for (const other of joined.get(name.text) ?? [])
+				if ((yield* find(other))?.id === id) return true;
+
+			return false;
+		});
+
+	return { find, isJoined, valuesOf };
 };
 
 export type Bindings = ReturnType<typeof makeBindings>;

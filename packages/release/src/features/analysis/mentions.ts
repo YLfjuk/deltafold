@@ -259,6 +259,17 @@ const pathsInCommand = (command: string) =>
 			(isCodePath(word) || /\/|^\./.test(tailOf(word))),
 	);
 
+/** Whether a string can hold a path beside other words. */
+const isCommand = (text: string) => /[\s=,;&|<>]/.test(text);
+
+const pathsInCommands = (commands: ReadonlyArray<string>) =>
+	Array.from(new Set(commands.flatMap(pathsInCommand)), (path): Literal => ({
+		text: path,
+		position: isCodePath(path) ? "other" : "word",
+		isErased: false,
+		isPart: true,
+	}));
+
 /**
  * Gives a function that finds the end of the space and the comments at a position. It reads
  * each comment once, because many words in a long comment can look like an import.
@@ -619,7 +630,7 @@ const readLiterals = (text: string): ReadonlyArray<Literal> => {
 
 	// A string can be a command or a flag that holds a path beside other words.
 	const commands = Array.from(found.values()).flatMap((literal) =>
-		/[\s=,;&|<>]/.test(literal.text) && !literal.isErased ? literal.text : [],
+		isCommand(literal.text) && !literal.isErased ? literal.text : [],
 	);
 
 	for (const { index, text: written } of longStringsOf(text)) {
@@ -632,13 +643,7 @@ const readLiterals = (text: string): ReadonlyArray<Literal> => {
 
 	for (const path of joined) add({ ...path, isErased: false, isPart: true });
 
-	for (const path of new Set(commands.flatMap(pathsInCommand)))
-		add({
-			text: path,
-			position: isCodePath(path) ? "other" : "word",
-			isErased: false,
-			isPart: true,
-		});
+	for (const literal of pathsInCommands(commands)) add(literal);
 
 	return [...found.values()];
 };
@@ -824,9 +829,11 @@ export const literalsInJson = (path: string, text: string): ReadonlyArray<Litera
 		),
 	);
 
-	return Array.from(new Set([...values, ...keys]), (value) => ({
+	const strings = new Set([...values, ...keys]);
+
+	const whole = Array.from(strings, (value) => ({
 		text: value,
-		position: "other",
+		position: "other" as const,
 		isErased: false,
 		// These do not have to load: a pattern, a declaration file, the name of the package itself,
 		// and a key of a manifest.
@@ -836,6 +843,8 @@ export const literalsInJson = (path: string, text: string): ReadonlyArray<Litera
 			value === own ||
 			(isPackageManifest(path) && !values.has(value)),
 	}));
+
+	return [...whole, ...pathsInCommands([...strings].filter(isCommand))];
 };
 
 /** What the wildcard `*` of an absolute path stands for in the path of a file, if it fits. */

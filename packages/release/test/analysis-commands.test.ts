@@ -483,6 +483,114 @@ layer(CompilerProcess.layer)("consumption safety", (it) => {
 				);
 			}
 
+			// A loader of the workspace can start in another directory than its module.
+			for (const [name, script, code, files, isUsed = true] of [
+				[
+					"a directory with JSON",
+					"docs/launch-tool",
+					'const read = createRequire(new URL("../config/", import.meta.url));\nconst load = createRequire(import.meta.url);\nload(read("./settings.json").run);',
+					{ "config/settings.json": '{ "run": "./launch-tool" }' },
+				],
+				[
+					"a file",
+					"tools/bin/run",
+					'createRequire(new URL("../tools/load.cjs", import.meta.url))("./bin/run");',
+					{},
+				],
+				[
+					"a constant",
+					"tools/bin/run",
+					'const base = new URL("../tools/", import.meta.url);\nconst make = createRequire;\nmake(base)("./bin/run");',
+					{},
+				],
+				[
+					"an absolute directory",
+					"tools/bin/run",
+					`createRequire("${root}/tools/")("./bin/run");`,
+					{},
+				],
+				[
+					"a URL of a directory",
+					"tools/bin/run",
+					`createRequire("file://${root}/tools/")("./bin/run");`,
+					{},
+				],
+				[
+					"a joined path",
+					"tools/bin/run",
+					'createRequire(join(process.cwd(), "tools", "load.cjs"))("./bin/run");',
+					{},
+				],
+				[
+					"the directory above",
+					"bin/run",
+					'createRequire(new URL("..", import.meta.url))("./bin/run");',
+					{},
+				],
+				[
+					"a private name",
+					"tools/bin/run",
+					'createRequire(new URL("../tools/load.cjs", import.meta.url))("#run");',
+					{ "tools/package.json": '{ "imports": { "#run": "./bin/run" } }' },
+				],
+				[
+					"the entry of a directory",
+					"tools/bin/run",
+					'createRequire(new URL("../tools/load.cjs", import.meta.url))(".");',
+					{ "tools/package.json": '{ "main": "bin/run" }' },
+				],
+				[
+					"JSON that names the script",
+					"tools/bin/run",
+					'const read = createRequire(new URL("../tools/load.cjs", import.meta.url));\nread(read("./settings.json").run);',
+					{ "tools/settings.json": '{ "run": "./bin/run" }' },
+				],
+				[
+					"another directory",
+					"tools/bin/run",
+					'createRequire(new URL("../config/load.cjs", import.meta.url))("./bin/run");',
+					{ "config/load.cjs": "exports.a = 1;\n" },
+					false,
+				],
+			] as const) {
+				for (const user of ["docs/use.mjs", "docs/use.ts"])
+					it.effect(
+						`${isUsed ? "follows" : "skips"} ${script} to ${target} for a loader of ${user} from ${name}`,
+						() => {
+							const memory = memoryWorkspace({
+								...files,
+								[user]: `import { createRequire } from "node:module";\n${code}\n`,
+								[script]: "exports.a = 1;\n",
+								[a]: pending("a"),
+								[next]: select(importItem),
+							});
+
+							return Effect.gen(function* () {
+								const workspace = yield* TypeScript.Workspace;
+								const before = yield* analyze({ packages });
+								expect(consumption(before, next)).toMatchObject([
+									{ action: "consume" },
+								]);
+
+								const up = "../".repeat(script.split("/").length - 1) || "./";
+								memory.files.set(
+									`${root}/${script}`,
+									`require("${up}${target}");\n`,
+								);
+								expect(yield* changedPaths(workspace, before.evidence)).toEqual(
+									isUsed ? [script] : [],
+								);
+								expect(
+									consumption(yield* analyze({ packages }), next),
+								).toMatchObject([{ action: isUsed ? "retain" : "consume" }]);
+							}).pipe(
+								// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
+								Effect.provide(memory.layer),
+							);
+						},
+					);
+			}
+
 			for (const [content, isUsed = true] of [
 				['{ "cmd": "node launch-tool" }'],
 				['{ "cmd": "node ./launch-tool" }'],
