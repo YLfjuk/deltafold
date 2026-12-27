@@ -11,6 +11,9 @@ import { linkTo, packages } from "./__fixtures__/release-workspace.ts";
 /** The parts of a path without its extension, as arguments. */
 const partsOf = (file: string) => file.replace(/\.ts$/, "").split("/").join('", "');
 
+/** The last name of a path without its extension. */
+const partOf = (file: string) => file.replace(/^.*\/|\.ts$/g, "");
+
 const scriptWith = (file: string) =>
 	JSON.stringify({ name: "app", scripts: { x: `node --import="${file}" w.cjs` } });
 
@@ -44,61 +47,50 @@ layer(CompilerProcess.layer)("consumption safety", (it) => {
 			["`${__dirname}/config/settings`", "tools/config/settings.json"],
 			['__dirname + "/config/settings.json"', "tools/config/settings.json"],
 			['path.join(__dirname, ".private", "settings.json")', "tools/.private/settings.json"],
-			['path.join(__dirname, "config", "other.json")', "tools/config/settings.json"],
 			['path.join(__dirname, "user settings.json")', "tools/user settings.json"],
 			['path.join(__dirname, "my config/settings.json")', "tools/my config/settings.json"],
-			['path.join(__dirname, "other settings.json")', "tools/user settings.json"],
 			["`${__dirname}/config/settings`", "tools/config/settings.json", nested],
-			["`${__dirname}/config/other`", "tools/config/settings.json", nested],
 			['__dirname + "/config/settings"', "tools/config/settings.json", nested],
 			['path.resolve(__dirname + "/config/settings")', "tools/config/settings.json", nested],
 			['path.join(process.cwd(), "config/settings")', "config/settings.json", imported],
 			['path.join(__dirname, "settings")', "tools/settings.json", imported],
 			['path.join(__dirname, /* here */ "settings")', "tools/settings.json", imported],
 			['path.resolve("settings")', "settings.json", imported],
-			['path.join(__dirname, "other")', "tools/settings.json", imported],
 		] as const) {
-			const isUsed = !load.includes("other");
-
 			for (const target of [a, next])
-				it.effect(
-					`${isUsed ? "follows" : "skips"} ${file} for ${codeOf(load)} when it names ${target}`,
-					() => {
-						const memory = memoryWorkspace({
-							...tool(codeOf(load)),
-							"tools/load.cjs": "exports.load = require;\n",
-							"tools/child.cjs": "exports.a = 1;\n",
-							"tools/other.cjs": "exports.a = 1;\n",
-							[file]: '{ "run": "./child.cjs" }\n',
-							[a]: pending("a"),
-							[next]: select(importItem),
-						});
+				it.effect(`follows ${file} for ${codeOf(load)} when it names ${target}`, () => {
+					const memory = memoryWorkspace({
+						...tool(codeOf(load)),
+						"tools/load.cjs": "exports.load = require;\n",
+						"tools/child.cjs": "exports.a = 1;\n",
+						"tools/other.cjs": "exports.a = 1;\n",
+						[file]: '{ "run": "./child.cjs" }\n',
+						[a]: pending("a"),
+						[next]: select(importItem),
+					});
 
-						return Effect.gen(function* () {
-							const workspace = yield* TypeScript.Workspace;
-							const before = yield* analyze({ packages });
-							expect(consumption(before, next)).toMatchObject([
-								{ action: "consume" },
-							]);
+					return Effect.gen(function* () {
+						const workspace = yield* TypeScript.Workspace;
+						const before = yield* analyze({ packages });
+						expect(consumption(before, next)).toMatchObject([{ action: "consume" }]);
 
-							memory.files.set(`${root}/${file}`, '{ "run": "./other.cjs" }\n');
-							expect(consumption(yield* analyze({ packages }), next)).toMatchObject([
-								{ action: "consume" },
-							]);
+						memory.files.set(`${root}/${file}`, '{ "run": "./other.cjs" }\n');
+						expect(consumption(yield* analyze({ packages }), next)).toMatchObject([
+							{ action: "consume" },
+						]);
 
-							memory.files.set(`${root}/${file}`, `{ "run": "../${target}" }\n`);
-							expect(yield* changedPaths(workspace, before.evidence)).toEqual(
-								isUsed ? expect.arrayContaining([file]) : [],
-							);
-							expect(consumption(yield* analyze({ packages }), next)).toMatchObject([
-								{ action: isUsed ? "retain" : "consume" },
-							]);
-						}).pipe(
-							// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
-							Effect.provide(memory.layer),
+						memory.files.set(`${root}/${file}`, `{ "run": "../${target}" }\n`);
+						expect(yield* changedPaths(workspace, before.evidence)).toEqual(
+							expect.arrayContaining([file]),
 						);
-					},
-				);
+						expect(consumption(yield* analyze({ packages }), next)).toMatchObject([
+							{ action: "retain" },
+						]);
+					}).pipe(
+						// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
+						Effect.provide(memory.layer),
+					);
+				});
 		}
 
 		for (const [load, file, loader = "require"] of [
@@ -118,14 +110,46 @@ layer(CompilerProcess.layer)("consumption safety", (it) => {
 			['__dirname + "/" + // name\n"guide"', "docs/guide.json", "load"],
 			['__dirname + "/" + (("guide"))', "docs/guide.json", "load"],
 			['"./" + ("guide") + ".json"', "docs/guide.json", "load"],
+			['__dirname + path.sep + "guide"', "docs/guide.json", "load"],
+			['__dirname + "/" + ("gui" + "de")', "docs/guide.json", "load"],
+			['path.join(__dirname, ("guide"))', "docs/guide.json", "load"],
+			['path.join(__dirname, /* name */ ("guide"))', "docs/guide.json", "load"],
+			['path.join(process.cwd(), ("config"), "guide")', "config/guide.json", "load"],
+			['path.join(process.cwd(), "config", (("guide")))', "config/guide.json", "load"],
+			['[process.cwd(), "config", "guide"].join("/")', "config/guide.json", "load"],
+			[
+				'createRequire(new URL("../config/_.js", import.meta.url))("./guide.json")',
+				"config/guide.json",
+				"",
+			],
+			[
+				'createRequire(new URL("../config/", import.meta.url))("./guide.json")',
+				"config/guide.json",
+				"",
+			],
+			[
+				'createRequire(path.join(process.cwd(), "config", "_.js"))("./guide")',
+				"config/guide.json",
+				"",
+			],
+			[`createRequire("${root}/config/_.js")("./guide.json")`, "config/guide.json", ""],
+			['createRequire(base)("./guide.json")', "config/guide.json", ""],
 			['"./" + "guide" /* name */ + ".json"', "docs/guide.json", "load"],
 			["`${__dirname}/../config/guide.json`", "config/guide.json", "load"],
 		] as const) {
 			it.effect(`checks ${file} for a helper with ${loader}(${load})`, () => {
 				const memory = memoryWorkspace({
 					"docs/load.cts": "export const load = require;\n",
-					"docs/helper.cts": `import { load } from "./load.cts";\nconst path = require("node:path");\nexport const tone = "violet";\nexport const guide = ${loader}(${load}).text;\n`,
+					"docs/helper.cts": `import { load } from "./load.cts";\n${load.startsWith("createRequire") ? 'import { createRequire } from "node:module";\n' : ""}const path = require("node:path");\n${load.includes("(base)") ? 'const base = new URL("../config/_.js", import.meta.url);\n' : ""}export const tone = "violet";\nexport const guide = ${loader}(${load}).text;\n`,
 					"docs/violet.json": '{ "text": "one" }\n',
+					// Each path of a helper that makes its own loader must also exist beside it.
+					...(load.startsWith("createRequire")
+						? {
+								"config/_.js": "exports.a = 1;\n",
+								"config/index.js": "exports.a = 1;\n",
+								"docs/guide.json": '{ "text": "other" }\n',
+							}
+						: {}),
 					[file]: '{ "text": "one" }\n',
 					"config/unused.json": '{ "text": "one" }\n',
 					[a]: `import { guide } from "../../docs/helper.cts";\n${pending("a").replace("`Text.`", "`${guide}`")}`,
@@ -190,9 +214,10 @@ layer(CompilerProcess.layer)("consumption safety", (it) => {
 			for (const [form, codeOf] of forms) {
 				const [constant, call] = codeOf(name);
 
-				for (const target of [a, next])
+				// The search of the workspace reads JSON that no module loads too.
+				for (const target of isUsed ? [a, next] : [])
 					it.effect(
-						`${isUsed ? "follows" : "skips"} JSON that a loader gets for ${name} in ${form} to ${target}`,
+						`follows JSON that a loader gets for ${name} in ${form} to ${target}`,
 						() => {
 							const memory = memoryWorkspace({
 								...tool(
@@ -216,11 +241,11 @@ layer(CompilerProcess.layer)("consumption safety", (it) => {
 									`{ "run": "../${target}" }\n`,
 								);
 								expect(yield* changedPaths(workspace, before.evidence)).toEqual(
-									isUsed ? expect.arrayContaining(["tools/more.json"]) : [],
+									expect.arrayContaining(["tools/more.json"]),
 								);
 								expect(
 									consumption(yield* analyze({ packages }), next),
-								).toMatchObject([{ action: isUsed ? "retain" : "consume" }]);
+								).toMatchObject([{ action: "retain" }]);
 							}).pipe(
 								// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
 								Effect.provide(memory.layer),
@@ -269,6 +294,9 @@ layer(CompilerProcess.layer)("consumption safety", (it) => {
 			["./more.cjs", "docs/more.cjs"],
 			["./more", "docs/more.cjs"],
 			["./more.cjs", "tools/more.cjs", "tools"],
+			["./more.json", "more.json", "root"],
+			["./more", "more.json", "root"],
+			["./more", "more.cjs", "root"],
 			["./other.json", "docs/more.json", "docs", false],
 		] as const) {
 			for (const [container, name] of [
@@ -284,8 +312,9 @@ layer(CompilerProcess.layer)("consumption safety", (it) => {
 								? `{ "text": "${text}" }\n`
 								: `exports.text = "${text}";\n`;
 						const memory = memoryWorkspace({
-							[`${loader}/load.cts`]: "export const load = require;\n",
-							"docs/helper.cts": `import { load } from "../${loader}/load.cts";\nconst own = require("${container === "package.json" ? "./package.json" : name}");\nexport const guide = load(Object.keys(${name.startsWith("#") ? `load("${name}")` : "own"}.guides)[0]).text;\n`,
+							[`${loader === "root" ? "docs" : loader}/load.cts`]:
+								"export const load = require;\n",
+							"docs/helper.cts": `import { load } from "../${loader === "root" ? "docs" : loader}/load.cts";\nconst own = require("${container === "package.json" ? "./package.json" : name}");\nconst key = Object.keys(${name.startsWith("#") ? `load("${name}")` : "own"}.guides)[0];\nexport const guide = load(${loader === "root" ? "require('node:path').join(process.cwd(), key)" : "key"}).text;\n`,
 							[`docs/${container}`]: JSON.stringify({
 								imports: { "#my settings": "./package.json" },
 								guides: { [key]: true },
@@ -353,6 +382,8 @@ layer(CompilerProcess.layer)("consumption safety", (it) => {
 			["a link to code", "assets/logo.png", linkTo("assets/run.cjs"), "retain"],
 			["a file without an extension", "assets/run", "", "retain"],
 			["a JSON file", "assets/logo.json", "{}", "retain"],
+			["a JSON file that nothing names", "data/notes.json", "{}", "retain"],
+			["a data file that nothing names", "data/notes.yaml", "{}", "consume"],
 			[
 				"a manifest that is a link to an asset",
 				"tools/.private/package.json",
@@ -363,7 +394,9 @@ layer(CompilerProcess.layer)("consumption safety", (it) => {
 		] as const) {
 			it.effect(`gives ${action} when it cannot read ${name}`, () => {
 				const memory = memoryWorkspace({
-					"tools/show.cjs": `show("${file.replace("tools", ".")}");\n`,
+					"tools/show.cjs": file.startsWith("data/")
+						? "show();\n"
+						: `show("${file.replace("tools", ".")}");\n`,
 					"assets/run.cjs": "exports.a = 1;\n",
 					...more,
 					[file]: text,
@@ -409,6 +442,129 @@ layer(CompilerProcess.layer)("consumption safety", (it) => {
 			[a, "mentioned"],
 			[next, "draft-in-use"],
 		] as const) {
+			for (const [path, contentOf, isUsed = true] of [
+				["data/run.json", (file: string) => ({ run: `../${file}` })],
+				["data/run.json", (file: string) => ({ runs: [{ [`../${file}`]: true }] })],
+				["data/run.json", (file: string) => ({ run: `./${partOf(file)}` })],
+				["data/run.json", (file: string) => ({ run: file.replace(/\.ts$/, "") })],
+				["data/run.json", (file: string) => ({ run: `node ${file} --quiet` })],
+				["data/run.json", (file: string) => ({ run: `${root}/${file}` })],
+				["data/Run.JSON", (file: string) => ({ run: `../${file}` })],
+				[".deltafold/run.json", (file: string) => ({ run: `../${file}` })],
+				["reports/files.json", (file: string) => [{ file, lines: 4 }]],
+				["data/run.json", (file: string) => ({ run: partOf(file) }), false],
+				["data/run.json", (file: string) => ({ run: `../${file}x` }), false],
+				["data/run.json", (file: string) => ({ run: `https://a.dev/${file}` }), false],
+				[".cache/run.json", (file: string) => ({ run: `../${file}` }), false],
+				["node_modules/b/run.json", (file: string) => ({ run: `../${file}` }), false],
+				["data/run.yaml", (file: string) => ({ run: `../${file}` }), false],
+			] as const) {
+				const content = JSON.stringify(contentOf(target));
+
+				it.effect(
+					`${isUsed ? "keeps" : "removes"} ${target} for ${content} in ${path}`,
+					() => {
+						const memory = memoryWorkspace({
+							"data/other.json": '{ "run": "./other.cjs" }',
+							[a]: pending("a"),
+							[next]: select(importItem),
+						});
+
+						return Effect.gen(function* () {
+							const workspace = yield* TypeScript.Workspace;
+							const before = yield* analyze({ packages });
+							expect(consumption(before, next)).toMatchObject([
+								{ action: "consume" },
+							]);
+
+							memory.files.set(`${root}/data/other.json`, '{ "run": "./more.cjs" }');
+							expect(yield* changedPaths(workspace, before.evidence)).toEqual([]);
+
+							memory.files.set(`${root}/${path}`, content);
+							expect(yield* changedPaths(workspace, before.evidence)).toEqual(
+								isUsed ? [path] : [],
+							);
+
+							const after = yield* analyze({ packages });
+							expect(after.issues).toEqual([]);
+							expect(consumption(after, next)).toMatchObject([
+								isUsed ? { action: "retain", reason } : { action: "consume" },
+							]);
+							expect(JSON.stringify(consumption(after, next)).includes(path)).toBe(
+								isUsed,
+							);
+
+							memory.files.set(`${root}/${path}`, "{}");
+							expect(yield* changedPaths(workspace, after.evidence)).toEqual(
+								isUsed ? [path] : [],
+							);
+						}).pipe(
+							// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
+							Effect.provide(memory.layer),
+						);
+					},
+				);
+			}
+
+			for (const [code, path, run] of [
+				['load(load("./data.json").run);', "tools/data.json", `../${target}`],
+				['load(load("./data.json").run);', "tools/data.json", `./${partOf(target)}`],
+				["load(load(join(root, name)).run);", "config/guide.json", `../${target}`],
+			] as const) {
+				it.effect(`keeps ${target} that ${path} names as ${run} for ${code}`, () => {
+					const memory = memoryWorkspace({
+						"tools/load.cjs": "exports.load = require;\n",
+						"docs/use.mjs": `import { createRequire } from "node:module";\nconst load = createRequire(new URL("../tools/load.cjs", import.meta.url));\n${code}\n`,
+						[path]: '{ "run": "./other.cjs" }',
+						[a]: pending("a"),
+						[next]: select(importItem),
+					});
+
+					return Effect.gen(function* () {
+						const workspace = yield* TypeScript.Workspace;
+						const before = yield* analyze({ packages });
+						expect(consumption(before, next)).toMatchObject([{ action: "consume" }]);
+
+						memory.files.set(`${root}/${path}`, JSON.stringify({ run }));
+						expect(yield* changedPaths(workspace, before.evidence)).toContain(path);
+						expect(consumption(yield* analyze({ packages }), next)).toMatchObject([
+							{ action: "retain", reason },
+						]);
+					}).pipe(
+						// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
+						Effect.provide(memory.layer),
+					);
+				});
+			}
+
+			it.effect(`keeps ${target} behind a directory with the name settings.js`, () => {
+				const memory = memoryWorkspace({
+					"docs/helper.cts":
+						'const cfg = require("./settings.js");\nvoid import(cfg.run);\nexport const guide = "text";\n',
+					"docs/settings.js/index.json": '{ "run": "./bin/run" }',
+					"docs/bin/run": "exports.a = 1;\n",
+					[a]: pending("a"),
+					[next]: select(importItem),
+				});
+
+				return Effect.gen(function* () {
+					const workspace = yield* TypeScript.Workspace;
+					const before = yield* analyze({ packages });
+					expect(consumption(before, next)).toMatchObject([{ action: "consume" }]);
+
+					memory.files.set(`${root}/docs/bin/run`, `require("../../${target}");\n`);
+					expect(yield* changedPaths(workspace, before.evidence)).toEqual([
+						"docs/bin/run",
+					]);
+					expect(consumption(yield* analyze({ packages }), next)).toMatchObject([
+						{ action: "retain" },
+					]);
+				}).pipe(
+					// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
+					Effect.provide(memory.layer),
+				);
+			});
+
 			for (const [name, path, textOf] of [
 				[
 					"a joined path",

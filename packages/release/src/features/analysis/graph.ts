@@ -17,6 +17,7 @@ import {
 	fileNamesIn,
 	literalsInJson,
 	literalsOf,
+	loaderStartsIn,
 	loadsValues,
 	namesFile,
 	passesLoader,
@@ -39,7 +40,7 @@ import { hasCodeExtension, isModule, makeReferences } from "./references.ts";
 import type { Loadable, Resolved, RuntimeFiles } from "./runtime-files.ts";
 import { isBuiltin, isWorkspacePath } from "./runtime-files.ts";
 import { isAbsolute, isDeclarationFile, isErasedImport, isRelative } from "./syntax.ts";
-import { canonicalPath } from "./workspace-scan.ts";
+import { canonicalPath, isPlainJson } from "./workspace-scan.ts";
 
 const concurrency = 8;
 /**
@@ -484,6 +485,18 @@ export const makeGraph = (
 
 				const own = module?.own ?? ownLoadsOf(text);
 				const target = yield* runtime.identify(path);
+				const origin = { path, real: target };
+				/** The directories where a loader of the module starts, besides its own. */
+				const loaderStarts = loaderStartsIn(text);
+				const bases = [
+					...(yield* placesOf(origin, loaderStarts)),
+					// A start such as `../` names no file.
+					...loaderStarts.flatMap((end) =>
+						isRelative(end) ? { start: ReleaseSource.dirname(target), end } : [],
+					),
+				].map(({ end, start }) =>
+					ReleaseSource.dirname(ReleaseSource.join(start, `${end}_`)),
+				);
 				const found = new Set<string>();
 				const add = (files: Resolved["files"]) => {
 					for (const { real } of files) if (isJson(real)) found.add(real);
@@ -506,15 +519,31 @@ export const makeGraph = (
 								add((yield* runtime.resolve(path, name, undefined)).files);
 						}
 
-						for (const place of yield* placesOf({ path, real: target }, paths))
-							add(yield* jsonFilesAt(place));
+						const places = [
+							...(yield* placesOf(origin, paths)),
+							...bases.flatMap((start) =>
+								paths.flatMap((end) => (isRelative(end) ? { start, end } : [])),
+							),
+						];
+
+						for (const place of places) add(yield* jsonFilesAt(place));
 					});
 
 				for (const specifier of module?.specifiers ?? specifiersIn(text)) {
 					const { isErased, text: name } = specifier;
 
-					// The compiler can find declarations or a source where Node loads JSON.
-					if (!isErased && !(isRelative(name) && hasCodeExtension(name)))
+					// The compiler can find declarations or a source where Node loads JSON. A directory
+					// can have a name such as `settings.js`.
+					if (
+						!isErased &&
+						!(
+							isRelative(name) &&
+							hasCodeExtension(name) &&
+							(yield* runtime.textOf(
+								ReleaseSource.join(ReleaseSource.dirname(path), name),
+							)) !== undefined
+						)
+					)
 						add((yield* runtime.resolve(path, name, knownOf(specifier))).files);
 				}
 
@@ -758,7 +787,7 @@ export const makeGraph = (
 
 				/**
 				 * Whether the module can turn a string such as `/tools/run.cjs` into a path in the
-				 * workspace, itself or with code that it imports. Without that, it is a route.
+				 * workspace, itself or with code that it imports. Without that, it is only a text.
 				 */
 				const addsToPaths =
 					(module?.specifiers ?? specifiersIn(text)).some(({ isErased }) => !isErased) ||
@@ -783,7 +812,7 @@ export const makeGraph = (
 							isCertain:
 								computes ||
 								name.includes("${") ||
-								(/^[\\/]/.test(name) && addsToPaths),
+								(isPathLike(name) && addsToPaths),
 						});
 				}
 
@@ -942,6 +971,9 @@ export const makeGraph = (
 					);
 				}
 
+				/** The JSON that a module loads, after analysis has read each of its words. */
+				const followed = new Set<string>();
+
 				const visit = ({ path, real }: Loadable) =>
 					Effect.gen(function* () {
 						if (isDeclarationFile(real)) return;
@@ -951,7 +983,15 @@ export const makeGraph = (
 						const json = yield* jsonAt(undefined, { path, real });
 						follow(json.map((found) => ({ path: found, real: found })));
 
-						for (const source of json)
+						for (const source of json) {
+							if (!followed.has(source)) {
+								followed.add(source);
+								yield* followStrings(
+									{ path: source, real: source },
+									tokensOf((yield* runtime.textOf(source)) ?? ""),
+								);
+							}
+
 							for (const name of pathsInJson((yield* runtime.textOf(source)) ?? "")) {
 								const { files } = yield* runtime.resolve(path, name, undefined);
 								note(
@@ -961,6 +1001,7 @@ export const makeGraph = (
 								);
 								follow(files);
 							}
+						}
 
 						if (path === real || !pending.has(real))
 							note(mentions, real, yield* mentionedIn(real, json));
@@ -974,7 +1015,14 @@ export const makeGraph = (
 						follow(named);
 
 						if (!isModule(real)) {
-							yield* followStrings({ path, real }, tokensOf(text));
+							// Most JSON is data, so a single word there is a name only for a module that
+							// loads the file.
+							yield* followStrings(
+								{ path, real },
+								isPlainJson(real)
+									? tokensOf(text).filter((token) => /[\\/]/.test(token))
+									: tokensOf(text),
+							);
 
 							return;
 						}

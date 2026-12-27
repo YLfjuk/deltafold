@@ -9,6 +9,7 @@ import {
 	couldName,
 	endsLike,
 	isPackageManifest,
+	literalsInJson,
 	literalsOf,
 	loadsValues,
 	manifestNames,
@@ -21,7 +22,7 @@ import { mappingsOf, packageNameOf, readModuleMap } from "./module-map.ts";
 import type { RuntimeFiles } from "./runtime-files.ts";
 import { isDeclarationFile, isRelative, withoutByteOrderMark } from "./syntax.ts";
 import type { WorkspaceScan } from "./workspace-scan.ts";
-import { canonicalPath, scanWorkspace } from "./workspace-scan.ts";
+import { canonicalPath, isPlainJson, scanWorkspace } from "./workspace-scan.ts";
 
 const concurrency = 8;
 const extensionPattern = /\.[cm]?[jt]sx?$/i;
@@ -198,6 +199,11 @@ export const makeReferences = (
 								)
 							)
 								found.add(file.path);
+
+						// Any code can load a path from JSON, as it can load one from its own strings.
+						if (isNamed && isPlainJson(path))
+							for (const literal of literalsInJson(path, text))
+								for (const file of namedBy(literal, false)) found.add(file.path);
 
 						return found;
 					}

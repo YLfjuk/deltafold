@@ -29,7 +29,9 @@ export const patternOf = (path: string, isFolded: boolean) =>
 	}).join("");
 
 const code = anyCase("*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}");
-const manifests = anyCase("{package,tsconfig,tsconfig.*,jsconfig,jsconfig.*}.json");
+const data = anyCase("*.json");
+/** The JSON files whose text has a meaning for a loader, whether or not a module reads them. */
+const configPattern = /(?:^|\/)(?:package|[jt]sconfig(?:\.[^/]*)?)\.json$/i;
 
 /**
  * Wildcards skip hidden directories such as `.git`, and matching never enters
@@ -38,19 +40,25 @@ const manifests = anyCase("{package,tsconfig,tsconfig.*,jsconfig,jsconfig.*}.jso
 const patterns = [
 	`**/${code}`,
 	`**/.deltafold/**/${code}`,
-	`**/${manifests}`,
-	`**/.deltafold/**/${manifests}`,
+	`**/${data}`,
+	`**/.deltafold/**/${data}`,
 ];
 
 /** The key of a path, for comparisons on a disk that can ignore letter case. */
 export const canonicalPath = (workspace: TypeScript.Workspace, path: string) =>
 	workspace.canonical(workspace.absolute(path));
 
-/** The code and manifests of a workspace. */
+/** Whether a path is a JSON file that is no manifest and no config. */
+export const isPlainJson = (path: string) => /\.json$/i.test(path) && !configPattern.test(path);
+
+/** The code and the JSON files of a workspace. */
 export type WorkspaceScan = {
 	/** Root-relative. No path leads through a link. */
 	readonly paths: ReadonlySet<string>;
-	/** The files that a path could name from some directory. */
+	/**
+	 * The files that a path could name from some directory, without plain JSON. Many of those
+	 * have the same name, so only a known directory shows which one a path means.
+	 */
 	readonly endingWith: (path: string) => ReadonlyArray<string>;
 	/** The `package.json` of each directory that a path could name from some directory. */
 	readonly manifestsIn: (path: string) => ReadonlyArray<string>;
@@ -72,6 +80,8 @@ export const scanWorkspace = (workspace: TypeScript.Workspace) =>
 			}));
 
 		for (const path of paths) {
+			if (isPlainJson(path)) continue;
+
 			const file = nameOf(path, canonicalPath(workspace, path));
 
 			for (const form of file.forms) {

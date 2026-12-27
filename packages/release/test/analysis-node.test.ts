@@ -1619,6 +1619,61 @@ export const load = createRequire;
 		}),
 	);
 
+	for (const [name, start, code, file, isUsed = true] of [
+		["a loader with a fixed start", "tools/load.cjs", 'load("./data.json")', "tools/data.json"],
+		[
+			"a joined path in parentheses",
+			"docs/_.js",
+			'load(join(root, "tools", ("data")))',
+			"tools/data.json",
+		],
+		[
+			"a key without an extension",
+			"docs/_.js",
+			'load(join(root, Object.keys(load("./package.json").guides)[0]))',
+			"tools/data.json",
+		],
+		[
+			"a directory with the name of code",
+			"docs/_.js",
+			'load("./settings.js")',
+			"docs/settings.js/index.json",
+		],
+		["data in a hidden directory", "docs/_.js", "{}", "tools/.cache/data.json", false],
+	] as const) {
+		it.effect(`${isUsed ? "keeps" : "removes"} a file that JSON names through ${name}`, () =>
+			Effect.gen(function* () {
+				const run = `${file.replace(/[^/]*$/, "").replace(/[^/]+\//g, "../")}${pendingPath}`;
+				const root = yield* fixture({
+					"docs/use.mjs": `import { createRequire } from "node:module";\nimport { join } from "node:path";\nconst load = createRequire(new URL("../${start}", import.meta.url));\nconst root = process.cwd();\nexport const data = ${code};\n`,
+					"docs/package.json": '{ "guides": { "./tools/data": true } }',
+					"tools/load.cjs": "exports.a = 1;\n",
+					[file]: '{ "run": "./other.cjs" }',
+					[pendingPath]: timeout,
+					[draftPath]: draft(`../../${pendingPath}`),
+				});
+
+				yield* Effect.gen(function* () {
+					const workspace = yield* TypeScript.Workspace;
+					const before = yield* analyze({ packages });
+					expect(consumption(before, draftPath)).toMatchObject([{ action: "consume" }]);
+
+					yield* write(root, { [file]: JSON.stringify({ run }) });
+					expect(yield* changedPaths(workspace, before.evidence)).toEqual(
+						// The module that loads the JSON can lead to the file too.
+						isUsed ? expect.arrayContaining([file]) : [],
+					);
+					expect(consumption(yield* analyze({ packages }), draftPath)).toMatchObject([
+						isUsed ? { action: "retain", reason: "mentioned" } : { action: "consume" },
+					]);
+				}).pipe(
+					// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
+					Effect.provide(TypeScriptNode.layer({ root })),
+				);
+			}),
+		);
+	}
+
 	for (const [specifier, manifest, isUsed] of [
 		[String.raw`./worker\\`, "{}", true],
 		["./worker/", '{ "main": "." }', true],

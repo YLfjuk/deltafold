@@ -601,7 +601,8 @@ find:
   last backslash, Node on Windows also looks for `dist.js`, so analysis then follows both. It
   does so for any string outside an import, because `join(root, "dist/")` ends in a backslash
   there. A `main` that points back to its own directory, such as `"."`, leads to both too. An
-  empty `main` counts as none.
+  empty `main` counts as none, and then only a file such as `index.js` in the directory loads.
+  When `main` leads to a directory, Node takes its index and does not read its manifest.
 - A helper that names a draft or a pending file in such a string is reported too.
 - It compares real paths, so a link to a pending file or a draft counts as that file. A
   linked module can load relative to its own path or to its real path. For a package in
@@ -648,6 +649,8 @@ find:
   of the package itself do not have to lead to a file. A path in a key of a `package.json`
   or in a longer string, such as a command, is followed when it leads to a file. An edit of
   any JSON that the module can load makes the analysis stale.
+- A relative path to JSON also starts at the fixed path that the module gives `createRequire`,
+  as in `createRequire(new URL("../config/", import.meta.url))`.
 - JSON also counts when a string of the module leads to it from one of the places that the
   search for references below uses, as in `join(root, "config", "settings.json")`. The string
   can have a space, and it can leave out `.json`. A single word such as `"settings"` counts
@@ -703,9 +706,14 @@ version index, because the only draft could be there. `changedPaths` fails then 
 
 The search follows these rules:
 
-- It reads the code files of the workspace and each `package.json`, `tsconfig.json`, and
-  `jsconfig.json`, also in `.deltafold` directories. It skips `node_modules`, other hidden
-  directories, and linked directories. It runs only when there is a pending file or a draft.
+- It reads the code files and the `.json` files of the workspace, also in `.deltafold`
+  directories. It skips `node_modules`, other hidden directories, and linked directories. It
+  runs only when there is a pending file or a draft.
+- A path in a value or a key of any `.json` file counts like a string in code, whether or not
+  analysis knows what loads the file. So a report that nobody loads, such as
+  `coverage/files.json`, keeps a pending file that it names. The result names the report. Put
+  such reports in a hidden directory, or delete them before the release. A copied declaration
+  still depends only on the JSON that its helpers can load.
 - It then follows the imports, and the fixed paths that a loader could get, to code in the
   skipped directories. That code can require a pending file too. Code that nothing leads to
   stays unread.
@@ -787,8 +795,10 @@ The search follows these rules:
   the last case, the message names the limit and the path where the search stopped.
 
 An analysis reads each file once for the search, and so does `changedPaths`. In this
-repository, that is about 540 files. Reading them and following their imports takes about
+repository, that is about 570 files. Reading them and following their imports takes about
 30 seconds. The tests of this package hold thousands of paths, which take most of that time.
+A large JSON file adds to each analysis: about two seconds for a `package-lock.json` of 2 MB,
+and about three for a report of 4.5 MB.
 
 It keeps some files without need. A string counts even if no loader gets it, such as a
 path in a test, in a comment, or in a link such as `"./next"`. A built file can repeat a
@@ -804,7 +814,7 @@ Discovery has limits:
 - A missing file can go unreported when its path reaches a loader in another way, such as in a
   constant from another module, or when code joins the path from parts.
 - A path that a program computes goes unnoticed, such as a directory listing, a glob, or a
-  name inside a template. So does a path in a file that is not code or a manifest, such as a
+  name inside a template. So does a path in a file that is not code or JSON, such as a
   workflow, or a shell script that nothing names.
 - A command can go unnoticed when it changes to a hidden directory first, such as
   `cd .private && node ./use.js`. The same is true when it changes to any other directory and

@@ -36,6 +36,30 @@ describe("literalsOf", () => {
 	});
 
 	it.each([
+		['load(root + "/" + "tools/a.cjs");', "${}/tools/a.cjs"],
+		['load(root + path.sep + "tools/a.cjs");', "${}/tools/a.cjs"],
+		['load(root + "/tools" + sep + ("a.cjs"));', "${}/tools/a.cjs"],
+		['load(root + /* first */ ("/tools" + ("/a.cjs")));', "${}/tools/a.cjs"],
+		['load("./" + "tools/a.cjs");', "./tools/a.cjs"],
+		['load([root, "tools", "a.cjs"].join("/"));', "${}/tools/a.cjs"],
+		['load(join(root, ("tools"), (("a.cjs"))));', "${}/tools/a.cjs"],
+	])("joins the strings in %s", (text, path) => {
+		expect(literalsOf(text)).toContainEqual({
+			text: path,
+			position: "other",
+			isErased: false,
+			isPart: true,
+		});
+	});
+
+	it.each(['load("./tools/" + name);', 'load(root + "/tools/" + name);', "count++;"])(
+		"joins no path in %s, which the code computes to its end",
+		(text) => {
+			expect(literalsOf(text).filter((literal) => literal.text.includes("${}"))).toEqual([]);
+		},
+	);
+
+	it.each([
 		['require("./\\\na.ts");', false],
 		['require("./\\\r\na.ts");', false],
 		[String.raw`require("./\x61.ts");`, false],

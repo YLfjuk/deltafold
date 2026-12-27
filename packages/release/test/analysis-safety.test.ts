@@ -4206,6 +4206,53 @@ router.push("next");
 						expected,
 					] as const,
 			),
+			...(
+				[
+					["{}", "index.js", []],
+					["{}", "index.json", []],
+					["{}", "index.js.js", ["UnresolvedBinding"]],
+					["{}", "index.js/index.js", ["UnresolvedBinding"]],
+					['{ "main": "" }', "index.js.js", ["UnresolvedBinding"]],
+					['{ "main": "index.js" }', "index.js", []],
+					['{ "main": "index.js" }', "index.js.js", []],
+					['{ "main": "index.js" }', "index.js/index.js", []],
+					['{ "main": "./lib" }', "lib.js", []],
+					['{ "main": "./lib" }', "lib/index.js", []],
+					['{ "main": "./lib" }', "index.js", []],
+					['{ "main": "./lib" }', "lib/run.js", ["UnresolvedBinding"]],
+				] as const
+			).flatMap(([manifest, file, expected]) =>
+				(["./worker/", "worker"] as const).map(
+					(specifier) =>
+						[
+							`loads ${specifier} with only ${file} and the manifest ${manifest}`,
+							helper,
+							{
+								"docs/helper.cts": `export const guide = require("${specifier}").guide;\n`,
+								...Object.fromEntries(
+									["docs/worker", "packages/worker"].flatMap((directory) => [
+										[
+											`${directory}/package.json`,
+											JSON.stringify({
+												name: "worker",
+												...JSON.parse(manifest),
+											}),
+										],
+										[`${directory}/lib/package.json`, '{ "main": "./run.js" }'],
+										[
+											`${directory}/${file}`,
+											file.endsWith(".json") ? "{}" : durable,
+										],
+									]),
+								),
+								"node_modules/worker/package.json": linkTo(
+									"packages/worker/package.json",
+								),
+							},
+							expected,
+						] as const,
+				),
+			),
 			...["{}", '{ "main": "" }'].map(
 				(manifest) =>
 					[
@@ -4234,6 +4281,14 @@ router.push("next");
 				'load(process.cwd().concat("/tools/bridge.cjs"))',
 				'load([process.cwd(), "/tools/bridge.cjs"].join(""))',
 				"load(process.cwd() + path)",
+				'load(process.cwd() + "/" + "tools/bridge.cjs")',
+				'load(process.cwd() + "/" + ("tools" + "/bridge"))',
+				'load(process.cwd() + sep + "tools/bridge.cjs")',
+				'load(process.cwd() + "/tools" + sep + "bridge.cjs")',
+				'load(process.cwd() + "/" + /* path */ "tools/" + "bridge.cjs")',
+				'load([process.cwd(), "tools/bridge.cjs"].join("/"))',
+				'load([process.cwd(), "tools", "bridge.cjs"].join(sep))',
+				'load(process.cwd() + "/" + local)',
 				'fromRoot("/tools/bridge.cjs")',
 				"fromRoot(path)",
 			].map(
@@ -4244,7 +4299,7 @@ router.push("next");
 						{
 							"docs/load.cts":
 								"export const load = require;\nexport const fromRoot = (path: string) => require(process.cwd() + path);\n",
-							"docs/helper.cts": `import { fromRoot, load } from "./load.cts";\n${call.includes("path)") ? 'const path = "/tools/bridge.cjs";\n' : ""}export const guide = ${call}.guide;\n`,
+							"docs/helper.cts": `import { fromRoot, load } from "./load.cts";\nimport { sep } from "node:path";\n${call.includes("path)") ? 'const path = "/tools/bridge.cjs";\n' : ""}${call.includes("local)") ? 'const local = "tools/bridge.cjs";\n' : ""}export const guide = ${call}.guide;\n`,
 							"tools/bridge.cjs": 'require("./missing.cjs");\n',
 						},
 						["UnresolvedBinding"],

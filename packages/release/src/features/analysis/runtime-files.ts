@@ -348,18 +348,24 @@ export const makeRuntimeFiles = (
 			]),
 		);
 
+	/**
+	 * The files that a `main` can name. Node takes a file, adds an extension, or takes an index.
+	 * It reads no other manifest, also when `main` leads to a directory that has one.
+	 */
+	const locateMain = (directory: string, main: string) =>
+		Effect.gen(function* () {
+			const path = ReleaseSource.join(directory, main);
+
+			return [...(yield* locateExact(path)), ...(yield* locateAround(path, false))];
+		});
+
 	/** The files that a path without a certain extension can name. */
 	const locate = (
 		path: string,
-		visited: ReadonlySet<string> = new Set(),
 		/** Whether the specifier ends as a directory does, as `./dist/` and `.` do. */
 		isDirectory = false,
 	): Effect.Effect<Located> =>
 		Effect.gen(function* () {
-			// A manifest can point back to its own directory. Node does not read it again, but it
-			// takes the entry for a path without a last slash.
-			if (visited.has(path)) return { files: yield* locateAround(path, false), inputs: [] };
-
 			// A directory can also have a name such as `plugin.d.ts`.
 			if ((yield* isDeclaration(path)) && (yield* textOf(path)) !== undefined)
 				return { files: [], inputs: [] };
@@ -379,26 +385,20 @@ export const makeRuntimeFiles = (
 			if (!files.includes(path)) {
 				const [directory] = yield* packageAt(path);
 				const main = mainOf(directory?.manifest.main);
-				const entry =
-					main !== undefined
-						? yield* locate(ReleaseSource.join(path, main), new Set(visited).add(path))
-						: undefined;
 				files = [
 					...files,
-					...(entry?.files ?? []),
+					...(main === undefined ? [] : yield* locateMain(path, main)),
 					...(yield* locateAround(path, isDirectory)),
 				];
-				inputs = [
-					...(directory === undefined
+				inputs =
+					directory === undefined
 						? []
 						: [
 								{
 									path: ReleaseSource.join(path, "package.json"),
 									rule: JSON.stringify({ main }),
 								},
-							]),
-					...(entry?.inputs ?? []),
-				];
+							];
 			}
 
 			const found = { files, inputs };
@@ -477,7 +477,7 @@ export const makeRuntimeFiles = (
 
 		/** The files that one target of a manifest gives a specifier. */
 		const locateTarget = (
-			{ directory }: Package,
+			{ directory, manifest }: Package,
 			specifier: string,
 			{ isLoose, path }: { readonly isLoose: boolean; readonly path: string },
 		) =>
@@ -486,18 +486,15 @@ export const makeRuntimeFiles = (
 
 				if (!isLoose) return { files: yield* locateExact(target), inputs: [] };
 
-				const found = yield* locate(target);
+				if (specifier !== packageNameOf(specifier)) return yield* locate(target);
+
+				const main = mainOf(manifest.main);
+				const files = main === undefined ? [] : yield* locateMain(directory, main);
 
 				// Node takes the index of a package when its `main` leads nowhere.
-				if (specifier !== packageNameOf(specifier) || found.files.includes(target))
-					return found;
-
-				const index = yield* locate(directory, undefined, true);
-
-				return {
-					files: [...found.files, ...index.files],
-					inputs: [...found.inputs, ...index.inputs],
-				};
+				return files.includes(target)
+					? { files, inputs: [] }
+					: yield* locate(directory, true);
 			});
 
 		/**
@@ -708,10 +705,7 @@ export const makeRuntimeFiles = (
 						names.push(name);
 
 						// Node starts at the real path, so a file beside only the link does not help.
-						if (
-							index > 0 &&
-							(yield* locate(name, new Set(), isDirectory)).files.length === 0
-						)
+						if (index > 0 && (yield* locate(name, isDirectory)).files.length === 0)
 							isIncomplete = true;
 					}
 				} else {
@@ -850,7 +844,7 @@ export const makeRuntimeFiles = (
 				}
 
 				for (const name of names) {
-					const found = yield* locate(name, new Set(), isDirectory);
+					const found = yield* locate(name, isDirectory);
 					inputs.push(...found.inputs);
 
 					for (const file of found.files) files.add(file);

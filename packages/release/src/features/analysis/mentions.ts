@@ -43,6 +43,8 @@ const loadPattern = /(?<![.\w$])(?:require(?:\.resolve)?|import|from)(?![\w$])/g
 /** Methods that search a string for their first argument, or put it between others. */
 const searchPattern =
 	/\.(?:split|join|replace|replaceAll|includes|startsWith|endsWith|indexOf|lastIndexOf)$/;
+/** The separator of `node:path` in a sum. */
+const separatorPattern = /(?:[\w$]+\.)*sep\b/y;
 const identifier = String.raw`[^\s"'\`(){}[\]*,;:=<>/]+`;
 /** The whole word `type`. A name such as `type$` only starts with it. */
 const typeWord = String.raw`\btype(?![\w$\\]|[^\x00-\x7F])`;
@@ -88,6 +90,40 @@ export const passesLoader = (text: string) => loaderPattern.test(text);
 /** Whether a module gives `import()` anything but one string. */
 const computesImport = (text: string) =>
 	/\bimport\s*\(\s*(?!\)|["'`][^"'`$]*["'`]\s*[,)])/.test(text);
+
+/** The text of a call or a value from a position to its end, as far as parentheses show it. */
+const expressionAt = (text: string, index: number) => {
+	let depth = 0;
+
+	for (let at = index; at < text.length; at++) {
+		if (text[at] === "(") depth++;
+
+		if (text[at] === ")" && --depth < 0) return text.slice(index, at);
+
+		if (depth === 0 && text[at] === ";") return text.slice(index, at);
+	}
+
+	return text.slice(index);
+};
+
+/**
+ * The strings from which a module starts a loader with `createRequire`, also when a constant
+ * holds the start.
+ */
+export const loaderStartsIn = (text: string) =>
+	Array.from(text.matchAll(/\bcreateRequire\s*\(/g)).flatMap(({ 0: call, index }) => {
+		const start = expressionAt(text, index + call.length);
+		const names = new Set(start.match(/[A-Za-z_$][\w$]*/g));
+		const values = Array.from(
+			text.matchAll(/\b(?:const|let|var)\s+([\w$]+)[^=;\n]*=/g),
+		).flatMap((match) =>
+			names.has(match[1] ?? "") ? expressionAt(text, match.index + match[0].length) : [],
+		);
+
+		return [start, ...values].flatMap((source) =>
+			readLiterals(source).map((literal) => literal.text),
+		);
+	});
 
 /** Whether a module can load a path or a name that it holds in a variable. */
 export const loadsValues = (text: string) => passesLoader(text) || computesImport(text);
@@ -412,14 +448,52 @@ const readLiterals = (text: string): ReadonlyArray<Literal> => {
 		return stringPattern.exec(text)?.[2];
 	};
 
+	/** The start of the value at a position, behind the parentheses that only group it. */
+	const open = (index: number) => {
+		let at = skip(index);
+
+		while (text[at] === "(") at = skip(at + 1);
+
+		return at;
+	};
+
+	/** What a sum puts before each string that follows a plus sign. */
+	const added = new Map<number, string>();
+
+	for (const { 0: plus, index } of text.matchAll(/\+=?/g))
+		added.set(
+			open(index + plus.length),
+			/\bsep[\s)]*$/.test(text.slice(Math.max(0, index - 40), index)) ? "${}/" : "${}",
+		);
+
+	/** How many parentheses that call nothing open directly before a position. */
+	const groups = new Map<number, number>();
+
+	for (const { index } of text.matchAll(/\(/g))
+		if (calleeOf(text, index) === undefined)
+			groups.set(skip(index + 1), (groups.get(index) ?? 0) + 1);
+
+	/** Where the code after a string starts, behind the parentheses that only group it. */
+	const close = (index: number, length: number) => {
+		let at = skip(index + length + 2);
+
+		for (let count = groups.get(index) ?? 0; count > 0 && text[at] === ")"; count--)
+			at = skip(at + 1);
+
+		return at;
+	};
+
 	/** Where the last argument of a call can start, and the only argument of a join. */
 	const lasts = new Set<number>();
 
 	for (const { 0: mark, index } of text.matchAll(/[(,]/g))
 		if (mark === "," || joinPattern.test(calleeOf(text, index) ?? ""))
-			lasts.add(skip(index + 1));
+			lasts.add(open(index + 1));
 
-	/** The paths that a call joins from its last strings, such as `join(root, "bin", "run")`. */
+	/**
+	 * The paths that a call or a list joins from its last strings, such as
+	 * `join(root, "bin", "run")`, and those that a sum gives.
+	 */
 	const joined: Array<Pick<Literal, "position" | "text">> = [];
 	/** The string at a position, which can be empty. */
 	const partAt = (index: number) =>
@@ -435,16 +509,18 @@ const readLiterals = (text: string): ReadonlyArray<Literal> => {
 		for (let part = partAt(at); part !== undefined; part = partAt(at)) {
 			parts.push(unescaped(part));
 			const last = at + part.length + 2;
-			at = skip(last);
+			at = close(at, part.length);
 
 			if (parts.length > 1) end = last;
 
 			if (text[at] !== ",") break;
 
-			at = skip(at + 1);
+			at = open(at + 1);
 		}
 
-		if (text[at] !== ")" || (parts.length < 2 && !lasts.has(index))) continue;
+		if (!/^(?:\)|\]\s*\.\s*join\b)/.test(text.slice(at, at + 40))) continue;
+
+		if (parts.length < 2 && !lasts.has(index)) continue;
 
 		const written = parts.filter((part) => part !== "").join("/");
 
@@ -461,25 +537,45 @@ const readLiterals = (text: string): ReadonlyArray<Literal> => {
 		}
 	}
 
-	/** Where a string or a parenthesis after a plus sign starts. */
-	const added = new Set<number>();
+	end = 0;
 
-	for (const { 0: plus, index } of text.matchAll(/\+=?/g)) {
-		let at = skip(index + plus.length);
+	for (const { index } of text.matchAll(/["'`]/g)) {
+		const first = index < end ? undefined : partAt(index);
 
-		while (text[at] === "(") at = skip(at + 1);
+		if (first === undefined) continue;
 
-		added.add(at);
+		let sum = `${added.get(index) ?? ""}${unescaped(first)}`;
+		let at = close(index, first.length);
+		let count = added.has(index) ? 2 : 1;
+
+		while (text[at] === "+" && !/[+=]/.test(text[at + 1] ?? "")) {
+			at = open(at + 1);
+			count++;
+			const part = partAt(at);
+			separatorPattern.lastIndex = at;
+			const separator = separatorPattern.exec(text)?.[0];
+
+			if (part !== undefined) {
+				sum += unescaped(part);
+				end = at + part.length + 2;
+				at = close(at, part.length);
+			} else if (separator !== undefined) {
+				sum += "/";
+				at = skip(at + separator.length);
+			} else {
+				// Only the end of a path is certain, and here the module computes it.
+				count = 0;
+				break;
+			}
+		}
+
+		if (count > 1) joined.push({ text: sum, position: "other" });
 	}
 
-	/** How many parentheses that call nothing open directly before a position. */
-	const groups = new Map<number, number>();
 	const isCallInComment = makeIsInComment(text);
 
 	for (const { index } of text.matchAll(/\(/g)) {
 		const start = skip(index + 1);
-
-		if (calleeOf(text, index) === undefined) groups.set(start, (groups.get(index) ?? 0) + 1);
 
 		// A parenthesis in a comment can lead to the argument of the call around it.
 		if (positions.has(start)) continue;
@@ -534,11 +630,6 @@ const readLiterals = (text: string): ReadonlyArray<Literal> => {
 
 	/** Adds the string that starts at `index`, where the code spells it as `written`. */
 	const addAt = (index: number, written: string, literal: string) => {
-		let next = skip(index + written.length + 2);
-
-		for (let open = groups.get(index) ?? 0; open > 0 && text[next] === ")"; open--)
-			next = skip(next + 1);
-
 		const whole: Literal = {
 			text: literal,
 			position: positions.get(index) ?? "other",
@@ -547,7 +638,7 @@ const readLiterals = (text: string): ReadonlyArray<Literal> => {
 				literal.includes("${") ||
 				searched.has(index) ||
 				added.has(index) ||
-				text[next] === "+",
+				text[close(index, written.length)] === "+",
 		};
 		const position = uncertain.get(index);
 		add(whole);
@@ -701,7 +792,7 @@ export const endsLike = (text: string, file: Named) =>
  * The parts of a manifest that can be paths: each word, also inside a command, and each whole
  * string, because a path can have a space.
  */
-export const tokensOf = (text: string) =>
+const readTokens = (text: string) =>
 	[
 		...(text.includes("\\") ? [text, unescaped(text)] : [text]).flatMap((source) =>
 			source.split(/[\s"'`,;=&|()<>]+/),
@@ -710,6 +801,16 @@ export const tokensOf = (text: string) =>
 			unescaped(string),
 		).flatMap((string) => [string, ...wordsOf(string)]),
 	].flatMap((token) => (token === "" ? [] : spellingsOf(token)));
+
+let latestTokens: { readonly text: string; readonly tokens: ReadonlyArray<string> } | undefined;
+
+/** The different parts of a manifest or of another JSON file. It keeps the last result. */
+export const tokensOf = (text: string) => {
+	if (latestTokens?.text !== text)
+		latestTokens = { text, tokens: [...new Set(readTokens(text))] };
+
+	return latestTokens.tokens;
+};
 
 const valuesOf = (value: unknown): ReadonlyArray<string> => {
 	if (typeof value === "string") return [value];
@@ -736,7 +837,7 @@ export const pathsInJson = (text: string) =>
 
 /**
  * The strings of a JSON file. They count as strings of the module that loads the file. Most keys
- * of a manifest are names or subpaths, so only a key with an extension is among them.
+ * of a manifest are names, so only a key with a slash or an extension is among them.
  */
 export const literalsInJson = (path: string, text: string): ReadonlyArray<Literal> => {
 	let parsed: unknown;
@@ -753,7 +854,7 @@ export const literalsInJson = (path: string, text: string): ReadonlyArray<Litera
 	const values = new Set(valuesOf(parsed));
 	const keys = new Set(
 		keysOf(parsed).filter(
-			(key) => !isPackageManifest(path) || /\.(?:[cm]?[jt]sx?|json)$/i.test(key),
+			(key) => !isPackageManifest(path) || /[\\/]|\.(?:[cm]?[jt]sx?|json)$/i.test(key),
 		),
 	);
 
