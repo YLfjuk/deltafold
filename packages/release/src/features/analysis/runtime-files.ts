@@ -639,6 +639,16 @@ export const makeRuntimeFiles = (
 							];
 					const next = new Set(visited).add(specifier);
 
+					// Node starts at the real path, so a private name beside only the link does not help.
+					if (specifier.startsWith("#") && origins.length > 1) {
+						const [own, real] = origins.map(({ around: [nearest] }) =>
+							nearest === undefined
+								? false
+								: rulesOf(nearest.manifest, specifier).length > 0,
+						);
+						isIncomplete ||= own === true && real === false;
+					}
+
 					for (const owner of packages) {
 						const { directory, manifest } = owner;
 						inputs.push(...inputsOf(owner, specifier));
@@ -689,6 +699,7 @@ export const makeRuntimeFiles = (
 							Predicate.isNotNullish(nearest.manifest.exports)
 						) {
 							isIncomplete ||= yield* missesFile(nearest, specifier);
+							isBesideLink = true;
 
 							continue;
 						}
@@ -773,6 +784,8 @@ export const makeRuntimeFiles = (
 
 				if (exact.status === "found" && resolved === undefined) return exact;
 
+				let isIncomplete = exact.isIncomplete === true;
+
 				for (const spelling of spellingsOf(specifier).slice(1)) {
 					const found = yield* resolveExact(from, spelling, undefined);
 
@@ -782,14 +795,18 @@ export const makeRuntimeFiles = (
 							files: [...exact.files, ...found.files],
 							inputs: [...exact.inputs, ...found.inputs],
 							status: "found",
+							isIncomplete: found.isIncomplete === true,
 							isMixed: exact.isMixed === true || found.isMixed === true,
 						} satisfies Resolved;
+
+					if (exact.status === "absent" || exact.status === "unknown")
+						isIncomplete ||= found.isIncomplete === true;
 
 					if (resolved === undefined && ["found", "outside"].includes(found.status))
 						return found;
 				}
 
-				return exact;
+				return { ...exact, isIncomplete };
 			});
 
 		return {

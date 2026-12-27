@@ -10,6 +10,11 @@ describe("literalsOf", () => {
 		['require("./a.ts");', "static"],
 		['require.resolve("./a.ts");', "static"],
 		['require(/* first */ "./a.ts");', "static"],
+		['import // first\n  "./a.ts";', "static"],
+		['import a from // first\r\n// second\n"./a.ts";', "static"],
+		['export * from // first\n"./a.ts";', "static"],
+		['require( // first\n"./a.ts");', "static"],
+		['load( // first\n"./a.ts");', "call"],
 		['module.require("./a.ts");', "call"],
 		['const load = require; require("./a.ts");', "call"],
 		['from("./a.ts");', "call"],
@@ -51,11 +56,19 @@ describe("literalsOf", () => {
 		['import type from "./a.ts";', false],
 		['import type from from "./a.ts";', true],
 		['import type{ A } from "./a.ts";', true],
+		['import type { A } // first\nfrom // second\n"./a.ts";', true],
 		['export type State = number\nimport "./a.ts";', false],
 		['export type State = number\nexport * from "./a.ts";', false],
 		['export type State = number\nrequire("./a.ts");', false],
 	])("reads whether %s disappears: %s", (text, isErased) => {
 		expect(literalsOf(text)).toMatchObject([{ position: "static", isErased }]);
+	});
+
+	it.each([
+		['// The path comes from\n"./a.ts";', "other"],
+		['load(// The path comes from\n// the root\n"./a.ts");', "call"],
+	])("also reads the string after the comment in %s as %s", (text, position) => {
+		expect(literalsOf(text).map((literal) => literal.position)).toEqual(["static", position]);
 	});
 
 	it("reads no path in a type import", () => {
@@ -74,6 +87,8 @@ describe("literalsOf", () => {
 		"require(",
 		"import /*",
 		"import type A ",
+		"import //",
+		"import //\n",
 		"import type {",
 		"import type A = require",
 		"import type * as ",
@@ -91,12 +106,12 @@ describe("literalsOf", () => {
 		},
 	);
 
-	it("reads a long line of equals signs in time", () => {
-		expect(
-			literalsOf(`print("section ${"=".repeat(4000)}");`).filter(({ text }) =>
-				text.includes("/"),
-			),
-		).toEqual([]);
+	it.each([
+		`print("section ${"=".repeat(4000)}");`,
+		`exec("print '${"=".repeat(4000)} hello'");`,
+		`exec("print '${"= ".repeat(2000)}'");`,
+	])("reads a long line of equals signs in time", (text) => {
+		expect(literalsOf(text).filter((literal) => literal.text.includes("/"))).toEqual([]);
 	});
 
 	it.each([
@@ -108,6 +123,11 @@ describe("literalsOf", () => {
 		['exec("true;./a.ts");', "./a.ts"],
 		['spawn("node", ["--import=./a.ts"]);', "./a.ts"],
 		['spawn("node", ["--env=FILE=./a=b,c.ts"]);', "./a=b,c.ts"],
+		['spawn("node", ["--import=./a b.ts"]);', "./a b.ts"],
+		['spawn("node", ["--env=FILE=./a b=c.ts"]);', "./a b=c.ts"],
+		['spawn("node", ["--files=./a b.ts,./c.ts"]);', "./a b.ts"],
+		[`spawn("node", ["--import=./it's a.ts"]);`, "./it's a.ts"],
+		[`exec("sh -c 'X=1 node \\"./a b.ts\\"'");`, "./a b.ts"],
 	])("reads the path in the command of %s", (code, path) => {
 		expect(literalsOf(code)).toContainEqual({
 			text: path,

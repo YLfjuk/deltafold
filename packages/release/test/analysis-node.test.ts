@@ -2,8 +2,9 @@ import { symlink } from "node:fs/promises";
 import { createRequire } from "node:module";
 
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
-import { beforeAll, beforeEach, expect, layer } from "@effect/vitest";
-import { Duration, Effect, FileSystem, Option } from "effect";
+import { beforeEach, expect, layer } from "@effect/vitest";
+import { Console, Duration, Effect, FileSystem, Option } from "effect";
+import { TestClock } from "effect/testing";
 // Vitest hoists mocks only for `vi` imported from its own module.
 import { vi } from "vite-plus/test";
 
@@ -14,6 +15,9 @@ import { makeRuntimeFiles } from "../src/features/analysis/runtime-files.ts";
 import { fixture, write } from "./__fixtures__/disk-workspace.ts";
 import type { Files } from "./__fixtures__/release-workspace.ts";
 import { packages, problems } from "./__fixtures__/release-workspace.ts";
+
+// Each test starts a compiler process, which can take more than 5 seconds on a busy machine.
+vi.setConfig({ testTimeout: 30_000 });
 
 const compiler = vi.hoisted(() => ({ starts: 0 }));
 
@@ -102,59 +106,36 @@ const link = (root: string, [target, path]: readonly [target: string, path: stri
 	// A junction on Windows, which needs no extra privileges; a directory link elsewhere.
 	Effect.promise(() => symlink(`${root}/${target}`, `${root}/${path}`, "junction"));
 
-/** Shows how much of the limit the setup takes on the slowest runner. */
+/** Shows how much of the limit a step takes on the slowest runner. */
 const timed = <A, E, R>(step: string, effect: Effect.Effect<A, E, R>) =>
 	Effect.gen(function* () {
-		const [elapsed, value] = yield* Effect.timed(effect);
+		const [elapsed, value] = yield* TestClock.withLive(Effect.timed(effect));
 
 		if (process.env["CI"] !== undefined && process.platform === "win32")
-			yield* Effect.log(`Disk setup, ${step}: ${Math.round(Duration.toMillis(elapsed))} ms`);
+			yield* Effect.log(
+				`Disk test, ${step}: ${Math.round(Duration.toMillis(elapsed))} ms`,
+			).pipe(Effect.provideService(Console.Console, globalThis.console));
 
 		return value;
 	});
 
 layer(NodeFileSystem.layer)("analyze on disk", (it) => {
-	// The first analysis on disk also starts the compiler. That can take more than 10 seconds
-	// on a busy machine, so it must not count against the first test.
-	beforeAll(
-		() =>
-			Effect.gen(function* () {
-				const root = yield* timed(
-					"fixture",
-					fixture({
-						[pendingPath]: timeout,
-						[draftPath]: draft(`../../${pendingPath}`),
-					}),
-				);
-				yield* timed(
-					"first analysis",
-					analyze({ packages }).pipe(
-						// oxlint-disable-next-line effecttsgo/strict-effect-provide -- the workspace exists only for this run
-						Effect.provide(TypeScriptNode.layer({ root })),
-					),
-				);
-			}).pipe(
-				Effect.scoped,
-				// oxlint-disable-next-line effecttsgo/strict-effect-provide -- a hook does not get the layer of the tests
-				Effect.provide(NodeFileSystem.layer),
-				Effect.runPromise,
-			),
-		30_000,
-	);
-
 	beforeEach(() => {
 		compiler.starts = 0;
 	});
 
 	it.effect("keeps a byte order mark in evidence and out of copied text", () =>
 		Effect.gen(function* () {
-			const root = yield* fixture({
-				[pendingPath]: timeout,
-				[draftPath]: draft(`../../${pendingPath}`),
-			});
+			const root = yield* timed(
+				"fixture",
+				fixture({
+					[pendingPath]: timeout,
+					[draftPath]: draft(`../../${pendingPath}`),
+				}),
+			);
 			yield* Effect.gen(function* () {
 				const workspace = yield* TypeScript.Workspace;
-				const analysis = yield* analyze({ packages });
+				const analysis = yield* timed("first analysis", analyze({ packages }));
 
 				expect(problems(analysis)).toEqual({ issues: [], uncertain: [] });
 				expect(analysis.changes).toMatchObject([
@@ -1068,6 +1049,49 @@ export const widgets = Package.make(name, {});
 					);
 				}),
 		);
+	}
+
+	for (const preserveSymlinks of [true, false]) {
+		for (const others of [[], ["./tools/wrapper.ts"]]) {
+			const expected = others.length === 0 ? "consume" : "retain";
+
+			it.effect(
+				`gives ${expected} for paths with a link and ${others.length} other targets with preserveSymlinks ${preserveSymlinks}`,
+				() =>
+					Effect.gen(function* () {
+						const root = yield* fixture({
+							"tsconfig.json": linkedConfig({
+								preserveSymlinks,
+								paths: {
+									names: ["./tools/node_modules/names/index.ts", ...others],
+								},
+							}),
+							"packages/names/package.json": names("./index.ts"),
+							"packages/names/index.ts": 'export const name = "@acme/widgets";\n',
+							"tools/node_modules/keep.txt": "",
+							"tools/use.ts": 'export { name } from "names";\n',
+							"tools/wrapper.ts": 'export const name = "@acme/react";\n',
+							"packages/widgets/.deltafold/package.ts": `import { Package } from "deltafold";
+import { name } from "../../../tools/use.ts";
+export const widgets = Package.make(name, {});
+`,
+							[pendingPath]: timeout,
+							[draftPath]: draft(`../../${pendingPath}`),
+						});
+						yield* link(root, ["packages/names", "tools/node_modules/names"]);
+						const analysis = yield* analyze({ packages }).pipe(
+							// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
+							Effect.provide(TypeScriptNode.layer({ root })),
+						);
+
+						expect(consumption(analysis, draftPath)).toMatchObject([
+							expected === "consume"
+								? { action: "consume" }
+								: { action: "retain", reason: "unverified" },
+						]);
+					}),
+			);
+		}
 	}
 
 	for (const specifier of ["entry", "names", undefined]) {

@@ -40,6 +40,7 @@ import {
 	packageNameOf,
 	pathTargetsOf,
 	putsAt,
+	readableFrom,
 	readModuleMap,
 	withDeclarations,
 } from "./module-map.ts";
@@ -512,7 +513,6 @@ export const makeReader = (
 			if (path === undefined) return emptyRoute(false);
 
 			const { project } = source;
-			const local = pathOf(path);
 			const config = project.configFileName;
 			const targets = pathTargetsOf(
 				project,
@@ -520,18 +520,24 @@ export const makeReader = (
 				specifier,
 			);
 			const [target, ...others] = targets;
+			const real = (yield* originsOf(path)).at(-1) ?? path;
+			// The compiler gives the path of a link or the real one, and a target can be either.
 			const isMapped =
-				local !== undefined && targets.some((candidate) => putsAt(candidate, local));
+				targets.some((candidate) =>
+					[path, real].some((file) => putsAt(candidate, readableOf(file))),
+				) ||
+				(yield* Effect.filter(targets.flatMap(readableFrom), runtime.exists)).length > 0;
+			const written = yield* Effect.forEach(
+				target === undefined ? [] : withDeclarations(target),
+				(file) => originsOf(workspace.absolute(file)),
+			);
 			// A target without its exact extension can also lead to a file that a build adds.
 			const agrees =
 				!isMapped ||
 				(others.length === 0 &&
-					target !== undefined &&
-					withDeclarations(target).some(
-						(file) =>
-							workspace.canonical(workspace.absolute(file)) ===
-							workspace.canonical(path),
-					));
+					written
+						.flat()
+						.some((file) => workspace.canonical(file) === workspace.canonical(real)));
 			const directory = yield* mapperOf(from, specifier, path, isMapped);
 
 			if (directory === undefined)
@@ -556,15 +562,15 @@ export const makeReader = (
 				return { ...next, isProven: next.isProven && found.isProven && agrees };
 			}
 
-			const real = yield* workspace
+			const loaded = yield* workspace
 				.realPath(readableOf(path))
 				.pipe(Effect.orElseSucceed(() => undefined));
 			const isEntry =
-				real !== undefined &&
+				loaded !== undefined &&
 				found.targets.some(
 					(file) =>
 						file !== undefined &&
-						workspace.canonical(file) === workspace.canonical(real),
+						workspace.canonical(file) === workspace.canonical(loaded),
 				);
 			const isProven = isEntry && found.isProven && agrees;
 

@@ -28,7 +28,7 @@ export type Named = {
 };
 
 const extensionPattern = /\.([cm]?[jt]sx?)$/;
-const gap = String.raw`(?:\s|\/\*(?:(?!\*\/)[\s\S]){0,500}\*\/)*`;
+const gap = String.raw`(?:\s|\/\*(?:(?!\*\/)[\s\S]){0,500}\*\/|\/\/[^\n\r\u2028\u2029]{0,500}[\n\r\u2028\u2029])*`;
 const quote = String.raw`(["'\`])((?:(?!\1)[^\n])+)\1`;
 const quotedPattern = new RegExp(`(?=${quote})`, "g");
 /** An escape, which can hide a quote or continue a string on a new line. */
@@ -149,12 +149,28 @@ export const unescaped = (text: string) =>
 	);
 
 /**
+ * A text and the parts of it that a flag or a list can hold. A path can also have an equals
+ * sign or a comma, so each one can also be a part of the path.
+ */
+const partsOf = (text: string) => {
+	const values = Array.from(text.matchAll(/=/g), ({ index }) => text.slice(index + 1));
+
+	return [
+		text,
+		...values,
+		...values.flatMap((value) => value.split(",", 1)),
+		...text.split(","),
+		...text.split(/[=,]/),
+	];
+};
+
+/**
  * The arguments of a command, without their quotes and escapes. They can have a space, and an
  * argument can be a command itself, as in `sh -c "node 'a b.ts'"`.
  */
 const argumentsOf = (command: string): ReadonlySet<string> => {
 	const found = new Set<string>();
-	const pending = [command.replace(/\\\r?\n/g, "")];
+	const pending = new Set([command.replace(/\\\r?\n/g, "")]);
 
 	for (const text of pending) {
 		for (const [word] of text.matchAll(
@@ -170,23 +186,13 @@ const argumentsOf = (command: string): ReadonlySet<string> => {
 				([, double, single = ""]) => double ?? single,
 			);
 
-			// A flag or a list can hold a path, and a path can also have these characters.
-			const values = Array.from(plain.matchAll(/=/g), ({ index }) => plain.slice(index + 1));
+			for (const part of partsOf(plain)) found.add(part);
 
-			for (const part of [
-				plain,
-				...values,
-				...values.flatMap((value) => value.split(",", 1)),
-				...plain.split(","),
-				...plain.split(/[=,]/),
-				...quoted,
-			]) {
-				if (found.has(part)) continue;
-
+			// Only a shorter text that is a command itself has more to read.
+			for (const part of [plain, ...quoted]) {
 				found.add(part);
 
-				// Only a shorter part that is a command itself has more to read.
-				if (part.length < text.length && /[\s"'\\;&|<>()]/.test(part)) pending.push(part);
+				if (part.length < text.length && /[\s"'\\;&|<>()]/.test(part)) pending.add(part);
 			}
 		}
 	}
@@ -196,12 +202,14 @@ const argumentsOf = (command: string): ReadonlySet<string> => {
 
 /**
  * The words of a command, and its arguments without their quotes. A file name can have any of
- * the characters between words, so a word also counts with them.
+ * the characters between words, so a word also counts with them. A text that starts with a
+ * name and a value can be one argument for a program without a shell, as in `--import=a b.ts`.
  */
 const wordsOf = (command: string) => [
 	...command.split(/[\s"'`,;=&|()<>]+/),
 	...command.split(/\s+/),
 	...argumentsOf(command),
+	...(/^[^\s=]+=/.test(command) ? partsOf(command) : []),
 ];
 
 const isCodePath = (word: string) => /[\\/].*\.[cm]?[jt]sx?$/i.test(word);
@@ -226,6 +234,8 @@ export const literalsOf = (text: string): ReadonlyArray<Literal> => {
 	const positions = new Map<number, Literal["position"]>();
 	const erased = new Set<number>();
 	const searched = new Set<number>();
+	/** Strings after a comment that only ends like an import, so they also count as others. */
+	const uncertain = new Map<number, Literal["position"]>();
 	const isRequireUnproven = passesLoader(text);
 
 	for (const match of text.matchAll(callPattern)) {
@@ -244,8 +254,17 @@ export const literalsOf = (text: string): ReadonlyArray<Literal> => {
 		// The string can be only a part of the argument, such as one side of a comparison.
 		if (/^(?:require|import)[^"'`]*\(/.test(call) && !closingPattern.test(text)) continue;
 
-		if (!call.startsWith("require") || !isRequireUnproven)
-			positions.set(startOf(match, literal), "static");
+		if (call.startsWith("require") && isRequireUnproven) continue;
+
+		const start = startOf(match, literal);
+
+		if (
+			call.slice(0, start - match.index).includes("\n") &&
+			text.slice(text.lastIndexOf("\n", match.index) + 1, match.index).includes("//")
+		)
+			uncertain.set(start, positions.get(start) ?? "other");
+
+		positions.set(start, "static");
 	}
 
 	for (const match of text.matchAll(erasedPattern)) erased.add(startOf(match, match[2] ?? ""));
@@ -256,7 +275,7 @@ export const literalsOf = (text: string): ReadonlyArray<Literal> => {
 	/** Adds the string that starts at `index`, where the code spells it as `written`. */
 	const addAt = (index: number, written: string, literal: string) => {
 		plusPattern.lastIndex = index + written.length + 2;
-		add({
+		const whole: Literal = {
 			text: literal,
 			position: positions.get(index) ?? "other",
 			isErased: erased.has(index),
@@ -265,7 +284,11 @@ export const literalsOf = (text: string): ReadonlyArray<Literal> => {
 				searched.has(index) ||
 				plusPattern.test(text) ||
 				/\+\s*$/.test(text.slice(Math.max(0, index - 40), index)),
-		});
+		};
+		const position = uncertain.get(index);
+		add(whole);
+
+		if (position !== undefined) add({ ...whole, position, isErased: false });
 	};
 
 	for (const { 2: literal = "", index } of text.matchAll(quotedPattern))

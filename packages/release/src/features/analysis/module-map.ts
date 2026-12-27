@@ -431,6 +431,13 @@ export const pathTargetsOf = (
 	);
 };
 
+/** The files and the directory that the compiler can read for a target of `paths`. */
+export const readableFrom = (target: string) => {
+	const stem = moduleNameOf(target);
+
+	return [...new Set([...compiledFrom(target), `${stem}.d.ts`, `${target}.d.ts`])];
+};
+
 /**
  * Whether the `paths` of a project give a file that a specifier resolves to. The compiler also
  * resolves names by a manifest when its pattern leads nowhere, so the file must be where that

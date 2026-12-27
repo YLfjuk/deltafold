@@ -529,7 +529,9 @@ must also lead to one file:
   from the real path. For a module behind a link, both must lead to the same file. A
   package that is installed beside only one of them proves nothing.
 - For a name in the `paths` of a project, its pattern must have one target, which gives the
-  file with its extension. An installed package with that name must lead to the same file.
+  file with its extension. The target can also be the path of a link to the file. This applies
+  when any target of the pattern exists. An installed package with that name must lead to the
+  same file.
 - For a relative path, no other file can fit it. With `tools.ts` and `tools.js`, the
   compiler can read one and Node can load the other. For a module behind a link, that
   includes a file beside the link that is not in the workspace.
@@ -603,7 +605,8 @@ find:
   The checks of its values and of its names also treat it as a workspace file. When the
   compiler keeps the path of a link, a loader in the module starts there too, also when an
   alias or the config leads to the module. A linked helper is reported when its real path
-  does not find a package or a relative import that the link does.
+  does not find a package, a relative import, a name with `#`, or its package's own name that
+  the link does.
 - Declarations in another package, such as `@types/names`, show nothing about the code. When
   the compiler finds only those, the package itself must be installed. A `declare module` in
   any other package than its own `@types` can describe a module of another runtime, so
@@ -714,10 +717,11 @@ The search follows these rules:
 - In a command, a quoted or escaped argument is one path, also with a space and inside
   another command. A name can have a comma or an equals sign, as in `node .private,ci/run`,
   so the whole word counts beside its parts. A string without a space can be a command or a
-  flag too, such as `--import=./a.ts`. Variables and globs are not expanded. In a string of
-  a code file, a command counts only for a path that has a separator or names a hidden
-  directory. Without an extension, any other path must also have a directory, because `./a`
-  in a sentence is often no path.
+  flag too, such as `--import=./a.ts`. Without a shell, a string is one argument, so in
+  `--import=./a b.ts` the path also counts with its space. Variables and globs are not
+  expanded. In a string of a code file, a command counts only for a path that has a separator
+  or names a hidden directory. Without an extension, any other path must also have a
+  directory, because `./a` in a sentence is often no path.
 - A string can have escapes, and a template can have several lines. Analysis decodes the
   escapes and reads each line. A backslash at the end of a line continues the string, also
   in the argument of a `require`. Analysis does not know which backtick opens a template,
