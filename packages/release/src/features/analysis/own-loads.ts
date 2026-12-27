@@ -13,9 +13,17 @@ const name = String.raw`(?<![.\w$])([\w$]+)`;
 const type = String.raw`(?:${gap}:[^;=\n]+)?`;
 const quoted = String.raw`"[^"\n]*"|'[^'\n]*'|\`[^\`$\n]*\``;
 const partPattern = new RegExp(String.raw`${quoted}|\?\?|\?\.|&&|\|\||[?:]|[\w$]+`, "g");
+/** A location in one of these calls stays the same file. */
+const converter = String.raw`(?:[\w$]+\.)?(?:fileURLToPath|pathToFileURL)`;
+/** The arguments of a call with only the location of the module. `names` are constants for it. */
+const ownArguments = (names: string) => {
+	const location = String.raw`(?:import\.meta\.(?:url|filename)|(?<![.\w$])(?:${names || "(?!)"})(?![\w$]))`;
+
+	return String.raw`${gap}\(${gap}(?:${location}|${converter}${gap}\(${gap}${location}${gap},?${gap}\))${gap},?${gap}\)`;
+};
 /** Makes a loader that starts at the module, as `require` does. */
-const createdBy = (names: string) =>
-	String.raw`(?:[\w$]+\.)?(?<![\w$])(?:${names})${gap}\(${gap}(?:import\.meta\.(?:url|filename)|__filename)${gap},?${gap}\)`;
+const createdBy = (names: string, locations: string) =>
+	String.raw`(?:[\w$]+\.)?(?<![\w$])(?:${names})${ownArguments(locations)}`;
 const constantPattern = new RegExp(
 	`${name}${type}${gap}=${gap}(${quoted})(?=${gap}(?:[;,)]|as\\b|satisfies\\b|$)|[ \\t]*\\n)`,
 	"g",
@@ -76,6 +84,45 @@ const outerNamesOf = (text: string) => {
 	return { names, plain };
 };
 
+/** The text of a module without comments, and with the characters that escapes stand for. */
+const readable = (source: string) =>
+	source
+		.replaceAll("\r\n", "\n")
+		.replace(skippedPattern, (part, start: number, whole: string) =>
+			part.startsWith("/") ? " " : plainString(part, start, whole),
+		)
+		.replace(ambientPattern, " ")
+		// `load((path))` gives the same as `load(path)`.
+		.replace(/\((\s*\([^()]*\)\s*)\)/g, (_, inner: string) => inner);
+
+/** The names that a module binds only to its own location. */
+const locationsIn = (text: string) => {
+	const own = String.raw`(?:import\.meta\.(?:url|filename)|__filename\b)`;
+	const names = new Set(outerNamesOf(text).names.has("__filename") ? [] : ["__filename"]);
+	const values = new Map<string, Array<string>>();
+
+	for (const [, bound = "", value = ""] of text.matchAll(
+		new RegExp(
+			String.raw`${name}${type}${gap}(?:\+|\|\||&&|\?\?)?=(?![=>])${gap}([^;\n]*(?:\n\s*[.?+|&[(,:][^;\n]*)*)`,
+			"g",
+		),
+	))
+		values.set(bound, [...(values.get(bound) ?? []), value.trim()]);
+
+	for (let known = -1; known !== names.size;) {
+		known = names.size;
+		const location = String.raw`(?:${own}|(?:${escaped(names) || "(?!)"}))`;
+		const pattern = new RegExp(
+			String.raw`^(?:${location}|${converter}${gap}\(${gap}${location}${gap},?${gap}\))(?:\s+(?:as|satisfies)\s.*)?$`,
+		);
+
+		for (const [bound, given] of values)
+			if (given.every((value) => pattern.test(value))) names.add(bound);
+	}
+
+	return escaped(names);
+};
+
 const depthAt = (plain: string, end: number) =>
 	plain.slice(0, end).split("{").length - plain.slice(0, end).split("}").length;
 
@@ -127,14 +174,7 @@ const argumentAt = (text: string, masked: string, start: number) => {
  * an inner block counts unless the module gives the same name another meaning.
  */
 export const ownLoadsOf = (source: string): OwnLoads => {
-	const text = source
-		.replaceAll("\r\n", "\n")
-		.replace(skippedPattern, (part, start: number, whole: string) =>
-			part.startsWith("/") ? " " : plainString(part, start, whole),
-		)
-		.replace(ambientPattern, " ")
-		// `load((path))` gives the same as `load(path)`.
-		.replace(/\((\s*\([^()]*\)\s*)\)/g, (_, inner: string) => inner);
+	const text = readable(source);
 	const created = createdBy(
 		escaped([
 			"createRequire",
@@ -143,6 +183,7 @@ export const ownLoadsOf = (source: string): OwnLoads => {
 				([, renamed = ""]) => renamed,
 			),
 		]),
+		locationsIn(text),
 	);
 	const { names: outer, plain } = outerNamesOf(text);
 	const loaders = new Set(outer.has("require") ? [] : ["require"]);
@@ -228,4 +269,92 @@ export const ownLoadsOf = (source: string): OwnLoads => {
 	}
 
 	return { names, isPartial };
+};
+
+const nodeModule = String.raw`["'](?:node:)?module["']`;
+
+/**
+ * Whether a module that no project includes uses the `createRequire` of Node in any way that
+ * does not prove that the loader starts at the module. Like `ownLoadsOf`, it reads only the
+ * text. A use counts unless it is a call with the location of the module or a constant that
+ * gives the function another name.
+ */
+export const startsElsewhereIn = (source: string) => {
+	// A sentence can name the function too.
+	const text = readable(source).replace(skippedPattern, (part) =>
+		/\bcreateRequire\b/.test(part) && !/^.createRequire.$|\$\{/.test(part) ? '""' : part,
+	);
+
+	if (!new RegExp(nodeModule).test(text)) return false;
+
+	if (
+		new RegExp(
+			String.raw`\bexport\s*(?:\*[^;\n]*|\{[^{}]*\b(?:createRequire|default|Module)\b[^{}]*\}\s*)\bfrom\s*${nodeModule}`,
+		).test(text)
+	)
+		return true;
+
+	/** Where the module lists the function in an import or a pattern, which does not use it. */
+	const listed = new Set<number>();
+	const creators = new Set<string>();
+	/** Whether the module gives the name `createRequire` to something else. */
+	let isOther = /\b(?:const|let|var|function)\s+createRequire\b/.test(text);
+
+	for (const { 0: list, 1: imported, 2: loaded, index } of text.matchAll(
+		/(?<!\bexport\s*)\{[^{}]*\}\s*(?:from\s*["']([^"'\n]*)["']|=(?![=>])\s*(?:await\s+)?(?:(?:require|import)\s*\(\s*["']([^"'\n]*)["'])?|\)\s*(?:=>|\{))/g,
+	)) {
+		const from = imported ?? loaded;
+
+		for (const { 0: entry, 1: key = "", 2: renamed, index: at } of list.matchAll(
+			/(?<![.\w$])(["']?createRequire["']?)(?:\s*(?::|\bas\b)\s*([\w$]+))?(?=\s*[,}=])/g,
+		)) {
+			listed.add(index + at + key.search(/\w/));
+
+			if (renamed !== undefined) listed.add(index + at + entry.length - renamed.length);
+
+			if (from === undefined || /^(?:node:)?module$/.test(from))
+				creators.add(renamed ?? "createRequire");
+			else isOther ||= renamed === undefined;
+		}
+	}
+
+	const own = new RegExp(
+		String.raw`^["']?${gap}\]?${gap}\)*${gap}(?:\?\.)?${ownArguments(locationsIn(text))}`,
+	);
+	const alias = new RegExp(
+		String.raw`(?<!\bexport\s+)\b(?:const|let|var)\s+([\w$]+)${type}${gap}=${gap}[^=;,\n]*$`,
+	);
+
+	for (let known = -1; known !== creators.size;) {
+		known = creators.size;
+
+		for (const { 0: use, index } of text.matchAll(
+			new RegExp(
+				String.raw`(?<![\w$])createRequire(?![\w$])|(?<![.\w$])(?:${escaped(creators) || "(?!)"})(?![\w$])`,
+				"g",
+			),
+		)) {
+			const before = text.slice(0, index);
+			const after = text.slice(index + use.length);
+			const isMember = /(?:\.|\[\s*["'])\s*$/.test(before);
+
+			if (
+				listed.has(index) ||
+				(!isMember && !creators.has(use) && isOther) ||
+				/\b(?:const|let|var)\s+$/.test(before) ||
+				own.test(after)
+			)
+				continue;
+
+			const [, renamed] = /^["']?\]?[ \t]*(?:;|$|\n\s*(?![\s(.?[`]))/.test(after)
+				? (alias.exec(before.slice(before.lastIndexOf("\n") + 1)) ?? [])
+				: [];
+
+			if (renamed === undefined) return true;
+
+			creators.add(renamed);
+		}
+	}
+
+	return false;
 };

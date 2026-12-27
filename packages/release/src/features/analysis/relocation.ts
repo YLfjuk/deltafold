@@ -18,6 +18,7 @@ import {
 
 import type { Context } from "./context.ts";
 import type { Import } from "./contract.ts";
+import type { Broken } from "./graph.ts";
 import type { Source } from "./reader.ts";
 import { ask } from "./reader.ts";
 import { isErasedImport, isRelative } from "./syntax.ts";
@@ -33,6 +34,16 @@ type Imported = { readonly statement: ImportStatement; readonly name: Name };
 type Relocation = {
 	readonly imports: ReadonlyArray<Import>;
 	readonly globals: ReadonlyArray<string>;
+};
+
+const brokenMessage = (specifier: string, broken: Broken) => {
+	if (broken.kind === "removable")
+		return `"${specifier}" needs ${broken.path}, which ${broken.from} can load and a release can remove.`;
+
+	if (broken.kind === "unknown")
+		return `"${specifier}" needs "${broken.specifier}" in ${broken.from}, but analysis cannot find the file that it loads. If a build creates the file, build that package first.`;
+
+	return `"${specifier}" needs ${broken.from}, which can give createRequire another location than its own, so analysis cannot tell what it loads. Import the file directly there, or use createRequire(import.meta.url) with paths from that module.`;
 };
 
 /** The names a file imports, by local name. */
@@ -352,10 +363,8 @@ export const relocate = (context: Context, source: Source, node: Node) =>
 				report(
 					source,
 					at,
-					broken.kind === "unknown" ? "UnresolvedBinding" : "ConsumedImport",
-					broken.kind === "unknown"
-						? `"${specifier}" needs "${broken.specifier}" in ${broken.from}, but analysis cannot find the file that it loads. If a build creates the file, build that package first.`
-						: `"${specifier}" needs ${broken.path}, which ${broken.from} can load and a release can remove.`,
+					broken.kind === "removable" ? "ConsumedImport" : "UnresolvedBinding",
+					brokenMessage(specifier, broken),
 					[specifier],
 				);
 			} else if (relative && path === undefined) {

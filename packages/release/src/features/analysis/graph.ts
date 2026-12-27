@@ -5,8 +5,10 @@ import type { Project } from "typescript/async";
 
 import type { TypeScript } from "@deltafold/typescript";
 import { ReleaseSource } from "../workspace/index.ts";
-import { boundLoadsOf, localOf } from "./bound-loads.ts";
+import { localOf, makeBindings } from "./bindings.ts";
+import { boundLoadsOf } from "./bound-loads.ts";
 import type { References } from "./contract.ts";
+import { makeCreatedLoaders } from "./created-loaders.ts";
 import type { Target } from "./evidence.ts";
 import { HiddenSearchLimit, isInHidden, makeHiddenFiles } from "./hidden-files.ts";
 import { loadsOf } from "./loads.ts";
@@ -17,7 +19,6 @@ import {
 	fileNamesIn,
 	literalsInJson,
 	literalsOf,
-	loaderStartsIn,
 	loadsValues,
 	namesFile,
 	passesLoader,
@@ -33,7 +34,7 @@ import {
 	resolvesByPaths,
 } from "./module-map.ts";
 import type { OwnLoads } from "./own-loads.ts";
-import { ownLoadsOf } from "./own-loads.ts";
+import { ownLoadsOf, startsElsewhereIn } from "./own-loads.ts";
 import type { Reader } from "./reader.ts";
 import { ask } from "./reader.ts";
 import { hasCodeExtension, isModule, makeReferences } from "./references.ts";
@@ -79,9 +80,11 @@ type Load = {
 type Unread = { readonly path: string; readonly limit: number | undefined };
 
 /** Why a module could stop working after a release. */
-type Broken =
+export type Broken =
 	| { readonly kind: "removable"; readonly path: string; readonly from: string }
-	| { readonly kind: "unknown"; readonly specifier: string; readonly from: string };
+	| { readonly kind: "unknown"; readonly specifier: string; readonly from: string }
+	/** The module can make a loader that does not start at the module. */
+	| { readonly kind: "elsewhere"; readonly from: string };
 
 type Scanned = {
 	readonly project: Project;
@@ -486,17 +489,6 @@ export const makeGraph = (
 				const own = module?.own ?? ownLoadsOf(text);
 				const target = yield* runtime.identify(path);
 				const origin = { path, real: target };
-				/** The directories where a loader of the module starts, besides its own. */
-				const loaderStarts = loaderStartsIn(text);
-				const bases = [
-					...(yield* placesOf(origin, loaderStarts)),
-					// A start such as `../` names no file.
-					...loaderStarts.flatMap((end) =>
-						isRelative(end) ? { start: ReleaseSource.dirname(target), end } : [],
-					),
-				].map(({ end, start }) =>
-					ReleaseSource.dirname(ReleaseSource.join(start, `${end}_`)),
-				);
 				const found = new Set<string>();
 				const add = (files: Resolved["files"]) => {
 					for (const { real } of files) if (isJson(real)) found.add(real);
@@ -519,14 +511,8 @@ export const makeGraph = (
 								add((yield* runtime.resolve(path, name, undefined)).files);
 						}
 
-						const places = [
-							...(yield* placesOf(origin, paths)),
-							...bases.flatMap((start) =>
-								paths.flatMap((end) => (isRelative(end) ? { start, end } : [])),
-							),
-						];
-
-						for (const place of places) add(yield* jsonFilesAt(place));
+						for (const place of yield* placesOf(origin, paths))
+							add(yield* jsonFilesAt(place));
 					});
 
 				for (const specifier of module?.specifiers ?? specifiersIn(text)) {
@@ -837,6 +823,22 @@ export const makeGraph = (
 				if (text !== undefined) reader.record(path, text);
 			});
 
+		/** Whether a module can make a loader with `createRequire` that starts elsewhere. */
+		const startsElsewhere = (project: Project | undefined, path: string) =>
+			Effect.gen(function* () {
+				if (!isModule(path)) return false;
+
+				const module = moduleAt(project, path);
+
+				if (module === undefined)
+					return startsElsewhereIn((yield* runtime.textOf(path)) ?? "");
+
+				const source = { path: module.from, file: module.file, project: module.project };
+
+				return yield* makeCreatedLoaders(reader, source, makeBindings(reader, source))
+					.startsElsewhere;
+			});
+
 		/** The removable files that strings in a file could lead to, except the file itself. */
 		const mentionedIn = (path: string, json: ReadonlyArray<string>) =>
 			Effect.gen(function* () {
@@ -1015,12 +1017,17 @@ export const makeGraph = (
 						follow(named);
 
 						if (!isModule(real)) {
-							// Most JSON is data, so a single word there is a name only for a module that
-							// loads the file.
+							// Most JSON is data, so a word in a sentence is a name only for a module that
+							// loads the file. A whole string and a command count, as in code.
 							yield* followStrings(
 								{ path, real },
 								isPlainJson(real)
-									? tokensOf(text).filter((token) => /[\\/]/.test(token))
+									? [
+											...fileNamesIn("", literalsInJson(real, text)),
+											...tokensOf(text).filter((token) =>
+												/[\\/]/.test(token),
+											),
+										]
 									: tokensOf(text),
 							);
 
@@ -1184,6 +1191,10 @@ export const makeGraph = (
 							}
 
 							yield* record(project, real);
+
+							if (yield* startsElsewhere(project, real))
+								unknown ??= { kind: "elsewhere", from: real };
+
 							const [mentioned] = yield* mentionedIn(
 								real,
 								yield* jsonAt(project, { path, real }),

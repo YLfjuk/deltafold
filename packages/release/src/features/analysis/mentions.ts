@@ -91,40 +91,6 @@ export const passesLoader = (text: string) => loaderPattern.test(text);
 const computesImport = (text: string) =>
 	/\bimport\s*\(\s*(?!\)|["'`][^"'`$]*["'`]\s*[,)])/.test(text);
 
-/** The text of a call or a value from a position to its end, as far as parentheses show it. */
-const expressionAt = (text: string, index: number) => {
-	let depth = 0;
-
-	for (let at = index; at < text.length; at++) {
-		if (text[at] === "(") depth++;
-
-		if (text[at] === ")" && --depth < 0) return text.slice(index, at);
-
-		if (depth === 0 && text[at] === ";") return text.slice(index, at);
-	}
-
-	return text.slice(index);
-};
-
-/**
- * The strings from which a module starts a loader with `createRequire`, also when a constant
- * holds the start.
- */
-export const loaderStartsIn = (text: string) =>
-	Array.from(text.matchAll(/\bcreateRequire\s*\(/g)).flatMap(({ 0: call, index }) => {
-		const start = expressionAt(text, index + call.length);
-		const names = new Set(start.match(/[A-Za-z_$][\w$]*/g));
-		const values = Array.from(
-			text.matchAll(/\b(?:const|let|var)\s+([\w$]+)[^=;\n]*=/g),
-		).flatMap((match) =>
-			names.has(match[1] ?? "") ? expressionAt(text, match.index + match[0].length) : [],
-		);
-
-		return [start, ...values].flatMap((source) =>
-			readLiterals(source).map((literal) => literal.text),
-		);
-	});
-
 /** Whether a module can load a path or a name that it holds in a variable. */
 export const loadsValues = (text: string) => passesLoader(text) || computesImport(text);
 

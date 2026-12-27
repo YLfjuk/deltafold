@@ -1,0 +1,305 @@
+import { expect, layer } from "@effect/vitest";
+import { Effect } from "effect";
+
+import { TypeScript } from "@deltafold/typescript";
+import { analyze, changedPaths } from "../src/features/analysis/index.ts";
+import { startsElsewhereIn } from "../src/features/analysis/own-loads.ts";
+import { CompilerProcess, memoryWorkspace, root } from "./__fixtures__/analysis.ts";
+import { a, importItem, next, pending, select } from "./__fixtures__/consumption.ts";
+import type { Files } from "./__fixtures__/release-workspace.ts";
+import { linkTo, packages } from "./__fixtures__/release-workspace.ts";
+
+/** Ways to call the function of Node with a location. */
+const forms = [
+	(base: string) =>
+		`import { createRequire } from "node:module";\nconst load = createRequire(${base});`,
+	(base: string) =>
+		`import { createRequire } from "module";\nconst load = createRequire(${base},);`,
+	(base: string) =>
+		`import { createRequire as make } from "node:module";\nconst load = make(${base});`,
+	(base: string) =>
+		`import * as tools from "node:module";\nconst load = tools.createRequire(${base});`,
+	(base: string) =>
+		`import * as tools from "node:module";\nconst load = tools["createRequire"](${base});`,
+	(base: string) =>
+		`import tools from "node:module";\nconst load = tools.createRequire(${base});`,
+	(base: string) =>
+		`import { Module } from "node:module";\nconst load = Module.createRequire(${base});`,
+	(base: string) =>
+		`const { createRequire: make } = await import("node:module");\nconst load = make(${base});`,
+	(base: string) =>
+		`const { createRequire } = process.getBuiltinModule("node:module");\nconst load = createRequire(${base});`,
+	(base: string) =>
+		`import * as tools from "node:module";\nconst { createRequire: make } = tools;\nconst load = make(${base});`,
+	(base: string) =>
+		`import { createRequire } from "node:module";\nconst make = createRequire;\nconst load = make(${base});`,
+	(base: string) =>
+		`import { createRequire } from "node:module";\nconst load = start();\nfunction start() {\n\treturn make(${base});\n}\nconst make = createRequire;`,
+	(base: string) =>
+		`import * as tools from "node:module";\nconst make = tools.createRequire;\nconst again = make;\nconst load = again(${base});`,
+	(base: string) =>
+		`import { createRequire } from "node:module";\nconst load = (0, createRequire)(${base});`,
+	(base: string) =>
+		`import { createRequire } from "node:module";\nconst load = createRequire?.(${base});`,
+	(base: string) =>
+		`import { createRequire } from "node:module";\nconst load = createRequire /* start */ (${base});`,
+	(base: string) =>
+		`import { createRequire } from "node:module";\nconst load = createRequire // start\n(${base});`,
+	(base: string) =>
+		`import { createRequire } from "node:module";\nconst load = createRequire(/* start */ ${base});`,
+	(base: string) =>
+		`import { createRequire } from "node:module";\nconst load = createRequire((${base}));`,
+	(base: string) =>
+		`import { createRequire } from "node:module";\nconst base = ${base};\nconst load = createRequire(base);`,
+	(base: string) =>
+		`import { createRequire } from "node:module";\nconst first = ${base};\nconst base = first;\nconst load = createRequire(base);`,
+];
+const own = [
+	"import.meta.url",
+	"import.meta.filename",
+	"__filename",
+	"fileURLToPath(import.meta.url)",
+	"pathToFileURL(__filename)",
+];
+const elsewhere = [
+	'new URL("../config/_.js", import.meta.url)',
+	'new URL("../config/", import.meta.url)',
+	`"${root}/config/"`,
+	`"file://${root}/config/"`,
+	"process.cwd()",
+	"import.meta.dirname",
+	'import.meta.url.replace("docs", "config")',
+	'__filename + "/../../config/_.js"',
+	"process.env.BASE ?? import.meta.url",
+];
+const makes = 'import { createRequire } from "node:module";\n';
+
+/**
+ * Whether each module can make a loader that starts elsewhere. The third value is for the
+ * reading of the text alone, where that is less exact.
+ */
+const cases: ReadonlyArray<readonly [code: string, isReported: boolean, inText?: boolean]> = [
+	...forms.flatMap((form, index) =>
+		(index === 0 ? own : own.slice(0, 1)).map((base) => [form(base), false] as const),
+	),
+	...forms.flatMap((form, index) =>
+		(index === 0 ? elsewhere : elsewhere.slice(0, 1)).map(
+			(base) => [form(base), true] as const,
+		),
+	),
+	// The common way to have `__filename` in an ES module.
+	[
+		`${makes}const __filename = fileURLToPath(import.meta.url);\nconst load = createRequire(__filename);`,
+		false,
+	],
+	[`${makes}const __filename = process.cwd();\nconst load = createRequire(__filename);`, true],
+	[
+		`${makes}let base = import.meta.url;\nbase = process.cwd();\nconst load = createRequire(base);`,
+		true,
+	],
+	[`${makes}const start = (base = import.meta.url) => createRequire(base);`, true],
+	[`${makes}const load = createRequire(isLocal ? import.meta.url : base);`, true],
+	[`${makes}const load = createRequire.call(null, import.meta.url);`, true],
+	[`${makes}const make = createRequire.bind(null);`, true],
+	[`${makes}use(createRequire);`, true],
+	[`${makes}const tools = { createRequire };`, true],
+	[`${makes}const tools = { make: createRequire };`, true],
+	[`${makes}const load = [import.meta.url].map(createRequire);`, true],
+	[`${makes}export const make = createRequire;`, true],
+	[`${makes}export { createRequire };`, true],
+	[`${makes}export { createRequire as make };`, true],
+	[`${makes}export default createRequire;`, true],
+	['export { createRequire } from "node:module";', true],
+	['export * from "node:module";', true],
+	['export { builtinModules } from "node:module";', false],
+	[
+		'let createRequire;\n({ createRequire } = require("node:module"));\ncreateRequire(import.meta.dirname);',
+		true,
+	],
+	['import("node:module").then(({ createRequire }) => createRequire(process.cwd()));', true],
+	['import("node:module").then((tools) => tools.createRequire(process.cwd()));', true],
+	[
+		`${makes}const own = createRequire(import.meta.url);\nconst other = createRequire(process.cwd());`,
+		true,
+	],
+	[
+		`${makes}let base = import.meta.url;\nbase += "/../../config/_.js";\nconst load = createRequire(base);`,
+		true,
+	],
+	[
+		`${makes}const base = import.meta.url\n\t.replace("docs", "config");\nconst load = createRequire(base);`,
+		true,
+	],
+	[`${makes}let base = import.meta.url;\nconst load = createRequire(base);`, false],
+	[
+		'import tools = require("node:module");\nconst load = tools.createRequire(process.cwd());',
+		true,
+	],
+	[
+		'import tools = require("node:module");\nconst load = tools.createRequire(__filename);',
+		false,
+	],
+	[
+		'import tools = require("node:module");\nimport make = tools.createRequire;\nconst load = make(process.cwd());',
+		true,
+	],
+	[
+		'const { default: { createRequire: make } } = await import("node:module");\nconst load = make(process.cwd());',
+		true,
+	],
+	[
+		'const node_module_1 = require("node:module");\nconst load = (0, node_module_1.createRequire)(__filename);',
+		false,
+	],
+	[
+		'const node_module_1 = require("node:module");\nconst load = (0, node_module_1.createRequire)(__dirname);',
+		true,
+	],
+	[
+		'const key = "createRequire";\nconst load = require("node:module")[key](process.cwd());',
+		true,
+	],
+	[`${makes}exports.make = createRequire;`, true],
+	[`${makes}class Tools {\n\tstatic make = createRequire;\n}`, true],
+	[
+		`${makes}{\n\tconst createRequire = (base: string) => base;\n\tcreateRequire("base");\n}`,
+		false,
+		true,
+	],
+	// Code that only uses the same name.
+	[
+		'import { createRequire } from "./own.ts";\nconst load = createRequire(process.cwd());',
+		false,
+	],
+	[
+		'import { createRequire } from "./own.ts";\nimport { builtinModules } from "node:module";\nconst load = createRequire(builtinModules);',
+		false,
+	],
+	['import * as tools from "./own.ts";\nconst load = tools.createRequire(process.cwd());', false],
+	[
+		"const createRequire = (base: string) => base;\nconst load = createRequire(process.cwd());",
+		false,
+	],
+	[
+		'const tools = { createRequire: (base: string) => base };\nconst load = tools.createRequire("module");',
+		false,
+		true,
+	],
+	[
+		"class Tools {\n\tcreateRequire(base: string) {\n\t\treturn this.createRequire(base);\n\t}\n}",
+		false,
+	],
+	[
+		`${makes}const load = createRequire(import.meta.url);\nconst start = (createRequire: (base: string) => string) => createRequire("base");`,
+		false,
+		true,
+	],
+	[`${makes}type Make = typeof createRequire;`, false, true],
+	[
+		'import type { createRequire } from "node:module";\nexport type Make = typeof createRequire;',
+		false,
+		true,
+	],
+	[makes, false],
+	[
+		`${makes}// createRequire(process.cwd())\nexport const help = "Call createRequire(base) with a path.";`,
+		false,
+	],
+];
+
+const guide = '\nexport const guide = "some text";\n';
+const usesGuide = `import { guide } from "../../docs/helper.ts";\n${pending("a").replace("`Text.`", "`${guide}`")}`;
+const common = {
+	"docs/own.ts": "export const createRequire = (base: unknown) => base;\n",
+	[a]: usesGuide,
+	[next]: select(importItem),
+};
+/** The problems of the declaration in the pending file, which also names the module. */
+const problemsIn = (files: Files) =>
+	analyze({ packages }).pipe(
+		Effect.map(({ issues }) => issues.filter(({ reason }) => reason === "UnresolvedBinding")),
+		// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
+		Effect.provide(memoryWorkspace({ ...common, ...files }).layer),
+	);
+const needs = (path: string) =>
+	`"../../docs/helper.ts" needs ${path}, which can give createRequire another location than its own, so analysis cannot tell what it loads. Import the file directly there, or use createRequire(import.meta.url) with paths from that module.`;
+
+layer(CompilerProcess.layer)("created loaders", (it) => {
+	for (const [code, isReported, inText = isReported] of cases)
+		it.effect(
+			`${isReported ? "reports" : "accepts"} a helper with ${JSON.stringify(code)}`,
+			() =>
+				Effect.gen(function* () {
+					const text = /fileURLToPath|pathToFileURL/.test(code)
+						? `import { fileURLToPath, pathToFileURL } from "node:url";\n${code}`
+						: code;
+					expect(startsElsewhereIn(text)).toBe(inText);
+					expect(
+						yield* problemsIn({ "docs/helper.ts": `${text}${guide}` }),
+					).toMatchObject(isReported ? [{ message: needs("docs/helper.ts") }] : []);
+				}),
+		);
+
+	const moved = `${makes}const load = createRequire(new URL("../config/", import.meta.url));\nload("./guide.cjs");\n`;
+
+	for (const [name, path, files] of [
+		[
+			"a module that the helper imports",
+			"docs/child.ts",
+			{ "docs/helper.ts": `import "./child.ts";${guide}`, "docs/child.ts": moved },
+		],
+		[
+			"a module that no project includes",
+			"docs/child.mjs",
+			{ "docs/helper.ts": `import "./child.mjs";${guide}`, "docs/child.mjs": moved },
+		],
+		[
+			"a package of the workspace",
+			"packages/child/run.cjs",
+			{
+				"docs/helper.ts": `import "child";${guide}`,
+				"node_modules/child/package.json": linkTo("packages/child/package.json"),
+				"packages/child/package.json": '{ "name": "child", "main": "./run.cjs" }',
+				"packages/child/run.cjs":
+					'const { createRequire: make } = require("node:module");\nmake("/config/")("./guide.cjs");\n',
+			},
+		],
+	] as const)
+		it.effect(`reports ${name}`, () =>
+			Effect.gen(function* () {
+				expect(yield* problemsIn(files)).toMatchObject([{ message: needs(path) }]);
+			}),
+		);
+
+	it.effect("leaves a module alone that no copied change needs", () =>
+		Effect.gen(function* () {
+			expect(
+				yield* problemsIn({ [a]: pending("a"), "docs/helper.ts": `${moved}${guide}` }),
+			).toEqual([]);
+		}),
+	);
+
+	it.effect("refuses a preview when a helper gets such a loader later", () => {
+		const memory = memoryWorkspace({
+			...common,
+			"docs/helper.ts": `import "./child.ts";${guide}`,
+			"docs/child.ts": "export {};\n",
+		});
+
+		return Effect.gen(function* () {
+			const workspace = yield* TypeScript.Workspace;
+			const { evidence, issues } = yield* analyze({ packages });
+			expect(issues).toEqual([]);
+			expect(yield* changedPaths(workspace, evidence)).toEqual([]);
+
+			memory.files.set(`${root}/docs/child.ts`, moved);
+			expect(yield* changedPaths(workspace, evidence)).toEqual(["docs/child.ts"]);
+			expect((yield* analyze({ packages })).issues).toContainEqual(
+				expect.objectContaining({ message: needs("docs/child.ts") }),
+			);
+		}).pipe(
+			// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
+			Effect.provide(memory.layer),
+		);
+	});
+});

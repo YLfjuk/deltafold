@@ -349,12 +349,15 @@ export const makeRuntimeFiles = (
 		);
 
 	/**
-	 * The files that a `main` can name. Node takes a file, adds an extension, or takes an index.
-	 * It reads no other manifest, also when `main` leads to a directory that has one.
+	 * The files that a `main` can name. Node takes a file with exactly this path, and only without
+	 * one it adds an extension or takes an index. It reads no other manifest, also when `main`
+	 * leads to a directory that has one.
 	 */
 	const locateMain = (directory: string, main: string) =>
 		Effect.gen(function* () {
 			const path = ReleaseSource.join(directory, main);
+
+			if ((yield* textOf(path)) !== undefined) return yield* locateExact(path);
 
 			return [...(yield* locateExact(path)), ...(yield* locateAround(path, false))];
 		});

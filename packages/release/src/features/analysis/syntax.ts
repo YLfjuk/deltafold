@@ -143,7 +143,7 @@ export const unwrap = (node: Expression): Expression => {
 };
 
 /** The outermost node that still has the value of `node`. */
-const wrapped = (node: Node): Node => {
+export const wrapped = (node: Node): Node => {
 	let current = node;
 
 	while (isWrapper(current.parent) && current.parent.expression === current)

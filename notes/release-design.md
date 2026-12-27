@@ -600,8 +600,9 @@ find:
   slash, such as `./dist/`, leads only to the directory, also when `dist.js` exists. After a
   last backslash, Node on Windows also looks for `dist.js`, so analysis then follows both. It
   does so for any string outside an import, because `join(root, "dist/")` ends in a backslash
-  there. A `main` that points back to its own directory, such as `"."`, leads to both too. An
-  empty `main` counts as none, and then only a file such as `index.js` in the directory loads.
+  there. A `main` that points back to its own directory, such as `"."`, leads to both too. A
+  `main` such as `bin/run` leads to `bin/run.js` only when no file is named exactly `bin/run`.
+  An empty `main` counts as none, and then only a file such as `index.js` in the directory loads.
   When `main` leads to a directory, Node takes its index and does not read its manifest.
 - A helper that names a draft or a pending file in such a string is reported too.
 - It compares real paths, so a link to a pending file or a draft counts as that file. A
@@ -649,8 +650,21 @@ find:
   of the package itself do not have to lead to a file. A path in a key of a `package.json`
   or in a longer string, such as a command, is followed when it leads to a file. An edit of
   any JSON that the module can load makes the analysis stale.
-- A relative path to JSON also starts at the fixed path that the module gives `createRequire`,
-  as in `createRequire(new URL("../config/", import.meta.url))`.
+- Every use of Node's `createRequire` in a helper, or in workspace code that the helper can
+  load, must show that the loader starts at the module that makes it. That is a call with
+  `import.meta.url`, `import.meta.filename`, or `__filename`, or with `fileURLToPath` or
+  `pathToFileURL` of one of these. The location and the function can each be in a constant,
+  and an import can rename the function. Analysis reports any other use with
+  `UnresolvedBinding` and names the module. Examples are a call with
+  `new URL("../config/", import.meta.url)` or `process.cwd()`, `createRequire.bind(null)`, and
+  an export of the function. Such a loader finds paths, `#` names, and packages from another
+  directory, so analysis cannot tell what the helper needs. This also rejects helpers that
+  work. To fix one, import the file directly, or use `createRequire(import.meta.url)` with
+  paths from that module. The rule does not apply to code that no copied declaration needs.
+  Such code can still keep a pending file, as described below.
+- The compiler tells which `createRequire` a loaded project uses, so a local function or an
+  import from another module with that name does not count. In any other file, analysis reads
+  the text, and can report a function of the module that only has the same name.
 - JSON also counts when a string of the module leads to it from one of the places that the
   search for references below uses, as in `join(root, "config", "settings.json")`. The string
   can have a space, and it can leave out `.json`. A single word such as `"settings"` counts
@@ -710,7 +724,8 @@ The search follows these rules:
   directories. It skips `node_modules`, other hidden directories, and linked directories. It
   runs only when there is a pending file or a draft.
 - A path in a value or a key of any `.json` file counts like a string in code, whether or not
-  analysis knows what loads the file. So a report that nobody loads, such as
+  analysis knows what loads the file. That includes a name that a wildcard in a manifest maps,
+  and a command such as `node launch`. A word in a longer sentence does not count. So a report that nobody loads, such as
   `coverage/files.json`, keeps a pending file that it names. The result names the report. Put
   such reports in a hidden directory, or delete them before the release. A copied declaration
   still depends only on the JSON that its helpers can load.
@@ -797,7 +812,7 @@ The search follows these rules:
 An analysis reads each file once for the search, and so does `changedPaths`. In this
 repository, that is about 570 files. Reading them and following their imports takes about
 30 seconds. The tests of this package hold thousands of paths, which take most of that time.
-A large JSON file adds to each analysis: about two seconds for a `package-lock.json` of 2 MB,
+A large JSON file adds to each analysis: about four seconds for a `package-lock.json` of 2 MB,
 and about three for a report of 4.5 MB.
 
 It keeps some files without need. A string counts even if no loader gets it, such as a

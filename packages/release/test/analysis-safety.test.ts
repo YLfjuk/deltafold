@@ -3211,6 +3211,21 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 		const mappings: ReadonlyArray<
 			readonly [name: string, files: Files, subject: string | undefined, path?: string]
 		> = [
+			...(
+				[
+					['{ "run": "acme/changes/http" }', "mentioned"],
+					['{ "acme/changes/http": true }', "mentioned"],
+					['{ "runs": [{ "run": "renamed/changes/http" }] }', "mentioned"],
+					['{ "run": "acme/changes/other" }', undefined],
+				] as const
+			).map(
+				([text, reason]) =>
+					[
+						`the JSON ${text}`,
+						{ ...wildcard("./.deltafold/changes/fix-*.cts"), "data/run.json": text },
+						reason === undefined ? undefined : "data/run.json",
+					] as const,
+			),
 			...["acme/changes/http", "acme/changes/http?raw", "renamed/changes/http"].map(
 				(specifier) =>
 					[
@@ -4253,6 +4268,30 @@ router.push("next");
 						] as const,
 				),
 			),
+			...(["./worker/", "worker"] as const).map(
+				(specifier) =>
+					[
+						`loads the exact main of ${specifier} beside a broken file with an extension`,
+						helper,
+						{
+							"docs/helper.cts": `export const guide = require("${specifier}").guide;\n`,
+							...Object.fromEntries(
+								["docs/worker", "packages/worker"].flatMap((directory) => [
+									[
+										`${directory}/package.json`,
+										'{ "name": "worker", "main": "bin/run" }',
+									],
+									[`${directory}/bin/run`, durable],
+									[`${directory}/bin/run.js`, 'require("./missing.cjs");\n'],
+								]),
+							),
+							"node_modules/worker/package.json": linkTo(
+								"packages/worker/package.json",
+							),
+						},
+						[],
+					] as const,
+			),
 			...["{}", '{ "main": "" }'].map(
 				(manifest) =>
 					[
@@ -4449,17 +4488,27 @@ router.push("next");
 						requiresDraft,
 						["ConsumedImport"],
 					],
-					["a durable file", 'new URL("../package.json", import.meta.url)', durable, []],
-					["a file from an unknown directory", "process.cwd()", durable, []],
+					[
+						"a file from another directory",
+						'new URL("../package.json", import.meta.url)',
+						durable,
+						["UnresolvedBinding"],
+					],
+					[
+						"a file from an unknown directory",
+						"process.cwd()",
+						durable,
+						["UnresolvedBinding"],
+					],
+					["a durable file", "import.meta.url", durable, [], "../docs/plain.cjs"],
 				] as const
 			).map(
-				([name, base, plain, reasons]) =>
+				([name, base, plain, reasons, path = "./docs/plain.cjs"]) =>
 					[
 						`uses another module's loader for ${name}`,
 						'import { guide } from "../../docs/helper.ts";',
 						{
-							"docs/helper.ts":
-								'import { load } from "../tools/load.ts";\nload("./docs/plain.cjs");\nexport const guide = "some text";\n',
+							"docs/helper.ts": `import { load } from "../tools/load.ts";\nload("${path}");\nexport const guide = "some text";\n`,
 							"docs/plain.cjs": plain,
 							"tools/load.ts": `import { createRequire } from "node:module";\nexport const load = createRequire(${base});\n`,
 						},

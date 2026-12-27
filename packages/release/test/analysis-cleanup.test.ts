@@ -190,7 +190,8 @@ export const later = ReleaseDraft.make(group, { packages: [] });
 						`a helper that gives a hidden loader the directory above in ${by}`,
 						{
 							...nested,
-							"docs/helper.cts": `import { load } from "../tools/load.ts";\n${call}\n`,
+							"tools/.private/nested/base.cjs": "exports.load = require;\n",
+							"docs/helper.cts": `const { load } = require("../tools/.private/nested/base.cjs");\n${call}\n`,
 						},
 						[
 							"tools/.private/run.cjs",
@@ -454,8 +455,8 @@ export const later = ReleaseDraft.make(group, { packages: [] });
 				[
 					[
 						"a draft from a hidden file",
-						'{ "config": { "base": "./.private/package.json", "run": "./run.cjs" } }',
-						"new URL(pkg.config.base, import.meta.url)",
+						'{ "config": { "run": "./run.cjs" } }',
+						'require("./.private/load.cjs").load',
 						"docs/.private/run.cjs",
 						'exports.guide = require("../../.deltafold/drafts/later.cts");\n',
 						["ConsumedImport", "UnsupportedDraft"],
@@ -463,7 +464,7 @@ export const later = ReleaseDraft.make(group, { packages: [] });
 					[
 						"a draft from its own directory",
 						'{ "config": { "run": "./run.cjs" } }',
-						"import.meta.url",
+						"createRequire(import.meta.url)",
 						"docs/run.cjs",
 						'exports.guide = require("../.deltafold/drafts/later.cts");\n',
 						["ConsumedImport", "UnsupportedDraft"],
@@ -471,21 +472,21 @@ export const later = ReleaseDraft.make(group, { packages: [] });
 					[
 						"no file from its own directory",
 						'{ "config": { "run": "./run.cjs" } }',
-						"import.meta.url",
+						"createRequire(import.meta.url)",
 						"docs/run.cjs",
 						undefined,
 						["UnresolvedBinding", "UnsupportedDraft"],
 					],
 				] as const
 			).map(
-				([gets, manifest, base, path, text, issues]) =>
+				([gets, manifest, load, path, text, issues]) =>
 					[
 						`a helper whose manifest gives its loader ${gets}`,
 						{
 							"docs/package.json": manifest,
-							"docs/.private/package.json": "{}",
+							"docs/.private/load.cjs": "exports.load = require;\n",
 							[path]: 'exports.guide = "text";\n',
-							"docs/helper.cts": `${makes}import pkg from "./package.json" with { type: "json" };\nconst load = createRequire(${base});\nexport const guide: string = load(pkg.config.run).guide;\n`,
+							"docs/helper.cts": `${makes}import pkg from "./package.json" with { type: "json" };\nconst load = ${load};\nexport const guide: string = load(pkg.config.run).guide;\n`,
 						},
 						[path, text],
 						{ issues, result: broken },

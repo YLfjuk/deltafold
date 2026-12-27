@@ -200,15 +200,16 @@ export const makeReferences = (
 							)
 								found.add(file.path);
 
-						// Any code can load a path from JSON, as it can load one from its own strings.
-						if (isNamed && isPlainJson(path))
-							for (const literal of literalsInJson(path, text))
-								for (const file of namedBy(literal, false)) found.add(file.path);
-
-						return found;
+						if (!isNamed || !isPlainJson(path)) return found;
 					}
 
-					const own = mayLoad || isNamed ? literalsOf(text) : [];
+					// Any code can load a path from JSON, as it can load one from its own strings.
+					const own =
+						mayLoad || isNamed
+							? isModule(path)
+								? literalsOf(text)
+								: literalsInJson(path, text)
+							: [];
 
 					for (const literal of [...own, ...data]) {
 						if (literal.position === "static") continue;
