@@ -1596,8 +1596,7 @@ export const load = createRequire;
 								loads: Option.isSome(node),
 								isSafe: Option.match(node, {
 									onNone: () =>
-										isIncomplete === true ||
-										["absent", "unknown"].includes(status),
+										isIncomplete || ["absent", "unknown"].includes(status),
 									onSome: (path) =>
 										files.some(
 											(file) =>
@@ -1652,6 +1651,32 @@ export const load = createRequire;
 			}),
 		);
 	}
+
+	it.effect("follows a path with a backslash to a file without an extension", () =>
+		Effect.gen(function* () {
+			const root = yield* fixture({
+				"tools/use.cjs": 'spawn("node", ["bin\\\\run"]);\n',
+				"bin/run": "exports.name = 1;\n",
+				[pendingPath]: timeout,
+				[draftPath]: draft(`../../${pendingPath}`),
+			});
+
+			yield* Effect.gen(function* () {
+				const workspace = yield* TypeScript.Workspace;
+				const before = yield* analyze({ packages });
+				expect(consumption(before, draftPath)).toMatchObject([{ action: "consume" }]);
+
+				yield* write(root, { "bin/run": `require("../${pendingPath}");\n` });
+				expect(yield* changedPaths(workspace, before.evidence)).toEqual(["bin/run"]);
+				expect(consumption(yield* analyze({ packages }), draftPath)).toMatchObject([
+					{ action: "retain", reason: "imported" },
+				]);
+			}).pipe(
+				// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
+				Effect.provide(TypeScriptNode.layer({ root })),
+			);
+		}),
+	);
 
 	it.effect("misses each file that Node needs for a name with a query or an escape", () =>
 		Effect.gen(function* () {
@@ -1735,8 +1760,7 @@ export const load = createRequire;
 						({ isIncomplete, status }) => ({
 							name: `${specifier} without ${path}`,
 							loaded: loadedBy(directory, specifier),
-							isMissing:
-								isIncomplete === true || ["absent", "unknown"].includes(status),
+							isMissing: isIncomplete || ["absent", "unknown"].includes(status),
 						}),
 					),
 				);

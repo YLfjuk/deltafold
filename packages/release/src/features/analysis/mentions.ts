@@ -205,6 +205,10 @@ const wordsOf = (command: string) => [
 	...(/^[^\s=]+=/.test(command) ? partsOf(command) : []),
 ];
 
+/** The words of a command that runs code. One can be a file, such as `run` in `node run`. */
+export const programsIn = (command: string) =>
+	/\b(?:node|bun|deno|tsx)\b\S*\s/.test(command) ? wordsOf(command) : [];
+
 const isCodePath = (word: string) => /[\\/].*\.[cm]?[jt]sx?$/i.test(word);
 
 /**

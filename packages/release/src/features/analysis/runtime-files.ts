@@ -661,12 +661,17 @@ export const makeRuntimeFiles = (
 
 					for (const owner of packages) {
 						const { directory, manifest } = owner;
+						const selected = new Set(
+							selectedTargetsOf(manifest, specifier).flatMap((forms) =>
+								forms.map(({ path }) => path),
+							),
+						);
 						inputs.push(...inputsOf(owner, specifier));
 
 						if (specifier.startsWith("#"))
 							isIncomplete ||= yield* missesFile(owner, specifier);
 
-						for (const { isExact, isLoose, path: target } of targetsOf(
+						for (const { isLoose, isRequired, path: target } of targetsOf(
 							manifest,
 							specifier,
 						)) {
@@ -687,15 +692,18 @@ export const makeRuntimeFiles = (
 									next,
 								);
 								inputs.push(...found.inputs);
+								// Node takes one rule, so a target of another one can be missing.
 								const isMissing =
-									found.isIncomplete === true ||
-									found.status === "absent" ||
-									found.status === "unknown";
+									selected.has(target) &&
+									(found.isIncomplete === true ||
+										found.status === "absent" ||
+										found.status === "unknown");
 								isIncomplete ||= isMissing;
-								// Without its query, a name that leads nowhere fails for a bundler too.
 								isMapped ||=
 									isMissing &&
-									(found.isMapped === true || (isExact && !/[?#]/.test(target)));
+									(isRequired ||
+										found.isMapped === true ||
+										found.status === "unknown");
 
 								for (const { path } of found.files) files.add(path);
 
@@ -801,9 +809,6 @@ export const makeRuntimeFiles = (
 		) =>
 			Effect.gen(function* () {
 				const exact = yield* resolveExact(from, specifier, resolved);
-
-				if (exact.status === "found" && resolved === undefined) return exact;
-
 				let isIncomplete = exact.isIncomplete === true;
 				// Node takes a rule for the whole name first, also when its file is missing.
 				const isBroken = isIncomplete && exact.isMapped === true;
@@ -811,8 +816,12 @@ export const makeRuntimeFiles = (
 				for (const spelling of spellingsOf(specifier).slice(1)) {
 					const found = yield* resolveExact(from, spelling, undefined);
 
-					// The compiler can find only a declaration such as `declare module "*?raw"`.
-					if (resolved !== undefined && found.status === "found")
+					// The compiler can find only a declaration such as `declare module "*?raw"`. And a
+					// bundler can load another file than Node, because it drops the query first.
+					if (
+						found.status === "found" &&
+						(resolved !== undefined || exact.status === "found")
+					)
 						return {
 							files: [...exact.files, ...found.files],
 							inputs: [...exact.inputs, ...found.inputs],
@@ -824,7 +833,11 @@ export const makeRuntimeFiles = (
 					if (exact.status === "absent" || exact.status === "unknown")
 						isIncomplete ||= found.isIncomplete === true;
 
-					if (resolved === undefined && ["found", "outside"].includes(found.status))
+					if (
+						resolved === undefined &&
+						exact.status !== "found" &&
+						["found", "outside"].includes(found.status)
+					)
 						return { ...found, isIncomplete: isBroken || found.isIncomplete === true };
 				}
 

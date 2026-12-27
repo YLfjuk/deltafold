@@ -618,9 +618,10 @@ find:
   can have a rule for the name with its query. Node then uses no other rule, so every file of
   that rule must exist, also when the name without the query leads to a file. A bundler can
   drop the query before it looks for a rule, so analysis also checks the rule for the name
-  without it, and can report a file that Node does not need. One pattern is only for a
-  bundler: with `"./*": "./*.js"`, Node reads `lib/entry?raw` as the file `entry`. Analysis
-  does not report that file when it is missing.
+  without it, and can report a file that Node does not need. The two can load different
+  files: with `"./*": "./*.js"`, `lib/entry?raw` is `entry` in Node and `entry.js` in a
+  bundler. A declaration then depends on both, but analysis does not report `entry` when it
+  is missing.
 - A name with `#` follows the `imports` of the nearest manifest above the module. When that
   names a package, analysis looks for it from the manifest, as Node does.
 - Analysis does not know which condition of `exports` or `imports` applies, and Node does
@@ -696,9 +697,11 @@ The search follows these rules:
   skipped directories. That code can require a pending file too. Code that nothing leads to
   stays unread.
 - Node also runs a file such as `bin/run`, whose name does not end like code. Analysis reads
-  such a file when an import, a string, or a manifest leads to it from its own directory or
-  from the root. It does not read other formats, such as CSS, Markdown, and images, because
-  their text can have an example of an import.
+  such a file when an import, a string, or a manifest leads to it. The path can start at the
+  directory of the file that names it, at a package around that file, or at the root. It can
+  be one name, such as `"bin": "run"`, and can have backslashes. When the path is a link to a
+  pending file or a draft, that file stays. Analysis does not read other formats, such as
+  CSS, Markdown, and images, because their text can have an example of an import.
 - A loader is a `require` that code passes on, a `createRequire`, or an `import()` of a
   value. It can start in another directory than the module that calls it. When code or a
   manifest names a path with a hidden directory, such as `./.private/use.cjs`, analysis
@@ -754,7 +757,7 @@ The search follows these rules:
 
 An analysis reads each file once for the search, and so does `changedPaths`. In this
 repository, that is about 540 files. Reading them and following their imports takes about
-25 seconds. The tests of this package hold thousands of paths. Without them, it takes about
+30 seconds. The tests of this package hold thousands of paths. Without them, it takes about
 seven seconds.
 
 It keeps some files without need. A string counts even if no loader gets it, such as a

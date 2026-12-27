@@ -67,6 +67,19 @@ const outcome = (files: Files) =>
 		),
 	}));
 
+const libPackage = (exports: unknown): Files => ({
+	"packages/lib/package.json": JSON.stringify({ name: "lib", exports }),
+	"packages/lib/entry.js": "exports.a = 1;\n",
+});
+const appPackage = (fields: object): Files => ({
+	"packages/app/package.json": JSON.stringify({ name: "app", ...fields }),
+});
+const tool = (text: string): Files => ({ "tools/use.cjs": `${text}\n` });
+const appTest = (text: string): Files => ({
+	...appPackage({}),
+	"packages/app/test/use.cjs": `${text}\n`,
+});
+
 const genuine =
 	"export declare const make: (id: string) => (strings: TemplateStringsArray) => { readonly _tag: 'Change'; readonly id: string };\n";
 
@@ -6764,38 +6777,58 @@ export const widgets = Package.make(name, {});
 			});
 		}
 
-		for (const [name, path, uses, action] of [
-			["a require", "packages/lib/entry", 'require("../packages/lib/entry");', "retain"],
-			["an import", "packages/lib/entry", 'import("../packages/lib/entry");', "retain"],
-			["a loader", "packages/lib/entry", 'load("../packages/lib/entry");', "retain"],
-			["a root path", "packages/lib/entry", 'load("packages/lib/entry");', "retain"],
-			["a template", "packages/lib/entry", "load(`${root}/packages/lib/entry`);", "retain"],
-			["a command", "packages/lib/entry", 'exec("node packages/lib/entry");', "retain"],
-			["a manifest", "packages/app/bin/run", "", "retain"],
-			["a package export", "packages/lib/entry", 'require("lib/direct");', "retain"],
-			["a name with a query", "packages/lib/entry", 'require("lib/entry?raw");', "retain"],
-			["another extension", "packages/lib/run.task", 'require("lib/run.task");', "retain"],
-			["a hidden file", "tools/.private/run", 'require("./.private/run");', "retain"],
-			["a document", "packages/lib/guide.md", 'read("../packages/lib/guide.md");', "consume"],
-			["nothing", "packages/other/entry", "", "consume"],
-		] as const) {
+		const entry = "packages/lib/entry";
+		const bin = "packages/app/bin/run";
+
+		for (const [name, path, others, action = "retain"] of [
+			["a require", entry, tool('require("../packages/lib/entry");')],
+			["an import", entry, tool('import("../packages/lib/entry");')],
+			["a loader", entry, tool('load("../packages/lib/entry");')],
+			["a path from the root", entry, tool('load("packages/lib/entry");')],
+			["a template", entry, tool("load(`${root}/packages/lib/entry`);")],
+			["a template in a require", "tools/bin/run", tool("require(`${__dirname}/bin/run`);")],
+			["a command", entry, tool('exec("node packages/lib/entry");')],
+			["a command with a bare name", "start", tool('exec("node --test start");')],
+			["a bare name", "start", tool('spawn("node", ["start"]);')],
+			["a joined path", "tools/run", tool('fork(path.join(__dirname, "run"));')],
+			["a backslash", entry, tool(String.raw`spawn("node", ["packages\\lib\\entry"]);`)],
+			["a path from its package", bin, appTest('spawn("node", ["bin/run"]);')],
+			["a bare name in its package", "packages/app/run", appTest('fork("run");')],
+			["a package export", entry, libPackage({ "./direct": "./entry" })],
+			[
+				"a name with a query",
+				entry,
+				{ ...libPackage({ "./*": "./*.js" }), ...tool('require("lib/entry?raw");') },
+			],
+			["another extension", "packages/lib/run.task", tool('load("packages/lib/run.task");')],
+			["a hidden file", "tools/.private/run", tool('require("./.private/run");')],
+			["a bin", bin, appPackage({ bin: "./bin/run" })],
+			["a bin with a bare name", "packages/app/run", appPackage({ bin: "run" })],
+			["a named bin", "packages/app/run", appPackage({ bin: { app: "run" } })],
+			["a bin with a backslash", bin, appPackage({ bin: "bin\\run" })],
+			[
+				"a package script",
+				"packages/app/run",
+				appPackage({ scripts: { start: "node run" } }),
+			],
+			[
+				"a document",
+				"packages/lib/guide.md",
+				tool('read("packages/lib/guide.md");'),
+				"consume",
+			],
+			["only a package name", entry, { ...libPackage({}), ...tool("") }, "consume"],
+			["nothing", bin, appPackage({ bin: "./bin/other" }), "consume"],
+		] as const satisfies ReadonlyArray<
+			readonly [name: string, path: string, files: Files, action?: string]
+		>) {
 			for (const [target, reason] of [
 				[a, "imported"],
 				[next, "draft-in-use"],
 			] as const) {
 				it.effect(`gives ${action} when ${name} leads to ${path} with ${target}`, () => {
 					const memory = memoryWorkspace({
-						"packages/lib/package.json": JSON.stringify({
-							name: "lib",
-							exports: {
-								"./direct": "./entry",
-								"./run.task": "./run.task",
-								"./*": "./*.js",
-							},
-						}),
-						"packages/app/package.json": '{ "bin": "./bin/run" }',
-						"packages/lib/entry.js": "exports.a = 1;\n",
-						"tools/use.cjs": `${uses}\n`,
+						...others,
 						[path]: "exports.a = 1;\n",
 						[a]: pending("a"),
 						[next]: select(importItem),
@@ -6809,7 +6842,7 @@ export const widgets = Package.make(name, {});
 						memory.files.set(`${root}/${path}`, "exports.a = 2;\n");
 						expect(yield* changedPaths(workspace, before.evidence)).toEqual([]);
 
-						const up = "../".repeat(path.split("/").length - 1);
+						const up = "../".repeat(path.split("/").length - 1) || "./";
 						memory.files.set(`${root}/${path}`, `require("${up}${target}");\n`);
 						expect(yield* changedPaths(workspace, before.evidence)).toEqual(
 							action === "retain" ? [path] : [],
@@ -6823,6 +6856,150 @@ export const widgets = Package.make(name, {});
 					);
 				});
 			}
+		}
+
+		for (const [name, subject, others, path] of [
+			[
+				"a script",
+				"packages/app/package.json",
+				appPackage({ scripts: { x: "node bin/run" } }),
+				bin,
+			],
+			["a bin", "packages/app/package.json", appPackage({ bin: "./bin/run" }), bin],
+			[
+				"a bare bin",
+				"packages/app/package.json",
+				appPackage({ bin: "run" }),
+				"packages/app/run",
+			],
+			["a command", "tools/use.cjs", tool(`exec("node ${bin}");`), bin],
+			[
+				"a path from its package",
+				"packages/app/test/use.cjs",
+				appTest('fork("bin/run");'),
+				bin,
+			],
+		] as const) {
+			for (const [target, reason] of [
+				[a, "mentioned"],
+				[next, "draft-in-use"],
+			] as const) {
+				it.effect(`finds ${name} that leads through a link to ${target}`, () => {
+					const memory = memoryWorkspace({
+						...others,
+						[subject]: "{}",
+						[path]: linkTo(target),
+						[a]: pending("a"),
+						[next]: select(importItem),
+					});
+
+					return Effect.gen(function* () {
+						const workspace = yield* TypeScript.Workspace;
+						const before = yield* analyze({ packages });
+						expect(consumption(before, next)).toMatchObject([{ action: "consume" }]);
+
+						memory.files.set(`${root}/${subject}`, others[subject] ?? "");
+						expect(yield* changedPaths(workspace, before.evidence)).toEqual([subject]);
+						expect(consumption(yield* analyze({ packages }), next)).toMatchObject([
+							{ action: "retain", reason },
+						]);
+					}).pipe(
+						// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
+						Effect.provide(memory.layer),
+					);
+				});
+			}
+		}
+
+		for (const [name, text] of [
+			["breaks", 'require("./missing.cjs");\n'],
+			["loses", undefined],
+		] as const) {
+			it.effect(`sees when an edit ${name} the file that a bundler loads for a query`, () => {
+				const memory = memoryWorkspace({
+					...libPackage({ "./*": "./*.js" }),
+					[entry]: "exports.a = 1;\n",
+					...Object.fromEntries(
+						["package.json", "entry", "entry.js"].map((file) => [
+							`node_modules/lib/${file}`,
+							linkTo(`packages/lib/${file}`),
+						]),
+					),
+					"docs/helper.ts": 'import "lib/entry?raw";\nexport const guide = "text";\n',
+					[a]: `import { guide } from "../../docs/helper.ts";\n${pending("a").replace("`Text.`", "`${guide}`")}`,
+					[next]: select(importItem),
+				});
+
+				return Effect.gen(function* () {
+					const workspace = yield* TypeScript.Workspace;
+					const before = yield* analyze({ packages });
+					expect(before.issues).toEqual([]);
+					expect(yield* changedPaths(workspace, before.evidence)).toEqual([]);
+
+					if (text === undefined) {
+						memory.files.delete(`${root}/${entry}.js`);
+						memory.files.delete(`${root}/node_modules/lib/entry.js`);
+					} else memory.files.set(`${root}/${entry}.js`, text);
+
+					expect(yield* changedPaths(workspace, before.evidence)).not.toEqual([]);
+					const { issues } = yield* analyze({ packages });
+					expect(issues.map(({ reason }) => reason).slice(0, 1)).toEqual(
+						text === undefined ? [] : ["UnresolvedBinding"],
+					);
+				}).pipe(
+					// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
+					Effect.provide(memory.layer),
+				);
+			});
+		}
+
+		for (const [name, specifier, imports, issues] of [
+			[
+				"a fragment after the query",
+				"#entry?fmt=ab#preview",
+				{ "#entry?fmt=*": "gone/*.js", "#entry": "./fallback.js" },
+				["UnresolvedBinding"],
+			],
+			[
+				"a fragment after an escape",
+				"#entry?fmt=a%20b#preview",
+				{ "#entry?fmt=*": "gone/*.js", "#entry": "./fallback.js" },
+				["UnresolvedBinding"],
+			],
+			[
+				"a fragment and a path in the package",
+				"#entry?fmt=ab#preview",
+				{ "#entry?fmt=*": "./*.js", "#entry": "./fallback.js" },
+				["UnresolvedBinding"],
+			],
+			[
+				"a pattern that takes the query",
+				"#a/entry?raw",
+				{ "#a/*": "gone/*.js", "#a/entry": "./fallback.js" },
+				["UnresolvedBinding"],
+			],
+			[
+				"an unused pattern for a missing package",
+				"#entry",
+				{ "#entry": "./fallback.js", "#*": "gone/*" },
+				[],
+			],
+		] as const) {
+			it.effect(`checks only the selected rule of a private name for ${name}`, () =>
+				Effect.gen(function* () {
+					const { reasons } = yield* outcome({
+						"docs/package.json": JSON.stringify({ imports }),
+						"docs/fallback.js": "export {};\n",
+						"docs/helper.ts": `import "${specifier}";\nexport const guide = "text";\n`,
+						[a]: `import { guide } from "../../docs/helper.ts";\n${pending("a").replace("`Text.`", "`${guide}`")}`,
+						[next]: select(importItem),
+					});
+
+					expect(reasons.filter((reason) => reason !== "UnsupportedDraft")).toEqual(
+						issues,
+					);
+				}),
+			);
 		}
 
 		it.effect("follows a copied helper through a module without an extension", () => {

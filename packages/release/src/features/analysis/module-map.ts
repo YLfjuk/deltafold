@@ -102,6 +102,9 @@ export const rulesOf = (
 	return key === "." ? [{ key, value: exports, captured: undefined, isLoose: false }] : [];
 };
 
+/** Whether a rule is only for names with a query. A bundler drops the query, so it uses no such rule. */
+const hasQuery = ({ key }: Rule) => /.[?#]/.test(key);
+
 /**
  * Whether a missing target is missing for each loader. A wildcard can put a query before the
  * end of the target, as in `./entry?raw.js`. Node then loads `./entry`, and only a bundler,
@@ -118,12 +121,20 @@ const isExact = (target: string, captured = "") => {
 	);
 };
 
-const pathsOf = ({ captured, isLoose, value }: Rule) =>
-	leavesOf(value).flatMap((target) =>
+const pathsOf = (rule: Rule) => {
+	const { captured, isLoose, value } = rule;
+
+	return leavesOf(value).flatMap((target) =>
 		spellingsOf(captured === undefined ? target : target.replaceAll("*", () => captured)).map(
-			(path) => ({ path, isLoose, isExact: isExact(target, captured) }),
+			(path) => ({
+				path,
+				isLoose,
+				// Without its query, a name that leads nowhere fails for a bundler too.
+				isRequired: hasQuery(rule) || (isExact(target, captured) && !/[?#]/.test(path)),
+			}),
 		),
 	);
+};
 
 /**
  * The files that a specifier can load through a package's `exports`, `main`, or `imports`,
@@ -241,7 +252,7 @@ export const mapsWhole = (manifest: ModuleMap, specifier: string) => {
 
 	const { captured, value } = rule;
 
-	if (captured === undefined || isBlocked(manifest, specifier)) return true;
+	if (captured === undefined || hasQuery(rule) || isBlocked(manifest, specifier)) return true;
 
 	return leavesOf(value).some(
 		(target) =>

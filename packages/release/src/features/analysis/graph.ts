@@ -19,6 +19,7 @@ import {
 	namesFile,
 	passesLoader,
 	pathsInJson,
+	programsIn,
 	spellingsOf,
 	tailOf,
 	tokensOf,
@@ -728,29 +729,38 @@ export const makeGraph = (
 				};
 
 				/**
-				 * Follows a string to a module that the search of the workspace does not know,
-				 * because its name does not end like code. A path starts at the file or at the root.
+				 * Follows the strings of a file to what the search of the workspace does not know: a
+				 * module whose name does not end like code, or a link. A path starts at the file, at
+				 * a package around it, or at the root.
 				 */
-				const followUnlisted = (origin: string, texts: Iterable<string>) =>
+				const followStrings = (
+					{ path: origin, real: from }: Loadable,
+					texts: Iterable<string>,
+				) =>
 					Effect.gen(function* () {
+						const starts = new Set([
+							ReleaseSource.dirname(origin),
+							...(yield* runtime.packagesAround(origin)).map(
+								({ directory }) => directory,
+							),
+							".",
+						]);
+
 						for (const text of new Set(texts)) {
-							const name = text.includes("${") ? tailOf(text) : text;
+							const name = (text.includes("${") ? tailOf(text) : text).replaceAll(
+								"\\",
+								"/",
+							);
 
-							if (
-								!name.includes("/") ||
-								name.includes("*") ||
-								!namesFile(name) ||
-								hasCodeExtension(name) ||
-								!isModule(name)
-							)
-								continue;
+							if (/[*\n]/.test(name) || !namesFile(name) || !isModule(name)) continue;
 
-							for (const directory of new Set([ReleaseSource.dirname(origin), "."]))
+							for (const directory of starts)
 								for (const spelling of spellingsOf(name)) {
 									const path = ReleaseSource.join(directory, spelling);
 
 									// Most strings are not paths, so ask only once for each directory.
 									if (
+										references.scan?.paths.has(path) === true ||
 										!(yield* runtime.exists(ReleaseSource.dirname(path))) ||
 										(yield* runtime.textOf(path)) === undefined
 									)
@@ -758,7 +768,10 @@ export const makeGraph = (
 
 									const real = yield* runtime.identify(path);
 
-									if (isWorkspacePath(real)) follow([{ path, real }]);
+									if (!isWorkspacePath(real)) continue;
+
+									note(mentions, from, [real]);
+									follow([{ path, real }]);
 								}
 						}
 					});
@@ -774,10 +787,13 @@ export const makeGraph = (
 							...literalsOf(text),
 							...(yield* literalsFrom(yield* jsonOf(path, module, text))),
 						];
-						yield* followUnlisted(
-							path,
-							literals.flatMap((literal) =>
-								literal.position === "static" ? [] : literal.text,
+						yield* followStrings(
+							{ path, real },
+							literals.flatMap(({ position, text: string }) =>
+								// An import gives one file, unless the module computes a part of the path.
+								position === "static" && !string.includes("${")
+									? []
+									: [string, ...programsIn(string)],
 							),
 						);
 
@@ -854,7 +870,7 @@ export const makeGraph = (
 						follow(named);
 
 						if (!isModule(real)) {
-							yield* followUnlisted(path, tokensOf(text));
+							yield* followStrings({ path, real }, tokensOf(text));
 
 							return;
 						}
