@@ -656,8 +656,9 @@ find:
   URL or `pathToFileURL` of a path. `pathToFileURL(import.meta.url)` gives another file, so it
   is reported. The location and the function can each be in a constant, and an import can
   rename the function. A `URL` object can change, so a constant with one counts only when
-  nothing but `createRequire` uses it. Reading `base.href` or a call of `fileURLToPath(base)`
-  is already another use. `import.meta` counts when the module only reads its members.
+  nothing but the `createRequire` of Node uses it. Reading `base.href` or a call of
+  `fileURLToPath(base)` is already another use. `import.meta` counts when the module only reads
+  its members.
   Analysis reports any other use with
   `UnresolvedBinding` and names the module. Examples are a call with
   `new URL("../config/", import.meta.url)` or `process.cwd()`, `createRequire.bind(null)`, and
@@ -738,23 +739,27 @@ The search follows these rules:
   such reports in a hidden directory, or delete them before the release. A copied declaration
   still depends only on the JSON that its helpers can load.
 - A loader that `createRequire` makes can start in another directory, as in
-  `createRequire(new URL("../config/", import.meta.url))`. So in a module that uses
-  `createRequire`, each name can also load from every directory in the workspace that a fixed
-  path leads to. The path can be in the module or in JSON that it loads, and can start at the
-  module or at another of these directories. A name can also lead to a file, such as the
-  `main` of a directory or the target of a package name. The directory of that file then
-  counts too. A linked directory counts with its own path and its real path, because `..`
-  leads to another place from each. When more than 16 links lead to one directory, as a
-  circular link does, the search is incomplete.
+  `createRequire(new URL("../config/", import.meta.url))`. So in a module that names
+  `createRequire` or `node:module`, also with escapes, each name can also load from every
+  directory in the workspace that a fixed path leads to. The path can be in the module or in
+  JSON that it loads, and can start at the module or at another of these directories. A name
+  can also lead to a file, such as the `main` of a directory or the target of a package name.
+  The directory of that file then counts too. A linked directory counts with its own path and
+  its real path, because `..` leads to another place from each. When more than 16 links lead
+  to one directory, as a circular link does, the search is incomplete.
 - A name that a manifest maps can be an argument of a command in code, in JSON, in a script of
   a `package.json`, or in a config, as in `node --require=#tools/run index.js`. Analysis then
   follows the file, also when a wildcard leads to a hidden directory or to a name without an
   extension. A private name can lead to the name of a package, whose manifest maps it again,
   but not to another private name. As in Node, a wildcard takes the name with its query, so
-  `acme/tools/a?raw` leads to `bin/tool-a` through `./bin/tool-*.js`. A copied declaration also
-  depends on such a file when a command in one of its helpers names it. The name of a package
-  alone counts there only when the helper has a flag that loads a package first, such as
-  `--import` or `-r`.
+  `acme/tools/a?raw` leads to `bin/tool-a` through `./bin/tool-*.js`. The part after the name
+  of the package can have a space. Analysis looks for the name from the directory of the file,
+  from each package around it, and from the root, because a command can run in any of them. The
+  name of a package alone counts too, as in `node -r setup`. In a string with other words, it
+  needs a program that runs code or a flag that loads a package, such as `--import`. A copied
+  declaration also depends on the files that the commands of its helpers lead to in this way.
+  The bare name of an installed package makes it depend on the manifest of the package only
+  when the helper has such a flag, because the name can also be an ordinary word.
 - It then follows the imports, and the fixed paths that a loader could get, to code in the
   skipped directories. That code can require a pending file too. Code that nothing leads to
   stays unread.

@@ -1,4 +1,4 @@
-import { unescaped } from "./mentions.ts";
+import { namesCreator, unescaped } from "./mentions.ts";
 
 export const gap = String.raw`\s*`;
 export const name = String.raw`(?<![.\w$])([\w$]+)`;
@@ -36,7 +36,7 @@ export const readable = (source: string) =>
 		.replace(/\((\s*\([^()]*\)\s*)\)/g, (_, inner: string) => inner);
 
 /** The end of a statement. A line that starts like one of these continues the value. */
-const end = String.raw`[ \t]*(?:;|$|\n\s*(?![\s.?+*/%&|<=>,([\x60-]))`;
+const end = String.raw`[ \t]*(?:;|$|\n\s*(?!(?:in|instanceof)\b|[\s.?+*/%&|^!<=>,([\x60-]))`;
 const isNodeModule = (specifier: string) => /^(?:node:)?module$/.test(specifier);
 
 /** The names in a list of an import or a pattern, with the names that the module gives them. */
@@ -76,7 +76,11 @@ const parenthesesOf = (masked: string) => {
 			return (
 				masked[start] === "(" &&
 				/[\w$)\]]\s*(?:\?\.\s*)?$/.test(callee) &&
-				// A parenthesis after one of these words only groups what is in it.
+				// After a condition, as in `if (a) (b) = c`, a parenthesis only groups what is in it.
+				!/^\s*(?:[^\s\w;,)\]}=]{0,3}=(?![=>])|\+\+|--)/.test(
+					masked.slice((pairs.get(start) ?? masked.length) + 1),
+				) &&
+				// So does one after these words.
 				!/(?<![\w$.])(?:await|case|delete|do|else|extends|in|instanceof|of|return|throw|typeof|void|yield)\s*$/.test(
 					callee,
 				) &&
@@ -119,7 +123,7 @@ export const ownCreationsIn = (source: string, text: string) => {
 		return (
 			(/\$\{\s*$/.test(before) && after.startsWith("}")) ||
 			/^\s*(?:\.(?!\.)|\?\.|\+(?![+=])|[!=]==?)/.test(after) ||
-			(/(?:[^=!<>+|&?]=|\breturn)\s*$/.test(before) && /^[ \t]*(?:[;\n]|$)/.test(after))
+			(/(?:[^=!<>+|&?]=|\breturn)\s*$/.test(before) && new RegExp(`^${end}`).test(after))
 		);
 	};
 
@@ -295,7 +299,9 @@ export const ownCreationsIn = (source: string, text: string) => {
 		) ||
 		// The name of a member can be a string.
 		/(["'`])createRequire\1/.test(text) ||
-		(/createRequire/.test(source) && quotedRegexPattern.test(source));
+		(/createRequire/.test(source) && quotedRegexPattern.test(source)) ||
+		// A name in the code can have escapes, which this reading does not follow.
+		(/\\u/.test(masked) && namesCreator(source));
 	const alias = new RegExp(
 		String.raw`(?<!\bexport\s+)\bconst\s+([\w$]+)${type}${gap}=${gap}(?:[\w$]+${gap}\.${gap})*$`,
 	);

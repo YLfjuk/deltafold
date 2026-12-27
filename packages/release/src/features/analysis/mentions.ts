@@ -84,8 +84,42 @@ export const spellingsOf = (text: string): ReadonlyArray<string> => {
 	return [...new Set([text, plain, decoded])];
 };
 
+const escapePattern =
+	/\\(?:u\{([\da-fA-F]+)\}|u([\da-fA-F]{4})|x([\da-fA-F]{2})|([0-3][0-7]{0,2}|[4-7][0-7]?)|(\r\n|[\s\S]))/g;
+
+/** A text with the characters that its escapes stand for, in JavaScript or in JSON. */
+export const unescaped = (text: string) =>
+	text.replace(
+		escapePattern,
+		(_, point?: string, unit?: string, byte?: string, octal?: string, character = "") => {
+			const code = Number.parseInt(octal ?? point ?? unit ?? byte ?? "", octal ? 8 : 16);
+
+			if (!Number.isNaN(code)) return code > 0x10ffff ? "" : String.fromCodePoint(code);
+
+			// An escaped end of a line is not part of the string.
+			if (/[\r\n]/.test(character)) return "";
+
+			return /[bfnrtv]/.test(character) ? " " : character;
+		},
+	);
+
+/** A module with each escape that gives the code of a character, also in a name. */
+const spelledOut = (text: string) =>
+	text.replace(/\\(?:u\{[\da-fA-F]+\}|u[\da-fA-F]{4}|x[\da-fA-F]{2}|[0-3]?[0-7]{2})/g, unescaped);
+
+/**
+ * Whether a module can use the `createRequire` of Node. The name of the module alone counts,
+ * because code can compute the name of a member.
+ */
+export const namesCreator = (text: string) =>
+	/createRequire|(["'`])(?:node:)?module\1/.test(spelledOut(text));
+
+const loaderNamesIn = (text: string) => text.match(/createRequire|\brequire\b/g)?.length ?? 0;
+
 /** Whether a module can create a loader, pass one on, or bind the name `require`. */
-export const passesLoader = (text: string) => loaderPattern.test(text);
+export const passesLoader = (text: string) =>
+	loaderPattern.test(text) ||
+	(text.includes("\\") && loaderNamesIn(spelledOut(text)) > loaderNamesIn(text));
 
 /** Whether a module gives `import()` anything but one string. */
 const computesImport = (text: string) =>
@@ -127,25 +161,6 @@ const longStringsOf = (text: string) =>
 
 		return found;
 	});
-
-const escapePattern =
-	/\\(?:u\{([\da-fA-F]+)\}|u([\da-fA-F]{4})|x([\da-fA-F]{2})|([0-3][0-7]{0,2}|[4-7][0-7]?)|(\r\n|[\s\S]))/g;
-
-/** A text with the characters that its escapes stand for, in JavaScript or in JSON. */
-export const unescaped = (text: string) =>
-	text.replace(
-		escapePattern,
-		(_, point?: string, unit?: string, byte?: string, octal?: string, character = "") => {
-			const code = Number.parseInt(octal ?? point ?? unit ?? byte ?? "", octal ? 8 : 16);
-
-			if (!Number.isNaN(code)) return code > 0x10ffff ? "" : String.fromCodePoint(code);
-
-			// An escaped end of a line is not part of the string.
-			if (/[\r\n]/.test(character)) return "";
-
-			return /[bfnrtv]/.test(character) ? " " : character;
-		},
-	);
 
 /**
  * A text and the parts of it that a flag or a list can hold. A path can also have an equals
@@ -215,9 +230,11 @@ const wordsOf = (command: string) => [
 const valuePattern = /\$\{(?:[^{}]|\{[^{}]*\})*\}/g;
 const runnerPattern = /\b(?:node(?:js)?|bun|deno|tsx|ts-node|jiti|execPath|argv)\b\S*\s/;
 
-/** Whether a module or a command can load a package before it runs a file. */
-export const preloads = (text: string) =>
-	/(?:^|[\s"'`])(?:-r|--(?:require|import|loader|experimental-loader))(?=[\s"'`=])/.test(text);
+/** Whether a command, or code that runs one, has a flag that loads a package before a file. */
+export const preloads = (command: string) =>
+	/(?:^|[\s"'`=([,])(?:-r|--(?:require|import|loader|experimental-loader))(?=[\s"'`=])/.test(
+		command,
+	);
 
 /**
  * The words of a command or a flag that can be files. A name without a slash is one only

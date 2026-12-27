@@ -1225,6 +1225,88 @@ export const widgets = Package.make(name, {});
 			);
 		}
 
+		// The same name can lead to another file from the directory where a command runs.
+		for (const [place, runs] of [
+			["docs/helper.ts", ["docs/local.cjs", "tools/root.cjs"]],
+			["docs/deep/helper.ts", ["docs/local.cjs", "tools/root.cjs"]],
+			["docs/deep/more/helper.ts", ["docs/deep/own.cjs", "docs/local.cjs", "tools/root.cjs"]],
+		] as const) {
+			for (const code of [
+				'const load = createRequire(import.meta.url);\nload("#launch");\nexecSync("node --require=#launch -e 0");',
+				'execSync("node --require=#launch -e 0");',
+			])
+				it.effect(`records each file of a name in ${place} for ${code}`, () => {
+					const text = "exports.a = 1;\n";
+					const memory = memoryWorkspace({
+						"package.json": '{ "imports": { "#launch": "./tools/root.cjs" } }',
+						"tools/root.cjs": text,
+						"docs/package.json": '{ "imports": { "#launch": "./local.cjs" } }',
+						"docs/local.cjs": text,
+						...(place.includes("more") && {
+							"docs/deep/package.json": '{ "imports": { "#launch": "./own.cjs" } }',
+							"docs/deep/own.cjs": text,
+						}),
+						[place]: `import { execSync } from "node:child_process";\nimport { createRequire } from "node:module";\n${code}\nexport const guide = "text";\n`,
+						[a]: `import { guide } from "../../${place}";\n${pending("a").replace("`Text.`", "`${guide}`")}`,
+						[next]: select(importItem),
+					});
+
+					return Effect.gen(function* () {
+						const workspace = yield* TypeScript.Workspace;
+						const { evidence, issues } = yield* analyze({ packages });
+						expect(issues).toEqual([]);
+
+						for (const file of runs) {
+							memory.files.set(`${root}/${file}`, "exports.a = 2;\n");
+							expect(yield* changedPaths(workspace, evidence)).toEqual([file]);
+
+							memory.files.set(`${root}/${file}`, text);
+						}
+					}).pipe(
+						// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
+						Effect.provide(memory.layer),
+					);
+				});
+		}
+
+		for (const file of ["tool-a b", "tool-b"])
+			for (const code of [
+				'execFileSync("node", ["--require=acme/tools/a b", "-e", "0"]);',
+				'execFileSync("node", ["-r", "acme/tools/a b"]);',
+				"execSync('node \"--require=acme/tools/a b\" -e 0');",
+				'execFileSync("node", ["--require=#tool-a b", "-e", "0"]);',
+				'execFileSync("node", ["--require=acme/tools/a%20b", "-e", "0"]);',
+			])
+				it.effect(
+					`${file.includes(" ") ? "records" : "ignores"} ${file} for ${code}`,
+					() => {
+						const path = `.private/${file}.cjs`;
+						const memory = memoryWorkspace({
+							"package.json":
+								'{ "name": "acme", "imports": { "#tool-*": "./.private/tool-*.cjs" }, "exports": { "./tools/*": "./.private/tool-*.cjs" } }',
+							".private/tool-a b.cjs": "exports.a = 1;\n",
+							[path]: "exports.a = 1;\n",
+							"docs/helper.ts": `import { execFileSync, execSync } from "node:child_process";\n${code}\nexport const guide = "text";\n`,
+							[a]: `import { guide } from "../../docs/helper.ts";\n${pending("a").replace("`Text.`", "`${guide}`")}`,
+							[next]: select(importItem),
+						});
+
+						return Effect.gen(function* () {
+							const workspace = yield* TypeScript.Workspace;
+							const { evidence, issues } = yield* analyze({ packages });
+							expect(issues).toEqual([]);
+
+							memory.files.set(`${root}/${path}`, "exports.a = 2;\n");
+							expect(yield* changedPaths(workspace, evidence)).toEqual(
+								file.includes(" ") ? [path] : [],
+							);
+						}).pipe(
+							// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
+							Effect.provide(memory.layer),
+						);
+					},
+				);
+
 		for (const [command, file, isUsed = true] of [
 			["node --import=acme/tools/a -e 0", ".private/tool-a.cjs"],
 			["node -r acme/tools/a -e 0", ".private/tool-a.cjs"],
@@ -1676,12 +1758,25 @@ export const widgets = Package.make(name, {});
 			});
 		}
 
-		for (const [name, use, issues] of [
+		for (const [name, use, issues, changed = 0] of [
 			["an ordinary word", 'export const guide = "formatter";', []],
+			[
+				"a package that a flag loads",
+				'execSync("node --import=formatter -e 0");\nexport const guide = "text";',
+				[],
+				1,
+			],
+			[
+				"a package that a flag loads in a list",
+				'execFileSync("node", ["-r", "formatter"]);\nexport const guide = "text";',
+				[],
+				1,
+			],
 			[
 				"a direct require",
 				'export const guide = require("formatter").guide;',
 				["UnresolvedBinding"],
+				2,
 			],
 		] as const) {
 			it.effect(`reads the name of an installed package as ${name}`, () => {
@@ -1700,9 +1795,7 @@ export const widgets = Package.make(name, {});
 					expect(first.issues).toEqual([]);
 
 					memory.files.set(`${root}/${manifest}`, formatter({ "./other": "./one.cjs" }));
-					expect(yield* changedPaths(workspace, first.evidence)).toHaveLength(
-						issues.length === 0 ? 0 : 2,
-					);
+					expect(yield* changedPaths(workspace, first.evidence)).toHaveLength(changed);
 					const { issues: found } = yield* analyze({ packages });
 					expect(
 						found.flatMap(({ reason }) =>

@@ -356,8 +356,8 @@ export const createdLoadersOf = (
 	const calls = new Map<string, CallExpression>();
 
 	/**
-	 * Whether nothing but calls of the function gets the `URL` object that a name holds. Any
-	 * other use could change it.
+	 * Whether nothing but the function of Node gets the `URL` object that a name holds. Any
+	 * other use could change it, also a method of the file with the name of the function.
 	 */
 	const isKept = ({ text }: Identifier, { id, nodes }: Local) =>
 		Effect.gen(function* () {
@@ -376,7 +376,11 @@ export const createdLoadersOf = (
 
 				if (
 					!(isVariableDeclaration(parent) && parent.name === node) &&
-					!(isCallExpression(parent) && calls.has(keyOf(parent)))
+					!(
+						isCallExpression(parent) &&
+						calls.has(keyOf(parent)) &&
+						nodeModules.has((yield* originOf(parent.expression)) ?? "")
+					)
 				)
 					return false;
 			}

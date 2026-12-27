@@ -746,6 +746,119 @@ layer(CompilerProcess.layer)("consumption safety", (it) => {
 					);
 			}
 
+			for (const [path, content, isUsed = true] of [
+				...(
+					[
+						["node -r setup index.js"],
+						["node --import=setup index.js"],
+						["NODE_OPTIONS=--require=setup node index.js"],
+						["NODE_OPTIONS='--import setup' vitest"],
+						["mocha --require setup"],
+						["node -r renamed/setup index.js"],
+						["node -r other index.js", false],
+					] as const
+				).flatMap(([command, isRun = true]) =>
+					(
+						[
+							["package.json", { scripts: { start: command } }],
+							["data/run.json", { cmd: command }],
+							["data/run.json", { args: command.replaceAll("'", "").split(" ") }],
+							["src/use.ts", `run(${JSON.stringify(command)});\n`],
+							["docs/use.mjs", `run(${JSON.stringify(command.split(" "))});\n`],
+						] as const
+					).map(
+						([at, value]) =>
+							[
+								at,
+								typeof value === "string" ? value : JSON.stringify(value),
+								isRun,
+							] as const,
+					),
+				),
+				["docs/use.mjs", 'run("setup-more");\n', false],
+			] as const) {
+				it.effect(
+					`${isUsed ? "follows" : "skips"} a package that a command loads to ${target} for ${content} in ${path}`,
+					() => {
+						const manifest =
+							'{ "name": "setup", "exports": { ".": "./run.cjs", "./setup": "./run.cjs" } }';
+						const memory = memoryWorkspace({
+							".internal/setup/package.json": manifest,
+							".internal/setup/run.cjs": "exports.a = 1;\n",
+							...Object.fromEntries(
+								["setup", "renamed"].flatMap((name) =>
+									["package.json", "run.cjs"].map((file) => [
+										`node_modules/${name}/${file}`,
+										linkTo(`.internal/setup/${file}`),
+									]),
+								),
+							),
+							[path]: content,
+							[a]: pending("a"),
+							[next]: select(importItem),
+						});
+
+						return Effect.gen(function* () {
+							const workspace = yield* TypeScript.Workspace;
+							const before = yield* analyze({ packages });
+							expect(consumption(before, next)).toMatchObject([
+								{ action: "consume" },
+							]);
+
+							memory.files.set(
+								`${root}/.internal/setup/run.cjs`,
+								`require("../../${target}");\n`,
+							);
+							expect(yield* changedPaths(workspace, before.evidence)).toEqual(
+								isUsed ? [".internal/setup/run.cjs"] : [],
+							);
+							expect(consumption(yield* analyze({ packages }), next)).toMatchObject([
+								{ action: isUsed ? "retain" : "consume" },
+							]);
+						}).pipe(
+							// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
+							Effect.provide(memory.layer),
+						);
+					},
+				);
+			}
+
+			for (const [name, code, isUsed = true] of [
+				["a string with an escape", 'M["create\\u0052equire"](BASE)("./run");'],
+				["a string with a byte", 'M["create\\x52equire"](BASE)("./run");'],
+				["a member with an escape", 'M.create\\u0052equire(BASE)("./run");'],
+				["a sum", 'M["create" + "Require"](BASE)("./run");'],
+				["a member", 'M.createRequire(BASE)("./run");'],
+				["another path", 'M["create\\u0052equire"](BASE)("./walk");', false],
+			] as const)
+				for (const user of ["docs/use.mjs", "docs/use.ts"])
+					it.effect(
+						`${isUsed ? "follows" : "skips"} a loader of ${user} to ${target} by ${name}`,
+						() => {
+							const memory = memoryWorkspace({
+								[user]: `import * as M from "node:module";\n${code.replace("BASE", 'new URL("../tools/", import.meta.url)')}\n`,
+								"tools/run": "exports.a = 1;\n",
+								[a]: pending("a"),
+								[next]: select(importItem),
+							});
+
+							return Effect.gen(function* () {
+								const workspace = yield* TypeScript.Workspace;
+								const before = yield* analyze({ packages });
+								memory.files.set(`${root}/tools/run`, `require("../${target}");\n`);
+								expect(yield* changedPaths(workspace, before.evidence)).toEqual(
+									isUsed ? ["tools/run"] : [],
+								);
+								expect(
+									consumption(yield* analyze({ packages }), next),
+								).toMatchObject([{ action: isUsed ? "retain" : "consume" }]);
+							}).pipe(
+								// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
+								Effect.provide(memory.layer),
+							);
+						},
+					);
+
 			for (const [content, isUsed = true] of [
 				['{ "cmd": "node launch-tool" }'],
 				['{ "cmd": "node ./launch-tool" }'],

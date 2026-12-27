@@ -19,10 +19,11 @@ import {
 	literalsInJson,
 	literalsOf,
 	loadsValues,
+	namesCreator,
 	namesFile,
 	passesLoader,
-	pathsInJson,
 	preloads,
+	pathsInJson,
 	spellingsOf,
 	tokensOf,
 } from "./mentions.ts";
@@ -632,10 +633,22 @@ export const makeGraph = (
 				return isFound;
 			});
 
-		/** The strings that a manifest could map, with the directories where a command can run. */
-		const mappableIn = ({ path }: Loadable, texts: Iterable<string>, hasPreload: boolean) =>
+		/**
+		 * The strings that can be a name in a manifest or the name of a package, with the
+		 * directories where a command can run: that of the file, of a package around it, or the
+		 * root. One name can lead to another file from each.
+		 */
+		const mappableIn = ({ path, real }: Loadable, texts: Iterable<string>) =>
 			Effect.gen(function* () {
-				const directories = new Set([ReleaseSource.dirname(path) || ".", "."]);
+				const directories = new Set(["."]);
+
+				for (const origin of new Set([path, real])) {
+					directories.add(ReleaseSource.dirname(origin) || ".");
+
+					for (const { directory } of yield* runtime.packagesAround(origin))
+						directories.add(directory);
+				}
+
 				const found: Array<{ readonly from: string; readonly name: string }> = [];
 
 				for (const name of new Set(texts)) {
@@ -644,8 +657,9 @@ export const makeGraph = (
 							? name.length < 2
 							: isRelative(name) ||
 								isAbsolute(name) ||
-								!/^@?[\w][^\s*]*$/.test(name) ||
-								(!hasPreload && name.length === packageNameOf(name).length)
+								name.includes("*") ||
+								// Only the path in a package can have a space.
+								!/^@?\w\S*$/.test(packageNameOf(name))
 					)
 						continue;
 
@@ -690,7 +704,7 @@ export const makeGraph = (
 				const own = module?.own ?? ownLoadsOf(text);
 				const target = yield* runtime.identify(path);
 				const origin = { path, real: target };
-				const isDisplaced = isWide && text.includes("createRequire");
+				const isDisplaced = isWide && namesCreator(text);
 				const { includeFiles, includePath, starts } = makeStarts(origin);
 				const names = new Set<string>();
 				const ends = new Map<
@@ -1058,19 +1072,23 @@ export const makeGraph = (
 
 				const strings = fileNamesIn(text, literals);
 
+				const hasPreload =
+					preloads(text) || literals.some((literal) => preloads(literal.text));
+
 				// A command finds a name that a manifest maps from the directory where it runs.
-				for (const { from, name } of yield* mappableIn(
-					{ path, real },
-					strings,
-					preloads(text) || literals.some((literal) => preloads(literal.text)),
-				)) {
+				for (const { from, name } of yield* mappableIn({ path, real }, strings)) {
 					const { files, inputs } = yield* runtime.resolve(
 						ReleaseSource.join(from, "_"),
 						name,
 						undefined,
 					);
 
-					if (!names.has(name) && files.length + inputs.length > 0)
+					// An ordinary word can also be the name of an installed package.
+					if (
+						files.length > 0 ||
+						(inputs.length > 0 &&
+							(hasPreload || name.startsWith("#") || name !== packageNameOf(name)))
+					)
 						loads.push({
 							specifier: name,
 							files,
@@ -1219,7 +1237,7 @@ export const makeGraph = (
 							follow(files);
 						}
 
-						for (const { from, name } of yield* mappableIn(file, texts, false)) {
+						for (const { from, name } of yield* mappableIn(file, texts)) {
 							const files = yield* loadedFromStart(from, name);
 							note(
 								mentions,
