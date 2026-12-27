@@ -687,6 +687,7 @@ export const makeRuntimeFiles = (
 									found.isIncomplete === true ||
 									found.status === "absent" ||
 									found.status === "unknown";
+								isMapped ||= found.isIncomplete === true && found.isMapped === true;
 
 								for (const { path } of found.files) files.add(path);
 

@@ -245,7 +245,8 @@ const makeSkip = (text: string) => {
 	const lineEnd = endOf(/[\n\r\u2028\u2029]/g);
 	const blockEnd = endOf(/\*\//g);
 	const afterSpace = (index: number) => {
-		space.lastIndex = index;
+		// A comment without an end takes the rest of the text.
+		space.lastIndex = Math.min(index, text.length);
 		space.test(text);
 
 		return space.lastIndex;
@@ -287,10 +288,45 @@ const calleeOf = (text: string, parenthesis: number) => {
 	return /[)\]>]/.test(text[end - 1] ?? "") ? "" : undefined;
 };
 
-/** Whether a position seems to be in a comment. A string before it can look like one. */
-const isInComment = (text: string, index: number) =>
-	text.slice(text.lastIndexOf("\n", index) + 1, index).includes("//") ||
-	text.lastIndexOf("/*", index) > text.lastIndexOf("*/", index);
+/** Gives a function that finds the last `mark` before a position. Positions must not go back. */
+const makeLast = (text: string, mark: string) => {
+	let last = -1;
+	let next = text.indexOf(mark);
+
+	return (index: number) => {
+		while (next !== -1 && next < index) {
+			last = next;
+			next = text.indexOf(mark, next + 1);
+		}
+
+		return last;
+	};
+};
+
+/**
+ * Gives a function that tells whether a word seems to be in a comment, when only space and
+ * comments follow it up to `end`. A string before the word can look like a comment. Positions
+ * must not go back.
+ */
+const makeIsInComment = (text: string) => {
+	const line = makeLast(text, "\n");
+	const lineComment = makeLast(text, "//");
+	const blockStart = makeLast(text, "/*");
+	const blockEnd = makeLast(text, "*/");
+
+	return (index: number, end: number) => {
+		const between = text.slice(index, end);
+
+		// Code after a comment is on another line, or the comment has the start of another one.
+		return (
+			(/[\n\r\u2028\u2029]/.test(between) && lineComment(index) > line(index)) ||
+			// The text `/*/` only starts a comment.
+			(/\/[/*]/.test(between) &&
+				blockStart(index) !== -1 &&
+				blockEnd(index) <= blockStart(index) + 1)
+		);
+	};
+};
 
 /**
  * The strings of a module, and the paths in those that are commands. It does not parse the
@@ -300,8 +336,14 @@ export const literalsOf = (text: string): ReadonlyArray<Literal> => {
 	const positions = new Map<number, Literal["position"]>();
 	const erased = new Set<number>();
 	const searched = new Set<number>();
-	/** Strings after a comment that only ends like an import, so they also count as others. */
+	/**
+	 * Strings after a comment that only ends like an import. They also count as what they were
+	 * before it. More than one comment can lead to a string, and the code comes first.
+	 */
 	const uncertain = new Map<number, Literal["position"]>();
+	const doubt = (start: number) => {
+		if (!uncertain.has(start)) uncertain.set(start, positions.get(start) ?? "other");
+	};
 	const isRequireUnproven = passesLoader(text);
 
 	const skip = makeSkip(text);
@@ -312,8 +354,14 @@ export const literalsOf = (text: string): ReadonlyArray<Literal> => {
 		return stringPattern.exec(text)?.[2];
 	};
 
+	const isCallInComment = makeIsInComment(text);
+
 	for (const { index } of text.matchAll(/\(/g)) {
 		const start = skip(index + 1);
+
+		// A parenthesis in a comment can lead to the argument of the call around it.
+		if (positions.has(start)) continue;
+
 		const literal = stringAt(start);
 		const callee = literal === undefined ? undefined : calleeOf(text, index);
 
@@ -321,10 +369,13 @@ export const literalsOf = (text: string): ReadonlyArray<Literal> => {
 
 		// Methods such as `split(".")` take the shortest strings, which are no paths there.
 		const isMethod = callee.includes(".") && !/[^./]/.test(literal);
-		positions.set(start, isMethod ? "other" : "call");
+		const isCertain = !isCallInComment(index, start);
+		positions.set(start, isMethod && isCertain ? "other" : "call");
 
-		if (searchPattern.test(callee)) searched.add(start);
+		if (isCertain && searchPattern.test(callee)) searched.add(start);
 	}
+
+	const isLoadInComment = makeIsInComment(text);
 
 	for (const { 0: name, index } of text.matchAll(loadPattern)) {
 		const next = skip(index + name.length);
@@ -341,13 +392,20 @@ export const literalsOf = (text: string): ReadonlyArray<Literal> => {
 		// The string can be only a part of the argument, such as one side of a comparison.
 		if (isCall && !/[,)]/.test(text[skip(start + literal.length + 2)] ?? "")) continue;
 
-		if (/\n|\/[/*]/.test(text.slice(index, start)) && isInComment(text, index))
-			uncertain.set(start, positions.get(start) ?? "other");
+		if (isLoadInComment(index, start)) doubt(start);
 
 		positions.set(start, "static");
 	}
 
-	for (const match of text.matchAll(erasedPattern)) erased.add(startOf(match, match[2] ?? ""));
+	const isTypeInComment = makeIsInComment(text);
+
+	for (const match of text.matchAll(erasedPattern)) {
+		const start = startOf(match, match[2] ?? "");
+
+		if (isTypeInComment(match.index, start)) doubt(start);
+
+		erased.add(start);
+	}
 
 	const found = new Map<string, Literal>();
 	const add = (literal: Literal) => found.set(JSON.stringify(literal), literal);

@@ -6722,9 +6722,51 @@ export const widgets = Package.make(name, {});
 			}
 		}
 
+		for (const [text, action] of [
+			['load( // import\n// from\n"./a.ts");', "retain"],
+			['load( // import\n"./a.ts");', "retain"],
+			['load( // from\n"./a.ts");', "retain"],
+			['load( // text.split(\n"./a.ts");', "retain"],
+			['const paths = [ // text.split(\n"./a.ts"];', "retain"],
+			['load( // import type A = require(\n"./a.ts");', "retain"],
+			['load("./a.ts"); /* import /*', "retain"],
+			['import // import\n// from\n"./a.ts";', "consume"],
+			['import a // text.split(\nfrom "./a.ts";', "consume"],
+			['import "./a.ts"; /* import /*', "consume"],
+		] as const) {
+			it.effect(`gives ${action} for ${text} beside a file with the same name`, () => {
+				const path = "scripts/use.mjs";
+				const start =
+					'import { createRequire } from "node:module";\nconst load = createRequire(new URL("../.deltafold/changes/base.cjs", import.meta.url));\n';
+				const memory = memoryWorkspace({
+					"scripts/a.ts": "export {};\n",
+					[path]: start,
+					[a]: pending("a"),
+					[next]: select(importItem),
+				});
+
+				return Effect.gen(function* () {
+					const workspace = yield* TypeScript.Workspace;
+					const before = yield* analyze({ packages });
+					expect(consumption(before, next)).toMatchObject([{ action: "consume" }]);
+
+					memory.files.set(`${root}/${path}`, `${start}${text}\n`);
+					expect(yield* changedPaths(workspace, before.evidence)).toEqual(
+						action === "retain" ? [path] : [],
+					);
+					expect(consumption(yield* analyze({ packages }), next)).toMatchObject([
+						{ action },
+					]);
+				}).pipe(
+					// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test builds its own workspace
+					Effect.provide(memory.layer),
+				);
+			});
+		}
+
 		const both = { import: "./one.js", default: "./two.js" };
 
-		for (const [name, exports, gone, isMissing] of [
+		for (const [name, exports, gone, isMissing, specifier = "lib/entry?raw"] of [
 			["a rule for the query", { "./entry?raw": both }, ["one.js"], true],
 			["another file of that rule", { "./entry?raw": both }, ["two.js"], true],
 			["every file of that rule", { "./entry?raw": both }, ["one.js", "two.js"], true],
@@ -6736,14 +6778,51 @@ export const widgets = Package.make(name, {});
 			],
 			["a pattern that takes the query", { "./*": "./*.js" }, ["one.js"], false],
 			["no rule for the query", {}, ["one.js"], false],
+			["a pattern with one target", { "./*": "./two.js" }, ["two.js"], true],
+			["a pattern with one target", { "./*": "./two.js" }, ["one.js"], false],
+			[
+				"a pattern for the value of the query",
+				{ "./entry?fmt=*": "./one.js" },
+				["one.js"],
+				true,
+				"lib/entry?fmt=a%20b",
+			],
+			[
+				"a pattern that keeps the file name",
+				{ "./*": "./*", "./entry.js": "./fallback.js" },
+				["entry.js"],
+				true,
+				"lib/entry.js?raw",
+			],
+			[
+				"a pattern that adds an ending after the query",
+				{ "./*": "./*.js", "./entry.js": "./fallback.js" },
+				["entry.js"],
+				true,
+				"lib/entry.js?raw",
+			],
+			[
+				"a pattern for an escaped name",
+				{ "./*": "./*.js", "./one": "./fallback.js" },
+				["one.js"],
+				true,
+				"lib/o%6ee",
+			],
+			[
+				"a private name for a pattern with one target",
+				{ "./*": "./two.js" },
+				["two.js"],
+				true,
+				"#lib/entry?raw",
+			],
 		] as const) {
 			for (const types of ["", 'declare module "*?raw" {}\n']) {
 				it.effect(
 					`${isMissing ? "reports" : "accepts"} ${name} without ${gone.join(" and ")}${types && ", with a declared module"}`,
 					() => {
 						const memory = memoryWorkspace({
-							"docs/helper.ts":
-								'import "lib/entry?raw";\nexport const guide = "text";\n',
+							"docs/helper.ts": `import "${specifier}";\nexport const guide = "text";\n`,
+							"docs/package.json": '{ "imports": { "#lib/*": "lib/*" } }',
 							"docs/types.d.ts": types,
 							"tsconfig.json": JSON.stringify({
 								...JSON.parse(linkedConfig),

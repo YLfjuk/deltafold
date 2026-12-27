@@ -616,7 +616,11 @@ find:
   the whole name, analysis looks for the file without them. That also applies to a target in
   `exports` or `imports`, and to an import that only a `declare module` describes. A manifest
   can have a rule for the name with its query. Node then uses no other rule, so every file of
-  that rule must exist, also when the name without the query leads to a file.
+  that rule must exist, also when the name without the query leads to a file. A bundler can
+  drop the query before it looks for a rule, so analysis also checks the rule for the name
+  without it, and can report a file that Node does not need. One pattern is only for a
+  bundler: with `"./*": "./*.js"`, Node reads `lib/entry?raw` as the file `entry`. Analysis
+  does not report that file when it is missing.
 - A name with `#` follows the `imports` of the nearest manifest above the module. When that
   names a package, analysis looks for it from the manifest, as Node does.
 - Analysis does not know which condition of `exports` or `imports` applies, and Node does

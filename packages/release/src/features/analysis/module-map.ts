@@ -153,13 +153,6 @@ const selectedRuleOf = (manifest: ModuleMap, specifier: string) => {
 	return selected;
 };
 
-/** Whether a manifest maps a specifier with its query, and not by a wildcard that takes it. */
-export const mapsWhole = (manifest: ModuleMap, specifier: string) => {
-	const rule = selectedRuleOf(manifest, specifier);
-
-	return rule !== undefined && !rule.isLoose && spellingsOf(rule.captured ?? "").length === 1;
-};
-
 /**
  * The targets of the rule that decides where a specifier leads, for every condition. Each
  * target has the ways to read it.
@@ -219,6 +212,34 @@ export const isBlocked = (manifest: ModuleMap, specifier: string) => {
 	};
 
 	return !isLoose && (rejects(rule.value) || !canLoad(rule.value));
+};
+
+/**
+ * Whether the rule for a specifier with its query decides alone where it leads. Node takes no
+ * other rule when the file is missing. But a wildcard can put the query before the end of the
+ * target, as in `./entry?raw.js`. Node then loads `./entry`, and only a bundler, which drops
+ * the query first, can load a file by that rule.
+ */
+export const mapsWhole = (manifest: ModuleMap, specifier: string) => {
+	const rule = selectedRuleOf(manifest, specifier);
+
+	if (rule === undefined || rule.isLoose) return false;
+
+	const { captured, value } = rule;
+
+	if (captured === undefined || isBlocked(manifest, specifier)) return true;
+
+	return leavesOf(value).some((target) => {
+		if (!target.includes("*")) return true;
+
+		// The other package has its own rule for the name.
+		if (specifier.startsWith("#") && !isRelative(target))
+			return spellingsOf(captured).length === 1;
+
+		const path = target.replaceAll("*", () => captured).replace(/[?#].*$/, "");
+
+		return !/[?#]/.test(captured) || target.endsWith("*") || /\.[^./]+$/.test(path);
+	});
 };
 
 /** The conditions that a runtime or a bundler sets for the code that it runs. */

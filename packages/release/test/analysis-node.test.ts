@@ -1618,6 +1618,105 @@ export const load = createRequire;
 		}),
 	);
 
+	it.effect("misses each file that Node needs for a name with a query or an escape", () =>
+		Effect.gen(function* () {
+			const existing = ["a.cjs", "b.cjs", "lib/a.cjs", "lib/b.cjs"];
+			const maps: ReadonlyArray<{ readonly [key: string]: unknown }> = [
+				{ "a?x": "./b.cjs", a: "./a.cjs" },
+				{ "a?x=*": "./b.cjs", a: "./a.cjs" },
+				{ "a?x=*": { require: "./lib/b.cjs" }, "*": "./a.cjs", a: "./a.cjs" },
+				{ "*": "./b.cjs", a: "./a.cjs", "a.cjs": "./a.cjs", b: "./a.cjs" },
+				{ "*": "./*", a: "./lib/b.cjs", "a.cjs": "./b.cjs", "b.cjs": "./a.cjs" },
+				{ "*": "./*.cjs", a: "./b.cjs", "a.cjs": "./b.cjs", b: "./a.cjs" },
+				{ "*": "./lib/*.cjs", "a*": "./lib/a*", "a.cjs": "./b.cjs", b: "./a.cjs" },
+			];
+			const queried =
+				"a b a.cjs b.cjs %61 %62 %61.cjs a?x a?x=1 a?x=a%20b a#x b?x a.cjs?x b.cjs#x %61.cjs?x".split(
+					" ",
+				);
+			const root = yield* fixture(
+				Object.fromEntries(
+					maps.flatMap((map, index) =>
+						["none", ...existing].flatMap((gone, version) => [
+							[
+								`p${index}-${version}/package.json`,
+								JSON.stringify({
+									name: `p${index}-${version}`,
+									exports: Object.fromEntries(
+										Object.entries(map).map(([key, value]) => [
+											`./${key}`,
+											value,
+										]),
+									),
+									imports: Object.fromEntries(
+										Object.entries(map).map(([key, value]) => [
+											`#${key}`,
+											value,
+										]),
+									),
+								}),
+							],
+							...existing
+								.filter((path) => path !== gone)
+								.map((path) => [
+									`p${index}-${version}/${path}`,
+									"exports.a = 1;\n",
+								]),
+						]),
+					),
+				),
+			);
+			/** The file that Node loads from a package, relative to it. */
+			const loadedBy = (directory: string, specifier: string) => {
+				try {
+					return createRequire(`${root}/${directory}/use.cjs`)
+						.resolve(specifier)
+						.replaceAll("\\", "/")
+						.slice(root.length + directory.length + 2);
+				} catch {
+					return undefined;
+				}
+			};
+			const needed = maps.flatMap((_, index) =>
+				queried.flatMap((name) =>
+					["#", "/"].flatMap((mark) => {
+						const nameIn = (directory: string) =>
+							mark === "#" ? `#${name}` : `${directory}/${name}`;
+						const path = loadedBy(`p${index}-0`, nameIn(`p${index}-0`));
+						const directory = `p${index}-${existing.indexOf(path ?? "") + 1}`;
+
+						return path === undefined
+							? []
+							: [{ directory, path, specifier: nameIn(directory) }];
+					}),
+				),
+			);
+			const outcomes = yield* Effect.gen(function* () {
+				const runtime = yield* makeRuntimeFiles(yield* TypeScript.Workspace, [], false);
+
+				return yield* Effect.forEach(needed, ({ directory, path, specifier }) =>
+					Effect.map(
+						runtime.resolve(`${directory}/use.cjs`, specifier, undefined),
+						({ isIncomplete, status }) => ({
+							name: `${specifier} without ${path}`,
+							loaded: loadedBy(directory, specifier),
+							isMissing:
+								isIncomplete === true || ["absent", "unknown"].includes(status),
+						}),
+					),
+				);
+			}).pipe(
+				// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test has its own root
+				Effect.provide(TypeScriptNode.layer({ root })),
+			);
+
+			expect(outcomes.length).toBeGreaterThan(100);
+			expect(
+				outcomes.filter(({ isMissing, loaded }) => !isMissing || loaded !== undefined),
+			).toEqual([]);
+		}),
+	);
+
 	for (const [name, path, text] of [
 		["require", "tools/use.cjs", 'require(require("./settings.json").run);\n'],
 		[

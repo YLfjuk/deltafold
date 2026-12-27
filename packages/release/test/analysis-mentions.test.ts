@@ -77,8 +77,39 @@ describe("literalsOf", () => {
 		['// The path comes from\n"./a.ts";', "other"],
 		['load(// The path comes from\n// the root\n"./a.ts");', "call"],
 		['/* The path comes from // the root */\n"./a.ts";', "other"],
+		['load( // import\n// from\n"./a.ts");', "call"],
+		['load( // import\n// require(\n"./a.ts");', "call"],
+		['load( // import\r"./a.ts");', "call"],
+		['load( /*/ import // */\n"./a.ts");', "call"],
 	])("also reads the string after the comment in %s as %s", (text, position) => {
 		expect(literalsOf(text).map((literal) => literal.position)).toEqual(["static", position]);
+	});
+
+	it.each([
+		['load( // text.split(\n"./a.ts");', "call"],
+		['const paths = [ // text.split(\n"./a.ts"];', "call"],
+		['load( // path.join(\n".");', "call"],
+		['import a // import type b\nfrom "./a.ts";', "static"],
+		['createRequire(url); load( // import type A = require(\n"./a.ts");', "call"],
+	])("keeps the string in %s as a whole path that loads", (text, position) => {
+		expect(literalsOf(text)).toContainEqual({
+			text: text.includes("a.ts") ? "./a.ts" : ".",
+			position,
+			isErased: false,
+			isPart: false,
+		});
+	});
+
+	it.each([
+		"/* import /*",
+		"/* require( /*",
+		"/* import type A from /*",
+		"/* import //",
+		"// import /*",
+		"/*",
+		"/*/",
+	])("stops at the end of %s", (text) => {
+		expect(literalsOf(text)).toEqual([]);
 	});
 
 	it("reads an import after a comment with a quote", () => {
