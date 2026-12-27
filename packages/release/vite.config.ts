@@ -43,6 +43,7 @@ export default defineConfig({
 	test: {
 		include: ["test/**/*.test.ts", "e2e/*.test.ts"],
 		// Most analysis test files start their own compiler, and more of them at once slow each other down.
-		maxWorkers: 2,
+		// A slow CI runner needs one more to finish within the limit of its job.
+		maxWorkers: process.env["CI"] === undefined ? 2 : 3,
 	},
 });
