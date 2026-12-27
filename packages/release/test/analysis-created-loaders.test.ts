@@ -265,6 +265,125 @@ const cases: ReadonlyArray<readonly [code: string, isReported: boolean, inText?:
 		true,
 	],
 	[`const quote = /'/;\n${makes}const load = createRequire(${elsewhere[0]}); // it's`, true],
+	// Code that changes a location before the loader gets it.
+	...[
+		'base.pathname += "/../../config/_.js";',
+		'base["pathname"] += "/../../config/_.js";',
+		'base["path" + "name"] = "/config/_.js";',
+		`base.href = ${elsewhere[0]}.href;`,
+		`Object.assign(base, { href: ${elsewhere[0]}.href });`,
+		`[base.href] = [${elsewhere[0]}.href];`,
+		`({ href: base.href } = ${elsewhere[0]});`,
+		`({ href: base.href = "" } = ${elsewhere[0]});`,
+		`for (base.href of [${elsewhere[0]}.href]) {}`,
+		"move(base);",
+		'const other = base;\nother.pathname = "/config/_.js";',
+		"const tools = { base };",
+		"export { base };",
+	].map(
+		(change) =>
+			[
+				`${makes}const base = pathToFileURL(import.meta.filename);\n${change}\nconst load = createRequire(base);`,
+				true,
+			] as const,
+	),
+	[
+		`${makes}export const base = pathToFileURL(import.meta.filename);\nconst load = createRequire(base);`,
+		true,
+	],
+	[
+		`${makes}const base = pathToFileURL(import.meta.filename);\nbase.pathname += "/../../config/_.js";\nconst load = createRequire(fileURLToPath(base));`,
+		true,
+	],
+	[
+		`${makes}const base = pathToFileURL(import.meta.filename);\nconst load = createRequire(base);`,
+		false,
+	],
+	[
+		`${makes}const base = pathToFileURL(import.meta.filename);\nconst here = fileURLToPath(base);\nconst load = createRequire(here);`,
+		false,
+	],
+	[
+		`${makes}const base = pathToFileURL(import.meta.filename);\nconst data = new URL("data", base);\nexport const name = base.href;\nconst load = createRequire(base);`,
+		false,
+		true,
+	],
+	...[
+		`import.meta.url = ${elsewhere[0]}.href;`,
+		`import.meta["url"] = ${elsewhere[0]}.href;`,
+		`[import.meta.url] = [${elsewhere[0]}.href];`,
+		`({ href: import.meta.url } = ${elsewhere[0]});`,
+		`Object.assign(import.meta, { url: ${elsewhere[0]}.href });`,
+		`const meta = import.meta;\nmeta.url = ${elsewhere[0]}.href;`,
+	].map(
+		(change) =>
+			[`${makes}${change}\nconst load = createRequire(import.meta.url);`, true] as const,
+	),
+	[`${makes}__filename = "/config/_.js";\nconst load = createRequire(__filename);`, true],
+	[
+		`${makes}const { dirname, url } = import.meta;\nif (!import.meta.main && import.meta.url === url) use(import.meta.dirname, [import.meta.url]);\nconst load = createRequire(import.meta.url);`,
+		false,
+	],
+	// Values that a default, an argument, or a loop can replace.
+	...[
+		`function start({ createRequire: make } = own) {\n\treturn make(${elsewhere[0]});\n}\nconst load = start(tools);`,
+		`const start = ({ createRequire } = own) => createRequire(${elsewhere[0]});\nconst load = start(tools);`,
+		`const start = ([{ createRequire: make }] = [own]) => make(${elsewhere[0]});\nconst load = start([tools]);`,
+		`const { tools: { createRequire: make } = tools } = own;\nconst load = make(${elsewhere[0]});`,
+		`const [{ createRequire: make }] = [tools];\nconst load = make(${elsewhere[0]});`,
+		`let make;\n({ tools: { createRequire: make } = own } = { tools });\nconst load = make(${elsewhere[0]});`,
+		`let make;\n[{ createRequire: make }] = [tools];\nconst load = make(${elsewhere[0]});`,
+		`let make;\nfor ({ createRequire: make } of [tools]) make(${elsewhere[0]});`,
+		`for (const { createRequire: make } of [tools]) make(${elsewhere[0]});`,
+	].map(
+		(code) =>
+			[
+				`import * as own from "./own.ts";\nimport * as tools from "node:module";\n${code}`,
+				true,
+			] as const,
+	),
+	...[
+		"const { createRequire: make } = own;\nconst load = make(process.cwd());",
+		"let make;\n({ createRequire: make } = own);\nconst load = make(process.cwd());",
+	].map(
+		(code) =>
+			[
+				`import * as own from "./own.ts";\nimport * as tools from "node:module";\n${code}`,
+				false,
+				true,
+			] as const,
+	),
+	// A name of another module does not explain a member or a name in a part of the module.
+	...[
+		`const load = tools.createRequire(${elsewhere[0]});`,
+		`const make = tools.createRequire;\nconst load = make(${elsewhere[0]});`,
+		`const start = ({ createRequire }) => createRequire(${elsewhere[0]});\nconst load = start(tools);`,
+		`{\n\tlet { createRequire } = tools;\n\tcreateRequire(${elsewhere[0]});\n}`,
+		`{\n\tconst { createRequire } = tools;\n\tcreateRequire(${elsewhere[0]});\n}`,
+	].map(
+		(code) =>
+			[
+				`import { createRequire } from "./own.ts";\nimport * as tools from "node:module";\n${code}`,
+				true,
+			] as const,
+	),
+	[
+		'import { createRequire } from "./own.ts";\nimport * as tools from "node:module";\nconst load = tools.createRequire(import.meta.url);\nexport const own = createRequire(tools.builtinModules);\nexport { createRequire };',
+		false,
+	],
+	// Patterns that export the function of a namespace.
+	...[
+		"export const { createRequire: make } = tools;",
+		"export const { createRequire } = tools;",
+		"export /* make */ const { builtinModules, createRequire: make } = tools;",
+		"export let { createRequire: make } = tools;",
+		"const { createRequire: make } = tools;\nexport { make };",
+		"const { createRequire: make } = tools;\nexport default make;",
+	].map((code) => [`import * as tools from "node:module";\n${code}`, true] as const),
+	[
+		'import * as tools from "node:module";\nexport const { builtinModules } = tools;\nconst { createRequire: make } = tools;\nconst load = make(import.meta.url);',
+		false,
+	],
 	// Code that only uses the same name.
 	[
 		'import { createRequire } from "./own.ts";\nconst load = createRequire(process.cwd());',

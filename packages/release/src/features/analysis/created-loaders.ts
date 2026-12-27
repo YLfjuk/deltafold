@@ -1,18 +1,22 @@
 import { Effect } from "effect";
 import type { CallExpression, Expression, Identifier, Node } from "typescript/ast";
 import {
+	isArrayLiteralExpression,
 	isAwaitExpression,
 	isBinaryExpression,
 	isBindingElement,
 	isCallExpression,
 	isClassDeclaration,
 	isClassExpression,
+	isDeleteExpression,
 	isElementAccessExpression,
 	isEnumDeclaration,
 	isExportDeclaration,
 	isExportSpecifier,
 	isExpressionStatement,
 	isExternalModuleReference,
+	isForInStatement,
+	isForOfStatement,
 	isIdentifier,
 	isImportDeclaration,
 	isImportEqualsDeclaration,
@@ -20,12 +24,16 @@ import {
 	isMetaProperty,
 	isNamespaceExport,
 	isNewExpression,
+	isObjectBindingPattern,
 	isObjectLiteralExpression,
-	isParameterDeclaration,
+	isPostfixUnaryExpression,
+	isPrefixUnaryExpression,
 	isPropertyAccessExpression,
 	isPropertyAssignment,
 	isQualifiedName,
 	isShorthandPropertyAssignment,
+	isSpreadAssignment,
+	isSpreadElement,
 	isStringLiteral,
 	isTypeOfExpression,
 	isTypeQueryNode,
@@ -36,7 +44,7 @@ import {
 	SyntaxKind,
 } from "typescript/ast";
 
-import type { Bindings, Value } from "./bindings.ts";
+import type { Bindings, Local, Value } from "./bindings.ts";
 import { isRead } from "./bindings.ts";
 import type { Failure, Reader, Source } from "./reader.ts";
 import {
@@ -52,15 +60,16 @@ import {
 const creator = "createRequire";
 const nodeModules: ReadonlySet<string> = new Set(["module", "node:module"]);
 const urlModules: ReadonlySet<string> = new Set(["url", "node:url"]);
-/** How a value gives the location of a file. */
-type Location = "path" | "url";
+/** How a value gives the location of a file. Code can change a `URL` object. */
+type Location = "path" | "url" | "object";
 /** Functions that give the same file in the other form. */
-const converters: ReadonlyMap<string, { readonly from: Location; readonly to: Location }> = new Map(
-	[
-		["fileURLToPath", { from: "url", to: "path" }],
-		["pathToFileURL", { from: "path", to: "url" }],
-	],
-);
+const converters: ReadonlyMap<
+	string,
+	{ readonly from: ReadonlyArray<Location>; readonly to: Location }
+> = new Map([
+	["fileURLToPath", { from: ["url", "object"], to: "path" }],
+	["pathToFileURL", { from: ["path"], to: "object" }],
+]);
 
 const isNodeSpecifier = (node: Node | undefined) =>
 	node !== undefined && isStringLiteral(node) && nodeModules.has(node.text);
@@ -99,36 +108,93 @@ const importOf = (node: Node) => {
 	return undefined;
 };
 
-/** The value that a destructuring pattern reads. */
-const patternSource = (node: Node) => {
+/**
+ * The values that a destructuring pattern can read, with the defaults around a name. It is
+ * empty when something else can give the value, such as the argument for a parameter.
+ */
+const patternSources = (node: Node): ReadonlyArray<Expression> => {
+	const found: Array<Expression> = [];
 	let current = node;
 
-	while (isBindingElement(current)) current = current.parent.parent;
+	while (isBindingElement(current)) {
+		current = current.parent.parent;
 
-	return isVariableDeclaration(current) || isParameterDeclaration(current)
-		? current.initializer
-		: undefined;
+		if (isBindingElement(current) && current.initializer !== undefined)
+			found.push(current.initializer);
+	}
+
+	return isVariableDeclaration(current) && current.initializer !== undefined
+		? [...found, current.initializer]
+		: [];
 };
 
-/** The value that `({ name } = value)` reads, for a property in the pattern. */
-const assignedSource = (node: Node) => {
-	let current = node;
+/** The outermost pattern of an assignment that can hold a node, or an ordinary literal. */
+const outermostLiteral = (node: Node) => {
+	let current = wrapped(node);
 
 	while (
 		isObjectLiteralExpression(current.parent) ||
-		(isPropertyAssignment(current.parent) && current.parent.initializer === current)
+		isArrayLiteralExpression(current.parent) ||
+		isSpreadAssignment(current.parent) ||
+		isSpreadElement(current.parent) ||
+		isShorthandPropertyAssignment(current.parent) ||
+		(isPropertyAssignment(current.parent) && current.parent.initializer === current) ||
+		// A default inside a pattern.
+		(isBinaryExpression(current.parent) &&
+			current.parent.operatorToken.kind === SyntaxKind.EqualsToken &&
+			current.parent.left === current &&
+			(isPropertyAssignment(wrapped(current.parent).parent) ||
+				isArrayLiteralExpression(wrapped(current.parent).parent)))
 	)
-		current = current.parent;
+		current = wrapped(current.parent);
 
-	const { parent } = current;
-
-	return isObjectLiteralExpression(current) &&
-		isBinaryExpression(parent) &&
-		parent.operatorToken.kind === SyntaxKind.EqualsToken &&
-		parent.left === current
-		? parent.right
-		: undefined;
+	return current;
 };
+
+/** Whether code gives a new value to an expression, also through a pattern. */
+const isWriteTarget = (node: Node) => {
+	const target = outermostLiteral(node);
+	const { parent } = target;
+
+	return (
+		(isBinaryExpression(parent) &&
+			parent.left === target &&
+			parent.operatorToken.kind >= SyntaxKind.FirstAssignment &&
+			parent.operatorToken.kind <= SyntaxKind.LastAssignment) ||
+		((isForOfStatement(parent) || isForInStatement(parent)) && parent.initializer === target) ||
+		((isPrefixUnaryExpression(parent) || isPostfixUnaryExpression(parent)) &&
+			(parent.operator === SyntaxKind.PlusPlusToken ||
+				parent.operator === SyntaxKind.MinusMinusToken)) ||
+		isDeleteExpression(parent)
+	);
+};
+
+/**
+ * The values that `({ name } = value)` can read, for a property in the pattern. It is empty
+ * when a default or a loop can give the value too, and `undefined` for an ordinary object.
+ */
+const assignedSources = (node: Node): ReadonlyArray<Expression> | undefined => {
+	if (!isWriteTarget(node)) return undefined;
+
+	const { parent } = wrapped(node.parent);
+
+	return isBinaryExpression(parent) && isExpressionStatement(wrapped(parent).parent)
+		? [parent.right]
+		: [];
+};
+
+/** Whether a file can change `import.meta`. */
+const changesMeta = (written: ReadonlyMap<string, ReadonlyArray<Node>>) =>
+	(written.get("meta") ?? []).some((name) => {
+		if (!isMetaProperty(name.parent)) return false;
+
+		const node = wrapped(name.parent);
+		const { parent } = node;
+
+		return isPropertyAccessExpression(parent) || isElementAccessExpression(parent)
+			? isWriteTarget(parent)
+			: !(isVariableDeclaration(parent) && isObjectBindingPattern(parent.name));
+	});
 
 /** The outermost expression that still gives `node`, as in `(0, node)`. */
 const outermost = (node: Node) => {
@@ -247,17 +313,19 @@ export const createdLoadersOf = (
 			return others.length === 0 ? origin : undefined;
 		});
 
-	/** Whether a value certainly comes from another module than `node:module`. */
-	const isForeign = (value: Expression | undefined) =>
+	/** Whether each of these values certainly comes from another module than `node:module`. */
+	const isForeign = (values: ReadonlyArray<Expression>) =>
 		Effect.map(
-			value === undefined ? Effect.undefined : originOf(value),
-			(origin) => origin !== undefined && !nodeModules.has(origin),
+			Effect.forEach(values, (value) => originOf(value)),
+			(origins) =>
+				origins.length > 0 &&
+				origins.every((origin) => origin !== undefined && !nodeModules.has(origin)),
 		);
 
 	/** Whether a member with the name `createRequire` cannot be the one of Node. */
 	const isOther = (name: Node, object: Expression) =>
 		Effect.gen(function* () {
-			if (yield* isForeign(object)) return true;
+			if (yield* isForeign([object])) return true;
 
 			if (namesNode) return false;
 
@@ -289,6 +357,48 @@ export const createdLoadersOf = (
 				: undefined;
 		});
 
+	/** The calls of the function, by their place. */
+	const calls = new Map<string, CallExpression>();
+
+	/** Whether every use of a name only reads the `URL` object that it holds. */
+	const isKept = ({ text }: Identifier, { id, nodes }: Local) =>
+		Effect.gen(function* () {
+			if (nodes.some(isExportedDeclaration)) return false;
+
+			for (const other of written.get(text) ?? []) {
+				if (!isIdentifier(other)) continue;
+
+				// An export has a binding of its own.
+				if (isExportSpecifier(other.parent) && !isReexport(other.parent)) return false;
+
+				if ((yield* find(other))?.id !== id) continue;
+
+				const node = wrapped(other);
+				const { parent } = node;
+				const isAssigned =
+					(isVariableDeclaration(parent) && parent.name === node) ||
+					(isBinaryExpression(parent) &&
+						parent.left === node &&
+						parent.operatorToken.kind === SyntaxKind.EqualsToken);
+				const isMember =
+					(isPropertyAccessExpression(parent) || isElementAccessExpression(parent)) &&
+					parent.expression === node &&
+					!isWriteTarget(parent);
+				const isPassed =
+					(isNewExpression(parent) &&
+						isIdentifier(parent.expression) &&
+						parent.expression.text === "URL") ||
+					(isCallExpression(parent) &&
+						parent.expression !== node &&
+						(calls.has(keyOf(parent)) ||
+							(yield* converterOf(unwrap(parent.expression))) !== undefined));
+
+				if (!isAssigned && !isMember && !isPassed) return false;
+			}
+
+			return true;
+		});
+
 	/**
 	 * How an expression gives the location of the module itself, when it always does. The kind
 	 * matters, because Node reads a URL in place of a path as the name of another file.
@@ -305,10 +415,12 @@ export const createdLoadersOf = (
 			if (isCallExpression(node)) {
 				const [first] = node.arguments;
 				const converter = yield* converterOf(unwrap(node.expression));
+				const location =
+					first === undefined ? undefined : yield* locationOf(first, visited);
 
-				return first !== undefined &&
+				return location !== undefined &&
 					converter !== undefined &&
-					(yield* locationOf(first, visited)) === converter.from
+					converter.from.some((kind) => kind === location)
 					? converter.to
 					: undefined;
 			}
@@ -316,7 +428,11 @@ export const createdLoadersOf = (
 			if (!isIdentifier(node)) {
 				const access = memberOfAccess(node);
 
-				if (access === undefined || !isMetaProperty(unwrap(access.object)))
+				if (
+					access === undefined ||
+					!isMetaProperty(unwrap(access.object)) ||
+					changesMeta(written)
+				)
 					return undefined;
 
 				return access.name === "url"
@@ -328,7 +444,11 @@ export const createdLoadersOf = (
 
 			const local = yield* find(node);
 
-			if (local === undefined) return node.text === "__filename" ? "path" : undefined;
+			if (local === undefined)
+				return node.text === "__filename" &&
+					!(written.get(node.text) ?? []).some(isWriteTarget)
+					? "path"
+					: undefined;
 
 			if (
 				visited.has(local.id) ||
@@ -345,10 +465,11 @@ export const createdLoadersOf = (
 
 			const [location, ...others] = locations;
 
-			return others.length === 0 ? location : undefined;
+			return others.length === 0 && (location !== "object" || (yield* isKept(node, local)))
+				? location
+				: undefined;
 		});
 
-	const ownCalls = new Set<string>();
 	/** The names that stand for the function, by the text of the name. */
 	const creators = new Map<string, Set<number>>();
 
@@ -375,11 +496,7 @@ export const createdLoadersOf = (
 				return false;
 
 			if (isCallExpression(parent) && parent.expression === node) {
-				const [base] = parent.arguments;
-
-				if (base === undefined || (yield* locationOf(base)) === undefined) return true;
-
-				ownCalls.add(keyOf(parent));
+				calls.set(keyOf(parent), parent);
 
 				return false;
 			}
@@ -415,7 +532,7 @@ export const createdLoadersOf = (
 			if (isBindingElement(parent) && parent.initializer !== node) {
 				if (
 					(parent.propertyName ?? parent.name) !== node ||
-					(yield* isForeign(patternSource(parent)))
+					(yield* isForeign(patternSources(parent)))
 				)
 					return false;
 
@@ -435,7 +552,7 @@ export const createdLoadersOf = (
 				(isPropertyAssignment(parent) || isShorthandPropertyAssignment(parent)) &&
 				parent.name === node
 			) {
-				const assigned = assignedSource(parent);
+				const assigned = assignedSources(parent);
 
 				return assigned !== undefined && !(yield* isForeign(assigned));
 			}
@@ -494,6 +611,16 @@ export const createdLoadersOf = (
 
 					if (yield* isUnproven(node)) startsElsewhere = true;
 				}
+		}
+
+		const ownCalls = new Set<string>();
+
+		// Which calls get a location also decides whether they can change it.
+		for (const [key, call] of calls) {
+			const [base] = call.arguments;
+
+			if (base !== undefined && (yield* locationOf(base)) !== undefined) ownCalls.add(key);
+			else startsElsewhere = true;
 		}
 
 		return {

@@ -17,6 +17,7 @@ import {
 	namesFile,
 	spellingsOf,
 	tailOf,
+	tokensOf,
 } from "./mentions.ts";
 import { mappingsOf, packageNameOf, readModuleMap } from "./module-map.ts";
 import type { RuntimeFiles } from "./runtime-files.ts";
@@ -74,6 +75,8 @@ export const makeReferences = (
 		let unread: string | undefined;
 		/** The removable files that a specifier leads to through a manifest. */
 		const aliases = new Map<string, Set<string>>();
+		/** The names with a wildcard that manifests lead to a path from the root. */
+		const wildcards: Array<{ readonly name: string; readonly target: string }> = [];
 		const addAlias = (alias: string, path: string) =>
 			aliases.set(alias, (aliases.get(alias) ?? new Set()).add(path));
 
@@ -103,10 +106,16 @@ export const makeReferences = (
 					for (const { specifier, target } of manifest === undefined
 						? []
 						: mappingsOf(manifest)) {
-						const absolute = canonicalPath(
-							workspace,
-							ReleaseSource.join(ReleaseSource.dirname(path), target),
-						);
+						const local = ReleaseSource.join(ReleaseSource.dirname(path), target);
+						const absolute = canonicalPath(workspace, local);
+
+						if (specifier.includes("*") && target.includes("*")) {
+							const subpath = specifier.slice(packageNameOf(specifier).length);
+							wildcards.push({ name: specifier, target: local });
+
+							// An install can give the package another name.
+							if (subpath !== "") wildcards.push({ name: subpath, target: local });
+						}
 
 						for (const file of files) {
 							const captured = captureOf(absolute, file);
@@ -170,6 +179,13 @@ export const makeReferences = (
 			});
 		};
 
+		/** The removable files that a string leads to through a manifest. */
+		const aliasedBy = (text: string) =>
+			spellingsOf(text)
+				.map(workspace.canonical)
+				.flatMap((name) => [name, name.slice(packageNameOf(name).length)])
+				.flatMap((name) => [...(aliases.get(name) ?? [])]);
+
 		return {
 			unread,
 			scan,
@@ -200,7 +216,16 @@ export const makeReferences = (
 							)
 								found.add(file.path);
 
-						if (!isNamed || !isPlainJson(path)) return found;
+						if (!isNamed) return found;
+
+						if (!isPlainJson(path)) {
+							// A script or a setting can use a name that a manifest maps.
+							for (const token of tokensOf(text))
+								if (!isRelative(token))
+									for (const file of aliasedBy(token)) found.add(file);
+
+							return found;
+						}
 					}
 
 					// Any code can load a path from JSON, as it can load one from its own strings.
@@ -216,12 +241,7 @@ export const makeReferences = (
 
 						for (const file of namedBy(literal, mayLoad)) found.add(file.path);
 
-						for (const spelling of spellingsOf(literal.text).map(workspace.canonical))
-							for (const name of [
-								spelling,
-								spelling.slice(packageNameOf(spelling).length),
-							])
-								for (const file of aliases.get(name) ?? []) found.add(file);
+						for (const file of aliasedBy(literal.text)) found.add(file);
 
 						// A link or a manifest can lead to a file under a name that differs.
 						if ((mayLoad || isRelative(literal.text)) && couldLoad(literal)) {
@@ -237,6 +257,28 @@ export const makeReferences = (
 
 					return found;
 				}),
+
+			/**
+			 * The paths from the root that a string leads to through a wildcard of a manifest.
+			 * Other entries of a manifest name the whole path.
+			 */
+			mappedPaths: (text: string) => {
+				const spellings = [text, text.slice(packageNameOf(text).length)];
+
+				return wildcards.flatMap(({ name, target }) => {
+					const [start = "", end = ""] = name.split("*");
+
+					return spellings.flatMap((spelling) =>
+						spelling.length > start.length + end.length &&
+						spelling.startsWith(start) &&
+						spelling.endsWith(end)
+							? target.replaceAll("*", () =>
+									spelling.slice(start.length, spelling.length - end.length),
+								)
+							: [],
+					);
+				});
+			},
 
 			/** The removable files that an import could mean when nothing resolves it. */
 			similarTo: (specifier: string) =>

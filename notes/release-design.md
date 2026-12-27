@@ -655,7 +655,9 @@ find:
   `import.meta.url`, `import.meta.filename`, or `__filename`, or with `fileURLToPath` of the
   URL or `pathToFileURL` of a path. `pathToFileURL(import.meta.url)` gives another file, so it
   is reported. The location and the function can each be in a constant, and an import can
-  rename the function. Analysis reports any other use with
+  rename the function. A `URL` object can change, so a constant with one proves nothing when
+  the module writes to it, exports it, or gives it to another function. The same is true for
+  `import.meta`. Analysis reports any other use with
   `UnresolvedBinding` and names the module. Examples are a call with
   `new URL("../config/", import.meta.url)` or `process.cwd()`, `createRequire.bind(null)`, and
   an export of the function. Such a loader finds paths, `#` names, and packages from another
@@ -735,8 +737,13 @@ The search follows these rules:
   still depends only on the JSON that its helpers can load.
 - A loader that `createRequire` makes can start in another directory, as in
   `createRequire(new URL("../config/", import.meta.url))`. So in a module that uses
-  `createRequire`, each name can also load from every directory that a fixed path in the
-  module leads to.
+  `createRequire`, each name can also load from every directory in the workspace that a fixed
+  path leads to. The path can be in the module or in JSON that it loads, and can start at the
+  module or at another of these directories.
+- A name that a manifest maps can be an argument of a command in code, in JSON, in a script of
+  a `package.json`, or in a config, as in `node --require=#tools/run index.js`. Analysis then
+  follows the file, also when a wildcard leads to a hidden directory or to a name without an
+  extension.
 - It then follows the imports, and the fixed paths that a loader could get, to code in the
   skipped directories. That code can require a pending file too. Code that nothing leads to
   stays unread.
@@ -818,8 +825,9 @@ The search follows these rules:
   the last case, the message names the limit and the path where the search stopped.
 
 An analysis reads each file once for the search, and so does `changedPaths`. In this
-repository, that is about 570 files. Reading them and following their imports takes from 30 to
-60 seconds. The tests of this package hold thousands of paths, which take most of that time.
+repository, that is about 570 files, and this search alone takes about a minute in local runs.
+That does not include the rest of an analysis, and `changedPaths` runs another whole analysis.
+The tests of this package hold thousands of paths, which take most of that time.
 A large JSON file adds to each analysis: about four seconds for a `package-lock.json` of 2 MB,
 and about three for a report of 4.5 MB. When a loader from `createRequire` loads that
 `package-lock.json`, analysis takes about 14 seconds.

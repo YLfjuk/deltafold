@@ -546,6 +546,87 @@ layer(CompilerProcess.layer)("consumption safety", (it) => {
 					{ "tools/settings.json": '{ "run": "./bin/run" }' },
 				],
 				[
+					"a base in JSON",
+					"docs/launch-tool",
+					'import cfg from "./config.json" with { type: "json" };\nconst read = createRequire(new URL(cfg.base, import.meta.url));\nconst load = createRequire(import.meta.url);\nload(read("./settings.json").run);',
+					{
+						"docs/config.json": '{ "base": "../tools/" }',
+						"tools/settings.json": '{ "run": "./launch-tool" }',
+					},
+				],
+				[
+					"a base in JSON that a loader gets",
+					"docs/launch-tool",
+					'const cfg = createRequire(import.meta.url)("./config.json");\nconst read = createRequire(new URL(cfg.base, import.meta.url));\nconst load = createRequire(import.meta.url);\nload(read("./settings.json").run);',
+					{
+						"docs/config.json": '{ "base": "../tools/" }',
+						"tools/settings.json": '{ "run": "./launch-tool" }',
+					},
+				],
+				[
+					"a base in JSON from another base",
+					"docs/launch-tool",
+					'const cfg = createRequire(new URL("../config/", import.meta.url))("./config.json");\nconst read = createRequire(new URL(cfg.base, import.meta.url));\nconst load = createRequire(import.meta.url);\nload(read("./settings.json").run);',
+					{
+						"config/config.json": '{ "base": "../tools/" }',
+						"tools/settings.json": '{ "run": "./launch-tool" }',
+					},
+				],
+				[
+					"a base in the second JSON",
+					"docs/launch-tool",
+					'import first from "./first.json" with { type: "json" };\nconst cfg = createRequire(import.meta.url)(first.next);\nconst read = createRequire(new URL(cfg.base, import.meta.url));\nconst load = createRequire(import.meta.url);\nload(read("./settings.json").run);',
+					{
+						"docs/first.json": '{ "next": "./config.json" }',
+						"docs/config.json": '{ "base": "../tools/" }',
+						"tools/settings.json": '{ "run": "./launch-tool" }',
+					},
+				],
+				[
+					"a base and a name in JSON",
+					"tools/bin/run",
+					'import cfg from "./config.json" with { type: "json" };\ncreateRequire(new URL(cfg.base, import.meta.url))(cfg.run);',
+					{ "docs/config.json": '{ "run": "./bin/run", "base": "../tools/" }' },
+				],
+				[
+					"other JSON",
+					"docs/launch-tool",
+					'import cfg from "./config.json" with { type: "json" };\nconst read = createRequire(new URL(cfg.base, import.meta.url));\nconst load = createRequire(import.meta.url);\nload(read("./settings.json").run);',
+					{
+						"docs/config.json": '{ "base": "../config/" }',
+						"config/settings.json": "{}",
+						"tools/settings.json": '{ "run": "./launch-tool" }',
+					},
+					false,
+				],
+				[
+					"a base from another base",
+					"tools/deep/run",
+					'const base = new URL("../tools/", import.meta.url);\ncreateRequire(new URL("./deep/", base))("./run");',
+					{},
+				],
+				[
+					"a path that another loader finds",
+					"tools/deep/run",
+					'const load = createRequire(new URL("../tools/", import.meta.url));\ncreateRequire(load.resolve("./deep/x.js"))("./run");',
+					{ "tools/deep/x.js": "exports.a = 1;\n" },
+				],
+				[
+					"a base in JSON of another base",
+					"tools/deep/run",
+					'const load = createRequire(new URL("../tools/", import.meta.url));\ncreateRequire(load.resolve(load("./config.json").base))("./run");',
+					{
+						"tools/config.json": '{ "base": "./deep/x.js" }',
+						"tools/deep/x.js": "exports.a = 1;\n",
+					},
+				],
+				[
+					"a base beside a circular link",
+					"tools/deep/run",
+					'const base = new URL("../tools/", import.meta.url);\nconst others = ["./again/", "./more/"];\ncreateRequire(new URL("./deep/", base))("./run");',
+					{ "tools/again": linkTo("tools"), "tools/more": linkTo(".") },
+				],
+				[
 					"another directory",
 					"tools/bin/run",
 					'createRequire(new URL("../config/load.cjs", import.meta.url))("./bin/run");',

@@ -157,6 +157,16 @@ const note = (found: ReadonlyMap<string, Set<string>>, from: string, targets: It
 	for (const path of targets) if (path !== from) found.get(path)?.add(from);
 };
 
+/** Whether a directory is the root or below it. A path could go up from the root without end. */
+const isInside = (directory: string) =>
+	isWorkspacePath(directory) && !/^\.\.(?:\/|$)/.test(directory);
+
+/** The directories that paths lead to from others. */
+const chained = (starts: Iterable<string>, ends: Iterable<string>) =>
+	Array.from(starts).flatMap((start) =>
+		Array.from(ends, (end) => ReleaseSource.join(start, end) || "."),
+	);
+
 /**
  * Finds what the workspace modules of these projects load, and what else could lead to the
  * `removable` files: the pending files and drafts.
@@ -472,46 +482,120 @@ export const makeGraph = (
 			});
 
 		/**
-		 * The directories besides its own where a loader of a module could start. Any fixed path
-		 * in a module that uses `createRequire` counts as the start of one.
+		 * Collects the directories besides its own where a loader of a module could start. Any
+		 * fixed path in a module that uses `createRequire` counts as the start of one, from the
+		 * module and from another start. `add` takes more strings of the module and gives the
+		 * directories that these add.
 		 */
-		const startsOf = (origin: Loadable, text: string, texts: ReadonlyArray<string>) =>
-			Effect.gen(function* () {
-				if (!text.includes("createRequire")) return [];
+		const makeStarts = (origin: Loadable, text: string) => {
+			const own = new Set([origin.path, origin.real].map(ReleaseSource.dirname));
+			const starts = new Set<string>();
+			const parts = new Set<string>();
+			const checked = new Set<string>();
 
-				const own = new Set([origin.path, origin.real].map(ReleaseSource.dirname));
-				const found = new Set<string>();
+			/** Adds these directories if they exist, and gives those that are new. */
+			const include = (directories: Iterable<string>, isChained: boolean) =>
+				Effect.gen(function* () {
+					const added: Array<string> = [];
 
-				// Only the directory of the path counts, which a last slash also shows.
-				for (const { end, start } of yield* placesOf(
-					origin,
-					texts.map((entry) =>
+					for (const directory of directories) {
+						if (checked.has(directory) || own.has(directory)) continue;
+
+						checked.add(directory);
+
+						if (!isInside(directory) || !(yield* runtime.exists(directory))) continue;
+
+						const real = yield* runtime.identify(directory);
+
+						// A circular link gives one directory any number of paths.
+						if (isChained && (own.has(real) || starts.has(real))) continue;
+
+						for (const start of new Set(isChained ? [directory, real] : [directory]))
+							if (!starts.has(start) && isInside(start)) {
+								starts.add(start);
+								added.push(start);
+							}
+					}
+
+					return added;
+				});
+
+			const add = (texts: ReadonlyArray<string>) =>
+				Effect.gen(function* () {
+					if (!text.includes("createRequire")) return [];
+
+					// Only the directory of the path counts, which a last slash also shows.
+					const names = texts.map((entry) =>
 						/(?:^|[\\/])\.{1,2}$/.test(entry) ? `${entry}/_` : `${entry}_`,
-					),
-				)) {
-					const directory = ReleaseSource.dirname(ReleaseSource.join(start, end)) || ".";
+					);
+					const direct = new Set<string>();
+					const fresh = new Set<string>();
 
-					if (!own.has(directory) && isWorkspacePath(directory)) found.add(directory);
-				}
+					for (const { end, start } of yield* placesOf(origin, names)) {
+						direct.add(ReleaseSource.dirname(ReleaseSource.join(start, end)) || ".");
+						const part = ReleaseSource.dirname(end) || ".";
 
-				return yield* Effect.filter([...found], runtime.exists);
-			});
+						if (part !== "." && !parts.has(part)) fresh.add(part);
+					}
+
+					const before = [...starts];
+					const added = yield* include(direct, false);
+
+					for (const part of fresh) parts.add(part);
+
+					added.push(...(yield* include(chained(before, fresh), true)));
+
+					// Each directory that this adds can be the start of others.
+					for (const start of added)
+						added.push(...(yield* include(chained([start], parts), true)));
+
+					return added;
+				});
+
+			return { add, starts };
+		};
 
 		const startedAt = new Map<string, Resolved["files"]>();
 
-		/** Finds what a name loads from a directory. Modules often share both. */
-		const loadedFromStart = (start: string, name: string) =>
+		const scopes = new Map<string, string>();
+
+		/** The nearest directory above from which the name of a package leads to the same files. */
+		const scopeOf = (start: string): Effect.Effect<string> =>
 			Effect.gen(function* () {
-				const key = `${start}\0${name}`;
+				const known = scopes.get(start);
+
+				if (known !== undefined) return known;
+
+				const isScope =
+					start === "." ||
+					(yield* runtime.identify(start)) !== start ||
+					(yield* runtime.exists(ReleaseSource.join(start, "package.json"))) ||
+					(yield* runtime.exists(ReleaseSource.join(start, "node_modules")));
+				const scope = isScope ? start : yield* scopeOf(ReleaseSource.dirname(start) || ".");
+				scopes.set(start, scope);
+
+				return scope;
+			});
+
+		/** Finds what a name loads from a directory. Modules often share both. */
+		const loadedFromStart = (directory: string, name: string) =>
+			Effect.gen(function* () {
+				const isPath = isRelative(name);
+				const start = isPath || isAbsolute(name) ? directory : yield* scopeOf(directory);
+				// Different names can give one path. A last slash or dot leads only to a directory.
+				const end = isPath && !/[\\?#%]/.test(name) ? ReleaseSource.join(start, name) : "";
+				const key =
+					end === "" ? `${start}\0${name}` : `${end}\0${/(?:^|\/)\.{0,2}$/.test(name)}`;
 				const known = startedAt.get(key);
 
 				if (known !== undefined) return known;
 
-				const { files } = yield* runtime.resolve(
-					ReleaseSource.join(start, "_"),
-					name,
-					undefined,
-				);
+				// Most paths lead nowhere from another directory, which this shows at once.
+				const files =
+					end === "" || (yield* runtime.exists(ReleaseSource.dirname(end) || "."))
+						? (yield* runtime.resolve(ReleaseSource.join(start, "_"), name, undefined))
+								.files
+						: [];
 				startedAt.set(key, files);
 
 				return files;
@@ -549,20 +633,15 @@ export const makeGraph = (
 			Effect.gen(function* () {
 				const key = module?.from === path ? module : path;
 				const cache = isWide ? wideData : data;
-				const known = cache.get(key);
+				const cached = cache.get(key);
 
-				if (known !== undefined) return known;
+				if (cached !== undefined) return cached;
 
 				const own = module?.own ?? ownLoadsOf(text);
 				const target = yield* runtime.identify(path);
 				const origin = { path, real: target };
-				const starts = isWide
-					? yield* startsOf(
-							origin,
-							text,
-							literalsOf(text).map((literal) => literal.text),
-						)
-					: [];
+				const { add: addStarts, starts } = makeStarts(origin, text);
+				const known: Array<Literal> = [];
 				const found = new Set<string>();
 				const add = (files: Resolved["files"]) => {
 					for (const { real } of files) if (isJson(real)) found.add(real);
@@ -588,7 +667,15 @@ export const makeGraph = (
 						for (const place of yield* placesOf(origin, paths))
 							add(yield* jsonFilesAt(place));
 
-						add(yield* loadedFromStarts(starts, literals));
+						if (!isWide) return;
+
+						// JSON can also hold the place where a loader starts, and then the strings before
+						// it can lead to more from there.
+						const before = [...starts];
+						const added = yield* addStarts(literals.map((literal) => literal.text));
+						known.push(...literals);
+						add(yield* loadedFromStarts(before, literals));
+						add(yield* loadedFromStarts(added, known));
 					});
 
 				for (const specifier of module?.specifiers ?? specifiersIn(text)) {
@@ -980,7 +1067,14 @@ export const makeGraph = (
 				 */
 				const followStrings = (file: Loadable, texts: Iterable<string>) =>
 					Effect.gen(function* () {
-						for (const place of yield* placesOf(file, texts)) {
+						const mapped = Array.from(texts).flatMap((text) =>
+							spellingsOf(text).flatMap(references.mappedPaths),
+						);
+
+						for (const place of [
+							...(yield* placesOf(file, texts)),
+							...mapped.map((end) => ({ text: end, start: ".", end })),
+						]) {
 							const { files } = yield* unlistedAt(place);
 							note(
 								mentions,
@@ -1006,7 +1100,7 @@ export const makeGraph = (
 						yield* followStrings({ path, real }, strings);
 
 						const displaced = yield* loadedFromStarts(
-							yield* startsOf({ path, real }, text, strings),
+							yield* makeStarts({ path, real }, text).add(strings),
 							literals,
 						);
 						note(

@@ -3232,6 +3232,92 @@ export const item = ProjectChange.make("a", { bump: "patch", area: "docs" })\`\$
 						reason === undefined ? undefined : "data/run.json",
 					] as const,
 			),
+			// A name can be an argument in any kind of file, whichever kind of manifest entry maps it.
+			...["#change-", "acme/changes/"].flatMap((prefix) =>
+				["http", "other"].flatMap((end) =>
+					[
+						`node --require ${prefix}${end} index.js`,
+						`node --require=${prefix}${end} index.js`,
+						`node -r '${prefix}${end}' index.js`,
+						`sh -c "node -r ${prefix}${end} index.js"`,
+						`${prefix}${end}`,
+					].flatMap((command) => {
+						const names = {
+							"#change-*": "./.deltafold/changes/fix-*.cts",
+						};
+						const manifest = {
+							name: "acme",
+							imports: names,
+							exports: { "./changes/*": "./.deltafold/changes/fix-*.cts" },
+						};
+						const text = JSON.stringify(command);
+
+						return (
+							[
+								["data/run.json", `{ "cmd": ${text} }`],
+								["data/run.json", `{ ${text}: 1 }`],
+								["src/use.ts", `run(${text});\n`],
+								["packages/app/tsconfig.json", `{\n\t// Run\n\t"run": ${text},\n}`],
+								["package.json", { scripts: { start: command } }],
+								["package.json", { tool: { require: [command] } }],
+							] as const
+						).map(([path, content]) => {
+							const written =
+								typeof content === "string"
+									? content
+									: JSON.stringify({ ...manifest, ...content });
+
+							return [
+								`${path} with ${written}`,
+								{ "package.json": JSON.stringify(manifest), [path]: written },
+								end === "http" ? path : undefined,
+							] as const;
+						});
+					}),
+				),
+			),
+			// A wildcard can also lead to code that the search knows only from its name.
+			...(
+				[
+					["./.private/tool-*.js", ".private/tool-a.js"],
+					["./bin/tool-*", "bin/tool-a"],
+				] as const
+			).flatMap(([target, script]) =>
+				["#tool-", "acme/tools/"].flatMap((prefix) =>
+					["a", "b"].flatMap((end) => {
+						const manifest = {
+							name: "acme",
+							imports: { "#tool-*": target },
+							exports: { "./tools/*": target },
+						};
+						const command = `node -r ${prefix}${end} index.js`;
+
+						return (
+							[
+								["data/run.json", JSON.stringify({ run: command })],
+								["data/run.json", JSON.stringify({ run: `${prefix}${end}` })],
+								["src/use.ts", `run(${JSON.stringify(command)});\n`],
+								["src/use.ts", `run("${prefix}${end}");\n`],
+								[
+									"package.json",
+									JSON.stringify({ ...manifest, scripts: { start: command } }),
+								],
+							] as const
+						).map(
+							([path, content]) =>
+								[
+									`${script} and ${path} with ${content}`,
+									{
+										"package.json": JSON.stringify(manifest),
+										[path]: content,
+										[script]: 'load("../.deltafold/changes/fix-http.cts");\n',
+									},
+									end === "a" ? script : undefined,
+								] as const,
+						);
+					}),
+				),
+			),
 			...["acme/changes/http", "acme/changes/http?raw", "renamed/changes/http"].map(
 				(specifier) =>
 					[

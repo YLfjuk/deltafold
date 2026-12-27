@@ -249,14 +249,16 @@ const isCodePath = (word: string) => /[\\/].*\.[cm]?[jt]sx?$/i.test(word);
 
 /**
  * The paths in a command: a word with a separator, and with an extension or a directory. A
- * name with a dot in front can be a hidden directory, also alone.
+ * name with a dot in front can be a hidden directory, also alone. A manifest can lead a name
+ * with `#` to a file.
  */
 const pathsInCommand = (command: string) =>
 	wordsOf(command).filter(
 		(word) =>
-			/[\\/]|^\.[^.]/.test(word) &&
-			!isExternal(word) &&
-			(isCodePath(word) || /\/|^\./.test(tailOf(word))),
+			/^#./.test(word) ||
+			(/[\\/]|^\.[^.]/.test(word) &&
+				!isExternal(word) &&
+				(isCodePath(word) || /\/|^\./.test(tailOf(word)))),
 	);
 
 /** Whether a string can hold a path beside other words. */
@@ -265,7 +267,7 @@ const isCommand = (text: string) => /[\s=,;&|<>]/.test(text);
 const pathsInCommands = (commands: ReadonlyArray<string>) =>
 	Array.from(new Set(commands.flatMap(pathsInCommand)), (path): Literal => ({
 		text: path,
-		position: isCodePath(path) ? "other" : "word",
+		position: isCodePath(path) && !path.startsWith("#") ? "other" : "word",
 		isErased: false,
 		isPart: true,
 	}));
