@@ -106,6 +106,9 @@ const failRename = (fs: FileSystem.FileSystem) => ({
 			: fs.rename(from, to),
 });
 
+/** The last three characters of a path, enough to tell the directories of a test apart. */
+const nameOf = (path: string) => path.slice(-3);
+
 /** Lets forked fibers run until they block. */
 const settle = Effect.gen(function* () {
 	for (let turn = 0; turn < 20; turn++) yield* Effect.yieldNow;
@@ -278,6 +281,86 @@ layer(NodeFileSystem.layer)("TypeScript.Workspace", (it) => {
 		}),
 	);
 
+	for (const [name, pattern, denied, expected] of [
+		["a directory below a wildcard", "**/*.ts", ["src"], "src"],
+		["several directories below a wildcard", "**/*.ts", ["src", "lib"], "lib"],
+		["a directory that the pattern names", "src/*.ts", ["src"], "src"],
+		["several directories that the pattern names", "{src,lib}/*.ts", ["src", "lib"], "lib"],
+		["the root", "**/*.ts", ["."], "."],
+	] as const) {
+		// The slow directory fails last, so the order of the failures differs.
+		for (const slow of denied) {
+			it.effect(`names ${name} that it cannot list, with ${slow} last`, () =>
+				Effect.gen(function* () {
+					const root = yield* fixture({ "src/a.ts": "", "lib/a.ts": "", "b.ts": "" });
+					const exit = yield* withFileSystem(
+						root,
+						(fs) => ({
+							readDirectoryEntries: (path) => {
+								const directory = denied.find((entry) =>
+									entry === "."
+										? !["src", "lib"].includes(nameOf(path))
+										: entry === nameOf(path),
+								);
+
+								if (directory === undefined) return fs.readDirectoryEntries(path);
+
+								return Effect.andThen(
+									directory === slow ? settle : Effect.void,
+									Effect.fail(
+										PlatformError.systemError({
+											_tag: "PermissionDenied",
+											module: "FileSystem",
+											method: "readDirectoryEntries",
+											pathOrDescriptor: path,
+										}),
+									),
+								);
+							},
+						}),
+						(workspace) => workspace.match([pattern], { complete: true }),
+					).pipe(Effect.exit);
+
+					expect(exit).toMatchObject(
+						Exit.fail({
+							_tag: "@deltafold/typescript/ReadFailed",
+							reason: "unreadable",
+							path: expected,
+							cause: { reason: { _tag: "PermissionDenied" } },
+						}),
+					);
+				}),
+			);
+		}
+	}
+
+	it.effect("skips a directory that it cannot list by default", () =>
+		Effect.gen(function* () {
+			const root = yield* fixture({ "src/a.ts": "", "b.ts": "" });
+			const matched = yield* withFileSystem(
+				root,
+				(fs) => ({
+					glob: FileSystem.make({
+						...fs,
+						readDirectoryEntries: (path) =>
+							path.endsWith("src")
+								? Effect.fail(
+										PlatformError.systemError({
+											_tag: "PermissionDenied",
+											module: "FileSystem",
+											method: "readDirectoryEntries",
+										}),
+									)
+								: fs.readDirectoryEntries(path),
+					}).glob,
+				}),
+				(workspace) => workspace.match(["**/*.ts"]),
+			);
+
+			expect(matched).toEqual(["b.ts"]);
+		}),
+	);
+
 	it.effect("refuses glob results outside the root, whatever the pattern", () =>
 		Effect.gen(function* () {
 			const root = yield* fixture({ "src/a.ts": "" });
@@ -335,6 +418,52 @@ layer(NodeFileSystem.layer)("TypeScript.Workspace", (it) => {
 					_tag: "@deltafold/typescript/ReadFailed",
 					reason: "link",
 					path: "src/linked/a.ts",
+				}),
+			);
+		}),
+	);
+
+	it.effect("follows links to the real path of a file or directory", () =>
+		Effect.gen(function* () {
+			const outside = yield* fixture({ "a.ts": "" });
+			const root = yield* fixture({
+				"packages/a/index.ts": "",
+				"node_modules/b/index.ts": "",
+			});
+			const fs = yield* FileSystem.FileSystem;
+			const external = (yield* fs.realPath(outside).pipe(Effect.orDie)).replaceAll("\\", "/");
+			yield* Effect.promise(async () => {
+				await symlink(`${root}/packages/a`, `${root}/node_modules/a`, "junction");
+				await symlink(outside, `${root}/node_modules/c`, "junction");
+				await symlink(root, `${root}/packages/root`, "junction");
+			});
+
+			yield* withWorkspace(root, (workspace) =>
+				Effect.gen(function* () {
+					const paths = [
+						"node_modules/a/index.ts",
+						"node_modules/a",
+						"node_modules/b/index.ts",
+						"./packages/../packages/a/index.ts",
+						"packages/root",
+						"node_modules/c/a.ts",
+					];
+					expect(yield* Effect.forEach(paths, workspace.realPath)).toEqual([
+						"packages/a/index.ts",
+						"packages/a",
+						"node_modules/b/index.ts",
+						"packages/a/index.ts",
+						".",
+						`${external}/a.ts`,
+					]);
+
+					expect(yield* Effect.exit(workspace.realPath("missing.ts"))).toMatchObject(
+						Exit.fail({
+							_tag: "@deltafold/typescript/ReadFailed",
+							reason: "unreadable",
+							path: "missing.ts",
+						}),
+					);
 				}),
 			);
 		}),

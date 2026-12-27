@@ -1,3 +1,4 @@
+import * as GenConfig from "../../configs/gen.ts";
 import type { ReleaseGroup } from "../planning/index.ts";
 import { join } from "./paths.ts";
 import type { Location } from "./paths.ts";
@@ -52,7 +53,7 @@ export const at = (
 	options: { readonly manifest: string; readonly versions?: string; readonly index?: boolean },
 ): ReleaseGroup.Files => ({
 	manifest: join(dir, options.manifest),
-	versions: join(dir, options.versions ?? ".deltafold/versions"),
+	versions: join(dir, options.versions ?? GenConfig.versionsDirectory),
 	...(options.index === undefined ? {} : { index: options.index }),
 });
 

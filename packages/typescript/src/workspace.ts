@@ -44,11 +44,19 @@ export type Workspace = {
 	readonly lock: (paths: ReadonlyArray<string>) => Effect.Effect<void, never, Scope.Scope>;
 	/**
 	 * Returns the matched files, sorted. It never enters `node_modules`, and fails for a
-	 * link or a pattern that can leave the root.
+	 * link or a pattern that can leave the root. When it is not allowed to list a
+	 * directory, it skips one that a wildcard reached, and fails for one that the pattern names.
+	 * With `complete`, it fails for both.
 	 */
 	readonly match: (
 		include: ReadonlyArray<string>,
+		options?: { readonly complete?: boolean },
 	) => Effect.Effect<ReadonlyArray<string>, ReadFailed>;
+	/**
+	 * The root-relative path of a file or directory after following every link, or an absolute
+	 * path when that is outside the root. The root itself is `.`.
+	 */
+	readonly realPath: (path: string) => Effect.Effect<string, ReadFailed>;
 	/** Keeps a leading byte order mark. */
 	readonly read: (path: string) => Effect.Effect<string, ReadFailed>;
 	/**
@@ -147,6 +155,10 @@ const make = (options: { readonly root: string }) =>
 			return caseSensitive ? posix : posix.toLowerCase();
 		};
 
+		const inside = root.replace(/\/?$/, "/");
+		const isInside = (absolutePath: string) =>
+			canonical(absolutePath).startsWith(canonical(inside));
+
 		const semaphores = yield* RcMap.make({ lookup: (_key: string) => Semaphore.make(1) });
 
 		const lock = (paths: ReadonlyArray<string>) =>
@@ -172,8 +184,29 @@ const make = (options: { readonly root: string }) =>
 		const readFailed = (target: string, reason: ReadFailed["reason"]) => (cause?: unknown) =>
 			new ReadFailed({ root, path: target, reason, cause });
 
-		const match = (include: ReadonlyArray<string>) =>
+		const match: Workspace["match"] = (include, { complete = false } = {}) =>
 			Effect.gen(function* () {
+				const unlisted = new Map<string, unknown>();
+				// The walker behind `glob` skips such a directory, or stops at the first one that a
+				// pattern names. Going on finds all of them.
+				const { glob } = complete
+					? FileSystem.make({
+							...fs,
+							readDirectoryEntries: (directory) =>
+								fs.readDirectoryEntries(directory).pipe(
+									Effect.catchIf(
+										({ reason }) => reason._tag === "PermissionDenied",
+										(cause) =>
+											Effect.sync(() => {
+												unlisted.set(toPosix(directory), cause);
+
+												return [];
+											}),
+									),
+								),
+						})
+					: fs;
+
 				for (const pattern of include) {
 					if (escapesRoot(pattern)) return yield* readFailed(pattern, "pattern")();
 				}
@@ -185,9 +218,18 @@ const make = (options: { readonly root: string }) =>
 						PathFilter.include(toPosix(pattern), { dot: false }),
 						PathFilter.exclude("**/node_modules"),
 					]);
-					const matches = yield* fs
-						.glob(filter, { root: realRoot })
-						.pipe(Effect.mapError(readFailed(pattern, "unreadable")));
+					const matches = yield* glob(filter, { root: realRoot }).pipe(
+						Effect.mapError(readFailed(pattern, "unreadable")),
+					);
+
+					// The walk is concurrent, so sort to report the same directory each time.
+					const [denied] = Arr.sort(unlisted.keys(), Order.String);
+
+					if (denied !== undefined)
+						return yield* readFailed(
+							isInside(denied) ? denied.slice(inside.length) : ".",
+							"unreadable",
+						)(unlisted.get(denied));
 
 					for (const matched of matches) {
 						if (!matched.endsWith(temporarySuffix)) found.add(toPosix(matched));
@@ -200,10 +242,7 @@ const make = (options: { readonly root: string }) =>
 					const target = absolute(relative);
 
 					// Check every match too, so no pattern can reach a file outside the root.
-					if (
-						escapesPath(relative) ||
-						!canonical(target).startsWith(canonical(root).replace(/\/?$/, "/"))
-					) {
+					if (escapesPath(relative) || !isInside(target)) {
 						return yield* readFailed(relative, "pattern")();
 					}
 
@@ -232,6 +271,18 @@ const make = (options: { readonly root: string }) =>
 
 				return files;
 			});
+
+		const realPath = (relative: string) =>
+			fs.realPath(absolute(relative)).pipe(
+				Effect.mapError(readFailed(relative, "unreadable")),
+				Effect.map((real) => {
+					const target = toPosix(real);
+
+					if (canonical(target) === canonical(root)) return ".";
+
+					return isInside(target) ? target.slice(inside.length) : target;
+				}),
+			);
 
 		const readText = (target: string) =>
 			Effect.map(fs.readFile(target), (bytes) => decoder.decode(bytes));
@@ -363,7 +414,17 @@ const make = (options: { readonly root: string }) =>
 				}),
 			);
 
-		return { root, absolute, canonical, lock, match, read, write, open } satisfies Workspace;
+		return {
+			root,
+			absolute,
+			canonical,
+			lock,
+			match,
+			realPath,
+			read,
+			write,
+			open,
+		} satisfies Workspace;
 	});
 
 /**

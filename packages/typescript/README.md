@@ -75,12 +75,18 @@ leaves the file out. The Node.js compiler avoids this by opening those configs a
 projects first. This loads a composite project in full, which takes time in a large
 package.
 
-## Match, lock, and write files
+## Match, resolve, lock, and write files
 
 - `match` takes globs relative to `root` and returns sorted paths. Wildcards skip
   names that start with a dot, so write `.deltafold/**/*.ts`. It never enters
   `node_modules`. It refuses absolute patterns, patterns with a `..` segment, and
-  symbolic links and junctions.
+  symbolic links and junctions. When it is not allowed to list a directory, it skips one
+  that a wildcard reached, and fails for one that the pattern names. Pass
+  `{ complete: true }` to make it fail for both.
+- `realPath` follows every link in a path and returns a path relative to `root`, or an
+  absolute path when the target is outside it. Unlike `match`, it accepts links and
+  paths in `node_modules`, so it can tell a linked workspace package from an installed
+  one.
 - `lock` holds one lock per file until the current scope closes. `write` takes no
   locks, so lock the files before you read them.
 - `write` writes a temporary file for each file, checks that no original differs
@@ -111,6 +117,6 @@ const TestWorkspace = TypeScript.layer({ root: "/workspace" }).pipe(
 
 | Error                 | Meaning                                                                                                             |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `ReadFailed`          | `match` or `read` refused or could not read a pattern, a link, or a file.                                           |
+| `ReadFailed`          | `match`, `read`, or `realPath` refused or could not read a pattern, a link, or a file.                              |
 | `WriteFailed`         | Writing failed. It lists the written, failed, and pending paths. A file found changed since it was read fails here. |
 | `CompilerUnavailable` | The compiler failed to start, stopped, or could not open a snapshot.                                                |
