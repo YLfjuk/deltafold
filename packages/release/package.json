@@ -60,6 +60,8 @@
 	},
 	"devDependencies": {
 		"@arethetypeswrong/core": "catalog:",
+		"@deltafold/typescript": "workspace:*",
+		"@effect/platform-node-shared": "catalog:",
 		"@effect/vitest": "catalog:",
 		"@tanstack/oracles": "0.0.7",
 		"@types/node": "catalog:",
