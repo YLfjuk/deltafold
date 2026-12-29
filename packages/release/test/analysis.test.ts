@@ -1098,4 +1098,362 @@ layer(NodeFileSystem.layer)("release source analysis integration", (it) => {
 			}),
 		compilerTimeout,
 	);
+
+	it.effect(
+		"retains pending targets when a pending file or selected draft has a syntax error",
+		() =>
+			Effect.gen(function* () {
+				// 1. Remaining draft selects syntax-broken pending B that imports A.
+				const brokenPending = yield* runAnalysis(
+					{
+						...baseDefinitions,
+						...widgetsPackageFiles,
+						".deltafold/changes/a.ts": [
+							'import { ProjectChange } from "../definitions.ts";',
+							'export const a = ProjectChange.make("change-a", { bump: "minor", area: "api" })`A.`;',
+							"",
+						].join("\n"),
+						".deltafold/changes/b.ts": [
+							'import { ProjectChange } from "../definitions.ts";',
+							'import { a } from "./a.ts";',
+							'export const b = ProjectChange.make("change-b", { bump: "patch", area: "api" }, { reverts: [a] })`unfinished',
+						].join("\n"),
+						".deltafold/drafts/selected.ts": [
+							'import { ReleaseDraft } from "@deltafold/release";',
+							'import { group } from "../deltafold.config.ts";',
+							'import { a } from "../changes/a.ts";',
+							'import { widgets } from "../../packages/widgets/.deltafold/package.ts";',
+							"",
+							"export const selected = ReleaseDraft.make(group, {",
+							"\tpackages: [{ package: widgets, changes: [a] }],",
+							"});",
+							"",
+						].join("\n"),
+						".deltafold/drafts/remaining.ts": [
+							'import { ReleaseDraft } from "@deltafold/release";',
+							'import { group } from "../deltafold.config.ts";',
+							'import { b } from "../changes/b.ts";',
+							'import { widgets } from "../../packages/widgets/.deltafold/package.ts";',
+							"",
+							"export const remaining = ReleaseDraft.make(group, {",
+							"\tpackages: [{ package: widgets, changes: [b] }],",
+							"});",
+							"",
+						].join("\n"),
+					},
+					{
+						packages: [configuredPackages[0]],
+						consumingDrafts: [".deltafold/drafts/selected.ts"],
+					},
+				);
+				expect(
+					brokenPending.result.pendingFiles
+						.find((file) => file.path === ".deltafold/changes/b.ts")
+						?.imports.some(
+							(entry) =>
+								entry.target.kind === "relative" &&
+								entry.target.resolvedPath === ".deltafold/changes/a.ts",
+						),
+				).toBe(true);
+				expect(
+					brokenPending.result.removals.find((r) => r.path === ".deltafold/changes/a.ts"),
+				).toMatchObject({ action: "keep" });
+
+				// 2. Two selected drafts import A and one of those selected drafts has a syntax error.
+				const brokenSelected = yield* runAnalysis(
+					{
+						...baseDefinitions,
+						...widgetsPackageFiles,
+						".deltafold/changes/a.ts": [
+							'import { ProjectChange } from "../definitions.ts";',
+							'export const a = ProjectChange.make("change-a", { bump: "minor", area: "api" })`A.`;',
+							"",
+						].join("\n"),
+						".deltafold/drafts/ok.ts": [
+							'import { ReleaseDraft } from "@deltafold/release";',
+							'import { group } from "../deltafold.config.ts";',
+							'import { a } from "../changes/a.ts";',
+							'import { widgets } from "../../packages/widgets/.deltafold/package.ts";',
+							"",
+							"export const ok = ReleaseDraft.make(group, {",
+							"\tpackages: [{ package: widgets, changes: [a] }],",
+							"});",
+							"",
+						].join("\n"),
+						".deltafold/drafts/broken-selected.ts": [
+							'import { ReleaseDraft } from "@deltafold/release";',
+							'import { a } from "../changes/a.ts";',
+							"export const broken = ReleaseDraft.make(group, {",
+						].join("\n"),
+					},
+					{
+						packages: [configuredPackages[0]],
+						consumingDrafts: [
+							".deltafold/drafts/ok.ts",
+							".deltafold/drafts/broken-selected.ts",
+						],
+					},
+				);
+				expect(
+					brokenSelected.result.removals.find(
+						(r) => r.path === ".deltafold/changes/a.ts",
+					),
+				).toMatchObject({
+					action: "keep",
+					reasons: expect.arrayContaining(["uncertain-draft"]),
+				});
+			}),
+		compilerTimeout,
+	);
+
+	it.effect(
+		"rejects duplicate local const declarations before export and conflicting imported local bindings in drafts",
+		() =>
+			Effect.gen(function* () {
+				const files = {
+					...baseDefinitions,
+					...widgetsPackageFiles,
+					".deltafold/changes/dup-local.ts": [
+						'import { ProjectChange } from "../definitions.ts";',
+						'const fix = ProjectChange.make("fix-a", { bump: "patch", area: "api" })`A.`;',
+						'const fix = ProjectChange.make("fix-b", { bump: "patch", area: "api" })`B.`;',
+						"export { fix };",
+						"",
+					].join("\n"),
+					".deltafold/changes/first.ts": [
+						'import { ProjectChange } from "../definitions.ts";',
+						'export const fix = ProjectChange.make("first-id", { bump: "patch", area: "api" })`First.`;',
+						"",
+					].join("\n"),
+					".deltafold/changes/second.ts": [
+						'import { ProjectChange } from "../definitions.ts";',
+						'export const next = ProjectChange.make("second-id", { bump: "patch", area: "api" })`Second.`;',
+						"",
+					].join("\n"),
+					".deltafold/drafts/dup-bindings.ts": [
+						'import { ReleaseDraft } from "@deltafold/release";',
+						'import { group } from "../deltafold.config.ts";',
+						'import { fix as dupLocal } from "../changes/dup-local.ts";',
+						'import { fix } from "../changes/first.ts";',
+						'import { next as fix } from "../changes/second.ts";',
+						'import { widgets } from "../../packages/widgets/.deltafold/package.ts";',
+						"",
+						"export const draft = ReleaseDraft.make(group, {",
+						"\tpackages: [{ package: widgets, changes: [dupLocal, fix] }],",
+						"});",
+						"",
+					].join("\n"),
+				};
+
+				const { result } = yield* runAnalysis(files, { packages: [configuredPackages[0]] });
+
+				expect(
+					result.diagnostics.some(
+						(d) =>
+							d.location?.path === ".deltafold/changes/dup-local.ts" &&
+							d.message.includes('Local binding "fix" is declared more than once'),
+					),
+				).toBe(true);
+				expect(
+					result.diagnostics.some(
+						(d) =>
+							d.location?.path === ".deltafold/drafts/dup-bindings.ts" &&
+							d.message.includes('Local binding "fix" is declared more than once'),
+					),
+				).toBe(true);
+				expect(result.removals.every((proposal) => proposal.action === "keep")).toBe(true);
+			}),
+		compilerTimeout,
+	);
+
+	it.effect(
+		"rejects contradicting literal package names and duplicate module/export owners",
+		() =>
+			Effect.gen(function* () {
+				const files = {
+					...baseDefinitions,
+					"packages/shared.ts": [
+						'import { History, Package } from "deltafold";',
+						'export const other = Package.make("@acme/other", { history: History.make({ versions: [], migrations: [] }) });',
+						"export const dynamic = Package.make(manifestName, { history: History.make({ versions: [], migrations: [] }) });",
+						"",
+					].join("\n"),
+					".deltafold/changes/fix.ts": [
+						'import { ProjectChange } from "../definitions.ts";',
+						'export const fix = ProjectChange.make("fix-id", { bump: "patch", area: "api" })`Fix.`;',
+						"",
+					].join("\n"),
+					".deltafold/drafts/mismatch.ts": [
+						'import { ReleaseDraft } from "@deltafold/release";',
+						'import { group } from "../deltafold.config.ts";',
+						'import { fix } from "../changes/fix.ts";',
+						'import { other } from "../../packages/shared.ts";',
+						"",
+						"export const draft = ReleaseDraft.make(group, {",
+						"\tpackages: [{ package: other, changes: [fix] }],",
+						"});",
+						"",
+					].join("\n"),
+				};
+
+				// 1. Literal Package.make("@acme/other") contradicts configured name "@acme/widgets".
+				const mismatch = yield* runAnalysis(files, {
+					packages: [
+						{
+							name: "@acme/widgets",
+							versionsDir: "packages/widgets/.deltafold/versions",
+							module: "packages/shared.ts",
+							exportName: "other",
+						},
+					],
+				});
+				expect(mismatch.result.packages[0]?.registration).toBeUndefined();
+				expect(
+					mismatch.result.draftFiles[0]?.drafts[0]?.packages[0]?.packageName,
+				).toBeUndefined();
+				expect(
+					mismatch.result.diagnostics.some(
+						(d) =>
+							d.reason === "UnknownPackageBinding" &&
+							d.message.includes(
+								'declares "@acme/other", not configured "@acme/widgets"',
+							),
+					),
+				).toBe(true);
+				expect(mismatch.result.removals[0]).toMatchObject({ action: "keep" });
+
+				// 2. Two configured packages claiming the same (module, exportName) are rejected as ambiguous.
+				const twoOwners = yield* runAnalysis(
+					{
+						...files,
+						".deltafold/drafts/mismatch.ts": [
+							'import { ReleaseDraft } from "@deltafold/release";',
+							'import { group } from "../deltafold.config.ts";',
+							'import { fix } from "../changes/fix.ts";',
+							'import { dynamic } from "../../packages/shared.ts";',
+							"",
+							"export const draft = ReleaseDraft.make(group, {",
+							"\tpackages: [{ package: dynamic, changes: [fix] }],",
+							"});",
+							"",
+						].join("\n"),
+					},
+					{
+						packages: [
+							{
+								name: "@acme/a",
+								versionsDir: "packages/a/.deltafold/versions",
+								module: "packages/shared.ts",
+								exportName: "dynamic",
+							},
+							{
+								name: "@acme/b",
+								versionsDir: "packages/b/.deltafold/versions",
+								module: "packages/shared.ts",
+								exportName: "dynamic",
+							},
+						],
+					},
+				);
+				expect(
+					twoOwners.result.diagnostics.some(
+						(d) =>
+							d.reason === "UnknownPackageBinding" &&
+							d.message.includes("configured for multiple packages"),
+					),
+				).toBe(true);
+				expect(twoOwners.result.removals[0]).toMatchObject({ action: "keep" });
+			}),
+		compilerTimeout,
+	);
+
+	it.effect(
+		"enforces directory boundaries for versionsDir and resolves .js index specifiers to .ts modules",
+		() =>
+			Effect.gen(function* () {
+				const files = {
+					"pkg/versions-helper.ts": "export const helper = 1;\n",
+					"pkg/versions-archive/1.ts": [
+						'import { Version } from "deltafold";',
+						'export const version = Version.make("0.9.0", { changes: [] });',
+						"",
+					].join("\n"),
+					"pkg/package.ts": [
+						'import { History, Package } from "deltafold";',
+						'import { helper } from "./versions-helper.ts";',
+						'import { versions } from "./versions/index.ts";',
+						"",
+						"void helper;",
+						'export const pkg = Package.make("@acme/pkg", {',
+						"\thistory: History.make({ versions: [...versions], migrations: [] }),",
+						"});",
+						"",
+					].join("\n"),
+					"pkg/versions/1.0.0.ts": [
+						'import { Version } from "deltafold";',
+						'export const version = Version.make("1.0.0", { changes: [] });',
+						"",
+					].join("\n"),
+					"pkg/versions/index.ts": [
+						GenConfig.header,
+						'import { version as v1 } from "./1.0.0.js";',
+						"",
+						"export const versions = [v1] as const;",
+						"",
+					].join("\n"),
+				};
+
+				// 1. `./versions-helper.ts` is NOT inside `pkg/versions`, and `./1.0.0.js` resolves to `pkg/versions/1.0.0.ts`.
+				const ok = yield* runAnalysis(files, {
+					packages: [
+						{
+							name: "@acme/pkg",
+							versionsDir: "pkg/versions",
+							module: "pkg/package.ts",
+						},
+					],
+				});
+				expect(ok.result.diagnostics).toEqual([]);
+				expect(ok.result.packages[0]?.index?.valid).toBe(true);
+				expect(ok.result.packages[0]?.index?.versions[0]?.modulePath).toBe(
+					"pkg/versions/1.0.0.ts",
+				);
+				expect(ok.result.packages[0]?.versions.map((v) => v.path)).toEqual([
+					"pkg/versions/1.0.0.ts",
+				]);
+
+				// 2. Sibling directory `../versions-archive/1.ts` is rejected by managed index boundary check.
+				const escapedSibling = yield* runAnalysis(
+					{
+						...files,
+						"pkg/versions/index.ts": [
+							GenConfig.header,
+							'import { version as v0 } from "../versions-archive/1.ts";',
+							"",
+							"export const versions = [v0] as const;",
+							"",
+						].join("\n"),
+					},
+					{
+						packages: [
+							{
+								name: "@acme/pkg",
+								versionsDir: "pkg/versions",
+								module: "pkg/package.ts",
+							},
+						],
+					},
+				);
+				expect(escapedSibling.result.packages[0]?.index?.valid).toBe(false);
+				expect(escapedSibling.result.packages[0]?.versions).toEqual([]);
+				expect(
+					escapedSibling.result.diagnostics.some(
+						(d) =>
+							d.reason === "InvalidVersionIndex" &&
+							d.location?.path === "pkg/versions/index.ts",
+					),
+				).toBe(true);
+			}),
+		compilerTimeout,
+	);
 });

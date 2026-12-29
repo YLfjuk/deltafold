@@ -35,9 +35,11 @@ import {
 	collectLocalValueBindings,
 	extractChangeExpression,
 	extractImports,
+	findDuplicateLocalValueBindings,
 	findUnsafeConstructs,
 	hasModifier,
 	isConstVariableStatement,
+	isWithinDirectory,
 	locationOf,
 	matchesCoreMemberCall,
 	normalizeRelativePath,
@@ -138,7 +140,8 @@ export const analyzeDefinitionsModule = (
 	const localFactories = new Map<string, "change" | "release" | "definitions">();
 	const exports: Array<DefinitionExport> = [];
 	const exportKinds = new Map<string, "change" | "release" | "definitions">();
-	const diagnostics: Array<Diagnostic> = [];
+	const duplicateLocals = findDuplicateLocalValueBindings(path, sourceFile, map, imports);
+	const diagnostics: Array<Diagnostic> = [...duplicateLocals.diagnostics];
 
 	for (const statement of sourceFile.statements) {
 		if (isImportDeclaration(statement) || isTypeOnlyStatement(statement)) continue;
@@ -264,6 +267,10 @@ export const analyzeDefinitionsModule = (
 		}
 	}
 
+	for (const name of duplicateLocals.conflicting) {
+		exportKinds.delete(name);
+	}
+
 	return {
 		module: {
 			path,
@@ -289,12 +296,14 @@ export const analyzePendingFile = (
 	readonly diagnostics: ReadonlyArray<Diagnostic>;
 } => {
 	const imports = extractImports(path, sourceFile, map, pathResolver);
-	const diagnostics: Array<Diagnostic> = [];
+	const duplicateLocals = findDuplicateLocalValueBindings(path, sourceFile, map, imports);
+	const diagnostics: Array<Diagnostic> = [...duplicateLocals.diagnostics];
 	const changes: Array<ChangeDeclaration> = [];
 	const localChanges = new Map<string, ChangeDeclaration>();
 	const localBindings = collectLocalValueBindings(sourceFile);
 	const localFactories = new Map<string, "change" | "release" | "definitions">();
-	let uncertain = false;
+	const conflictingExports = new Set<string>();
+	let uncertain = duplicateLocals.diagnostics.length > 0;
 
 	for (const entry of imports.entries) {
 		if (entry.isSideEffect) {
@@ -390,7 +399,12 @@ export const analyzePendingFile = (
 
 					if (!extracted.declaration.relocatable) uncertain = true;
 
-					localChanges.set(localName, extracted.declaration);
+					if (duplicateLocals.conflicting.has(localName)) {
+						uncertain = true;
+						localChanges.delete(localName);
+					} else {
+						localChanges.set(localName, extracted.declaration);
+					}
 				} else {
 					uncertain = true;
 					diagnostics.push({
@@ -434,6 +448,12 @@ export const analyzePendingFile = (
 			const expr = unwrapExpression(statement.expression);
 
 			if (isIdentifier(expr)) {
+				if (duplicateLocals.conflicting.has(expr.text)) {
+					uncertain = true;
+					conflictingExports.add("default");
+					continue;
+				}
+
 				const local = localChanges.get(expr.text);
 
 				if (local !== undefined) {
@@ -498,6 +518,13 @@ export const analyzePendingFile = (
 						: isIdentifier(element.propertyName)
 							? element.propertyName.text
 							: undefined;
+
+				if (localName !== undefined && duplicateLocals.conflicting.has(localName)) {
+					uncertain = true;
+					conflictingExports.add(element.name.text);
+					continue;
+				}
+
 				const local = localName === undefined ? undefined : localChanges.get(localName);
 
 				if (local === undefined) {
@@ -550,7 +577,6 @@ export const analyzePendingFile = (
 
 	const seenIds = new Map<string, ChangeDeclaration>();
 	const seenExports = new Map<string, ChangeDeclaration>();
-	const conflictingExports = new Set<string>();
 
 	for (const change of changes) {
 		const previousId = seenIds.get(change.id);
@@ -629,7 +655,7 @@ export type PendingChangeLookup = ReadonlyMap<
 >;
 
 export type PackageBindingLookup = {
-	readonly byCanonicalModuleExport: ReadonlyMap<string, string>;
+	readonly byCanonicalModuleExport: ReadonlyMap<string, string | null>;
 	readonly hasConfiguredModules: boolean;
 };
 
@@ -650,8 +676,9 @@ const resolvePackageName = (
 	}
 
 	const key = `${pathResolver.canonical(imported.entry.target.resolvedPath)}#${imported.binding.importedName}`;
+	const found = lookup.byCanonicalModuleExport.get(key);
 
-	return lookup.byCanonicalModuleExport.get(key);
+	return found ?? undefined;
 };
 
 export const analyzeDraftFile = (options: {
@@ -680,7 +707,11 @@ export const analyzeDraftFile = (options: {
 		packageLookup,
 	} = options;
 	const imports = extractImports(path, sourceFile, map, pathResolver);
-	const diagnostics: Array<Diagnostic> = [...findUnsafeConstructs(path, map, sourceFile)];
+	const duplicateLocals = findDuplicateLocalValueBindings(path, sourceFile, map, imports);
+	const diagnostics: Array<Diagnostic> = [
+		...duplicateLocals.diagnostics,
+		...findUnsafeConstructs(path, map, sourceFile),
+	];
 	let uncertain = diagnostics.length > 0;
 
 	const localBindings = collectLocalValueBindings(sourceFile);
@@ -747,6 +778,19 @@ export const analyzeDraftFile = (options: {
 			if (isIdentifier(item)) {
 				const range = rangeOf(map, item);
 				const span = spanOfRange(map, range);
+
+				if (duplicateLocals.conflicting.has(item.text)) {
+					uncertain = true;
+					valid = false;
+					refs.push({
+						kind: "unresolved",
+						expression: textOf(map, item),
+						span,
+						range,
+					});
+					continue;
+				}
+
 				const localChange = localChanges.get(item.text);
 
 				if (localChange !== undefined) {
@@ -1123,6 +1167,12 @@ export const analyzeDraftFile = (options: {
 			ident: { readonly text: string },
 			binding: DraftPackageSelection["binding"],
 		): string | undefined => {
+			if (duplicateLocals.conflicting.has(ident.text)) {
+				uncertain = true;
+				draftValid = false;
+				return undefined;
+			}
+
 			if (imports.byLocal.get(ident.text)?.binding.isTypeOnly) {
 				uncertain = true;
 				draftValid = false;
@@ -1644,10 +1694,16 @@ export const analyzePackageModule = (options: {
 		expectedExportName,
 	} = options;
 	const imports = extractImports(path, sourceFile, map, pathResolver);
-	const diagnostics: Array<Diagnostic> = [];
-	const normalizedVersionsDir = `${normalizeRelativePath(versionsDir).replace(/\/+$/, "")}/`;
-	const indexPath = `${normalizedVersionsDir}index.ts`;
-	const canonicalVersionsPrefix = pathResolver.canonical(normalizedVersionsDir);
+	const duplicateLocals = findDuplicateLocalValueBindings(
+		path,
+		sourceFile,
+		map,
+		imports,
+		"UnknownPackageBinding",
+	);
+	const diagnostics: Array<Diagnostic> = [...duplicateLocals.diagnostics];
+	const normalizedVersionsDir = normalizeRelativePath(versionsDir).replace(/\/+$/, "");
+	const indexPath = `${normalizedVersionsDir}/index.ts`;
 	const canonicalIndexPath = pathResolver.canonical(indexPath);
 	const versionModulePaths: Array<string> = [];
 
@@ -1658,7 +1714,7 @@ export const analyzePackageModule = (options: {
 		const canonical = pathResolver.canonical(resolved);
 
 		if (
-			canonical.startsWith(canonicalVersionsPrefix) &&
+			isWithinDirectory(pathResolver, normalizedVersionsDir, resolved) &&
 			canonical !== canonicalIndexPath &&
 			!versionModulePaths.includes(resolved)
 		) {
@@ -1740,6 +1796,30 @@ export const analyzePackageModule = (options: {
 		});
 	}
 
+	if (
+		registration !== undefined &&
+		registration.packageName !== undefined &&
+		registration.packageName !== configuredPackageName
+	) {
+		diagnostics.push({
+			severity: "error",
+			reason: "UnknownPackageBinding",
+			message: `Package export "${registration.exportName}" in ${path} declares "${registration.packageName}", not configured "${configuredPackageName}".`,
+			subjects: [
+				configuredPackageName,
+				registration.packageName,
+				path,
+				registration.exportName,
+			],
+			location: { path, span: registration.span },
+		});
+		registration = undefined;
+	}
+
+	if (registration !== undefined && duplicateLocals.conflicting.has(registration.exportName)) {
+		registration = undefined;
+	}
+
 	return {
 		imports: imports.entries,
 		...(registration === undefined ? {} : { registration }),
@@ -1760,9 +1840,15 @@ export const analyzeManagedIndex = (
 	readonly diagnostics: ReadonlyArray<Diagnostic>;
 } => {
 	const imports = extractImports(path, sourceFile, map, pathResolver);
-	const diagnostics: Array<Diagnostic> = [];
-	const normalizedVersionsDir = `${normalizeRelativePath(versionsDir).replace(/\/+$/, "")}/`;
-	const canonicalVersionsPrefix = pathResolver.canonical(normalizedVersionsDir);
+	const duplicateLocals = findDuplicateLocalValueBindings(
+		path,
+		sourceFile,
+		map,
+		imports,
+		"InvalidVersionIndex",
+	);
+	const diagnostics: Array<Diagnostic> = [...duplicateLocals.diagnostics];
+	const normalizedVersionsDir = normalizeRelativePath(versionsDir).replace(/\/+$/, "");
 	const firstLine = map.text.split("\n")[0] ?? "";
 
 	if (!firstLine.startsWith(GenConfig.headerPrefix)) {
@@ -1795,7 +1881,7 @@ export const analyzeManagedIndex = (
 
 		if (
 			entry.target.kind !== "relative" ||
-			!pathResolver.canonical(entry.target.resolvedPath).startsWith(canonicalVersionsPrefix)
+			!isWithinDirectory(pathResolver, normalizedVersionsDir, entry.target.resolvedPath)
 		) {
 			diagnostics.push({
 				severity: "error",
@@ -1966,7 +2052,14 @@ export const analyzeVersionModule = (options: {
 } => {
 	const { path, sourceFile, map, pathResolver, definitions, pendingPaths } = options;
 	const imports = extractImports(path, sourceFile, map, pathResolver);
-	const diagnostics: Array<Diagnostic> = [];
+	const duplicateLocals = findDuplicateLocalValueBindings(
+		path,
+		sourceFile,
+		map,
+		imports,
+		"InvalidVersionModule",
+	);
+	const diagnostics: Array<Diagnostic> = [...duplicateLocals.diagnostics];
 	const localFactories = new Map<string, "change" | "release" | "definitions">();
 	const localChanges = new Map<string, ChangeDeclaration>();
 	const localVersions = new Map<string, { readonly call: CallExpression; readonly node: Node }>();

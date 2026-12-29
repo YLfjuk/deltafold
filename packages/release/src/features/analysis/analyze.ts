@@ -8,6 +8,7 @@ import {
 	extractImports,
 	isDeltafoldSupportPath,
 	isRootPendingPath,
+	isWithinDirectory,
 	makeLineMap,
 	normalizeRelativePath,
 	positionAt,
@@ -539,7 +540,6 @@ export const analyze = (
 
 		for (const pkg of normalizedPackages) {
 			const targets = [...pkg.explicitVersions];
-			const canonicalVersionsPrefix = canonicalKey(`${pkg.versionsDir}/`);
 
 			if (pkg.modulePath !== undefined) {
 				const parsed = allParsed.get(pkg.modulePath);
@@ -565,7 +565,7 @@ export const analyze = (
 
 					for (const versionPath of analyzed.versionModulePaths) {
 						const found = yield* resolveOptionalCandidate(versionPath, (candidate) =>
-							canonicalKey(candidate).startsWith(canonicalVersionsPrefix),
+							isWithinDirectory(pathResolver, pkg.versionsDir, candidate),
 						);
 
 						if (found !== undefined) {
@@ -608,17 +608,20 @@ export const analyze = (
 						pkg.versionsDir,
 					);
 					diagnostics.push(...analyzed.diagnostics);
-					managedIndexes.set(pkg.config.name, analyzed.index);
 					nonDraftImports.set(pkg.indexPath, analyzed.imports);
+					const resolvedEntryPath = new Map<string, string>();
+					const reportedMissing = new Set<string>();
 
 					for (const entry of [...analyzed.index.versions, ...analyzed.index.releases]) {
 						const found = yield* resolveOptionalCandidate(
 							entry.modulePath,
 							(candidate) =>
-								canonicalKey(candidate).startsWith(canonicalVersionsPrefix),
+								isWithinDirectory(pathResolver, pkg.versionsDir, candidate),
 						);
 
 						if (found !== undefined) {
+							resolvedEntryPath.set(entry.modulePath, found);
+
 							if (!targets.includes(found)) targets.push(found);
 
 							if (!allParsed.has(found)) {
@@ -626,15 +629,32 @@ export const analyze = (
 								registerKnown(found);
 							}
 						} else {
-							diagnostics.push({
-								severity: "error",
-								reason: "MissingFile",
-								message: `Managed index ${pkg.indexPath} references missing version module ${entry.modulePath}.`,
-								subjects: [pkg.indexPath, entry.modulePath],
-								location: { path: pkg.indexPath, span: entry.span },
-							});
+							const missingKey = `${entry.modulePath}#${entry.span.start.line}:${entry.span.start.column}`;
+
+							if (!reportedMissing.has(missingKey)) {
+								reportedMissing.add(missingKey);
+								diagnostics.push({
+									severity: "error",
+									reason: "MissingFile",
+									message: `Managed index ${pkg.indexPath} references missing version module ${entry.modulePath}.`,
+									subjects: [pkg.indexPath, entry.modulePath],
+									location: { path: pkg.indexPath, span: entry.span },
+								});
+							}
 						}
 					}
+
+					managedIndexes.set(pkg.config.name, {
+						...analyzed.index,
+						versions: analyzed.index.versions.map((entry) => ({
+							...entry,
+							modulePath: resolvedEntryPath.get(entry.modulePath) ?? entry.modulePath,
+						})),
+						releases: analyzed.index.releases.map((entry) => ({
+							...entry,
+							modulePath: resolvedEntryPath.get(entry.modulePath) ?? entry.modulePath,
+						})),
+					});
 				}
 			}
 
@@ -736,14 +756,20 @@ export const analyze = (
 			string,
 			Array<{ readonly path: string; readonly change: ChangeDeclaration }>
 		>();
+		let hasSyntaxBrokenPendingFile = false;
 
 		for (const path of pendingList) {
 			const parsed = allParsed.get(path);
 
 			if (parsed === undefined || parsed.hasSyntaxErrors) {
+				hasSyntaxBrokenPendingFile = true;
+				const recoveredImports =
+					parsed === undefined
+						? []
+						: extractImports(path, parsed.sourceFile, parsed.map, pathResolver).entries;
 				const broken: PendingFile = {
 					path,
-					imports: [],
+					imports: recoveredImports,
 					changes: [],
 					valid: false,
 					uncertain: true,
@@ -815,7 +841,7 @@ export const analyze = (
 		}
 
 		// 9. Build exact package binding lookup by (canonical module path, export name).
-		const byCanonicalModuleExport = new Map<string, string>();
+		const byCanonicalModuleExport = new Map<string, string | null>();
 		let hasConfiguredModules = false;
 
 		for (const pkg of normalizedPackages) {
@@ -827,9 +853,19 @@ export const analyze = (
 
 			if (exportName !== undefined && reg !== undefined) {
 				const key = `${canonicalKey(pkg.modulePath)}#${exportName}`;
+				const existing = byCanonicalModuleExport.get(key);
 
-				if (!byCanonicalModuleExport.has(key)) {
+				if (existing === undefined) {
 					byCanonicalModuleExport.set(key, pkg.config.name);
+				} else if (existing !== pkg.config.name) {
+					byCanonicalModuleExport.set(key, null);
+					diagnostics.push({
+						severity: "error",
+						reason: "UnknownPackageBinding",
+						message: `Package export "${exportName}" in ${pkg.modulePath} is configured for multiple packages.`,
+						subjects: [pkg.modulePath, exportName, pkg.config.name],
+						location: { path: pkg.modulePath, span: reg.span },
+					});
 				}
 			}
 		}
@@ -841,20 +877,26 @@ export const analyze = (
 
 		// 10. Analyze configured `.deltafold` drafts.
 		const draftFiles: Array<DraftFile> = [];
+		const unparseableDrafts: Array<string> = [];
 		const unparseableRemainingDrafts: Array<string> = [];
 
 		for (const path of draftList) {
 			const parsed = allParsed.get(path);
 
 			if (parsed === undefined || parsed.hasSyntaxErrors) {
+				const recoveredImports =
+					parsed === undefined
+						? []
+						: extractImports(path, parsed.sourceFile, parsed.map, pathResolver).entries;
 				const broken: DraftFile = {
 					path,
-					imports: [],
+					imports: recoveredImports,
 					drafts: [],
 					valid: false,
 					uncertain: true,
 				};
 				draftFiles.push(broken);
+				unparseableDrafts.push(path);
 
 				if (!isConsumedDraft(path, "*", options.consumingDrafts, canonicalKey)) {
 					unparseableRemainingDrafts.push(path);
@@ -1160,9 +1202,13 @@ export const analyze = (
 
 			if (
 				(uncertainDraftByPendingFile.get(file.path)?.size ?? 0) > 0 ||
-				unparseableRemainingDrafts.length > 0
+				unparseableDrafts.length > 0
 			) {
 				reasons.add("uncertain-draft");
+			}
+
+			if (hasSyntaxBrokenPendingFile && file.valid) {
+				reasons.add("referenced-by-retained-pending");
 			}
 
 			retentionByPath.set(file.path, {

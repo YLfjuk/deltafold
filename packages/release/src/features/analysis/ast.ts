@@ -232,6 +232,18 @@ export type PathResolver = {
 	readonly resolveKnown: (relativePath: string) => string | undefined;
 };
 
+/** Checks directory containment after canonicalization so sibling prefixes like `versions-helper.ts` never match `versions`. */
+export const isWithinDirectory = (
+	pathResolver: PathResolver,
+	directory: string,
+	candidatePath: string,
+): boolean => {
+	const dir = pathResolver.canonical(directory).replace(/\/+$/, "");
+	const target = pathResolver.canonical(candidatePath);
+
+	return target.startsWith(`${dir}/`);
+};
+
 /**
  * Resolves a relative specifier against `fromPath` using pure path normalization and the
  * already-known workspace paths. Never scans the filesystem or emulates Node resolution.
@@ -457,6 +469,98 @@ const addBindingNames = (binding: BindingName, target: Set<string>): void => {
 			}
 		}
 	}
+};
+
+const addBindingSites = (
+	binding: BindingName,
+	map: LineMap,
+	target: Array<{ readonly name: string; readonly span: Span }>,
+): void => {
+	if (isIdentifier(binding)) {
+		target.push({ name: binding.text, span: spanOf(map, binding) });
+		return;
+	}
+
+	if (isObjectBindingPattern(binding) || isArrayBindingPattern(binding)) {
+		for (const element of binding.elements) {
+			if (isBindingElement(element) && element.name !== undefined) {
+				addBindingSites(element.name, map, target);
+			}
+		}
+	}
+};
+
+/**
+ * Detects duplicate top-level runtime value bindings (conflicting imports, duplicate
+ * local declarations, or an import shadowed by a top-level declaration).
+ */
+export const findDuplicateLocalValueBindings = (
+	path: string,
+	sourceFile: SourceFile,
+	map: LineMap,
+	imports: ImportIndex,
+	reason:
+		| "UnsupportedSyntax"
+		| "InvalidVersionModule"
+		| "InvalidVersionIndex"
+		| "UnknownPackageBinding" = "UnsupportedSyntax",
+): {
+	readonly conflicting: ReadonlySet<string>;
+	readonly diagnostics: ReadonlyArray<Diagnostic>;
+} => {
+	const sites: Array<{ readonly name: string; readonly span: Span }> = [];
+
+	for (const entry of imports.entries) {
+		for (const binding of entry.bindings) {
+			if (!binding.isTypeOnly) {
+				sites.push({ name: binding.localName, span: binding.span });
+			}
+		}
+	}
+
+	for (const statement of sourceFile.statements) {
+		if (isVariableStatement(statement)) {
+			for (const declaration of statement.declarationList.declarations) {
+				addBindingSites(declaration.name, map, sites);
+			}
+		} else if (
+			(isFunctionDeclaration(statement) ||
+				isClassDeclaration(statement) ||
+				isEnumDeclaration(statement)) &&
+			statement.name !== undefined
+		) {
+			sites.push({ name: statement.name.text, span: spanOf(map, statement.name) });
+		}
+	}
+
+	const firstByName = new Map<string, Span>();
+	const conflicting = new Set<string>();
+	const diagnostics: Array<Diagnostic> = [];
+
+	for (const site of sites) {
+		const previous = firstByName.get(site.name);
+
+		if (previous !== undefined) {
+			conflicting.add(site.name);
+			diagnostics.push({
+				severity: "error",
+				reason,
+				message: `Local binding "${site.name}" is declared more than once in ${path}.`,
+				subjects: [path, site.name],
+				location: { path, span: site.span },
+				related: [
+					{
+						location: { path, span: previous },
+						message: `First declaration of "${site.name}".`,
+					},
+				],
+			});
+		} else {
+			firstByName.set(site.name, site.span);
+		}
+	}
+
+	return { conflicting, diagnostics };
 };
 
 /** Collects top-level runtime binding names declared in `sourceFile` (excluding imports and types). */
