@@ -1,4 +1,5 @@
 import type {
+	BindingName,
 	CallExpression,
 	Expression,
 	Identifier,
@@ -10,14 +11,20 @@ import type {
 } from "typescript/ast";
 import { NodeFlags, SyntaxKind } from "typescript/ast";
 import {
+	isArrayBindingPattern,
 	isAsExpression,
+	isBindingElement,
 	isCallExpression,
+	isClassDeclaration,
+	isEnumDeclaration,
+	isFunctionDeclaration,
 	isIdentifier,
 	isImportDeclaration,
 	isMetaProperty,
 	isNamedImports,
 	isNamespaceImport,
 	isNoSubstitutionTemplateLiteral,
+	isObjectBindingPattern,
 	isParenthesizedExpression,
 	isPropertyAccessExpression,
 	isSatisfiesExpression,
@@ -220,6 +227,11 @@ export const candidatePaths = (normalized: string): ReadonlyArray<string> => {
 	return results;
 };
 
+export type PathResolver = {
+	readonly canonical: (relativePath: string) => string;
+	readonly resolveKnown: (relativePath: string) => string | undefined;
+};
+
 /**
  * Resolves a relative specifier against `fromPath` using pure path normalization and the
  * already-known workspace paths. Never scans the filesystem or emulates Node resolution.
@@ -227,7 +239,7 @@ export const candidatePaths = (normalized: string): ReadonlyArray<string> => {
 const resolveImportTarget = (
 	fromPath: string,
 	specifier: string,
-	knownPaths: ReadonlySet<string>,
+	pathResolver: PathResolver,
 ): ImportTarget => {
 	if (!specifier.startsWith(".")) return { kind: "package", specifier };
 
@@ -240,8 +252,10 @@ const resolveImportTarget = (
 	const normalized = normalizeRelativePath(rawJoined);
 
 	for (const candidate of candidatePaths(normalized)) {
-		if (knownPaths.has(candidate)) {
-			return { kind: "relative", specifier, resolvedPath: candidate };
+		const known = pathResolver.resolveKnown(candidate);
+
+		if (known !== undefined) {
+			return { kind: "relative", specifier, resolvedPath: known };
 		}
 	}
 
@@ -260,7 +274,7 @@ export const extractImports = (
 	path: string,
 	sourceFile: SourceFile,
 	map: LineMap,
-	knownPaths: ReadonlySet<string>,
+	pathResolver: PathResolver,
 ): ImportIndex => {
 	const entries: Array<ImportEntry> = [];
 	const byLocal = new Map<
@@ -271,7 +285,7 @@ export const extractImports = (
 	for (const statement of sourceFile.statements) {
 		if (!isImportDeclaration(statement)) continue;
 
-		const entry = readImportDeclaration(path, statement, map, knownPaths);
+		const entry = readImportDeclaration(path, statement, map, pathResolver);
 
 		if (entry === undefined) continue;
 
@@ -289,12 +303,12 @@ const readImportDeclaration = (
 	path: string,
 	statement: ImportDeclaration,
 	map: LineMap,
-	knownPaths: ReadonlySet<string>,
+	pathResolver: PathResolver,
 ): ImportEntry | undefined => {
 	if (!isStringLiteral(statement.moduleSpecifier)) return undefined;
 
 	const specifier = statement.moduleSpecifier.text;
-	const target = resolveImportTarget(path, specifier, knownPaths);
+	const target = resolveImportTarget(path, specifier, pathResolver);
 	const clause = statement.importClause;
 	const clauseIsTypeOnly = clause?.phaseModifier === SyntaxKind.TypeKeyword;
 	const bindings: Array<ImportBinding> = [];
@@ -430,11 +444,48 @@ export const findUnsafeConstructs = (
 	return diagnostics;
 };
 
+const addBindingNames = (binding: BindingName, target: Set<string>): void => {
+	if (isIdentifier(binding)) {
+		target.add(binding.text);
+		return;
+	}
+
+	if (isObjectBindingPattern(binding) || isArrayBindingPattern(binding)) {
+		for (const element of binding.elements) {
+			if (isBindingElement(element) && element.name !== undefined) {
+				addBindingNames(element.name, target);
+			}
+		}
+	}
+};
+
+/** Collects top-level runtime binding names declared in `sourceFile` (excluding imports and types). */
+export const collectLocalValueBindings = (sourceFile: SourceFile): ReadonlySet<string> => {
+	const names = new Set<string>();
+
+	for (const statement of sourceFile.statements) {
+		if (isVariableStatement(statement)) {
+			for (const declaration of statement.declarationList.declarations) {
+				addBindingNames(declaration.name, names);
+			}
+		} else if (
+			(isFunctionDeclaration(statement) ||
+				isClassDeclaration(statement) ||
+				isEnumDeclaration(statement)) &&
+			statement.name !== undefined
+		) {
+			names.add(statement.name.text);
+		}
+	}
+
+	return names;
+};
+
 /**
  * Collects identifier names referenced in value positions inside `root`. Property names in
  * `a.b` and `{ b: 1 }` are not value references, while shorthand `{ b }` is.
  */
-export const collectReferencedIdentifiers = (root: Node): ReadonlySet<string> => {
+const collectReferencedIdentifiers = (root: Node): ReadonlySet<string> => {
 	const names = new Set<string>();
 	const visit = (node: Node): void => {
 		if (isIdentifier(node)) {
@@ -483,7 +534,6 @@ export const resolveFactoryReference = (
 	imports: ImportIndex,
 	definitions: DefinitionLookup,
 	localFactories: LocalFactoryMap,
-	allowImportedFallback: boolean,
 ): FactoryReference | undefined => {
 	const expr = unwrapExpression(callee);
 
@@ -580,22 +630,18 @@ export const resolveFactoryReference = (
 			if (definedKind !== undefined) return undefined;
 		}
 
-		if (allowImportedFallback) {
-			return {
-				kind: expectedKind,
-				expression: textOf(map, receiver),
-				localName,
-				origin: {
-					kind: "imported",
-					target: entry.target,
-					importedName: binding.importedName,
-				},
-				span,
-				range,
-			};
-		}
-
-		return undefined;
+		return {
+			kind: expectedKind,
+			expression: textOf(map, receiver),
+			localName,
+			origin: {
+				kind: "imported",
+				target: entry.target,
+				importedName: binding.importedName,
+			},
+			span,
+			range,
+		};
 	}
 
 	// Form 2: `<ns>.<factory>.make(...)` or `<definitions>.change.make(...)` / `<definitions>.release.make(...)`
@@ -691,7 +737,7 @@ export const resolveFactoryReference = (
 			}
 		}
 
-		if (allowImportedFallback && propName === expectedKind) {
+		if (propName === expectedKind) {
 			return {
 				kind: expectedKind,
 				expression: textOf(map, receiver),
@@ -803,12 +849,12 @@ export const extractChangeExpression = (options: {
 	readonly imports: ImportIndex;
 	readonly definitions: DefinitionLookup;
 	readonly localFactories: LocalFactoryMap;
+	readonly localBindings: ReadonlySet<string>;
 	readonly expression: Expression;
 	readonly declarationNode?: Node;
 	readonly exportName?: string;
 	readonly localName?: string;
 	readonly pendingPaths: ReadonlySet<string>;
-	readonly allowImportedFallback: boolean;
 }): ExtractedChange => {
 	const {
 		path,
@@ -816,12 +862,12 @@ export const extractChangeExpression = (options: {
 		imports,
 		definitions,
 		localFactories,
+		localBindings,
 		expression,
 		declarationNode,
 		exportName,
 		localName,
 		pendingPaths,
-		allowImportedFallback,
 	} = options;
 	const unwrapped = unwrapExpression(expression);
 
@@ -863,7 +909,6 @@ export const extractChangeExpression = (options: {
 		imports,
 		definitions,
 		localFactories,
-		allowImportedFallback,
 	);
 
 	if (factory === undefined) {
@@ -931,6 +976,10 @@ export const extractChangeExpression = (options: {
 		};
 	}
 
+	const nodeForSpan = declarationNode ?? unwrapped;
+	const range = rangeOf(map, nodeForSpan);
+	const span = spanOfRange(map, range);
+
 	const diagnostics: Array<Diagnostic> = [...findUnsafeConstructs(path, map, unwrapped)];
 	const referencedNames = collectReferencedIdentifiers(unwrapped);
 	const referencedImports: Array<ImportEntry> = [];
@@ -938,11 +987,35 @@ export const extractChangeExpression = (options: {
 	let relocatable = diagnostics.length === 0;
 
 	for (const name of referencedNames) {
+		if (localBindings.has(name)) {
+			relocatable = false;
+			diagnostics.push({
+				severity: "error",
+				reason: "UnsafeRelocation",
+				message: `Change "${id}" references local binding "${name}", which would not be relocated.`,
+				subjects: [path, id, name],
+				location: { path, span },
+			});
+			continue;
+		}
+
 		const imported = imports.byLocal.get(name);
 
 		if (imported === undefined) continue;
 
-		const { entry } = imported;
+		const { entry, binding } = imported;
+
+		if (binding.isTypeOnly) {
+			relocatable = false;
+			diagnostics.push({
+				severity: "error",
+				reason: "UnsafeRelocation",
+				message: `Change "${id}" references type-only import "${name}" in a value position.`,
+				subjects: [path, id, name],
+				location: { path, span },
+			});
+			continue;
+		}
 
 		if (entry.target.kind === "outside-workspace") {
 			relocatable = false;
@@ -974,9 +1047,6 @@ export const extractChangeExpression = (options: {
 		}
 	}
 
-	const nodeForSpan = declarationNode ?? unwrapped;
-	const range = rangeOf(map, nodeForSpan);
-
 	return {
 		declaration: {
 			id,
@@ -985,7 +1055,7 @@ export const extractChangeExpression = (options: {
 			factory,
 			text: textOf(map, nodeForSpan),
 			expressionText: textOf(map, unwrapped),
-			span: spanOfRange(map, range),
+			span,
 			range,
 			idSpan: spanOf(map, idArg),
 			referencedImports,

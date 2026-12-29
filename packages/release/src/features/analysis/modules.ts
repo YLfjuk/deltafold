@@ -32,7 +32,7 @@ import * as GenConfig from "../../configs/gen.ts";
 import * as PackageConfig from "../../configs/package.ts";
 import {
 	bindingReferenceOf,
-	collectReferencedIdentifiers,
+	collectLocalValueBindings,
 	extractChangeExpression,
 	extractImports,
 	findUnsafeConstructs,
@@ -49,7 +49,13 @@ import {
 	textOf,
 	unwrapExpression,
 } from "./ast.ts";
-import type { DefinitionLookup, ImportIndex, LineMap, LocalFactoryMap } from "./ast.ts";
+import type {
+	DefinitionLookup,
+	ImportIndex,
+	LineMap,
+	LocalFactoryMap,
+	PathResolver,
+} from "./ast.ts";
 import type {
 	ChangeDeclaration,
 	DefinitionExport,
@@ -122,13 +128,13 @@ export const analyzeDefinitionsModule = (
 	path: string,
 	sourceFile: SourceFile,
 	map: LineMap,
-	knownPaths: ReadonlySet<string>,
+	pathResolver: PathResolver,
 ): {
 	readonly module: DefinitionModule;
 	readonly exportKinds: ReadonlyMap<string, "change" | "release" | "definitions">;
 	readonly diagnostics: ReadonlyArray<Diagnostic>;
 } => {
-	const imports = extractImports(path, sourceFile, map, knownPaths);
+	const imports = extractImports(path, sourceFile, map, pathResolver);
 	const localFactories = new Map<string, "change" | "release" | "definitions">();
 	const exports: Array<DefinitionExport> = [];
 	const exportKinds = new Map<string, "change" | "release" | "definitions">();
@@ -274,31 +280,21 @@ export const analyzePendingFile = (
 	path: string,
 	sourceFile: SourceFile,
 	map: LineMap,
-	knownPaths: ReadonlySet<string>,
+	pathResolver: PathResolver,
 	definitions: DefinitionLookup,
 	pendingPaths: ReadonlySet<string>,
 ): {
 	readonly file: PendingFile;
+	readonly conflictingExports: ReadonlySet<string>;
 	readonly diagnostics: ReadonlyArray<Diagnostic>;
 } => {
-	const imports = extractImports(path, sourceFile, map, knownPaths);
+	const imports = extractImports(path, sourceFile, map, pathResolver);
 	const diagnostics: Array<Diagnostic> = [];
 	const changes: Array<ChangeDeclaration> = [];
-	const localChanges = new Map<
-		string,
-		{ readonly declaration: ChangeDeclaration; readonly node: Node }
-	>();
-	const localBindings = new Set<string>();
+	const localChanges = new Map<string, ChangeDeclaration>();
+	const localBindings = collectLocalValueBindings(sourceFile);
 	const localFactories = new Map<string, "change" | "release" | "definitions">();
 	let uncertain = false;
-
-	for (const statement of sourceFile.statements) {
-		if (!isVariableStatement(statement)) continue;
-
-		for (const declaration of statement.declarationList.declarations) {
-			if (isIdentifier(declaration.name)) localBindings.add(declaration.name.text);
-		}
-	}
 
 	for (const entry of imports.entries) {
 		if (entry.isSideEffect) {
@@ -323,32 +319,6 @@ export const analyzePendingFile = (
 			});
 		}
 	}
-
-	const checkLocalReferences = (
-		declaration: ChangeDeclaration,
-		node: Node,
-	): ChangeDeclaration => {
-		const referenced = collectReferencedIdentifiers(node);
-		const unimportedLocals = [...referenced].filter(
-			(name) => localBindings.has(name) && name !== declaration.localName,
-		);
-
-		if (unimportedLocals.length === 0) return declaration;
-
-		uncertain = true;
-
-		for (const local of unimportedLocals) {
-			diagnostics.push({
-				severity: "error",
-				reason: "UnsafeRelocation",
-				message: `Pending change "${declaration.id}" references local binding "${local}", which would not be relocated.`,
-				subjects: [path, declaration.id, local],
-				location: { path, span: declaration.span },
-			});
-		}
-
-		return { ...declaration, relocatable: false };
-	};
 
 	for (const statement of sourceFile.statements) {
 		if (isImportDeclaration(statement) || isTypeOnlyStatement(statement)) continue;
@@ -400,31 +370,27 @@ export const analyzePendingFile = (
 			}
 
 			const localName = declaration.name.text;
-			localBindings.add(localName);
+			const extracted = extractChangeExpression({
+				path,
+				map,
+				imports,
+				definitions,
+				localFactories,
+				localBindings,
+				expression: declaration.initializer,
+				declarationNode: statement,
+				...(exported ? { exportName: localName } : {}),
+				localName,
+				pendingPaths,
+			});
 
 			if (!exported) {
-				const extracted = extractChangeExpression({
-					path,
-					map,
-					imports,
-					definitions,
-					localFactories,
-					expression: declaration.initializer,
-					declarationNode: statement,
-					localName,
-					pendingPaths,
-					allowImportedFallback: true,
-				});
-
 				if (extracted.declaration !== undefined) {
 					diagnostics.push(...extracted.diagnostics);
-					localChanges.set(localName, {
-						declaration: checkLocalReferences(
-							extracted.declaration,
-							declaration.initializer,
-						),
-						node: declaration.initializer,
-					});
+
+					if (!extracted.declaration.relocatable) uncertain = true;
+
+					localChanges.set(localName, extracted.declaration);
 				} else {
 					uncertain = true;
 					diagnostics.push({
@@ -439,19 +405,6 @@ export const analyzePendingFile = (
 				continue;
 			}
 
-			const extracted = extractChangeExpression({
-				path,
-				map,
-				imports,
-				definitions,
-				localFactories,
-				expression: declaration.initializer,
-				declarationNode: statement,
-				exportName: localName,
-				localName,
-				pendingPaths,
-				allowImportedFallback: true,
-			});
 			diagnostics.push(...extracted.diagnostics);
 
 			if (extracted.declaration === undefined) {
@@ -459,11 +412,9 @@ export const analyzePendingFile = (
 				continue;
 			}
 
-			const checked = checkLocalReferences(extracted.declaration, declaration.initializer);
+			if (!extracted.declaration.relocatable) uncertain = true;
 
-			if (!checked.relocatable) uncertain = true;
-
-			changes.push(checked);
+			changes.push(extracted.declaration);
 			continue;
 		}
 
@@ -486,9 +437,9 @@ export const analyzePendingFile = (
 				const local = localChanges.get(expr.text);
 
 				if (local !== undefined) {
-					changes.push({ ...local.declaration, exportName: "default" });
+					changes.push({ ...local, exportName: "default" });
 
-					if (!local.declaration.relocatable) uncertain = true;
+					if (!local.relocatable) uncertain = true;
 
 					continue;
 				}
@@ -500,11 +451,11 @@ export const analyzePendingFile = (
 				imports,
 				definitions,
 				localFactories,
+				localBindings,
 				expression: statement.expression,
 				declarationNode: statement,
 				exportName: "default",
 				pendingPaths,
-				allowImportedFallback: true,
 			});
 			diagnostics.push(...extracted.diagnostics);
 
@@ -513,11 +464,9 @@ export const analyzePendingFile = (
 				continue;
 			}
 
-			const checked = checkLocalReferences(extracted.declaration, statement.expression);
+			if (!extracted.declaration.relocatable) uncertain = true;
 
-			if (!checked.relocatable) uncertain = true;
-
-			changes.push(checked);
+			changes.push(extracted.declaration);
 			continue;
 		}
 
@@ -563,9 +512,9 @@ export const analyzePendingFile = (
 					continue;
 				}
 
-				changes.push({ ...local.declaration, exportName: element.name.text });
+				changes.push({ ...local, exportName: element.name.text });
 
-				if (!local.declaration.relocatable) uncertain = true;
+				if (!local.relocatable) uncertain = true;
 			}
 
 			continue;
@@ -582,12 +531,11 @@ export const analyzePendingFile = (
 		});
 	}
 
-	// Ensure every local change declaration was actually exported.
 	const exportedLocals = new Set(
 		changes.flatMap((change) => (change.localName === undefined ? [] : [change.localName])),
 	);
 
-	for (const [localName, { declaration }] of localChanges) {
+	for (const [localName, declaration] of localChanges) {
 		if (!exportedLocals.has(localName)) {
 			uncertain = true;
 			diagnostics.push({
@@ -600,13 +548,14 @@ export const analyzePendingFile = (
 		}
 	}
 
-	// Check duplicate change IDs within the same file.
 	const seenIds = new Map<string, ChangeDeclaration>();
+	const seenExports = new Map<string, ChangeDeclaration>();
+	const conflictingExports = new Set<string>();
 
 	for (const change of changes) {
-		const previous = seenIds.get(change.id);
+		const previousId = seenIds.get(change.id);
 
-		if (previous !== undefined) {
+		if (previousId !== undefined) {
 			uncertain = true;
 			diagnostics.push({
 				severity: "error",
@@ -616,15 +565,38 @@ export const analyzePendingFile = (
 				location: { path, span: change.idSpan },
 				related: [
 					{
-						location: { path, span: previous.idSpan },
+						location: { path, span: previousId.idSpan },
 						message: `First declaration of "${change.id}".`,
 					},
 				],
 			});
-			continue;
+		} else {
+			seenIds.set(change.id, change);
 		}
 
-		seenIds.set(change.id, change);
+		if (change.exportName !== undefined) {
+			const previousExport = seenExports.get(change.exportName);
+
+			if (previousExport !== undefined) {
+				uncertain = true;
+				conflictingExports.add(change.exportName);
+				diagnostics.push({
+					severity: "error",
+					reason: "UnsupportedSyntax",
+					message: `Export "${change.exportName}" is declared more than once in ${path}.`,
+					subjects: [path, change.exportName],
+					location: { path, span: change.span },
+					related: [
+						{
+							location: { path, span: previousExport.span },
+							message: `First export of "${change.exportName}".`,
+						},
+					],
+				});
+			} else {
+				seenExports.set(change.exportName, change);
+			}
+		}
 	}
 
 	if (changes.length === 0 && diagnostics.length === 0) {
@@ -646,39 +618,47 @@ export const analyzePendingFile = (
 			valid: diagnostics.length === 0 && !uncertain,
 			uncertain,
 		},
+		conflictingExports,
 		diagnostics,
 	};
 };
 
-export type PendingChangeLookup = ReadonlyMap<string, ReadonlyMap<string, ChangeDeclaration>>;
+export type PendingChangeLookup = ReadonlyMap<
+	string,
+	ReadonlyMap<string, ChangeDeclaration | "ambiguous">
+>;
 
 export type PackageBindingLookup = {
-	readonly byModuleExport: ReadonlyMap<string, string>;
-	readonly byModuleSole: ReadonlyMap<string, string>;
+	readonly byCanonicalModuleExport: ReadonlyMap<string, string>;
+	readonly hasConfiguredModules: boolean;
 };
 
 const resolvePackageName = (
 	imports: ImportIndex,
 	localName: string,
 	lookup: PackageBindingLookup,
+	pathResolver: PathResolver,
 ): string | undefined => {
 	const imported = imports.byLocal.get(localName);
 
-	if (imported === undefined || imported.entry.target.kind !== "relative") return undefined;
+	if (
+		imported === undefined ||
+		imported.binding.isTypeOnly ||
+		imported.entry.target.kind !== "relative"
+	) {
+		return undefined;
+	}
 
-	const resolved = imported.entry.target.resolvedPath;
-	const exact = lookup.byModuleExport.get(`${resolved}#${imported.binding.importedName}`);
+	const key = `${pathResolver.canonical(imported.entry.target.resolvedPath)}#${imported.binding.importedName}`;
 
-	if (exact !== undefined) return exact;
-
-	return lookup.byModuleSole.get(resolved);
+	return lookup.byCanonicalModuleExport.get(key);
 };
 
 export const analyzeDraftFile = (options: {
 	readonly path: string;
 	readonly sourceFile: SourceFile;
 	readonly map: LineMap;
-	readonly knownPaths: ReadonlySet<string>;
+	readonly pathResolver: PathResolver;
 	readonly definitions: DefinitionLookup;
 	readonly pendingFiles: ReadonlyMap<string, PendingFile>;
 	readonly pendingChanges: PendingChangeLookup;
@@ -692,17 +672,18 @@ export const analyzeDraftFile = (options: {
 		path,
 		sourceFile,
 		map,
-		knownPaths,
+		pathResolver,
 		definitions,
 		pendingFiles,
 		pendingChanges,
 		pendingPaths,
 		packageLookup,
 	} = options;
-	const imports = extractImports(path, sourceFile, map, knownPaths);
+	const imports = extractImports(path, sourceFile, map, pathResolver);
 	const diagnostics: Array<Diagnostic> = [...findUnsafeConstructs(path, map, sourceFile)];
 	let uncertain = diagnostics.length > 0;
 
+	const localBindings = collectLocalValueBindings(sourceFile);
 	const localFactories = new Map<string, "change" | "release" | "definitions">();
 	const localChanges = new Map<string, ChangeDeclaration>();
 	const localArrays = new Map<string, ArrayLiteralExpression>();
@@ -722,7 +703,9 @@ export const analyzeDraftFile = (options: {
 		return matched === undefined ? undefined : expr;
 	};
 
-	const parseChangeArray = (expression: Expression): ReadonlyArray<DraftChangeReference> => {
+	const parseChangeArray = (
+		expression: Expression,
+	): { readonly refs: ReadonlyArray<DraftChangeReference>; readonly valid: boolean } => {
 		const unwrapped = unwrapExpression(expression);
 		const arrayNode = isArrayLiteralExpression(unwrapped)
 			? unwrapped
@@ -739,14 +722,16 @@ export const analyzeDraftFile = (options: {
 				subjects: [path],
 				location: locationOf(path, map, unwrapped),
 			});
-			return [];
+			return { refs: [], valid: false };
 		}
 
 		const refs: Array<DraftChangeReference> = [];
+		let valid = true;
 
 		for (const element of arrayNode.elements) {
 			if (isSpreadElement(element)) {
 				uncertain = true;
+				valid = false;
 				diagnostics.push({
 					severity: "error",
 					reason: "UnsupportedSyntax",
@@ -765,6 +750,11 @@ export const analyzeDraftFile = (options: {
 				const localChange = localChanges.get(item.text);
 
 				if (localChange !== undefined) {
+					if (!localChange.relocatable) {
+						uncertain = true;
+						valid = false;
+					}
+
 					refs.push({ kind: "inline", change: localChange });
 					continue;
 				}
@@ -773,6 +763,7 @@ export const analyzeDraftFile = (options: {
 
 				if (imported === undefined) {
 					uncertain = true;
+					valid = false;
 					diagnostics.push({
 						severity: "error",
 						reason: "UnsupportedSyntax",
@@ -791,6 +782,31 @@ export const analyzeDraftFile = (options: {
 
 				const { entry, binding } = imported;
 
+				if (binding.isTypeOnly) {
+					uncertain = true;
+					valid = false;
+					diagnostics.push({
+						severity: "error",
+						reason: "UnsupportedSyntax",
+						message: `Change "${item.text}" is imported as type-only and cannot be used as a runtime value.`,
+						subjects: [path, item.text],
+						location: { path, span },
+						related: [
+							{
+								location: { path, span: entry.span },
+								message: `Type-only import from "${entry.specifier}".`,
+							},
+						],
+					});
+					refs.push({
+						kind: "unresolved",
+						expression: textOf(map, item),
+						span,
+						range,
+					});
+					continue;
+				}
+
 				if (
 					entry.target.kind === "relative" &&
 					pendingPaths.has(entry.target.resolvedPath)
@@ -799,7 +815,7 @@ export const analyzeDraftFile = (options: {
 					const pendingFile = pendingFiles.get(targetPath);
 					const declared = pendingChanges.get(targetPath)?.get(binding.importedName);
 
-					if (declared !== undefined) {
+					if (declared !== undefined && declared !== "ambiguous") {
 						refs.push({
 							kind: "standalone",
 							changeId: declared.id,
@@ -813,12 +829,16 @@ export const analyzeDraftFile = (options: {
 					}
 
 					uncertain = true;
+					valid = false;
 					diagnostics.push({
 						severity: "error",
 						reason: "UnmanagedPendingImport",
-						message: pendingFile?.uncertain
-							? `Pending file ${targetPath} could not be analyzed cleanly for export "${binding.importedName}".`
-							: `Pending file ${targetPath} does not export a change named "${binding.importedName}".`,
+						message:
+							declared === "ambiguous"
+								? `Pending file ${targetPath} has conflicting exports named "${binding.importedName}".`
+								: pendingFile?.uncertain
+									? `Pending file ${targetPath} could not be analyzed cleanly for export "${binding.importedName}".`
+									: `Pending file ${targetPath} does not export a change named "${binding.importedName}".`,
 						subjects: [path, targetPath, binding.importedName],
 						location: { path, span },
 						related: [
@@ -839,6 +859,8 @@ export const analyzeDraftFile = (options: {
 					continue;
 				}
 
+				uncertain = true;
+				valid = false;
 				diagnostics.push({
 					severity: "error",
 					reason: "UnmanagedPendingImport",
@@ -870,18 +892,22 @@ export const analyzeDraftFile = (options: {
 					imports,
 					definitions,
 					localFactories,
+					localBindings,
 					expression: item,
 					pendingPaths,
-					allowImportedFallback: true,
 				});
 				diagnostics.push(...extracted.diagnostics);
 
 				if (extracted.declaration !== undefined) {
 					refs.push({ kind: "inline", change: extracted.declaration });
 
-					if (!extracted.declaration.relocatable) uncertain = true;
+					if (!extracted.declaration.relocatable) {
+						uncertain = true;
+						valid = false;
+					}
 				} else {
 					uncertain = true;
+					valid = false;
 					const range = rangeOf(map, item);
 					refs.push({
 						kind: "unresolved",
@@ -895,6 +921,7 @@ export const analyzeDraftFile = (options: {
 			}
 
 			uncertain = true;
+			valid = false;
 			const range = rangeOf(map, item);
 			const span = spanOfRange(map, range);
 			diagnostics.push({
@@ -913,7 +940,7 @@ export const analyzeDraftFile = (options: {
 			});
 		}
 
-		return refs;
+		return { refs, valid };
 	};
 
 	const parseDraftCall = (
@@ -954,6 +981,18 @@ export const analyzeDraftFile = (options: {
 
 		if (isIdentifier(groupExpr)) {
 			groupBinding = bindingReferenceOf(groupExpr, map, imports);
+
+			if (imports.byLocal.get(groupExpr.text)?.binding.isTypeOnly) {
+				uncertain = true;
+				draftValid = false;
+				diagnostics.push({
+					severity: "error",
+					reason: "UnsupportedSyntax",
+					message: `Group binding "${groupExpr.text}" is imported as type-only and cannot be used as a runtime value.`,
+					subjects: [path, exportName, groupExpr.text],
+					location: { path, span: groupBinding.span },
+				});
+			}
 		} else {
 			uncertain = true;
 			draftValid = false;
@@ -1080,6 +1119,45 @@ export const analyzeDraftFile = (options: {
 			{ readonly label: string; readonly span: DraftPackageSelection["span"] }
 		>();
 
+		const checkPackageBinding = (
+			ident: { readonly text: string },
+			binding: DraftPackageSelection["binding"],
+		): string | undefined => {
+			if (imports.byLocal.get(ident.text)?.binding.isTypeOnly) {
+				uncertain = true;
+				draftValid = false;
+				diagnostics.push({
+					severity: "error",
+					reason: "UnsupportedSyntax",
+					message: `Package binding "${ident.text}" is imported as type-only and cannot be used as a runtime value.`,
+					subjects: [path, ident.text],
+					location: { path, span: binding.span },
+				});
+				return undefined;
+			}
+
+			const packageName = resolvePackageName(
+				imports,
+				ident.text,
+				packageLookup,
+				pathResolver,
+			);
+
+			if (packageName === undefined && packageLookup.hasConfiguredModules) {
+				uncertain = true;
+				draftValid = false;
+				diagnostics.push({
+					severity: "error",
+					reason: "UnknownPackageBinding",
+					message: `Package binding "${ident.text}" does not match any configured package registration.`,
+					subjects: [path, ident.text],
+					location: { path, span: binding.span },
+				});
+			}
+
+			return packageName;
+		};
+
 		for (const element of packagesArray.elements) {
 			if (isSpreadElement(element)) {
 				uncertain = true;
@@ -1101,21 +1179,7 @@ export const analyzeDraftFile = (options: {
 
 			if (isIdentifier(item)) {
 				const binding = bindingReferenceOf(item, map, imports);
-				const packageName = resolvePackageName(imports, item.text, packageLookup);
-
-				if (
-					packageName === undefined &&
-					(packageLookup.byModuleExport.size > 0 || packageLookup.byModuleSole.size > 0)
-				) {
-					diagnostics.push({
-						severity: "error",
-						reason: "UnknownPackageBinding",
-						message: `Package binding "${item.text}" does not match any configured package registration.`,
-						subjects: [path, item.text],
-						location: { path, span: itemSpan },
-					});
-					draftValid = false;
-				}
+				const packageName = checkPackageBinding(item, binding);
 
 				selection = {
 					...(packageName === undefined ? {} : { packageName }),
@@ -1194,30 +1258,21 @@ export const analyzeDraftFile = (options: {
 				}
 
 				const binding = bindingReferenceOf(unwrappedPkg, map, imports);
-				const packageName = resolvePackageName(imports, unwrappedPkg.text, packageLookup);
+				const packageName = checkPackageBinding(unwrappedPkg, binding);
+				const parsedChanges =
+					changesExpr === undefined
+						? { refs: [], valid: true }
+						: parseChangeArray(changesExpr);
 
-				if (
-					packageName === undefined &&
-					(packageLookup.byModuleExport.size > 0 || packageLookup.byModuleSole.size > 0)
-				) {
-					diagnostics.push({
-						severity: "error",
-						reason: "UnknownPackageBinding",
-						message: `Package binding "${unwrappedPkg.text}" does not match any configured package registration.`,
-						subjects: [path, unwrappedPkg.text],
-						location: { path, span: binding.span },
-					});
-					draftValid = false;
-				}
+				if (!parsedChanges.valid) draftValid = false;
 
-				const changes = changesExpr === undefined ? [] : parseChangeArray(changesExpr);
 				selection = {
 					...(packageName === undefined ? {} : { packageName }),
 					binding,
 					bare: false,
 					...(previous === undefined ? {} : { previous }),
 					...(version === undefined ? {} : { version }),
-					changes,
+					changes: parsedChanges.refs,
 					span: itemSpan,
 					range: itemRange,
 				};
@@ -1235,13 +1290,15 @@ export const analyzeDraftFile = (options: {
 				continue;
 			}
 
-			// Detect duplicate package assignments within one draft.
+			// Detect duplicate package assignments within one draft, preserving imported identity.
 			const pkgKey =
 				selection.packageName !== undefined
 					? `pkg:${selection.packageName}`
 					: selection.binding.target?.kind === "relative"
-						? `rel:${selection.binding.target.resolvedPath}#${selection.binding.importedName ?? ""}`
-						: `local:${selection.binding.localName}`;
+						? `rel:${pathResolver.canonical(selection.binding.target.resolvedPath)}#${selection.binding.importedName ?? ""}`
+						: selection.binding.target?.kind === "package"
+							? `ext:${selection.binding.target.specifier}#${selection.binding.importedName ?? ""}`
+							: `local:${selection.binding.localName}`;
 			const pkgLabel = selection.packageName ?? selection.binding.localName;
 			const previousPkg = seenPackages.get(pkgKey);
 
@@ -1286,7 +1343,7 @@ export const analyzeDraftFile = (options: {
 				} else if (ref.kind === "unmanaged-import") {
 					changeKey =
 						ref.target.kind === "relative"
-							? `unmanaged:${ref.target.resolvedPath}#${ref.importedName}`
+							? `unmanaged:${pathResolver.canonical(ref.target.resolvedPath)}#${ref.importedName}`
 							: `unmanaged:${ref.target.specifier}#${ref.importedName}`;
 					changeLabel = ref.localName;
 					refSpan = ref.span;
@@ -1330,7 +1387,6 @@ export const analyzeDraftFile = (options: {
 		};
 	};
 
-	// Pass 1: collect local declarations and exported const drafts.
 	for (const statement of sourceFile.statements) {
 		if (isImportDeclaration(statement) || isTypeOnlyStatement(statement)) continue;
 
@@ -1395,16 +1451,19 @@ export const analyzeDraftFile = (options: {
 						imports,
 						definitions,
 						localFactories,
+						localBindings,
 						expression: init,
 						declarationNode: statement,
 						...(exported ? { exportName: name } : {}),
 						localName: name,
 						pendingPaths,
-						allowImportedFallback: true,
 					});
 
 					if (extracted.declaration !== undefined) {
 						diagnostics.push(...extracted.diagnostics);
+
+						if (!extracted.declaration.relocatable) uncertain = true;
+
 						localChanges.set(name, extracted.declaration);
 						continue;
 					}
@@ -1561,31 +1620,46 @@ export const analyzeDraftFile = (options: {
 	};
 };
 
-export const analyzePackageModule = (
-	path: string,
-	sourceFile: SourceFile,
-	map: LineMap,
-	knownPaths: ReadonlySet<string>,
-	versionsDir: string,
-	expectedExportName?: string,
-): {
+export const analyzePackageModule = (options: {
+	readonly path: string;
+	readonly sourceFile: SourceFile;
+	readonly map: LineMap;
+	readonly pathResolver: PathResolver;
+	readonly versionsDir: string;
+	readonly configuredPackageName: string;
+	readonly expectedExportName?: string;
+}): {
 	readonly imports: ReadonlyArray<ImportEntry>;
 	readonly registration?: PackageRegistration;
 	readonly versionModulePaths: ReadonlyArray<string>;
+	readonly diagnostics: ReadonlyArray<Diagnostic>;
 } => {
-	const imports = extractImports(path, sourceFile, map, knownPaths);
+	const {
+		path,
+		sourceFile,
+		map,
+		pathResolver,
+		versionsDir,
+		configuredPackageName,
+		expectedExportName,
+	} = options;
+	const imports = extractImports(path, sourceFile, map, pathResolver);
+	const diagnostics: Array<Diagnostic> = [];
 	const normalizedVersionsDir = `${normalizeRelativePath(versionsDir).replace(/\/+$/, "")}/`;
 	const indexPath = `${normalizedVersionsDir}index.ts`;
+	const canonicalVersionsPrefix = pathResolver.canonical(normalizedVersionsDir);
+	const canonicalIndexPath = pathResolver.canonical(indexPath);
 	const versionModulePaths: Array<string> = [];
 
 	for (const entry of imports.entries) {
 		if (entry.isTypeOnly || entry.target.kind !== "relative") continue;
 
 		const resolved = entry.target.resolvedPath;
+		const canonical = pathResolver.canonical(resolved);
 
 		if (
-			resolved.startsWith(normalizedVersionsDir) &&
-			resolved !== indexPath &&
+			canonical.startsWith(canonicalVersionsPrefix) &&
+			canonical !== canonicalIndexPath &&
 			!versionModulePaths.includes(resolved)
 		) {
 			versionModulePaths.push(resolved);
@@ -1626,16 +1700,51 @@ export const analyzePackageModule = (
 		}
 	}
 
-	const registration =
-		expectedExportName === undefined
-			? registrations[0]
-			: (registrations.find((entry) => entry.exportName === expectedExportName) ??
-				registrations[0]);
+	let registration: PackageRegistration | undefined;
+
+	if (expectedExportName !== undefined) {
+		registration = registrations.find((entry) => entry.exportName === expectedExportName);
+
+		if (registration === undefined) {
+			diagnostics.push({
+				severity: "error",
+				reason: "UnknownPackageBinding",
+				message: `Package module ${path} does not export a Package.make(...) binding named "${expectedExportName}" for ${configuredPackageName}.`,
+				subjects: [configuredPackageName, path, expectedExportName],
+				location: { path },
+			});
+		}
+	} else if (registrations.length === 1) {
+		registration = registrations[0];
+	} else if (registrations.length > 1) {
+		const byName = registrations.filter((entry) => entry.packageName === configuredPackageName);
+
+		if (byName.length === 1) {
+			registration = byName[0];
+		} else {
+			diagnostics.push({
+				severity: "error",
+				reason: "UnknownPackageBinding",
+				message: `Package module ${path} exports multiple Package.make(...) bindings; configure exportName for ${configuredPackageName}.`,
+				subjects: [configuredPackageName, path],
+				location: { path },
+			});
+		}
+	} else {
+		diagnostics.push({
+			severity: "error",
+			reason: "UnknownPackageBinding",
+			message: `Package module ${path} exports no Package.make(...) binding for ${configuredPackageName}.`,
+			subjects: [configuredPackageName, path],
+			location: { path },
+		});
+	}
 
 	return {
 		imports: imports.entries,
 		...(registration === undefined ? {} : { registration }),
 		versionModulePaths,
+		diagnostics,
 	};
 };
 
@@ -1643,16 +1752,17 @@ export const analyzeManagedIndex = (
 	path: string,
 	sourceFile: SourceFile,
 	map: LineMap,
-	knownPaths: ReadonlySet<string>,
+	pathResolver: PathResolver,
 	versionsDir: string,
 ): {
 	readonly index: ManagedIndex;
 	readonly imports: ReadonlyArray<ImportEntry>;
 	readonly diagnostics: ReadonlyArray<Diagnostic>;
 } => {
-	const imports = extractImports(path, sourceFile, map, knownPaths);
+	const imports = extractImports(path, sourceFile, map, pathResolver);
 	const diagnostics: Array<Diagnostic> = [];
 	const normalizedVersionsDir = `${normalizeRelativePath(versionsDir).replace(/\/+$/, "")}/`;
+	const canonicalVersionsPrefix = pathResolver.canonical(normalizedVersionsDir);
 	const firstLine = map.text.split("\n")[0] ?? "";
 
 	if (!firstLine.startsWith(GenConfig.headerPrefix)) {
@@ -1685,7 +1795,7 @@ export const analyzeManagedIndex = (
 
 		if (
 			entry.target.kind !== "relative" ||
-			!entry.target.resolvedPath.startsWith(normalizedVersionsDir)
+			!pathResolver.canonical(entry.target.resolvedPath).startsWith(canonicalVersionsPrefix)
 		) {
 			diagnostics.push({
 				severity: "error",
@@ -1752,7 +1862,7 @@ export const analyzeManagedIndex = (
 				continue;
 			}
 
-			const key = `${imported.entry.target.resolvedPath}#${imported.binding.importedName}`;
+			const key = `${pathResolver.canonical(imported.entry.target.resolvedPath)}#${imported.binding.importedName}`;
 
 			if (seen.has(key)) {
 				diagnostics.push({
@@ -1841,19 +1951,21 @@ export const analyzeManagedIndex = (
 	};
 };
 
+const emptyLocalBindings: ReadonlySet<string> = new Set();
+
 export const analyzeVersionModule = (options: {
 	readonly path: string;
 	readonly sourceFile: SourceFile;
 	readonly map: LineMap;
-	readonly knownPaths: ReadonlySet<string>;
+	readonly pathResolver: PathResolver;
 	readonly definitions: DefinitionLookup;
 	readonly pendingPaths: ReadonlySet<string>;
 }): {
 	readonly module: VersionModule;
 	readonly diagnostics: ReadonlyArray<Diagnostic>;
 } => {
-	const { path, sourceFile, map, knownPaths, definitions, pendingPaths } = options;
-	const imports = extractImports(path, sourceFile, map, knownPaths);
+	const { path, sourceFile, map, pathResolver, definitions, pendingPaths } = options;
+	const imports = extractImports(path, sourceFile, map, pathResolver);
 	const diagnostics: Array<Diagnostic> = [];
 	const localFactories = new Map<string, "change" | "release" | "definitions">();
 	const localChanges = new Map<string, ChangeDeclaration>();
@@ -1912,6 +2024,17 @@ export const analyzeVersionModule = (options: {
 		const changes: Array<DraftChangeReference> = [];
 
 		for (const property of opts.properties) {
+			if (isSpreadAssignment(property)) {
+				diagnostics.push({
+					severity: "error",
+					reason: "InvalidVersionModule",
+					message: "Spread properties are not supported in Version.make options.",
+					subjects: [path, id],
+					location: locationOf(path, map, property),
+				});
+				continue;
+			}
+
 			const propName = isPropertyAssignment(property)
 				? propertyNameText(property.name)
 				: isShorthandPropertyAssignment(property) && isIdentifier(property.name)
@@ -1923,11 +2046,32 @@ export const analyzeVersionModule = (options: {
 					? property.name
 					: undefined;
 
-			if (propName === "previous" && propValue !== undefined) {
+			if (propName === undefined || propValue === undefined) {
+				diagnostics.push({
+					severity: "error",
+					reason: "InvalidVersionModule",
+					message: "Unsupported property form in Version.make options.",
+					subjects: [path, id],
+					location: locationOf(path, map, property),
+				});
+				continue;
+			}
+
+			if (propName === "previous") {
 				const prevExpr = unwrapExpression(propValue);
 
 				if (isIdentifier(prevExpr)) {
-					previous = bindingReferenceOf(prevExpr, map, imports);
+					if (imports.byLocal.get(prevExpr.text)?.binding.isTypeOnly) {
+						diagnostics.push({
+							severity: "error",
+							reason: "InvalidVersionModule",
+							message: `Version.make previous "${prevExpr.text}" is imported as type-only.`,
+							subjects: [path, id, prevExpr.text],
+							location: locationOf(path, map, prevExpr),
+						});
+					} else {
+						previous = bindingReferenceOf(prevExpr, map, imports);
+					}
 				} else {
 					diagnostics.push({
 						severity: "error",
@@ -1937,7 +2081,7 @@ export const analyzeVersionModule = (options: {
 						location: locationOf(path, map, prevExpr),
 					});
 				}
-			} else if (propName === "changes" && propValue !== undefined) {
+			} else if (propName === "changes") {
 				const changesArray = unwrapExpression(propValue);
 
 				if (!isArrayLiteralExpression(changesArray)) {
@@ -1952,6 +2096,17 @@ export const analyzeVersionModule = (options: {
 				}
 
 				for (const element of changesArray.elements) {
+					if (isSpreadElement(element)) {
+						diagnostics.push({
+							severity: "error",
+							reason: "InvalidVersionModule",
+							message: "Spread elements are not supported in Version.make changes.",
+							subjects: [path, id],
+							location: locationOf(path, map, element),
+						});
+						continue;
+					}
+
 					const item = unwrapExpression(element);
 
 					if (isIdentifier(item)) {
@@ -1964,21 +2119,46 @@ export const analyzeVersionModule = (options: {
 
 						const imported = imports.byLocal.get(item.text);
 						const range = rangeOf(map, item);
+						const span = spanOfRange(map, range);
 
 						if (imported !== undefined) {
+							if (imported.binding.isTypeOnly) {
+								diagnostics.push({
+									severity: "error",
+									reason: "InvalidVersionModule",
+									message: `Version.make change "${item.text}" is imported as type-only.`,
+									subjects: [path, id, item.text],
+									location: { path, span },
+								});
+								changes.push({
+									kind: "unresolved",
+									expression: textOf(map, item),
+									span,
+									range,
+								});
+								continue;
+							}
+
 							changes.push({
 								kind: "unmanaged-import",
 								localName: item.text,
 								importedName: imported.binding.importedName,
 								target: imported.entry.target,
-								span: spanOfRange(map, range),
+								span,
 								range,
 							});
 						} else {
+							diagnostics.push({
+								severity: "error",
+								reason: "InvalidVersionModule",
+								message: `Version.make change "${item.text}" is neither a local change declaration nor an import.`,
+								subjects: [path, id, item.text],
+								location: { path, span },
+							});
 							changes.push({
 								kind: "unresolved",
 								expression: textOf(map, item),
-								span: spanOfRange(map, range),
+								span,
 								range,
 							});
 						}
@@ -1989,15 +2169,32 @@ export const analyzeVersionModule = (options: {
 							imports,
 							definitions,
 							localFactories,
+							localBindings: emptyLocalBindings,
 							expression: item,
 							pendingPaths,
-							allowImportedFallback: true,
 						});
 						diagnostics.push(...extracted.diagnostics);
 
 						if (extracted.declaration !== undefined) {
 							changes.push({ kind: "inline", change: extracted.declaration });
 						}
+					} else {
+						const range = rangeOf(map, item);
+						const span = spanOfRange(map, range);
+						diagnostics.push({
+							severity: "error",
+							reason: "InvalidVersionModule",
+							message:
+								"Version.make change entries must be local change bindings, imports, or inline change declarations.",
+							subjects: [path, id],
+							location: { path, span },
+						});
+						changes.push({
+							kind: "unresolved",
+							expression: textOf(map, item),
+							span,
+							range,
+						});
 					}
 				}
 			}
@@ -2030,7 +2227,6 @@ export const analyzeVersionModule = (options: {
 			imports,
 			definitions,
 			localFactories,
-			true,
 		);
 
 		if (factory === undefined) return undefined;
@@ -2103,12 +2299,12 @@ export const analyzeVersionModule = (options: {
 					imports,
 					definitions,
 					localFactories,
+					localBindings: emptyLocalBindings,
 					expression: init,
 					declarationNode: statement,
 					...(exported ? { exportName: name } : {}),
 					localName: name,
 					pendingPaths,
-					allowImportedFallback: true,
 				});
 
 				if (extracted.declaration !== undefined) {
@@ -2143,7 +2339,6 @@ export const analyzeVersionModule = (options: {
 				imports,
 				definitions,
 				localFactories,
-				true,
 			);
 			const looksLikeRelease =
 				releaseFactory !== undefined &&

@@ -1,8 +1,9 @@
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
 import { expect, layer } from "@effect/vitest";
 import type { Scope } from "effect";
-import { Effect, FileSystem } from "effect";
+import { Effect, FileSystem, Layer } from "effect";
 
+import { TypeScript } from "@deltafold/typescript";
 import { TypeScriptNode } from "@deltafold/typescript/node";
 import * as GenConfig from "../src/configs/gen.ts";
 import { analyze } from "../src/features/analysis/index.ts";
@@ -659,12 +660,21 @@ layer(NodeFileSystem.layer)("release source analysis integration", (it) => {
 					severity: "warning",
 					location: { path: "packages/widgets/.deltafold/package.ts" },
 				});
-				// Package-local pending file was never opened or added to removals.
+				// Package-local pending file was never opened or added to removals, and the
+				// consuming draft's UnmanagedPendingImport error keeps retries.ts.
 				expect(
 					result.snapshot.reads.has("packages/widgets/.deltafold/changes/local-only.ts"),
 				).toBe(false);
-				expect(result.removals.map((proposal) => proposal.path)).toEqual([
-					".deltafold/changes/retries.ts",
+				expect(result.draftFiles[0]?.valid).toBe(false);
+				expect(result.draftFiles[0]?.drafts[0]?.valid).toBe(false);
+				expect(result.removals).toEqual([
+					{
+						path: ".deltafold/changes/retries.ts",
+						action: "keep",
+						reasons: ["uncertain-draft"],
+						unconsumedChangeIds: [],
+						remainingDrafts: [],
+					},
 				]);
 			}),
 		compilerTimeout,
@@ -731,6 +741,360 @@ layer(NodeFileSystem.layer)("release source analysis integration", (it) => {
 					action: "keep",
 					remainingDrafts: [".deltafold/drafts/broken.ts"],
 				});
+			}),
+		compilerTimeout,
+	);
+
+	it.effect(
+		"retains pending dependencies of retained pending files, type-only remaining draft imports, and case-insensitive imports",
+		() =>
+			Effect.gen(function* () {
+				const files = {
+					...baseDefinitions,
+					...widgetsPackageFiles,
+					".deltafold/changes/a.ts": [
+						'import { ProjectChange } from "../definitions.ts";',
+						'export const a = ProjectChange.make("change-a", { bump: "minor", area: "api" })`A.`;',
+						"",
+					].join("\n"),
+					".deltafold/changes/b.ts": [
+						'import { ProjectChange } from "../definitions.ts";',
+						'import { a } from "./a.ts";',
+						'export const b = ProjectChange.make("change-b", { bump: "patch", area: "api" }, { reverts: [a] })`B.`;',
+						"",
+					].join("\n"),
+					".deltafold/changes/typed.ts": [
+						'import { ProjectChange } from "../definitions.ts";',
+						'export const typed = ProjectChange.make("change-typed", { bump: "patch", area: "api" })`Typed.`;',
+						"",
+					].join("\n"),
+					".deltafold/changes/fix.ts": [
+						'import { ProjectChange } from "../definitions.ts";',
+						'export const fix = ProjectChange.make("change-fix", { bump: "patch", area: "api" })`Fix.`;',
+						"",
+					].join("\n"),
+					".deltafold/drafts/selected.ts": [
+						'import { ReleaseDraft } from "@deltafold/release";',
+						'import { group } from "../deltafold.config.ts";',
+						'import { a } from "../changes/a.ts";',
+						'import { fix } from "../changes/fix.ts";',
+						'import { typed } from "../changes/typed.ts";',
+						'import { widgets } from "../../packages/widgets/.deltafold/package.ts";',
+						"",
+						"export const selected = ReleaseDraft.make(group, {",
+						"\tpackages: [{ package: widgets, changes: [a, typed, fix] }],",
+						"});",
+						"",
+					].join("\n"),
+					".deltafold/drafts/remaining.ts": [
+						'import { ReleaseDraft } from "@deltafold/release";',
+						'import { group } from "../deltafold.config.ts";',
+						'import { b } from "../changes/b.ts";',
+						'import { fix } from "../changes/Fix.ts";',
+						'import type { typed } from "../changes/typed.ts";',
+						'import { widgets } from "../../packages/widgets/.deltafold/package.ts";',
+						"",
+						"type KeptType = typeof typed;",
+						"export const remaining = ReleaseDraft.make(group, {",
+						"\tpackages: [{ package: widgets, changes: [b, fix] }],",
+						"});",
+						"",
+					].join("\n"),
+				};
+
+				const root = yield* fixture(files);
+				const caseInsensitive = Layer.effect(
+					TypeScript.Workspace,
+					Effect.map(TypeScript.Workspace, (workspace) => ({
+						...workspace,
+						canonical: (absolutePath: string) => absolutePath.toLowerCase(),
+					})),
+				).pipe(Layer.provide(TypeScriptNode.layer({ root })));
+				const result = yield* analyze({
+					packages: [configuredPackages[0]],
+					consumingDrafts: [".deltafold/drafts/selected.ts"],
+				}).pipe(
+					// oxlint-disable-next-line effecttsgo/strict-effect-provide -- each integration test scopes its own temporary root
+					Effect.provide(caseInsensitive),
+				);
+
+				expect(
+					result.removals.find((r) => r.path === ".deltafold/changes/a.ts"),
+				).toMatchObject({
+					action: "keep",
+					reasons: expect.arrayContaining(["referenced-by-retained-pending"]),
+				});
+				expect(
+					result.removals.find((r) => r.path === ".deltafold/changes/b.ts"),
+				).toMatchObject({
+					action: "keep",
+					reasons: expect.arrayContaining([
+						"unsafe-relocation",
+						"referenced-by-remaining-draft",
+					]),
+				});
+				expect(
+					result.removals.find((r) => r.path === ".deltafold/changes/typed.ts"),
+				).toMatchObject({
+					action: "keep",
+					reasons: expect.arrayContaining(["referenced-by-remaining-draft"]),
+					remainingDrafts: [".deltafold/drafts/remaining.ts"],
+				});
+				expect(
+					result.removals.find((r) => r.path === ".deltafold/changes/fix.ts"),
+				).toMatchObject({
+					action: "keep",
+					reasons: expect.arrayContaining(["referenced-by-remaining-draft"]),
+					remainingDrafts: [".deltafold/drafts/remaining.ts"],
+				});
+			}),
+		compilerTimeout,
+	);
+
+	it.effect(
+		"rejects type-only change values, conflicting pending exports, and draft-local relocation dependencies",
+		() =>
+			Effect.gen(function* () {
+				const files = {
+					...baseDefinitions,
+					...widgetsPackageFiles,
+					".deltafold/changes/next.ts": [
+						'import { ProjectChange } from "../definitions.ts";',
+						'export const next = ProjectChange.make("next-id", { bump: "patch", area: "api" })`Next.`;',
+						"",
+					].join("\n"),
+					".deltafold/changes/conflict.ts": [
+						'import { ProjectChange } from "../definitions.ts";',
+						'export const fix = ProjectChange.make("fix-one", { bump: "patch", area: "api" })`One.`;',
+						'export const fix = ProjectChange.make("fix-two", { bump: "patch", area: "api" })`Two.`;',
+						"",
+					].join("\n"),
+					".deltafold/changes/reverted.ts": [
+						'import { ProjectChange } from "../definitions.ts";',
+						'export const reverted = ProjectChange.make("reverted-id", { bump: "minor", area: "api" })`Rev.`;',
+						"",
+					].join("\n"),
+					".deltafold/drafts/bad.ts": [
+						'import { Change } from "deltafold";',
+						'import { ReleaseDraft } from "@deltafold/release";',
+						'import { group } from "../deltafold.config.ts";',
+						'import { fix } from "../changes/conflict.ts";',
+						'import type { next } from "../changes/next.ts";',
+						'import { reverted } from "../changes/reverted.ts";',
+						'import { widgets } from "../../packages/widgets/.deltafold/package.ts";',
+						"",
+						'const area = "api";',
+						'const localRevert = Change.make("local-revert", { area }, { reverts: [reverted] })`Revert ${area}.`;',
+						"export const bad = ReleaseDraft.make(group, {",
+						"\tpackages: [",
+						"\t\t{",
+						"\t\t\tpackage: widgets,",
+						"\t\t\tchanges: [",
+						"\t\t\t\tnext,",
+						"\t\t\t\tfix,",
+						"\t\t\t\treverted,",
+						"\t\t\t\tlocalRevert,",
+						'\t\t\t\tChange.make("inline-local", { area })`Inline ${area}.`,',
+						"\t\t\t],",
+						"\t\t},",
+						"\t],",
+						"});",
+						"",
+					].join("\n"),
+				};
+
+				const { result } = yield* runAnalysis(files, { packages: [configuredPackages[0]] });
+
+				expect(result.draftFiles[0]?.valid).toBe(false);
+				expect(result.draftFiles[0]?.drafts[0]?.valid).toBe(false);
+				expect(
+					result.diagnostics.some(
+						(d) =>
+							d.location?.path === ".deltafold/drafts/bad.ts" &&
+							d.message.includes("type-only"),
+					),
+				).toBe(true);
+				expect(
+					result.diagnostics.some(
+						(d) =>
+							d.location?.path === ".deltafold/changes/conflict.ts" &&
+							d.message.includes('Export "fix" is declared more than once'),
+					),
+				).toBe(true);
+				expect(
+					result.diagnostics.filter(
+						(d) =>
+							d.reason === "UnsafeRelocation" &&
+							d.location?.path === ".deltafold/drafts/bad.ts",
+					).length,
+				).toBeGreaterThanOrEqual(3);
+
+				const inlineSelection = result.draftFiles[0]?.drafts[0]?.packages[0]?.changes.find(
+					(ref) => ref.kind === "inline" && ref.change.id === "inline-local",
+				);
+				expect(
+					inlineSelection?.kind === "inline" ? inlineSelection.change.relocatable : true,
+				).toBe(false);
+				expect(result.removals.every((proposal) => proposal.action === "keep")).toBe(true);
+			}),
+		compilerTimeout,
+	);
+
+	it.effect(
+		"preserves package export identity across shared modules, missing export names, and aliased package imports",
+		() =>
+			Effect.gen(function* () {
+				const files = {
+					...baseDefinitions,
+					"packages/shared.ts": [
+						'import { History, Package } from "deltafold";',
+						'export const widgets = Package.make("@acme/widgets", { history: History.make({ versions: [], migrations: [] }) });',
+						'export const other = Package.make("@acme/other", { history: History.make({ versions: [], migrations: [] }) });',
+						"",
+					].join("\n"),
+					".deltafold/changes/fix.ts": [
+						'import { ProjectChange } from "../definitions.ts";',
+						'export const fix = ProjectChange.make("fix-id", { bump: "patch", area: "api" })`Fix.`;',
+						"",
+					].join("\n"),
+					".deltafold/drafts/wrong-export.ts": [
+						'import { ReleaseDraft } from "@deltafold/release";',
+						'import { group } from "../deltafold.config.ts";',
+						'import { fix } from "../changes/fix.ts";',
+						'import { other } from "../../packages/shared.ts";',
+						"",
+						"export const wrongExport = ReleaseDraft.make(group, {",
+						"\tpackages: [{ package: other, changes: [fix] }],",
+						"});",
+						"",
+					].join("\n"),
+				};
+
+				// 1. Selecting an unconfigured export (`other`) from a module that registers `widgets`
+				//    must report UnknownPackageBinding and keep `fix.ts`.
+				const first = yield* runAnalysis(files, {
+					packages: [
+						{
+							name: "@acme/widgets",
+							versionsDir: "packages/widgets/.deltafold/versions",
+							module: "packages/shared.ts",
+							exportName: "widgets",
+						},
+					],
+				});
+				expect(
+					first.result.draftFiles[0]?.drafts[0]?.packages[0]?.packageName,
+				).toBeUndefined();
+				expect(
+					first.result.diagnostics.some(
+						(d) =>
+							d.reason === "UnknownPackageBinding" &&
+							d.location?.path === ".deltafold/drafts/wrong-export.ts",
+					),
+				).toBe(true);
+				expect(first.result.removals[0]).toMatchObject({ action: "keep" });
+
+				// 2. Configuring a missing `exportName` reports UnknownPackageBinding instead of
+				//    silently substituting the first export.
+				const missingExport = yield* runAnalysis(files, {
+					packages: [
+						{
+							name: "@acme/widgets",
+							versionsDir: "packages/widgets/.deltafold/versions",
+							module: "packages/shared.ts",
+							exportName: "nonexistent",
+						},
+					],
+				});
+				expect(missingExport.result.packages[0]?.registration).toBeUndefined();
+				expect(
+					missingExport.result.diagnostics.some(
+						(d) =>
+							d.reason === "UnknownPackageBinding" &&
+							d.location?.path === "packages/shared.ts",
+					),
+				).toBe(true);
+
+				// 3. Aliased external package imports detect duplicates without a configured module lookup.
+				const aliased = yield* runAnalysis(
+					{
+						...baseDefinitions,
+						".deltafold/changes/fix.ts": files[".deltafold/changes/fix.ts"],
+						".deltafold/drafts/aliased.ts": [
+							'import { ReleaseDraft } from "@deltafold/release";',
+							'import { widgets, widgets as w } from "@acme/widgets/delta";',
+							'import { group } from "../deltafold.config.ts";',
+							'import { fix } from "../changes/fix.ts";',
+							"",
+							"export const aliased = ReleaseDraft.make(group, {",
+							"\tpackages: [widgets, { package: w, changes: [fix] }],",
+							"});",
+							"",
+						].join("\n"),
+					},
+					{},
+				);
+				expect(
+					aliased.result.diagnostics.some(
+						(d) => d.reason === "DuplicatePackageAssignment",
+					),
+				).toBe(true);
+				expect(aliased.result.removals[0]).toMatchObject({ action: "keep" });
+			}),
+		compilerTimeout,
+	);
+
+	it.effect(
+		"diagnoses spread change arrays in version modules and mismatched release entries in managed indexes",
+		() =>
+			Effect.gen(function* () {
+				const files = {
+					...baseDefinitions,
+					"packages/widgets/.deltafold/versions/1.0.0.ts": [
+						'import { Version } from "deltafold";',
+						'import { ProjectChange } from "../../../../.deltafold/definitions.ts";',
+						"",
+						'const change = ProjectChange.make("c1", { bump: "patch", area: "api" })`C1.`;',
+						"const cs = [change];",
+						'export const version = Version.make("1.0.0", { changes: [...cs] });',
+						"",
+					].join("\n"),
+					"packages/widgets/.deltafold/versions/index.ts": [
+						GenConfig.header,
+						'import { version as v } from "./1.0.0.ts";',
+						"",
+						"export const versions = [v] as const;",
+						"export const releases = [v] as const;",
+						"",
+					].join("\n"),
+				};
+
+				const { result } = yield* runAnalysis(files, {
+					packages: [
+						{
+							name: "@acme/widgets",
+							versionsDir: "packages/widgets/.deltafold/versions",
+						},
+					],
+				});
+
+				const history = result.packages[0];
+				expect(history?.versions[0]?.valid).toBe(false);
+				expect(history?.index?.valid).toBe(false);
+				expect(
+					result.diagnostics.some(
+						(d) =>
+							d.reason === "InvalidVersionModule" &&
+							d.location?.path === "packages/widgets/.deltafold/versions/1.0.0.ts",
+					),
+				).toBe(true);
+				expect(
+					result.diagnostics.some(
+						(d) =>
+							d.reason === "InvalidVersionIndex" &&
+							d.location?.path === "packages/widgets/.deltafold/versions/index.ts",
+					),
+				).toBe(true);
 			}),
 		compilerTimeout,
 	);

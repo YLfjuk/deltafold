@@ -339,6 +339,7 @@ export type ChangeUsage = {
 export type KeepReason =
 	| "unconsumed-changes"
 	| "referenced-by-remaining-draft"
+	| "referenced-by-retained-pending"
 	| "uncertain-pending-file"
 	| "uncertain-draft"
 	| "duplicate-change-id"

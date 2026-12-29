@@ -13,7 +13,7 @@ import {
 	positionAt,
 	splitBom,
 } from "./ast.ts";
-import type { LineMap } from "./ast.ts";
+import type { LineMap, PathResolver } from "./ast.ts";
 import {
 	analyzeDefinitionsModule,
 	analyzeDraftFile,
@@ -64,6 +64,9 @@ const addToMapSet = (map: Map<string, Set<string>>, key: string, value: string) 
 	set.add(value);
 	map.set(key, set);
 };
+
+const changeKeyOf = (filePath: string, exportName: string, changeId: string) =>
+	`${filePath}#${exportName}#${changeId}`;
 
 const compilerRequest = <A>(send: () => Promise<A>) =>
 	Effect.tryPromise({
@@ -173,13 +176,16 @@ const isConsumedDraft = (
 	draftPath: string,
 	exportName: string,
 	targets: ReadonlyArray<TargetDraft> | undefined,
+	canonical: (relativePath: string) => string,
 ): boolean => {
 	if (targets === undefined) return true;
 
+	const draftKey = canonical(draftPath);
+
 	return targets.some((target) =>
 		typeof target === "string"
-			? normalizeRelativePath(target) === draftPath
-			: normalizeRelativePath(target.path) === draftPath && target.exportName === exportName,
+			? canonical(target) === draftKey
+			: canonical(target.path) === draftKey && target.exportName === exportName,
 	);
 };
 
@@ -200,6 +206,9 @@ export const analyze = (
 		const diagnostics: Array<Diagnostic> = [];
 		const reads = new Map<string, string>();
 		const globs: Array<FreshnessSnapshot["globs"][number]> = [];
+
+		const canonicalKey = (relativePath: string) =>
+			workspace.canonical(workspace.absolute(normalizeRelativePath(relativePath)));
 
 		const readKnown = (path: string) =>
 			Effect.gen(function* () {
@@ -230,15 +239,23 @@ export const analyze = (
 		const pendingList = matchedPending.filter(isRootPendingPath);
 		globs.push({ patterns: pendingPatterns, matched: pendingList });
 		const pendingPaths = new Set(pendingList);
+		const pendingByCanonical = new Map<string, string>(
+			pendingList.map((path) => [canonicalKey(path), path]),
+		);
 
 		// 2. Discover configured `.deltafold` drafts.
 		const draftPatterns = options.drafts ?? defaultDraftPatterns;
 		const matchedDrafts =
 			draftPatterns.length === 0 ? [] : yield* workspace.match(draftPatterns);
 		const draftList = Arr.sort(
-			[...new Set(matchedDrafts.filter((path) => !pendingPaths.has(path)))],
+			[
+				...new Set(
+					matchedDrafts.filter((path) => !pendingByCanonical.has(canonicalKey(path))),
+				),
+			],
 			Order.String,
 		);
+		const draftCanonicalSet = new Set(draftList.map(canonicalKey));
 
 		if (draftPatterns.length > 0) {
 			globs.push({ patterns: draftPatterns, matched: draftList });
@@ -249,7 +266,7 @@ export const analyze = (
 
 			const normalized = normalizeRelativePath(pattern);
 
-			if (!draftList.includes(normalized)) {
+			if (!draftCanonicalSet.has(canonicalKey(normalized))) {
 				diagnostics.push({
 					severity: "error",
 					reason: "MissingFile",
@@ -397,7 +414,6 @@ export const analyze = (
 			});
 		}
 
-		// Read primary pending and draft files.
 		for (const path of pendingList) yield* readKnown(path);
 
 		for (const path of draftList) yield* readKnown(path);
@@ -451,10 +467,21 @@ export const analyze = (
 		diagnostics.push(...primaryBatch.diagnostics);
 		const allParsed = new Map<string, ParsedSource>(primaryBatch.parsed);
 
+		const knownByCanonical = new Map<string, string>();
+		const registerKnown = (path: string) => {
+			knownByCanonical.set(canonicalKey(path), path);
+		};
+
+		for (const path of primaryPaths) registerKnown(path);
+
+		const pathResolver: PathResolver = {
+			canonical: canonicalKey,
+			resolveKnown: (relativePath) => knownByCanonical.get(canonicalKey(relativePath)),
+		};
+
 		// 5. Discover 1 bounded hop of direct relative targets:
 		//    - direct `.deltafold/` definition modules imported by primary files
 		//    - version modules inside each package's `versionsDir` referenced by its managed index or package module
-		const knownPaths = new Set<string>(primaryPaths);
 		const followUpPaths = new Set<string>();
 		const packageVersionTargets = new Map<string, Array<string>>();
 		const packageRegistrations = new Map<string, PackageRegistration>();
@@ -472,6 +499,10 @@ export const analyze = (
 				for (const candidate of candidatePaths(rawPath)) {
 					if (!predicate(candidate)) continue;
 
+					const known = pathResolver.resolveKnown(candidate);
+
+					if (known !== undefined) return known;
+
 					const text = yield* readOptional(candidate);
 
 					if (text !== undefined) return candidate;
@@ -480,11 +511,15 @@ export const analyze = (
 				return undefined;
 			});
 
-		// Pre-scan primary imports for `.deltafold/` support definitions.
 		for (const parsed of primaryBatch.parsed.values()) {
 			if (parsed.hasSyntaxErrors) continue;
 
-			const imports = extractImports(parsed.path, parsed.sourceFile, parsed.map, knownPaths);
+			const imports = extractImports(
+				parsed.path,
+				parsed.sourceFile,
+				parsed.map,
+				pathResolver,
+			);
 
 			for (const entry of imports.entries) {
 				if (entry.isTypeOnly || entry.target.kind !== "relative") continue;
@@ -497,28 +532,31 @@ export const analyze = (
 				if (found !== undefined && !allParsed.has(found)) {
 					definitionPaths.add(found);
 					followUpPaths.add(found);
-					knownPaths.add(found);
+					registerKnown(found);
 				}
 			}
 		}
 
-		// Pre-analyze package modules and managed indexes to collect referenced version modules.
 		for (const pkg of normalizedPackages) {
 			const targets = [...pkg.explicitVersions];
-			const versionsPrefix = `${pkg.versionsDir}/`;
+			const canonicalVersionsPrefix = canonicalKey(`${pkg.versionsDir}/`);
 
 			if (pkg.modulePath !== undefined) {
 				const parsed = allParsed.get(pkg.modulePath);
 
 				if (parsed !== undefined && !parsed.hasSyntaxErrors) {
-					const analyzed = analyzePackageModule(
-						pkg.modulePath,
-						parsed.sourceFile,
-						parsed.map,
-						knownPaths,
-						pkg.versionsDir,
-						pkg.config.exportName,
-					);
+					const analyzed = analyzePackageModule({
+						path: pkg.modulePath,
+						sourceFile: parsed.sourceFile,
+						map: parsed.map,
+						pathResolver,
+						versionsDir: pkg.versionsDir,
+						configuredPackageName: pkg.config.name,
+						...(pkg.config.exportName === undefined
+							? {}
+							: { expectedExportName: pkg.config.exportName }),
+					});
+					diagnostics.push(...analyzed.diagnostics);
 					nonDraftImports.set(pkg.modulePath, analyzed.imports);
 
 					if (analyzed.registration !== undefined) {
@@ -527,7 +565,7 @@ export const analyze = (
 
 					for (const versionPath of analyzed.versionModulePaths) {
 						const found = yield* resolveOptionalCandidate(versionPath, (candidate) =>
-							candidate.startsWith(versionsPrefix),
+							canonicalKey(candidate).startsWith(canonicalVersionsPrefix),
 						);
 
 						if (found !== undefined) {
@@ -535,7 +573,7 @@ export const analyze = (
 
 							if (!allParsed.has(found)) {
 								followUpPaths.add(found);
-								knownPaths.add(found);
+								registerKnown(found);
 							}
 						}
 					}
@@ -566,7 +604,7 @@ export const analyze = (
 						pkg.indexPath,
 						parsed.sourceFile,
 						parsed.map,
-						knownPaths,
+						pathResolver,
 						pkg.versionsDir,
 					);
 					diagnostics.push(...analyzed.diagnostics);
@@ -576,7 +614,8 @@ export const analyze = (
 					for (const entry of [...analyzed.index.versions, ...analyzed.index.releases]) {
 						const found = yield* resolveOptionalCandidate(
 							entry.modulePath,
-							(candidate) => candidate.startsWith(versionsPrefix),
+							(candidate) =>
+								canonicalKey(candidate).startsWith(canonicalVersionsPrefix),
 						);
 
 						if (found !== undefined) {
@@ -584,7 +623,7 @@ export const analyze = (
 
 							if (!allParsed.has(found)) {
 								followUpPaths.add(found);
-								knownPaths.add(found);
+								registerKnown(found);
 							}
 						} else {
 							diagnostics.push({
@@ -615,7 +654,6 @@ export const analyze = (
 				allParsed.set(path, parsed);
 			}
 
-			// One check for `.deltafold/` definitions imported by follow-up version modules.
 			const extraDefinitions: Array<string> = [];
 
 			for (const parsed of followUpBatch.parsed.values()) {
@@ -625,7 +663,7 @@ export const analyze = (
 					parsed.path,
 					parsed.sourceFile,
 					parsed.map,
-					knownPaths,
+					pathResolver,
 				);
 
 				for (const entry of imports.entries) {
@@ -639,7 +677,7 @@ export const analyze = (
 					if (found !== undefined && !allParsed.has(found)) {
 						definitionPaths.add(found);
 						extraDefinitions.push(found);
-						knownPaths.add(found);
+						registerKnown(found);
 					}
 				}
 			}
@@ -679,7 +717,7 @@ export const analyze = (
 				path,
 				parsed.sourceFile,
 				parsed.map,
-				knownPaths,
+				pathResolver,
 			);
 			definitions.push(analyzed.module);
 			definitionLookup.set(path, analyzed.exportKinds);
@@ -690,7 +728,10 @@ export const analyze = (
 		// 8. Analyze root pending files under `.deltafold/changes/`.
 		const pendingFiles: Array<PendingFile> = [];
 		const pendingFileByPath = new Map<string, PendingFile>();
-		const pendingChangesByPath = new Map<string, Map<string, ChangeDeclaration>>();
+		const pendingChangesByPath = new Map<
+			string,
+			Map<string, ChangeDeclaration | "ambiguous">
+		>();
 		const changeIdOwners = new Map<
 			string,
 			Array<{ readonly path: string; readonly change: ChangeDeclaration }>
@@ -716,7 +757,7 @@ export const analyze = (
 				path,
 				parsed.sourceFile,
 				parsed.map,
-				knownPaths,
+				pathResolver,
 				definitionLookup,
 				pendingPaths,
 			);
@@ -724,10 +765,16 @@ export const analyze = (
 			pendingFileByPath.set(path, analyzed.file);
 			diagnostics.push(...analyzed.diagnostics);
 
-			const byExport = new Map<string, ChangeDeclaration>();
+			const byExport = new Map<string, ChangeDeclaration | "ambiguous">();
 
 			for (const change of analyzed.file.changes) {
-				if (change.exportName !== undefined) byExport.set(change.exportName, change);
+				if (change.exportName !== undefined) {
+					if (analyzed.conflictingExports.has(change.exportName)) {
+						byExport.set(change.exportName, "ambiguous");
+					} else {
+						byExport.set(change.exportName, change);
+					}
+				}
 
 				const owners = changeIdOwners.get(change.id) ?? [];
 				owners.push({ path, change });
@@ -737,7 +784,6 @@ export const analyze = (
 			pendingChangesByPath.set(path, byExport);
 		}
 
-		// Detect duplicate change IDs across different pending files.
 		const duplicateIdFiles = new Set<string>();
 
 		for (const [changeId, owners] of changeIdOwners) {
@@ -768,30 +814,30 @@ export const analyze = (
 			}
 		}
 
-		// 9. Build package binding lookup from configured packages and analyzed package modules.
-		const byModuleExport = new Map<string, string>();
-		const byModuleSole = new Map<string, string>();
-		const moduleCounts = new Map<string, number>();
+		// 9. Build exact package binding lookup by (canonical module path, export name).
+		const byCanonicalModuleExport = new Map<string, string>();
+		let hasConfiguredModules = false;
 
 		for (const pkg of normalizedPackages) {
 			if (pkg.modulePath === undefined) continue;
 
-			moduleCounts.set(pkg.modulePath, (moduleCounts.get(pkg.modulePath) ?? 0) + 1);
+			hasConfiguredModules = true;
 			const reg = packageRegistrations.get(pkg.config.name);
 			const exportName = pkg.config.exportName ?? reg?.exportName;
 
-			if (exportName !== undefined) {
-				byModuleExport.set(`${pkg.modulePath}#${exportName}`, pkg.config.name);
+			if (exportName !== undefined && reg !== undefined) {
+				const key = `${canonicalKey(pkg.modulePath)}#${exportName}`;
+
+				if (!byCanonicalModuleExport.has(key)) {
+					byCanonicalModuleExport.set(key, pkg.config.name);
+				}
 			}
 		}
 
-		for (const pkg of normalizedPackages) {
-			if (pkg.modulePath !== undefined && moduleCounts.get(pkg.modulePath) === 1) {
-				byModuleSole.set(pkg.modulePath, pkg.config.name);
-			}
-		}
-
-		const packageLookup: PackageBindingLookup = { byModuleExport, byModuleSole };
+		const packageLookup: PackageBindingLookup = {
+			byCanonicalModuleExport,
+			hasConfiguredModules,
+		};
 
 		// 10. Analyze configured `.deltafold` drafts.
 		const draftFiles: Array<DraftFile> = [];
@@ -810,7 +856,7 @@ export const analyze = (
 				};
 				draftFiles.push(broken);
 
-				if (!isConsumedDraft(path, "*", options.consumingDrafts)) {
+				if (!isConsumedDraft(path, "*", options.consumingDrafts, canonicalKey)) {
 					unparseableRemainingDrafts.push(path);
 				}
 
@@ -821,7 +867,7 @@ export const analyze = (
 				path,
 				sourceFile: parsed.sourceFile,
 				map: parsed.map,
-				knownPaths,
+				pathResolver,
 				definitions: definitionLookup,
 				pendingFiles: pendingFileByPath,
 				pendingChanges: pendingChangesByPath,
@@ -832,12 +878,14 @@ export const analyze = (
 			diagnostics.push(...analyzed.diagnostics);
 		}
 
-		// 11. Analyze per-package version modules (including baselines without release annotations).
+		// 11. Analyze per-package version modules (including baselines without release annotations)
+		//     and cross-check managed index bindings against analyzed exports.
 		const packages: Array<PackageHistory> = [];
 
 		for (const pkg of normalizedPackages) {
 			const targets = packageVersionTargets.get(pkg.config.name) ?? [];
 			const versions: Array<VersionModule> = [];
+			const versionByCanonical = new Map<string, VersionModule>();
 
 			for (const versionPath of targets) {
 				const parsed = allParsed.get(versionPath);
@@ -845,7 +893,9 @@ export const analyze = (
 				if (parsed === undefined) continue;
 
 				if (parsed.hasSyntaxErrors) {
-					versions.push({ path: versionPath, imports: [], valid: false });
+					const broken: VersionModule = { path: versionPath, imports: [], valid: false };
+					versions.push(broken);
+					versionByCanonical.set(canonicalKey(versionPath), broken);
 					continue;
 				}
 
@@ -853,17 +903,66 @@ export const analyze = (
 					path: versionPath,
 					sourceFile: parsed.sourceFile,
 					map: parsed.map,
-					knownPaths,
+					pathResolver,
 					definitions: definitionLookup,
 					pendingPaths,
 				});
 				versions.push(analyzed.module);
+				versionByCanonical.set(canonicalKey(versionPath), analyzed.module);
 				diagnostics.push(...analyzed.diagnostics);
 				nonDraftImports.set(versionPath, analyzed.module.imports);
 			}
 
 			const registration = packageRegistrations.get(pkg.config.name);
-			const index = managedIndexes.get(pkg.config.name);
+			let index = managedIndexes.get(pkg.config.name);
+
+			if (index !== undefined && index.exists) {
+				let indexValid = index.valid;
+
+				for (const entry of index.versions) {
+					const mod = versionByCanonical.get(canonicalKey(entry.modulePath));
+
+					if (mod === undefined) {
+						indexValid = false;
+						continue;
+					}
+
+					if (mod.version === undefined || mod.version.exportName !== entry.exportName) {
+						indexValid = false;
+						diagnostics.push({
+							severity: "error",
+							reason: "InvalidVersionIndex",
+							message: `Managed index ${index.path} lists "${entry.exportName}" from ${entry.modulePath} in versions, but that module does not export a matching Version.make(...) declaration.`,
+							subjects: [index.path, entry.modulePath, entry.exportName],
+							location: { path: index.path, span: entry.span },
+						});
+					}
+				}
+
+				for (const entry of index.releases) {
+					const mod = versionByCanonical.get(canonicalKey(entry.modulePath));
+
+					if (mod === undefined) {
+						indexValid = false;
+						continue;
+					}
+
+					if (mod.release === undefined || mod.release.exportName !== entry.exportName) {
+						indexValid = false;
+						diagnostics.push({
+							severity: "error",
+							reason: "InvalidVersionIndex",
+							message: `Managed index ${index.path} lists "${entry.exportName}" from ${entry.modulePath} in releases, but that module does not export a matching release annotation.`,
+							subjects: [index.path, entry.modulePath, entry.exportName],
+							location: { path: index.path, span: entry.span },
+						});
+					}
+				}
+
+				if (indexValid !== index.valid) {
+					index = { ...index, valid: indexValid };
+				}
+			}
 
 			packages.push({
 				name: pkg.config.name,
@@ -878,19 +977,19 @@ export const analyze = (
 		// 12. Optional inexpensive warning from already-opened non-draft files importing a pending file.
 		for (const [sourcePath, imports] of nonDraftImports) {
 			for (const entry of imports) {
-				if (
-					entry.isTypeOnly ||
-					entry.target.kind !== "relative" ||
-					!pendingPaths.has(entry.target.resolvedPath)
-				) {
-					continue;
-				}
+				if (entry.isTypeOnly || entry.target.kind !== "relative") continue;
+
+				const pendingTarget = pendingByCanonical.get(
+					canonicalKey(entry.target.resolvedPath),
+				);
+
+				if (pendingTarget === undefined) continue;
 
 				diagnostics.push({
 					severity: "warning",
 					reason: "NonDraftPendingReference",
-					message: `${sourcePath} imports pending change module ${entry.target.resolvedPath}; external uses are the consumer's responsibility.`,
-					subjects: [sourcePath, entry.target.resolvedPath],
+					message: `${sourcePath} imports pending change module ${pendingTarget}; external uses are the consumer's responsibility.`,
+					subjects: [sourcePath, pendingTarget],
 					location: { path: sourcePath, span: entry.specifierSpan },
 				});
 			}
@@ -911,13 +1010,16 @@ export const analyze = (
 			for (const change of file.changes) {
 				if (change.exportName === undefined) continue;
 
-				const key = `${file.path}#${change.exportName}`;
-				usageMap.set(key, {
-					changeId: change.id,
-					sourcePath: file.path,
-					exportName: change.exportName,
-					references: [],
-				});
+				const key = changeKeyOf(file.path, change.exportName, change.id);
+
+				if (!usageMap.has(key)) {
+					usageMap.set(key, {
+						changeId: change.id,
+						sourcePath: file.path,
+						exportName: change.exportName,
+						references: [],
+					});
+				}
 			}
 		}
 
@@ -926,27 +1028,32 @@ export const analyze = (
 		const uncertainDraftByPendingFile = new Map<string, Set<string>>();
 
 		for (const draftFile of draftFiles) {
-			const importedPendingPaths = draftFile.imports.flatMap((entry) =>
-				!entry.isTypeOnly &&
-				entry.target.kind === "relative" &&
-				pendingPaths.has(entry.target.resolvedPath)
-					? [entry.target.resolvedPath]
-					: [],
-			);
+			// Include both value and type-only imports (matched canonically) so removing a
+			// pending file cannot break any remaining or uncertain draft.
+			const importedPendingPaths = draftFile.imports.flatMap((entry) => {
+				if (entry.target.kind !== "relative") return [];
+
+				const pendingTarget = pendingByCanonical.get(
+					canonicalKey(entry.target.resolvedPath),
+				);
+
+				return pendingTarget === undefined ? [] : [pendingTarget];
+			});
 
 			const hasRemainingExport =
 				draftFile.drafts.length === 0
-					? !isConsumedDraft(draftFile.path, "*", options.consumingDrafts)
+					? !isConsumedDraft(draftFile.path, "*", options.consumingDrafts, canonicalKey)
 					: draftFile.drafts.some(
 							(draft) =>
 								!isConsumedDraft(
 									draftFile.path,
 									draft.exportName,
 									options.consumingDrafts,
+									canonicalKey,
 								),
 						);
 
-			if (draftFile.uncertain) {
+			if (!draftFile.valid || draftFile.uncertain) {
 				for (const pendingPath of importedPendingPaths) {
 					addToMapSet(uncertainDraftByPendingFile, pendingPath, draftFile.path);
 				}
@@ -963,13 +1070,14 @@ export const analyze = (
 					draftFile.path,
 					draft.exportName,
 					options.consumingDrafts,
+					canonicalKey,
 				);
 
 				for (const selection of draft.packages) {
 					for (const ref of selection.changes) {
 						if (ref.kind !== "standalone") continue;
 
-						const key = `${ref.sourcePath}#${ref.exportName}`;
+						const key = changeKeyOf(ref.sourcePath, ref.exportName, ref.changeId);
 						usageMap.get(key)?.references.push({
 							draftPath: draftFile.path,
 							draftExport: draft.exportName,
@@ -984,7 +1092,7 @@ export const analyze = (
 						if (consumed) {
 							consumedKeys.add(key);
 
-							if (!draft.valid) {
+							if (!draft.valid || !draftFile.valid || draftFile.uncertain) {
 								addToMapSet(
 									uncertainDraftByPendingFile,
 									ref.sourcePath,
@@ -1004,11 +1112,18 @@ export const analyze = (
 		}
 
 		// 14. Propose removal for managed pending files ONLY when every change is consumed,
-		//     no remaining Deltafold draft needs it, and no uncertainty blocks safe relocation.
-		const removals: Array<RemovalProposal> = [];
+		//     no remaining draft or retained managed pending file needs it, and no uncertainty blocks removal.
+		type PendingRetention = {
+			readonly file: PendingFile;
+			readonly reasons: Set<KeepReason>;
+			readonly unconsumedChangeIds: ReadonlyArray<string>;
+			readonly remainingDrafts: ReadonlyArray<string>;
+		};
+
+		const retentionByPath = new Map<string, PendingRetention>();
 
 		for (const file of pendingFiles) {
-			const reasons: Array<KeepReason> = [];
+			const reasons = new Set<KeepReason>();
 			const unconsumedChangeIds: Array<string> = [];
 			const remainingDrafts = Arr.sort(
 				[
@@ -1018,39 +1133,83 @@ export const analyze = (
 				Order.String,
 			);
 
-			if (file.changes.length === 0) reasons.push("no-changes");
+			if (file.changes.length === 0) reasons.add("no-changes");
 
-			if (file.uncertain || !file.valid) reasons.push("uncertain-pending-file");
+			if (file.uncertain || !file.valid) reasons.add("uncertain-pending-file");
 
 			if (file.changes.some((change) => !change.relocatable)) {
-				reasons.push("unsafe-relocation");
+				reasons.add("unsafe-relocation");
 			}
 
-			if (duplicateIdFiles.has(file.path)) reasons.push("duplicate-change-id");
+			if (duplicateIdFiles.has(file.path)) reasons.add("duplicate-change-id");
 
 			for (const change of file.changes) {
 				const key =
 					change.exportName === undefined
 						? undefined
-						: `${file.path}#${change.exportName}`;
+						: changeKeyOf(file.path, change.exportName, change.id);
 
 				if (key === undefined || !consumedKeys.has(key)) {
 					unconsumedChangeIds.push(change.id);
 				}
 			}
 
-			if (unconsumedChangeIds.length > 0) reasons.push("unconsumed-changes");
+			if (unconsumedChangeIds.length > 0) reasons.add("unconsumed-changes");
 
-			if (remainingDrafts.length > 0) reasons.push("referenced-by-remaining-draft");
+			if (remainingDrafts.length > 0) reasons.add("referenced-by-remaining-draft");
 
 			if (
 				(uncertainDraftByPendingFile.get(file.path)?.size ?? 0) > 0 ||
 				unparseableRemainingDrafts.length > 0
 			) {
-				reasons.push("uncertain-draft");
+				reasons.add("uncertain-draft");
 			}
 
-			if (reasons.length === 0) {
+			retentionByPath.set(file.path, {
+				file,
+				reasons,
+				unconsumedChangeIds,
+				remainingDrafts,
+			});
+		}
+
+		// Propagate retention across direct imports between managed pending files.
+		let propagated = true;
+
+		while (propagated) {
+			propagated = false;
+
+			for (const { file, reasons } of retentionByPath.values()) {
+				if (reasons.size === 0) continue;
+
+				for (const entry of file.imports) {
+					if (entry.target.kind !== "relative") continue;
+
+					const targetPath = pendingByCanonical.get(
+						canonicalKey(entry.target.resolvedPath),
+					);
+
+					if (targetPath === undefined || targetPath === file.path) continue;
+
+					const targetState = retentionByPath.get(targetPath);
+
+					if (
+						targetState !== undefined &&
+						!targetState.reasons.has("referenced-by-retained-pending")
+					) {
+						targetState.reasons.add("referenced-by-retained-pending");
+						propagated = true;
+					}
+				}
+			}
+		}
+
+		const removals: Array<RemovalProposal> = [];
+
+		for (const file of pendingFiles) {
+			const state = retentionByPath.get(file.path);
+
+			if (state === undefined || state.reasons.size === 0) {
 				removals.push({
 					path: file.path,
 					action: "remove",
@@ -1060,9 +1219,9 @@ export const analyze = (
 				removals.push({
 					path: file.path,
 					action: "keep",
-					reasons: [...new Set(reasons)],
-					unconsumedChangeIds,
-					remainingDrafts,
+					reasons: [...state.reasons],
+					unconsumedChangeIds: state.unconsumedChangeIds,
+					remainingDrafts: state.remainingDrafts,
 				});
 			}
 		}
